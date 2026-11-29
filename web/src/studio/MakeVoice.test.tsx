@@ -1,0 +1,159 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiProvider, type Api } from "../api/client";
+import type { Entry, Me, Voice } from "../api/types";
+import { copy } from "../copy";
+import { MakeVoice } from "./MakeVoice";
+
+const ME: Me = {
+  id: "g1", name: "Gina", role: "guest", engines: [], default_engine: "cosyvoice", default_voice: "",
+  may_design: false, deliver_abs: false, allowance: { usd: 5, period: "month", left: 2.5 },
+};
+const MADE = { id: "g1-me", name: "Me", gender: "f", lang: "en", kind: "recorded", mine: true, usable: true, reason: null,
+  person: null, peaks: [], seconds: 4, warnings: [] } as Voice & { warnings: string[] };
+
+const entry = (state: Entry["state"]): Entry => ({
+  id: "e1", pid: "g1", kind: "voice", label: "Voice: calm", book_id: "", created: 0, state, job_id: null, error: null,
+  person: { id: "g1", name: "Gina" }, job: null, position: null, status: null,
+});
+
+function open(api: Partial<Api>, me: Me = ME, onMade: (v: Voice, w: string[]) => void = () => {}) {
+  render(
+    <ApiProvider api={api as Api}>
+      <MakeVoice me={me} engine="cosyvoice" onMade={onMade} />
+    </ApiProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
+  return screen.findByRole("dialog", { hidden: true });
+}
+
+const tab = (name: string) => screen.getByRole("tab", { name, hidden: true });
+const field = (dialog: HTMLElement, label: string) => within(dialog).getByLabelText(label, { selector: "input, textarea" });
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("MakeVoice", () => {
+  it("Describe tab absent when may_design is false", async () => {
+    await open({});
+    expect(tab(copy.voice.record)).toBeTruthy();
+    expect(tab(copy.voice.upload)).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: copy.voice.describe, hidden: true })).toBeNull();
+  });
+
+  it("record without microphone shows the Upload hint", async () => {
+    const dialog = await open({});
+    expect(within(dialog).getByText(copy.voice.noRecording)).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: copy.voice.startRecording, hidden: true })).toBeNull();
+  });
+
+  it("a refused microphone shows the same hint", async () => {
+    class FakeRecorder {}
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => { throw new Error("denied"); } } });
+    const dialog = await open({});
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.startRecording, hidden: true }));
+    expect(await within(dialog).findByText(copy.voice.noRecording)).toBeTruthy();
+  });
+
+  it("a recording of at least ten seconds is added with the consent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      class FakeRecorder {
+        mimeType = "audio/webm";
+        state = "inactive";
+        ondataavailable: ((e: { data: Blob }) => void) | null = null;
+        onstop: (() => void) | null = null;
+        start() { this.state = "recording"; }
+        stop() {
+          this.state = "inactive";
+          this.ondataavailable?.({ data: new Blob(["voice"]) });
+          this.onstop?.();
+        }
+      }
+      vi.stubGlobal("MediaRecorder", FakeRecorder);
+      vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
+      const createVoice = vi.fn(async (_f: FormData) => MADE);
+      const onMade = vi.fn();
+      const dialog = await open({ createVoice }, ME, onMade);
+      fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.startRecording, hidden: true }));
+      const stop = await within(dialog).findByRole("button", { name: copy.voice.stopRecording, hidden: true });
+      expect((stop as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      expect((stop as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(stop);
+      fireEvent.change(field(dialog, copy.voice.name), { target: { value: "Me" } });
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
+      fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.add, hidden: true }));
+      await waitFor(() => expect(createVoice).toHaveBeenCalled());
+      const form = createVoice.mock.calls[0]![0];
+      expect(form.get("consent")).toBe("true");
+      expect(form.get("name")).toBe("Me");
+      expect(form.get("engine")).toBe("cosyvoice");
+      expect((form.get("file") as File).name).toBe("recording.webm");
+      await waitFor(() => expect(onMade).toHaveBeenCalledWith(MADE, []));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("consent unticked keeps Add disabled", async () => {
+    const createVoice = vi.fn(async (_f: FormData) => MADE);
+    const dialog = await open({ createVoice });
+    fireEvent.click(tab(copy.voice.upload));
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["x"], "me.wav")] } });
+    fireEvent.change(field(dialog, copy.voice.name), { target: { value: "Me" } });
+    const add = within(dialog).getByRole("button", { name: copy.voice.add, hidden: true }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
+    await waitFor(() => expect(add.disabled).toBe(false));
+    fireEvent.click(add);
+    await waitFor(() => expect(createVoice).toHaveBeenCalled());
+    expect((createVoice.mock.calls[0]![0].get("file") as File).name).toBe("me.wav");
+  });
+
+  it("design shows estimate and left, needs the tick", async () => {
+    const designEstimate = vi.fn(async () => ({ usd: 0.4, provider: "p" }));
+    const design = vi.fn(async () => entry("waiting"));
+    const dialog = await open({ designEstimate, design, jobs: async () => [entry("waiting")] }, { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "A calm older man" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    expect((await within(dialog).findByText(/About \$0\.40/)).textContent).toContain("$2.50 left");
+    const make = within(dialog).getByRole("button", { name: copy.voice.makeVoices, hidden: true }) as HTMLButtonElement;
+    expect(make.disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.confirmCost, hidden: true }));
+    await waitFor(() => expect(make.disabled).toBe(false));
+    fireEvent.click(make);
+    await waitFor(() => expect(design).toHaveBeenCalledWith({ description: "A calm older man", lang: "en", confirm_cost: true }));
+    expect(await within(dialog).findByText(copy.voice.waiting)).toBeTruthy();
+  });
+
+  it("a finished design lets the person hear the takes and keep one with a name", async () => {
+    const keepDesign = vi.fn(async () => MADE);
+    const onMade = vi.fn();
+    const dialog = await open({
+      designEstimate: async () => ({ usd: 0.4, provider: "p" }),
+      design: async () => entry("waiting"),
+      jobs: async () => [entry("done")],
+      designTake: (id: string, i: number) => `/api/v2/voices/design/${id}/takes/${i}`,
+      keepDesign,
+    }, { ...ME, may_design: true }, onMade);
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: copy.voice.confirmCost, hidden: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.makeVoices, hidden: true }));
+    fireEvent.click(await within(dialog).findByRole("radio", { name: copy.voice.take(2), hidden: true }));
+    expect(document.querySelector("audio")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.sample(copy.voice.take(2)), hidden: true }));
+    expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/voices/design/e1/takes/1");
+    const keep = within(dialog).getByRole("button", { name: copy.voice.keep, hidden: true }) as HTMLButtonElement;
+    expect(keep.disabled).toBe(true);
+    fireEvent.change(field(dialog, copy.voice.keepName), { target: { value: "Calm man" } });
+    await waitFor(() => expect(keep.disabled).toBe(false));
+    fireEvent.click(keep);
+    await waitFor(() => expect(keepDesign).toHaveBeenCalledWith("e1", 1, "Calm man", undefined));
+    await waitFor(() => expect(onMade).toHaveBeenCalledWith(MADE, []));
+  });
+});
