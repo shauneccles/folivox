@@ -99,6 +99,17 @@ label:has([data-slot="radio"]) { display: flex; align-items: center; gap: 0.5rem
 
 .make-bar { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0; }
 
+/* Narrow screens: each person is a card, every cell on its own line under its heading, the actions wrapping. */
+@media (max-width: 600px) {
+  .people table, .people tbody, .people tr, .people th, .people td { display: block; width: 100%; box-sizing: border-box; }
+  .people thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .people tr { border: 1px solid var(--ui-border, GrayText); border-radius: var(--ui-radius); margin: 0.5rem 0; padding: 0.25rem 0; }
+  .people th, .people td { border-bottom: none; }
+  .people td[data-label]::before { content: attr(data-label); display: block; font-weight: 600; font-size: 0.875rem; }
+  .people td:last-child { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .people td:last-child::before { flex-basis: 100%; }
+}
+
 .chapter-bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; justify-content: space-between; }
 .chapter-list { border: 1px solid var(--ui-border, GrayText); border-radius: var(--ui-radius); }
 .chapter-row { display: flex; gap: 0.5rem; align-items: center; box-sizing: border-box; padding: 0 0.5rem; }

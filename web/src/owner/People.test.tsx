@@ -175,9 +175,18 @@ describe("People", () => {
     const dialog = await titled(copy.people.removeHeading);
     expect(within(dialog).getByText(copy.people.removeSure("Gina"))).toBeTruthy();
     expect(revoke).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.removeConfirm, hidden: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.removeConfirm("Gina"), hidden: true }));
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("g1"));
     await waitFor(() => expect(people).toHaveBeenCalledTimes(2));
+    expect((await screen.findByText(copy.people.removed("Gina"))).getAttribute("role")).toBe("status");
+  });
+
+  it("New link says what it does", async () => {
+    page(fake());
+    const relink = await screen.findByRole("button", { name: copy.people.newLinkFor("Gina") });
+    const note = document.getElementById(relink.getAttribute("aria-describedby") ?? "");
+    expect(note).not.toBeNull();
+    expect(note!.textContent).toBe(copy.people.newLinkNote);
   });
 
   it("Remove access cannot be pressed twice while it runs", async () => {
@@ -186,7 +195,7 @@ describe("People", () => {
     page(fake({ revoke }));
     fireEvent.click(await screen.findByRole("button", { name: copy.people.removeFor("Gina") }));
     const dialog = await titled(copy.people.removeHeading);
-    const go = within(dialog).getByRole("button", { name: copy.people.removeConfirm, hidden: true }) as HTMLButtonElement;
+    const go = within(dialog).getByRole("button", { name: copy.people.removeConfirm("Gina"), hidden: true }) as HTMLButtonElement;
     fireEvent.click(go);
     await waitFor(() => expect(go.disabled).toBe(true));
     fireEvent.click(go);
@@ -249,10 +258,51 @@ describe("editor safety", () => {
     await waitFor(() => expect(saveButton(dialog).disabled).toBe(false));
   });
 
-  it("Save stays off when the voices could not be loaded", async () => {
-    const dialog = await openGina(fake({ voices: async () => { throw new Error("down"); } }));
-    expect((await within(dialog).findByText(copy.people.voicesFailed))).toBeTruthy();
-    expect(saveButton(dialog).disabled).toBe(true);
+  it("voices that could not be loaded, or none to offer, still let it save with no voice", async () => {
+    const updatePerson = vi.fn(async (_id: string, c: Partial<Template>) => ({ ...GINA, ...c }));
+    const dialog = await openGina(fake({ voices: async () => { throw new Error("down"); }, updatePerson }));
+    expect(await within(dialog).findByText(copy.people.pickLater)).toBeTruthy();
+    expect(saveButton(dialog).disabled).toBe(false);
+    fireEvent.click(saveButton(dialog));
+    await waitFor(() => expect(updatePerson).toHaveBeenCalledWith("g1", expect.objectContaining({ default_voice: "" })));
+  });
+
+  it("a reader with no voices to offer saves with no voice and says they will pick one", async () => {
+    const dialog = await openGina(fake({ voices: async () => [] }));
+    expect(await within(dialog).findByText(copy.people.pickLater)).toBeTruthy();
+    expect(saveButton(dialog).disabled).toBe(false);
+  });
+
+  it("unticking the start reader moves it to the first reader still ticked, in the list's order", async () => {
+    const ONLINE: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [] };
+    const me = { ...OWNER_ME, engines: [COSY, FISH, ONLINE] };
+    render(<ApiProvider api={fake()}><MeContext.Provider value={me}><People /></MeContext.Provider></ApiProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
+    const dialog = await titled(copy.people.editHeading("Gina"));
+    const tick = (name: string) => fireEvent.click(within(dialog).getByRole("checkbox", { name, hidden: true }));
+    tick("OpenAI online");
+    tick("Fish S2 Pro");
+    tick("CosyVoice 3");
+    await waitFor(() => expect(within(dialog).getByRole("combobox", { name: copy.people.editorEngine, hidden: true }).textContent).toBe("Fish S2 Pro"));
+  });
+
+  it("an error goes once any field changes", async () => {
+    const dialog = await openGina(fake());
+    await waitFor(() => expect(saveButton(dialog).disabled).toBe(false));
+    fireEvent.change(within(dialog).getByLabelText(copy.people.editorAllowance), { target: { value: "-1" } });
+    fireEvent.click(saveButton(dialog));
+    expect(await within(dialog).findByRole("alert", { hidden: true })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.people.editorDeliver, hidden: true }));
+    await waitFor(() => expect(within(dialog).queryByRole("alert", { hidden: true })).toBeNull());
+  });
+
+  it("no allowance with describing on says what they can't do", async () => {
+    const dialog = await openGina(fake());
+    expect(within(dialog).queryByText(copy.people.noAllowance)).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText(copy.people.editorAllowance), { target: { value: "0" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.people.editorDescribe, hidden: true }));
+    expect(await within(dialog).findByText(copy.people.noAllowance)).toBeTruthy();
+    expect(saveButton(dialog).disabled).toBe(false); // a note, never a block
   });
 
   it("offers a person's default voice only from built-in voices and their own", async () => {

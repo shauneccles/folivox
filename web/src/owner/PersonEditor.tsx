@@ -33,6 +33,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
   const change = (next: Partial<Template>) => {
     setSettings((s) => ({ ...s, ...next }));
     setSaved(false);
+    setError(null);
   };
 
   // Offered: built-in voices and this person's own that the chosen reader can use. A chosen voice that is not
@@ -66,13 +67,17 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
     // the voice is judged against each new list only; picking a voice must not refetch
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, engine, personId]);
-  const voicesReady = !engine || loadedFor === engine;
+  /** Save waits only while the start reader's voices load; a list that failed saves with no voice. */
+  const failed = !!engine && failedFor === engine;
+  const voicesReady = !engine || loadedFor === engine || failed;
+  const noVoices = !!engine && (failed || (loadedFor === engine && voices !== null && voices.length === 0));
 
   function toggle(name: string, on: boolean) {
-    const engines = on ? [...settings.engines, name] : settings.engines.filter((e) => e !== name);
+    const ticked = on ? [...settings.engines, name] : settings.engines.filter((e) => e !== name);
+    const first = engines.find((e) => ticked.includes(e.name))?.name ?? ""; // the first still ticked, as listed
     change({
-      engines,
-      ...(on || settings.default_engine !== name ? {} : { default_engine: engines[0] ?? "", default_voice: "" }),
+      engines: ticked,
+      ...(on || settings.default_engine !== name ? {} : { default_engine: first, default_voice: "" }),
     });
   }
 
@@ -84,7 +89,8 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
       return;
     }
     try {
-      await onSave({ ...settings, allowance_usd: usd });
+      // a voice nobody could check against the reader's list is not sent: they pick one when they start
+      await onSave({ ...settings, allowance_usd: usd, ...(failed ? { default_voice: "" } : {}) });
       setSaved(true);
     } catch (e) {
       setError(failure(e));
@@ -92,6 +98,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
   }
 
   const chosenEngines = engines.filter((e) => settings.engines.includes(e.name));
+  const paidTicked = chosenEngines.some((e) => e.paid);
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <fieldset>
@@ -129,6 +136,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
         </Select>
       </Field>
       {cleared ? <p role="status">{cleared}</p> : null}
+      {noVoices ? <p>{copy.people.pickLater}</p> : null}
       <Tick checked={settings.may_design} onChange={(may_design) => change({ may_design })} label={copy.people.editorDescribe} />
       <Field>
         <FieldLabel>{copy.people.editorAllowance}</FieldLabel>
@@ -137,7 +145,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
           min={0}
           step="0.01"
           value={allowance}
-          onChange={(e) => { setAllowance(e.currentTarget.value); setSaved(false); }}
+          onChange={(e) => { setAllowance(e.currentTarget.value); setSaved(false); setError(null); }}
         />
       </Field>
       <Field>
@@ -154,8 +162,8 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
         </Select>
       </Field>
       <Tick checked={settings.deliver_abs} onChange={(deliver_abs) => change({ deliver_abs })} label={copy.people.editorDeliver} />
+      {allowance.trim() !== "" && Number(allowance) === 0 && (settings.may_design || paidTicked) ? <p>{copy.people.noAllowance}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
-      {failedFor === engine && engine ? <p role="alert">{copy.people.voicesFailed}</p> : null}
       {saved ? <p role="status">{copy.people.saved}</p> : null}
       <button type="submit" disabled={!voicesReady}>{copy.people.save}</button>
     </form>

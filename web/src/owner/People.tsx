@@ -23,6 +23,8 @@ export function People() {
   const [editing, setEditing] = useState<Person | null>(null);
   const [removing, setRemoving] = useState<Person | null>(null);
   const [revoking, setRevoking] = useState(false);
+  /** Who was just removed, said once after. */
+  const [removedName, setRemovedName] = useState<string | null>(null);
   /** A link the server has just sent; held only while its dialog is open. */
   const [link, setLink] = useState<{ name: string; link: string } | null>(null);
 
@@ -54,10 +56,12 @@ export function People() {
 
   async function revoke(p: Person) {
     setError(null);
+    setRemovedName(null);
     setRevoking(true);
     try {
       await api.revoke(p.id);
       setRemoving(null);
+      setRemovedName(p.name);
       await load();
     } catch (e) {
       setRemoving(null);
@@ -74,13 +78,15 @@ export function People() {
     <>
       <h1>{copy.menu.people}</h1>
       {error ? <p role="alert">{error}</p> : null}
+      {removedName ? <p role="status">{copy.people.removed(removedName)}</p> : null}
       <Invite onInvited={() => void load()} />
       {people === null ? (
         <p>{copy.loading}</p>
       ) : people.length === 0 ? (
         <p>{copy.people.empty}</p>
       ) : (
-        <div className="table-scroll" role="region" aria-label={copy.people.list} tabIndex={0}>
+        <div className="table-scroll people" role="region" aria-label={copy.people.list} tabIndex={0}>
+          <p id="new-link-note" className="needs">{copy.people.newLinkNote}</p>
           <table>
             <thead>
               <tr>
@@ -96,15 +102,15 @@ export function People() {
               {people.map((p) => (
                 <tr key={p.id}>
                   <th scope="row">{p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}</th>
-                  <td>{p.engines.map(labelOf).join(", ")}</td>
-                  <td>{yesNo(p.may_design)}</td>
-                  <td>{p.role === "owner" ? copy.people.noLimit : copy.people.allowanceLine(p.allowance_usd, p.allowance_period, p.spent)}</td>
-                  <td>{yesNo(p.deliver_abs)}</td>
-                  <td>
+                  <td data-label={copy.people.readers}>{p.engines.map(labelOf).join(", ")}</td>
+                  <td data-label={copy.people.canDescribe}>{yesNo(p.may_design)}</td>
+                  <td data-label={copy.people.allowance}>{p.role === "owner" ? copy.people.noLimit : copy.people.allowanceLine(p.allowance_usd, p.allowance_period, p.spent)}</td>
+                  <td data-label={copy.people.deliver}>{yesNo(p.deliver_abs)}</td>
+                  <td data-label={copy.people.actions}>
                     {p.role === "owner" ? null : (
                       <>
                         <button type="button" aria-label={copy.people.editFor(p.name)} onClick={() => setEditing(p)}>{copy.people.edit}</button>
-                        <button type="button" aria-label={copy.people.newLinkFor(p.name)} onClick={() => void relink(p)}>{copy.people.newLink}</button>
+                        <button type="button" aria-label={copy.people.newLinkFor(p.name)} aria-describedby="new-link-note" onClick={() => void relink(p)}>{copy.people.newLink}</button>
                         <button type="button" aria-label={copy.people.removeFor(p.name)} onClick={() => setRemoving(p)}>{copy.people.remove}</button>
                       </>
                     )}
@@ -150,7 +156,9 @@ export function People() {
         <DialogContent>
           <DialogTitle>{copy.people.removeHeading}</DialogTitle>
           <p>{removing ? copy.people.removeSure(removing.name) : ""}</p>
-          <button type="button" disabled={revoking} onClick={() => removing && void revoke(removing)}>{copy.people.removeConfirm}</button>
+          <button type="button" disabled={revoking} onClick={() => removing && void revoke(removing)}>
+            {removing ? copy.people.removeConfirm(removing.name) : ""}
+          </button>
           <DialogClose>{copy.people.cancel}</DialogClose>
         </DialogContent>
       </Dialog>
