@@ -10,6 +10,9 @@ import { Player, type PreviewMade } from "./Player";
 import { Problems, type Fix } from "./Problems";
 import { usePreflight } from "./usePreflight";
 
+type Refused = { render: Problem[] | null; preview: Problem[] | null };
+const NONE_REFUSED: Refused = { render: null, preview: null };
+
 /** How often "Your audiobooks" asks the queue how things stand. */
 const POLL_MS = 2000;
 
@@ -39,7 +42,8 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const [confirm, setConfirm] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [focusCap, setFocusCap] = useState(0);
-  const [refused, setRefused] = useState<Problem[] | null>(null);
+  /** What the server answered a submit with, per kind, until the plan changes. */
+  const [refused, setRefused] = useState<Refused>(NONE_REFUSED);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<PreviewMade | null>(null);
@@ -49,20 +53,30 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   // A tick agrees to one cost: another book, chapter choice, reader or option asks again.
   const costKey = JSON.stringify([bookId, chapters, engine, options]);
   useEffect(() => { setConfirm(false); }, [costKey]);
-  const plan: PlanBody | null = bookId
-    ? { book_id: bookId, kind: "render", chapters, engine, voice, options, ...(caps?.paid ? { confirm_cost: confirm } : {}) }
+  const plan: Omit<PlanBody, "kind"> | null = bookId
+    ? { book_id: bookId, chapters, engine, voice, options, ...(caps?.paid ? { confirm_cost: confirm } : {}) }
     : null;
   const planKey = JSON.stringify(plan);
-  useEffect(() => { setRefused(null); setError(null); }, [planKey]);
-  const { problems, estimate, pending } = usePreflight(plan);
+  useEffect(() => { setRefused(NONE_REFUSED); setError(null); }, [planKey]);
+  // A preview reads less than the whole render (its cost, its allowance), so each is checked as itself; both wait for
+  // the same change and each drops its own stale answers.
+  const renderCheck = usePreflight(plan && { ...plan, kind: "render" });
+  const previewCheck = usePreflight(plan && { ...plan, kind: "preview" });
+  const estimate = renderCheck.estimate;
 
   usePoll(async () => {
     const all = await api.jobs();
     setEntries(all.filter((e) => e.pid === me.id));
   }, POLL_MS);
 
-  const shown = refused ?? problems;
-  const blocked = plan === null || pending || busy || shown.some((p) => p.blocking);
+  const renderProblems = refused.render ?? renderCheck.problems;
+  const previewProblems = refused.preview ?? previewCheck.problems;
+  // every problem once: the render's, then what only the preview has
+  const shown = [...renderProblems, ...previewProblems.filter((p) => !renderProblems.some((r) => r.code === p.code))];
+  const off = (check: { pending: boolean }, problems: Problem[]) =>
+    plan === null || busy || check.pending || problems.some((p) => p.blocking);
+  const renderOff = off(renderCheck, renderProblems);
+  const previewOff = off(previewCheck, previewProblems);
 
   function can(fix: Fix): boolean {
     if (fix === "pick_engine") return me.engines.length > 1;
@@ -89,13 +103,13 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
     const made = { voiceName: voiceName || voice, engineLabel: caps?.label ?? engine, chapter: plan.chapters[0] ?? 1 };
     setBusy(true);
     setError(null);
-    setRefused(null);
+    setRefused((r) => ({ ...r, [kind]: null }));
     try {
       const entry = await api.submitJob({ ...plan, kind });
       if (kind === "preview") setPreview({ ...made, entryId: entry.id });
       update(entry);
     } catch (e) {
-      if (e instanceof Blocked) setRefused(e.problems);
+      if (e instanceof Blocked) setRefused((r) => ({ ...r, [kind]: (e as Blocked).problems }));
       else setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
     } finally {
       setBusy(false);
@@ -107,11 +121,9 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
       <h2 id="make-step">{copy.make.heading}</h2>
       {plan === null ? <p>{copy.make.noBook}</p> : null}
       {plan !== null && estimate ? <p>{summary(chapters.length, estimate, !!caps?.paid)}</p> : null}
-      {plan !== null && pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
-      {caps ? (
-        <MoreOptions caps={caps} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen} onOpen={setMoreOpen}
-          focusCap={focusCap} />
-      ) : null}
+      {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
+      <MoreOptions caps={caps} bookId={bookId} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
+        onOpen={setMoreOpen} focusCap={focusCap} />
       {caps?.paid && plan !== null ? (
         <label>
           <Checkbox checked={confirm} onCheckedChange={(c) => setConfirm(c === true)}>
@@ -123,8 +135,8 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
       <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
       {error ? <p role="alert">{error}</p> : null}
       <div className="make-bar">
-        <button type="button" disabled={blocked} onClick={() => start("preview")}>{copy.make.preview}</button>
-        <button type="button" disabled={blocked} onClick={() => start("render")}>{copy.make.render}</button>
+        <button type="button" disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
+        <button type="button" disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
       </div>
       {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
       <Audiobooks entries={entries} onEntry={update} />

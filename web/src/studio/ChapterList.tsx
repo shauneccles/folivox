@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from "react";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import type { Chapter } from "../api/types";
 import { copy } from "../copy";
 
@@ -90,8 +91,15 @@ export function ChapterList({ chapters, selected, onChange }: Props) {
   return (
     <section aria-label={copy.book.chapters}>
       <div className="chapter-bar">
-        <button type="button" onClick={() => onChange(chapters.map((c) => c.n))}>{copy.book.all}</button>
-        <button type="button" onClick={() => onChange([])}>{copy.book.none}</button>
+        <label>
+          <Checkbox
+            checked={chosen.size === chapters.length ? true : chosen.size === 0 ? false : "indeterminate"}
+            onCheckedChange={(on) => onChange(on === true ? chapters.map((c) => c.n) : [])}
+          >
+            <CheckboxIndicator>{(state) => (state.indeterminate ? "−" : "✓")}</CheckboxIndicator>
+          </Checkbox>
+          {copy.book.allChapters}
+        </label>
         <span aria-live="polite">{copy.book.selected(chosen.size, chapters.length)}</span>
       </div>
       <div

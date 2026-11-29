@@ -1,12 +1,10 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { useApi } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
 import { useMe } from "../shell/useMe";
 import { EngineChange, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
-import { Pronunciations } from "./Pronunciations";
 import { VoiceList } from "./VoiceList";
 
 /** What the make step's fixes ask of this step. */
@@ -23,12 +21,11 @@ interface Props {
   voice: string;
   onEngine: (engine: string) => void;
   onVoice: (voice: string) => void;
-  bookId: string | null;
   /** The chosen voice's name, reported as it becomes known; empty while it isn't. */
   onVoiceName?: (name: string) => void;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, bookId, onVoiceName }: Props) {
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
@@ -91,12 +88,6 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, bookId, onVoi
             onVoice(v.id);
           }}
         />
-      ) : null}
-      {bookId ? (
-        <Collapsible>
-          <CollapsibleTrigger>{copy.pron.heading}</CollapsibleTrigger>
-          <CollapsiblePanel keepMounted><Pronunciations bookId={bookId} /></CollapsiblePanel>
-        </Collapsible>
       ) : null}
     </section>
   );

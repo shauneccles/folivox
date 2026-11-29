@@ -32,6 +32,8 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
   const [selected, setSelected] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The Change book dialog, open while another book is being chosen for the open one. */
+  const [changing, setChanging] = useState(false);
   const bookId = book?.book_id ?? null;
 
   useEffect(() => {
@@ -72,7 +74,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
 
   function upload(files: File[]) {
     const file = files[0];
-    if (file) void bring(() => api.uploadBook(file));
+    if (file) void bring(() => api.uploadBook(file)).then((ok) => { if (ok) setChanging(false); });
   }
 
   function change(next: number[]) {
@@ -82,29 +84,62 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
 
   useImperativeHandle(ref, () => ({ selectAll: () => change(chapters.map((c) => c.n)) }));
 
-  return (
-    <section aria-labelledby="book-step">
-      <h2 id="book-step">{copy.book.heading}</h2>
+  const notes = (
+    <>
+      {busy ? <p role="status">{copy.book.reading}</p> : null}
+      {error ? <p role="alert">{error}</p> : null}
+    </>
+  );
+  const bringing = (
+    <>
       <FileInput accept=".epub,.fb2,.docx,.pdf,.txt,.zip" value={[]} onValueChange={(f) => upload(f)} onReject={() => setError(copy.book.badType)}>
         <FileInputDropzone>
           <p>{copy.book.drop}</p>
           <FileInputTrigger>{copy.book.choose}</FileInputTrigger>
         </FileInputDropzone>
       </FileInput>
-      <PasteDialog onPaste={(title, text) => bring(() => api.pasteText(text, title || undefined))} />
-      {busy ? <p role="status">{copy.book.reading}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
-      {book ? (
-        <>
-          <p>
-            <strong>{book.title}</strong>
-            {book.author ? ` ${copy.book.by} ${book.author}` : ""}
-          </p>
+      <PasteDialog
+        onPaste={async (title, text) => {
+          const ok = await bring(() => api.pasteText(text, title || undefined));
+          if (ok) setChanging(false);
+          return ok;
+        }}
+      />
+    </>
+  );
+
+  // With no book open the ways to bring one are on the page; with one open they wait behind "Change book".
+  if (!book) {
+    return (
+      <section aria-labelledby="book-step">
+        <h2 id="book-step">{copy.book.heading}</h2>
+        {bringing}
+        {notes}
+        <BookPicker current={null} onPick={onBook} showPerson={owner} />
+      </section>
+    );
+  }
+  return (
+    <section aria-labelledby="book-step">
+      <h2 id="book-step">{copy.book.heading}</h2>
+      <p>
+        <strong>{book.title}</strong>
+        {book.author ? ` ${copy.book.by} ${book.author}` : ""}
+      </p>
+      <Dialog open={changing} onOpenChange={(open) => { setChanging(open); setError(null); }}>
+        <DialogTrigger>{copy.book.change}</DialogTrigger>
+        <DialogBackdrop />
+        <DialogContent>
+          <DialogTitle>{copy.book.change}</DialogTitle>
           <EditDialog key={book.book_id} book={book} onBook={onBook} />
-          <ChapterList chapters={chapters} selected={selected} onChange={change} />
-        </>
-      ) : null}
-      <BookPicker current={bookId} onPick={onBook} showPerson={owner} />
+          <BookPicker current={bookId} onPick={(b) => { onBook(b); setChanging(false); }} showPerson={owner} />
+          {bringing}
+          {notes}
+          <DialogClose>{copy.book.close}</DialogClose>
+        </DialogContent>
+      </Dialog>
+      {changing ? null : notes}
+      <ChapterList chapters={chapters} selected={selected} onChange={change} />
     </section>
   );
 }

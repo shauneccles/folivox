@@ -6,6 +6,7 @@ import { Input } from "@ui-sdk/react/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import type { EngineCaps } from "../api/types";
 import { copy } from "../copy";
+import { Pronunciations } from "./Pronunciations";
 
 /** What the person picked under More options; only what the engine takes is ever sent. */
 export interface Choices {
@@ -32,7 +33,10 @@ export function optionsFor(caps: EngineCaps, owner: boolean, c: Choices): Record
 }
 
 interface Props {
-  caps: EngineCaps;
+  /** The chosen reader's abilities; null when it isn't one this person has. */
+  caps: EngineCaps | null;
+  /** The open book, whose pronunciations are kept here; null: none. */
+  bookId: string | null;
   owner: boolean;
   choices: Choices;
   onChoices: (next: Choices) => void;
@@ -70,11 +74,14 @@ function Choice({ label, value, labels, onChange }: {
   );
 }
 
-/** The options the engine allows: Speed, Quality check, MP3 per chapter; for the owner also Spending cap and Device. */
-export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, focusCap }: Props) {
+/**
+ * The options the engine allows: Speed, Quality check, MP3 per chapter; for the owner also Spending cap and Device.
+ * The book's pronunciations are here too. The panel stays mounted, so unsaved pronunciation rows survive closing it.
+ */
+export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onOpen, focusCap }: Props) {
   const capInput = useRef<HTMLInputElement>(null);
   const set = (change: Partial<Choices>) => onChoices({ ...choices, ...change });
-  const showCap = owner && caps.paid;
+  const showCap = owner && !!caps?.paid;
 
   useEffect(() => {
     if (focusCap > 0 && open) capInput.current?.focus();
@@ -83,9 +90,9 @@ export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, foc
   return (
     <Collapsible open={open} onOpenChange={(next) => onOpen(next)}>
       <CollapsibleTrigger>{copy.make.more}</CollapsibleTrigger>
-      <CollapsiblePanel>
-        {caps.speed ? <Choice label={copy.make.speed} value={choices.speed} labels={copy.make.speeds} onChange={(speed) => set({ speed })} /> : null}
-        {caps.quality_check ? <Tick checked={choices.qa} onChange={(qa) => set({ qa })} label={copy.make.quality} /> : null}
+      <CollapsiblePanel keepMounted>
+        {caps?.speed ? <Choice label={copy.make.speed} value={choices.speed} labels={copy.make.speeds} onChange={(speed) => set({ speed })} /> : null}
+        {caps?.quality_check ? <Tick checked={choices.qa} onChange={(qa) => set({ qa })} label={copy.make.quality} /> : null}
         <Tick checked={choices.mp3} onChange={(mp3) => set({ mp3 })} label={copy.make.mp3} />
         {showCap ? (
           <Field>
@@ -94,8 +101,14 @@ export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, foc
               onChange={(e) => set({ cap: e.currentTarget.value })} />
           </Field>
         ) : null}
-        {owner && caps.device ? (
+        {owner && caps?.device ? (
           <Choice label={copy.make.device} value={choices.device} labels={copy.make.devices} onChange={(device) => set({ device })} />
+        ) : null}
+        {bookId ? (
+          <Collapsible>
+            <CollapsibleTrigger>{copy.pron.heading}</CollapsibleTrigger>
+            <CollapsiblePanel keepMounted><Pronunciations bookId={bookId} /></CollapsiblePanel>
+          </Collapsible>
         ) : null}
       </CollapsiblePanel>
     </Collapsible>

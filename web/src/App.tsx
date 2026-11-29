@@ -40,8 +40,7 @@ function Studio({ me }: { me: Me }) {
   return (
     <>
       <BookStep ref={bookStep} book={book} onBook={setBook} onChapters={setChapters} owner={me.role === "owner"} />
-      <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={setVoice}
-        onVoiceName={setVoiceName} bookId={bookId} />
+      <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={setVoice} onVoiceName={setVoiceName} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix} />
     </>
   );

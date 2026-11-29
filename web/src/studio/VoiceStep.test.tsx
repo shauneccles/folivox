@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiFailure, ApiProvider, type Api } from "../api/client";
+import { ApiProvider, type Api } from "../api/client";
 import type { EngineCaps, Me, Voice } from "../api/types";
 import { copy } from "../copy";
 import { VoiceStep } from "./VoiceStep";
@@ -30,7 +30,6 @@ function fake(extra: Partial<Api> = {}, me: Me = ME): Api {
     me: async () => me,
     voices: async () => [BELLA, MINE],
     voiceSample: (id: string) => `/api/v2/voices/${id}/sample`,
-    getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     ...extra,
   } as unknown as Api;
 }
@@ -45,7 +44,6 @@ function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}
       <VoiceStep
         engine={engine}
         voice={v}
-        bookId="b1"
         onEngine={(e) => { setEngine(e); onEngine(e); }}
         onVoice={(x) => { setV(x); onVoice(x); }}
       />
@@ -99,7 +97,7 @@ describe("VoiceStep", () => {
     render(<Harness api={api} />);
     await screen.findByRole("button", { name: copy.voice.make });
     const names = screen.getAllByRole("button").map((b) => b.textContent);
-    expect([...names].sort()).toEqual([copy.voice.more, `▶ ${copy.voice.hear("Bella")}`, copy.voice.make, copy.pron.heading].sort());
+    expect([...names].sort()).toEqual([copy.voice.more, `▶ ${copy.voice.hear("Bella")}`, copy.voice.make].sort());
     expect(screen.getAllByRole("radio")).toHaveLength(3);
     expect(screen.queryByRole("button", { name: /Hear a sample of/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Manage/ })).toBeNull();
@@ -137,35 +135,4 @@ describe("VoiceStep", () => {
     release([]);
   });
 
-  it("the Pronunciations disclosure is hidden without a book", async () => {
-    render(<ApiProvider api={fake()}><VoiceStep engine="cosyvoice" voice="bella" bookId={null} onEngine={() => {}} onVoice={() => {}} /></ApiProvider>);
-    await screen.findByRole("radio", { name: /Bella/ });
-    expect(screen.queryByRole("button", { name: copy.pron.heading })).toBeNull();
-  });
-
-  it("pronunciation rows round-trip to word = respelling lines", async () => {
-    const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 2, warnings: [] }));
-    const getPronounce = async () => ({ text: "tomato = toh-may-toh\n# my note\n", count: 1, warnings: [] });
-    render(<Harness api={fake({ getPronounce, putPronounce })} />);
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
-    expect((await screen.findByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("tomato");
-    expect((screen.getByLabelText(copy.pron.rowSay(1)) as HTMLInputElement).value).toBe("toh-may-toh");
-    fireEvent.click(screen.getByRole("button", { name: copy.pron.add }));
-    fireEvent.change(screen.getByLabelText(copy.pron.rowWord(2)), { target: { value: "neigh" } });
-    fireEvent.change(screen.getByLabelText(copy.pron.rowSay(2)), { target: { value: "nay" } });
-    fireEvent.click(screen.getByRole("button", { name: copy.pron.save }));
-    await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh\n# my note\nneigh = nay"));
-    // Advanced shows the raw text
-    fireEvent.click(screen.getByRole("button", { name: copy.pron.advanced }));
-    expect((screen.getByLabelText(copy.pron.raw) as HTMLTextAreaElement).value).toBe("tomato = toh-may-toh\n# my note\nneigh = nay");
-  });
-
-  it("a failed pronunciation save says so in the server's words", async () => {
-    const putPronounce = vi.fn(async () => { throw new ApiFailure("That word is too long", 400); });
-    render(<Harness api={fake({ putPronounce })} />);
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.save }));
-    const alert = await screen.findAllByRole("alert");
-    expect(within(alert.at(-1)!).getByText("That word is too long")).toBeTruthy();
-  });
 });

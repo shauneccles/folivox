@@ -6,7 +6,7 @@ import type { Me } from "../api/types";
 export function Header({ me }: { me: Me }) {
   return (
     <header>
-      <a href="#/" className="brand">{copy.title}</a>
+      <span className="brand">{copy.title}</span>
       {me.role === "owner" ? (
         <Menu>
           <MenuTrigger>{me.name}</MenuTrigger>

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { ApiProvider, Blocked, type Api } from "../api/client";
+import { ApiFailure, ApiProvider, Blocked, type Api } from "../api/client";
 import type { Book, EngineCaps, Entry, JobEvent, Me, PlanBody, Problem, Voice } from "../api/types";
 import { copy } from "../copy";
 import { MakeStep } from "./MakeStep";
@@ -39,6 +39,7 @@ function fake(extra: Partial<Api> = {}): Api {
     cancelJob: async (id: string) => entry({ id, state: "cancelled", error: "Stopped." }),
     jobChapter: (id: string, n: number) => `/api/v2/jobs/${id}/chapters/${n}`,
     bookAudio: (id: string) => `/api/v2/books/${id}/audio`,
+    getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     ...extra,
   } as unknown as Api;
 }
@@ -257,7 +258,64 @@ describe("MakeStep", () => {
     fireEvent.click(button(copy.make.render));
     expect(await screen.findByText(refused.message)).toBeTruthy();
     expect(button(copy.make.render).disabled).toBe(true);
-    expect(button(copy.make.preview).disabled).toBe(true);
+    expect(button(copy.make.preview).disabled).toBe(false); // the refusal was the render's; the preview's check is clean
+  });
+
+  it("an over_allowance on render with a clean preview leaves Preview on and Make off", async () => {
+    const over = problem("over_allowance", "This would cost about $3.00, and you have $1.00 left.", null);
+    const preflight = vi.fn(async (p: PlanBody) => ({
+      problems: p.kind === "render" ? [over] : [], estimate: p.kind === "render" ? { seconds: 2040, usd: 3 } : { seconds: 60, usd: 0.1 },
+    }));
+    make(fake({ preflight }), { me: { ...GUEST, engines: [ONLINE] }, engine: "openai", voice: "alloy", voiceName: "Alloy" });
+    expect(await screen.findByText(over.message)).toBeTruthy();
+    await waitFor(() => expect(button(copy.make.preview).disabled).toBe(false));
+    expect(button(copy.make.render).disabled).toBe(true);
+    expect(preflight.mock.calls.map(([p]) => p.kind).sort()).toEqual(["preview", "render"]); // one each, after one change
+    expect(screen.getByText("2 chapters · about 34 min · about $3.00")).toBeTruthy(); // the summary is the render's
+  });
+
+  it("a problem both checks report is listed once", async () => {
+    const voiceGone = problem("voice_unknown", "Pick a voice.", "pick_voice");
+    make(fake({ preflight: async () => ({ problems: [voiceGone], estimate: FREE }) }));
+    await screen.findByText(voiceGone.message);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getAllByText(voiceGone.message)).toHaveLength(1);
+  });
+
+  it("Pronunciations sit under More options, once a book is open", async () => {
+    const view = make(fake(), { bookId: null, chapters: [] });
+    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    expect(screen.queryByRole("button", { name: copy.pron.heading })).toBeNull();
+    view.again({ bookId: "b1", chapters: [1, 2] });
+    expect(await screen.findByRole("button", { name: copy.pron.heading })).toBeTruthy();
+  });
+
+  it("pronunciation rows round-trip to word = respelling lines", async () => {
+    const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 2, warnings: [] }));
+    const getPronounce = async () => ({ text: "tomato = toh-may-toh\n# my note\n", count: 1, warnings: [] });
+    make(fake({ getPronounce, putPronounce }));
+    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
+    expect((await screen.findByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("tomato");
+    expect((screen.getByLabelText(copy.pron.rowSay(1)) as HTMLInputElement).value).toBe("toh-may-toh");
+    fireEvent.click(screen.getByRole("button", { name: copy.pron.add }));
+    fireEvent.change(screen.getByLabelText(copy.pron.rowWord(2)), { target: { value: "neigh" } });
+    fireEvent.change(screen.getByLabelText(copy.pron.rowSay(2)), { target: { value: "nay" } });
+    fireEvent.click(screen.getByRole("button", { name: copy.pron.save }));
+    await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh\n# my note\nneigh = nay"));
+    // Advanced shows the raw text
+    fireEvent.click(screen.getByRole("button", { name: copy.pron.advanced }));
+    expect((screen.getByLabelText(copy.pron.raw) as HTMLTextAreaElement).value).toBe("tomato = toh-may-toh\n# my note\nneigh = nay");
+  });
+
+  it("a failed pronunciation save says so in the server's words", async () => {
+    const putPronounce = vi.fn(async () => { throw new ApiFailure("That word is too long", 400); });
+    make(fake({ putPronounce }));
+    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.pron.save }));
+    const alert = await screen.findAllByRole("alert");
+    expect(within(alert.at(-1)!).getByText("That word is too long")).toBeTruthy();
   });
 
   it("without a book there is nothing to check yet", async () => {
@@ -312,7 +370,7 @@ describe("Studio", () => {
       estimate: FREE,
     }));
     await openStudio(studio({ ...GUEST, engines: [COSY, FISH] }, preflight));
-    fireEvent.click(screen.getByRole("button", { name: copy.book.none }));
+    fireEvent.click(screen.getByRole("checkbox", { name: copy.book.allChapters }));
     fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.pick_all_chapters }));
     expect(await screen.findByText(copy.book.selected(2, 2))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: copy.make.fixes.pick_engine }));
@@ -322,11 +380,7 @@ describe("Studio", () => {
     expect(document.activeElement).toBe(screen.getByRole("radio", { name: /Bella/ }));
   });
 
-  // KNOWN OVER: the default view has 15 (see the Task 5 report): Folivox (link); Choose a file, Paste text, Edit
-  // title and author, All, None (book); 3 voices, Hear, Make your own voice, Pronunciations (voice); More options,
-  // Preview, Make the audiobook (make). Ruling R5: report rather than hide listed controls, so this is an expected
-  // failure until the controller rules what moves; turn it back into it() then.
-  it.fails("default guest view has at most 10 interactive controls", async () => {
+  it("default guest view has at most 10 interactive controls", async () => {
     await openStudio(studio(GUEST));
     await enabled();
     const roles = ["button", "checkbox", "radio", "combobox", "textbox", "link"];
@@ -336,5 +390,7 @@ describe("Studio", () => {
     const counted = controls.filter((c) => c.role !== "radio" || ++radios <= 3); // the chapter rows are options, not counted
     const names = counted.map((c) => `${c.role} "${c.name.trim()}"`);
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
+    // the ruled default: Change book, All chapters, 3 voices, Hear, Make your own voice, More options, Preview, Make
+    expect(names).toHaveLength(10);
   });
 });

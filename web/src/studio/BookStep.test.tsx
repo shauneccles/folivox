@@ -30,6 +30,21 @@ function open(api: Api, book: Book | null = BOOK, onBook: (b: Book) => void = ()
 const boxes = () => screen.getAllByRole("option");
 const row = (n: number) => document.getElementById(`chapter-row-${n}`)!;
 const on = (el: HTMLElement) => el.getAttribute("aria-selected") === "true";
+const allBox = () => screen.getByRole("checkbox", { name: copy.book.allChapters });
+/** Opens "Change book", where a book that is open keeps upload, paste, edit and the other books. */
+async function changeBook() {
+  fireEvent.click(screen.getByRole("button", { name: copy.book.change }));
+  return titled(copy.book.change);
+}
+/** The open dialog with this title (jsdom gives a popover dialog no accessible name, so its title is read). */
+function titled(title: string) {
+  return waitFor(() => {
+    const found = screen.queryAllByRole("dialog", { hidden: true })
+      .find((d) => document.getElementById(d.getAttribute("aria-labelledby") ?? "")?.textContent === title);
+    if (!found) throw new Error(`no dialog titled ${title}`);
+    return found;
+  });
+}
 
 describe("BookStep", () => {
   it("upload calls uploadBook and opens the result", async () => {
@@ -69,8 +84,9 @@ describe("BookStep", () => {
     const putBookMeta = vi.fn(async () => ({ meta: { title: "Moby-Dick", author: "H. Melville" } }));
     const onBook = vi.fn();
     open(fake({ putBookMeta }), BOOK, onBook);
-    fireEvent.click(screen.getByRole("button", { name: copy.book.edit }));
-    const dialog = await screen.findByRole("dialog", { hidden: true });
+    const change = await changeBook();
+    fireEvent.click(within(change).getByRole("button", { name: copy.book.edit, hidden: true }));
+    const dialog = await titled(copy.book.editHeading);
     fireEvent.change(within(dialog).getByLabelText(copy.book.title), { target: { value: "Moby-Dick" } });
     fireEvent.change(within(dialog).getByLabelText(copy.book.author), { target: { value: "H. Melville" } });
     fireEvent.click(within(dialog).getByRole("button", { name: copy.book.save, hidden: true }));
@@ -78,24 +94,28 @@ describe("BookStep", () => {
     await waitFor(() => expect(onBook).toHaveBeenCalledWith({ ...BOOK, title: "Moby-Dick", author: "H. Melville" }));
   });
 
-  it("chapters all selected by default; None clears; shift-click selects range", async () => {
+  it("chapters all selected by default; the All chapters box clears; shift-click selects range", async () => {
     open(fake());
     await waitFor(() => expect(boxes()).toHaveLength(5));
     expect(boxes().every(on)).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: copy.book.none }));
+    expect(allBox().getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(allBox());
     expect(boxes().some(on)).toBe(false);
+    expect(allBox().getAttribute("aria-checked")).toBe("false");
     fireEvent.click(boxes()[1]!);
     fireEvent.click(boxes()[3]!, { shiftKey: true });
     expect(boxes().map(on)).toEqual([false, true, true, true, false]);
-    fireEvent.click(screen.getByRole("button", { name: copy.book.all }));
+    expect(allBox().getAttribute("aria-checked")).toBe("mixed");
+    fireEvent.click(allBox());
     expect(boxes().every(on)).toBe(true);
+    expect(allBox().getAttribute("aria-checked")).toBe("true");
   });
 
   it("reports the chosen chapters", async () => {
     const onChapters = vi.fn();
     render(<ApiProvider api={fake()}><BookStep book={BOOK} onBook={() => {}} onChapters={onChapters} /></ApiProvider>);
     await waitFor(() => expect(onChapters).toHaveBeenCalledWith([1, 2, 3, 4, 5]));
-    fireEvent.click(screen.getByRole("button", { name: copy.book.none }));
+    fireEvent.click(allBox());
     expect(onChapters).toHaveBeenLastCalledWith([]);
   });
 
@@ -103,9 +123,9 @@ describe("BookStep", () => {
     open(fake({}, 300));
     await waitFor(() => expect(screen.getByText(copy.book.selected(300, 300))).toBeTruthy());
     expect(boxes().length).toBeLessThan(40);
-    fireEvent.click(screen.getByRole("button", { name: copy.book.none }));
+    fireEvent.click(allBox());
     expect(screen.getByText(copy.book.selected(0, 300))).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: copy.book.all }));
+    fireEvent.click(allBox());
     expect(screen.getByText(copy.book.selected(300, 300))).toBeTruthy();
     const list = document.querySelector(".chapter-list") as HTMLElement;
     list.scrollTop = 36 * 200;
@@ -167,10 +187,38 @@ describe("BookStep", () => {
     const other: Book = { ...BOOK, book_id: "b2", title: "Emma", author: "Austen", person: { id: "g2", name: "Sam" } };
     const onBook = vi.fn();
     open(fake({ books: async () => [BOOK, other] }), BOOK, onBook, true);
-    const list = await screen.findByRole("region", { name: copy.book.yours });
+    const change = await changeBook();
+    const list = await within(change).findByRole("region", { name: copy.book.yours, hidden: true });
     expect(list.textContent).toContain("(Sam)");
     expect(within(list).queryByText("Moby")).toBeNull();
-    fireEvent.click(within(list).getByRole("button", { name: "Emma" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Emma", hidden: true }));
     expect(onBook).toHaveBeenCalledWith(other);
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull()); // picking closes it
+  });
+
+  it("with no book open the books are listed on the page", async () => {
+    open(fake({ books: async () => [BOOK] }), null);
+    const list = await screen.findByRole("region", { name: copy.book.yours });
+    expect(within(list).getByRole("button", { name: "Moby" })).toBeTruthy();
+  });
+
+  it("with a book open, upload, paste and edit wait behind Change book", async () => {
+    const pasteText = vi.fn(async (_t: string, _title?: string) => BOOK);
+    const onBook = vi.fn();
+    open(fake({ pasteText }), BOOK, onBook);
+    await waitFor(() => expect(boxes()).toHaveLength(5));
+    expect(screen.queryByRole("button", { name: copy.book.choose })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.book.paste })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.book.edit })).toBeNull();
+    const change = await changeBook();
+    expect(within(change).getByRole("button", { name: copy.book.choose, hidden: true })).toBeTruthy();
+    expect(within(change).getByRole("button", { name: copy.book.edit, hidden: true })).toBeTruthy();
+    fireEvent.click(within(change).getByRole("button", { name: copy.book.paste, hidden: true }));
+    const paste = await titled(copy.book.paste);
+    fireEvent.change(within(paste).getByLabelText(copy.book.pasteText), { target: { value: "Once." } });
+    fireEvent.click(within(paste).getByRole("button", { name: copy.book.pasteUse, hidden: true }));
+    await waitFor(() => expect(pasteText).toHaveBeenCalledWith("Once.", undefined));
+    await waitFor(() => expect(onBook).toHaveBeenCalledWith(BOOK));
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull()); // a new book closes it
   });
 });
