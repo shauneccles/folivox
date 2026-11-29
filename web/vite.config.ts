@@ -5,5 +5,5 @@ export default defineConfig({
   plugins: [react()],
   build: { outDir: "../src/folivox/ui/app_static", emptyOutDir: true },
   server: { proxy: { "/api": "http://127.0.0.1:8798" } },
-  test: { environment: "jsdom" },
+  test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"] },
 });

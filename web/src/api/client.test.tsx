@@ -113,3 +113,55 @@ describe("ApiProvider", () => {
     expect(screen.getByText("ended")).toBeTruthy();
   });
 });
+
+describe("httpApi events", () => {
+  class FakeEventSource {
+    static CLOSED = 2;
+    static last: FakeEventSource;
+    readyState = 1;
+    onmessage: ((m: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(readonly url: string) {
+      FakeEventSource.last = this;
+    }
+    close() {
+      this.readyState = FakeEventSource.CLOSED;
+    }
+  }
+
+  it("ignores a malformed message and keeps delivering the good ones", () => {
+    const original = globalThis.EventSource;
+    globalThis.EventSource = FakeEventSource as unknown as typeof EventSource;
+    try {
+      const got: unknown[] = [];
+      httpApi().events("e1", (e) => got.push(e));
+      FakeEventSource.last.onmessage!({ data: "{not json" });
+      FakeEventSource.last.onmessage!({ data: '{"type":"progress"}' });
+      expect(got).toEqual([{ type: "progress" }]);
+    } finally {
+      globalThis.EventSource = original;
+    }
+  });
+});
+
+describe("ApiProvider identity", () => {
+  it("keeps the api object the same when the session ends", async () => {
+    const api = { me: async () => { throw new Unauthorized(); } } as unknown as Api;
+    const seen: Api[] = [];
+    function Probe() {
+      seen.push(useApi());
+      useEnded(); // rerenders when the session ends
+      return null;
+    }
+    function Caller() {
+      const a = useApi();
+      return <button onClick={() => a.me().catch(() => {})}>go</button>;
+    }
+    render(<ApiProvider api={api}><Probe /><Caller /></ApiProvider>);
+    await act(async () => {
+      screen.getByText("go").click();
+    });
+    expect(seen.length).toBeGreaterThan(1);
+    expect(new Set(seen).size).toBe(1);
+  });
+});

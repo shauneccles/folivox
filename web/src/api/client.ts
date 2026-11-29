@@ -138,7 +138,15 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     jobChapter: (eid, n) => `${V2}/jobs/${id(eid)}/chapters/${n}`,
     events: (eid, onEvent, onEnd) => {
       const source = new EventSource(`${V2}/jobs/${id(eid)}/events`);
-      source.onmessage = (m) => onEvent(JSON.parse(m.data) as JobEvent);
+      source.onmessage = (m) => {
+        let event: JobEvent;
+        try {
+          event = JSON.parse(m.data) as JobEvent;
+        } catch {
+          return; // a malformed message is ignored; the stream goes on
+        }
+        onEvent(event);
+      };
       source.onerror = () => {
         if (source.readyState === EventSource.CLOSED) onEnd?.(); // a refusal (409) or the end: never retried
       };
@@ -160,32 +168,25 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
   };
 }
 
-interface ApiValue {
-  api: Api;
-  /** True once any call has found the session over; a page shows one notice and stops asking. */
-  ended: boolean;
-}
-
-export const ApiContext = createContext<ApiValue | null>(null);
-
-function context(): ApiValue {
-  const value = useContext(ApiContext);
-  if (!value) throw new Error("ApiProvider is missing");
-  return value;
-}
+/** The api itself never changes identity when the session ends, so effects that depend on it do not refetch. */
+export const ApiContext = createContext<Api | null>(null);
+/** True once any call has found the session over; a page shows one notice and stops asking. */
+export const EndedContext = createContext<boolean>(false);
 
 export function useApi(): Api {
-  return context().api;
+  const api = useContext(ApiContext);
+  if (!api) throw new Error("ApiProvider is missing");
+  return api;
 }
 
 export function useEnded(): boolean {
-  return context().ended;
+  return useContext(EndedContext);
 }
 
 export function ApiProvider({ api, children }: { api: Api; children: ReactNode }) {
   const [ended, setEnded] = useState(false);
-  const value = useMemo<ApiValue>(() => {
-    const watched = new Proxy(api, {
+  const watched = useMemo<Api>(() => {
+    return new Proxy(api, {
       get(target, key, receiver) {
         const member = Reflect.get(target, key, receiver);
         if (typeof member !== "function") return member;
@@ -201,7 +202,6 @@ export function ApiProvider({ api, children }: { api: Api; children: ReactNode }
         };
       },
     });
-    return { api: watched, ended };
-  }, [api, ended]);
-  return createElement(ApiContext.Provider, { value }, children);
+  }, [api]);
+  return createElement(ApiContext.Provider, { value: watched }, createElement(EndedContext.Provider, { value: ended }, children));
 }

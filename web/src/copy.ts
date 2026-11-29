@@ -2,6 +2,9 @@
 export const copy = {
   title: "Folivox",
   tagline: "Turn a book into an audiobook.",
-  sessionEnded: "Your session has ended. Open your invitation link again, or ask for a new one.",
+  ended: "Your access has ended. Ask for a new link.",
+  ownerOnly: "This page is for the studio's owner.",
+  loading: "Loading...",
   somethingWentWrong: "Something went wrong. Please try again.",
+  menu: { people: "People", queue: "Queue", classic: "Classic studio" },
 };
