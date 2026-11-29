@@ -456,6 +456,15 @@ def test_a_voice_entry_has_no_chapters(studio):
         assert r.status_code == 404 and r.json() == {"error": "Not found"}, suffix
 
 
+def test_a_guests_voice_warnings_are_plain_and_the_owners_keep_the_detail(studio):
+    ann, _ = studio.guest()
+    said = recorded(ann, lang="ru")["warnings"]  # English words for a Russian recording
+    assert said and all(plain(w) for w in said)
+    assert not any("(ru)" in w or "transcri" in w.lower() for w in said), said
+    raw = recorded(studio.owner, "Owner reads", lang="ru")["warnings"]
+    assert any("(ru)" in w for w in raw)
+
+
 def test_guest_sees_only_the_providers_ready_made_voices(studio):
     class Account(FakeGen):
         details = {"Mine": {"own": True}}  # a clone saved in the owner's account

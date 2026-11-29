@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import time
 
 import numpy as np
@@ -49,6 +50,25 @@ WARM = "A warm, unhurried older woman with a low voice and a gentle Irish lilt"
 ])
 def test_job_errors_in_plain_words(raw, said):
     assert plain.job_error(raw) == said
+
+
+@pytest.mark.parametrize("raw", [
+    "The transcript is too long for a 12 s recording (400 letters): it may be the text of a longer original. "
+    "Clone quality drops when text and audio differ.",
+    "The transcript is too short for a 12 s recording (20 letters): part of the speech is not in the text. "
+    "Clone quality drops when text and audio differ.",
+    "The transcript does not look like the sample language (ru): the speech recogniser may have been run in the "
+    "wrong language. Choose the language of the sample and transcribe again.",
+    "Something new about the transcript (zh-CN).",
+])
+def test_voice_warnings_in_plain_words(raw):
+    said = plain.voice_warning(raw)
+    assert said != raw and "transcri" not in said.lower() and not re.search(r"\([a-z]{2}(-[A-Za-z]{2})?\)", said)
+
+
+def test_a_plain_voice_warning_is_kept():
+    kept = "The voice sample is 7.0 s long; 10–30 s of clean speech works best."
+    assert plain.voice_warning(kept) == kept
 
 
 def test_a_stopped_job_says_stopped():

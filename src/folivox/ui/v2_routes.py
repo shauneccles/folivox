@@ -243,7 +243,12 @@ def routes(ApiError, state) -> list[Route]:
         data = await f.read()
         if len(data) > MAX_UPLOAD:
             raise ApiError("File is too large", 413)
-        summary = await asyncio.to_thread(state.core.store_book, data, f.filename or "", salt_of(request))
+        try:
+            summary = await asyncio.to_thread(state.core.store_book, data, f.filename or "", salt_of(request))
+        except ApiError as e:
+            if for_guest(request) and str(e).startswith("Cannot read the book"):  # the reader's own words follow
+                raise ApiError(plain.BOOK_UNREADABLE, e.status) from None
+            raise
         return own(request, summary)
 
     async def paste_text(request: Request):
@@ -661,6 +666,8 @@ def routes(ApiError, state) -> list[Route]:
         except BaseException:
             state.owners.drop("voice", vid)
             raise
+        if for_guest(request):
+            warnings = list(dict.fromkeys(plain.voice_warning(w) for w in warnings))
         return JSONResponse({**voice_item(v, engine, person.id), "warnings": warnings})
 
     def own_voice(request: Request) -> VoiceEntry:

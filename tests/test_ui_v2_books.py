@@ -38,6 +38,16 @@ def ids(c, headers=None):
     return {b["book_id"] for b in c.get("/api/v2/books", headers=headers or {}).json()["books"]}
 
 
+def test_a_guest_reads_why_a_book_cannot_be_read_in_plain_words(tmp_path):
+    app, owner = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    broken = ("Tale.epub", b"this is not a zip file")
+    r = ann.post("/api/v2/books", files={"file": broken})
+    assert r.status_code == 400 and r.json() == {"error": "This book couldn't be read. Try another file or paste the text."}
+    r = owner.post("/api/v2/books", files={"file": broken}, headers=OWNER)
+    assert r.status_code == 400 and r.json()["error"].startswith("Cannot read the book: ")  # the owner keeps the detail
+
+
 def test_same_file_two_people_two_books(tmp_path):
     app, owner = make(tmp_path)
     ann, ann_p = guest_client(app, "Ann")

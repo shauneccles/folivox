@@ -20,6 +20,13 @@ DESCRIBE = "Describe the voice in a few words."
 TOO_LONG = "The description is too long: 1000 characters at most."
 DESIGN_LANGUAGE = "Voices can't be made from a description in this language yet."
 DESIGN_REFUSED = "A voice can't be made from this description. Try other words."
+BOOK_UNREADABLE = "This book couldn't be read. Try another file or paste the text."
+VOICE_WORDS_LONG = ("The words for this recording seem longer than what it says, so the voice may sound less like "
+                    "the speaker. Check that they match the recording.")
+VOICE_WORDS_SHORT = ("The words for this recording seem shorter than what it says, so the voice may sound less like "
+                     "the speaker. Check that they match the recording.")
+VOICE_LANGUAGE = "The words for this recording don't look like the language you chose. Check the Language choice."
+VOICE_CHECK = "Listen to the recording again: it may not make a good voice."
 
 # words the studio already wrote for a guest: passed on as they are
 _PLAIN = frozenset({NO_KEY, BUSY, FAILED, RENDER_FAILED, STOPPED, DESIGN_OFF})
@@ -75,6 +82,23 @@ def event(ev: dict) -> dict | None:
     if kind in ("error", "cancelled") and "message" in ev:
         return {**ev, "message": STOPPED if kind == "cancelled" else job_error(ev["message"])}
     return ev
+
+
+_CODE = re.compile(r"\([a-z]{2,3}(?:-[A-Za-z]{2,4})?\)")  # a language code in brackets: "(ru)", "(zh-CN)"
+
+
+def voice_warning(message: str) -> str:
+    """What a guest is told about a recording they added: the studio's notes name the transcript, the recogniser and
+    language codes."""
+    if message.startswith("The transcript is too long"):
+        return VOICE_WORDS_LONG
+    if message.startswith("The transcript is too short"):
+        return VOICE_WORDS_SHORT
+    if message.startswith("The transcript does not look like the sample language"):
+        return VOICE_LANGUAGE
+    if "transcri" in message.lower() or "recogniser" in message.lower() or _CODE.search(message):
+        return VOICE_CHECK
+    return message  # already plain: the sample's length
 
 
 def design_refusal(message: str) -> str:
