@@ -59,7 +59,9 @@ button:not([data-slot]):disabled, [data-slot="dialog-close"]:disabled {
 }
 .make-bar button { flex: 1 1 8rem; font-weight: 600; }
 .make-bar button:disabled { border-width: 2px; }
-.make-bar button:not(:disabled) { background: var(--accent); color: var(--card); border-color: var(--accent); }
+/* Make the audiobook is the primary button; Preview a minute is secondary, outlined in the accent */
+.make-bar .primary:not(:disabled) { background: var(--accent); color: var(--card); border-color: var(--accent); }
+.make-bar .secondary:not(:disabled) { border-color: var(--accent); color: var(--accent); background: transparent; }
 [data-slot="collapsible-trigger"], [data-slot="dialog-trigger"] { margin: 0.25rem 0 0.5rem; }
 
 /* Fields: full width, one column. */
@@ -92,6 +94,8 @@ label:has([data-slot="radio"]) { display: flex; align-items: center; gap: 0.5rem
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .pron-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.pron-actions { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 0.5rem 0; }
+.book-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
 
 .table-scroll { overflow-x: auto; }
 .table-scroll table { border-collapse: collapse; width: 100%; }

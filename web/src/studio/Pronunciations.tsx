@@ -43,8 +43,11 @@ export function Pronunciations({ bookId }: { bookId: string }) {
   }, [api, bookId]);
 
   const rows = lines.flatMap((l, i) => (l.row ? [{ i, word: l.word, say: l.say }] : []));
-  const edit = (i: number, change: { word?: string; say?: string }) =>
-    setLines(lines.map((l, k) => (k === i && l.row ? { ...l, ...change } : l)));
+  /** Any edit makes "Saved." stale; the server's other notes stay until the next save. */
+  const edited = () => setStatus((s) => s.filter((x) => x !== copy.pron.saved));
+  const change = (next: Line[]) => { setLines(next); edited(); };
+  const edit = (i: number, to: { word?: string; say?: string }) =>
+    change(lines.map((l, k) => (k === i && l.row ? { ...l, ...to } : l)));
 
   function toggle() {
     if (!advanced) setRaw(serialize(lines));
@@ -71,7 +74,7 @@ export function Pronunciations({ bookId }: { bookId: string }) {
       {advanced ? (
         <Field>
           <FieldLabel>{copy.pron.raw}</FieldLabel>
-          <Textarea value={raw} onChange={(e) => setRaw(e.currentTarget.value)} onBlur={() => setLines(parse(raw))} />
+          <Textarea value={raw} onChange={(e) => { setRaw(e.currentTarget.value); edited(); }} onBlur={() => setLines(parse(raw))} />
           <p>{copy.pron.rawHint}</p>
         </Field>
       ) : (
@@ -87,14 +90,16 @@ export function Pronunciations({ bookId }: { bookId: string }) {
                 <FieldLabel className="sr-only">{copy.pron.rowSay(n + 1)}</FieldLabel>
                 <Input placeholder={copy.pron.say} value={r.say} onChange={(e) => edit(r.i, { say: e.currentTarget.value })} />
               </Field>
-              <button type="button" aria-label={copy.pron.remove(n + 1)} onClick={() => setLines(lines.filter((_, k) => k !== r.i))}>×</button>
+              <button type="button" aria-label={copy.pron.remove(n + 1)} onClick={() => change(lines.filter((_, k) => k !== r.i))}>×</button>
             </div>
           ))}
-          <button type="button" onClick={() => setLines([...lines, { row: true, word: "", say: "" }])}>{copy.pron.add}</button>
         </>
       )}
-      <button type="button" onClick={save}>{copy.pron.save}</button>
-      <button type="button" aria-pressed={advanced} onClick={toggle}>{copy.pron.advanced}</button>
+      <div className="pron-actions">
+        {advanced ? null : <button type="button" onClick={() => change([...lines, { row: true, word: "", say: "" }])}>{copy.pron.add}</button>}
+        <button type="button" onClick={save}>{copy.pron.save}</button>
+        <button type="button" aria-pressed={advanced} onClick={toggle}>{copy.pron.advanced}</button>
+      </div>
       {status.map((s) => <p key={s} role="status">{s}</p>)}
       {error ? <p role="alert">{error}</p> : null}
     </div>

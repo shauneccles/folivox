@@ -34,6 +34,7 @@ interface Props {
 }
 
 function summary(chapters: number, estimate: Estimate, paid: boolean): string {
+  if (chapters === 0) return copy.make.noChaptersChosen;
   const price = estimate.usd === null ? copy.make.priceUnknown : paid ? copy.make.cost(estimate.usd) : copy.make.free;
   return [copy.make.chapters(chapters), copy.make.about(estimate.seconds), price].join(" · ");
 }
@@ -159,8 +160,8 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
       <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
       {error ? <p role="alert">{error}</p> : null}
       <div className="make-bar">
-        <button type="button" disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
-        <button type="button" disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
+        <button type="button" className="secondary" disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
+        <button type="button" className="primary" disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
       </div>
       {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
       <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusId} />

@@ -23,13 +23,16 @@ export const copy = {
     needTitle: "add a title",
     reading: "Reading your book...",
     badType: "This file type can't be read. Use EPUB, FB2, DOCX, PDF, TXT or a ZIP of them.",
-    edit: "✎ Edit title and author",
+    rename: "Rename",
     editHeading: "Title and author",
     title: "Title",
     author: "Author",
     save: "Save",
     cancel: "Cancel",
     yours: "Your books",
+    all: "All books",
+    whose: "Whose books",
+    everyone: "Everyone",
     by: "by",
     chapters: "Chapters",
     allChapters: "All chapters",
@@ -135,6 +138,7 @@ export const copy = {
   make: {
     heading: "Make it",
     noBook: "Choose a book first.",
+    noChaptersChosen: "No chapters chosen",
     chapters: (n: number) => (n === 1 ? "1 chapter" : `${n} chapters`),
     about: (seconds: number) => {
       const minutes = Math.max(1, Math.round(seconds / 60));

@@ -80,6 +80,25 @@ describe("BookStep", () => {
     await waitFor(() => expect(onBook).toHaveBeenCalledWith(BOOK));
   });
 
+  it("the owner's list is All books, with a filter by person; a guest's is Your books", async () => {
+    const mine = { ...BOOK, book_id: "b2", title: "Emma", person: { id: "o", name: "Olly" } };
+    const theirs = { ...BOOK, book_id: "b3", title: "Dracula", person: { id: "g2", name: "Hal" } };
+    const view = open(fake({ books: async () => [mine, theirs, { ...theirs, book_id: "b4", title: "Carmilla" }] }), null, () => {}, true);
+    expect(await screen.findByRole("heading", { name: copy.book.all })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Dracula" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("combobox", { name: copy.book.whose }));
+    const options = (await screen.findAllByRole("option", { hidden: true })).map((o) => o.textContent);
+    expect(options).toEqual([copy.book.everyone, "Olly", "Hal"]);
+    fireEvent.click(screen.getByRole("option", { name: "Hal", hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Emma" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Dracula" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Carmilla" })).toBeTruthy();
+    view.unmount();
+    open(fake({ books: async () => [mine] }), null);
+    expect(await screen.findByRole("heading", { name: copy.book.yours })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: copy.book.whose })).toBeNull();
+  });
+
   it("Use this text names what it needs while it is off", async () => {
     open(fake(), null);
     fireEvent.click(screen.getByRole("button", { name: copy.book.paste }));
@@ -93,19 +112,17 @@ describe("BookStep", () => {
 
   it("Save in Title and author names what it needs while it is off", async () => {
     open(fake(), BOOK);
-    const change = await changeBook();
-    fireEvent.click(within(change).getByRole("button", { name: copy.book.edit, hidden: true }));
+    fireEvent.click(screen.getByRole("button", { name: copy.book.rename }));
     const dialog = await titled(copy.book.editHeading);
     fireEvent.change(within(dialog).getByLabelText(copy.book.title), { target: { value: " " } });
     expect(within(dialog).getByText(copy.needs([copy.book.needTitle])).textContent).toBe("Add a title to continue.");
   });
 
-  it("the pencil saves title and author and shows them", async () => {
+  it("Rename beside the title saves title and author and shows them", async () => {
     const putBookMeta = vi.fn(async () => ({ meta: { title: "Moby-Dick", author: "H. Melville" } }));
     const onBook = vi.fn();
     open(fake({ putBookMeta }), BOOK, onBook);
-    const change = await changeBook();
-    fireEvent.click(within(change).getByRole("button", { name: copy.book.edit, hidden: true }));
+    fireEvent.click(screen.getByRole("button", { name: copy.book.rename }));
     const dialog = await titled(copy.book.editHeading);
     fireEvent.change(within(dialog).getByLabelText(copy.book.title), { target: { value: "Moby-Dick" } });
     fireEvent.change(within(dialog).getByLabelText(copy.book.author), { target: { value: "H. Melville" } });
@@ -208,7 +225,7 @@ describe("BookStep", () => {
     const onBook = vi.fn();
     open(fake({ books: async () => [BOOK, other] }), BOOK, onBook, true);
     const change = await changeBook();
-    const list = await within(change).findByRole("region", { name: copy.book.yours, hidden: true });
+    const list = await within(change).findByRole("region", { name: copy.book.all, hidden: true });
     expect(list.textContent).toContain("(Sam)");
     expect(within(list).queryByText("Moby")).toBeNull();
     fireEvent.click(within(list).getByRole("button", { name: "Emma", hidden: true }));
@@ -222,17 +239,17 @@ describe("BookStep", () => {
     expect(within(list).getByRole("button", { name: "Moby" })).toBeTruthy();
   });
 
-  it("with a book open, upload, paste and edit wait behind Change book", async () => {
+  it("with a book open, upload and paste wait behind Change book; Rename sits beside the title", async () => {
     const pasteText = vi.fn(async (_t: string, _title?: string) => BOOK);
     const onBook = vi.fn();
     open(fake({ pasteText }), BOOK, onBook);
     await waitFor(() => expect(boxes()).toHaveLength(5));
     expect(screen.queryByRole("button", { name: copy.book.choose })).toBeNull();
     expect(screen.queryByRole("button", { name: copy.book.paste })).toBeNull();
-    expect(screen.queryByRole("button", { name: copy.book.edit })).toBeNull();
+    expect(screen.getByRole("button", { name: copy.book.rename }).closest("p")!.textContent).toContain(BOOK.title);
     const change = await changeBook();
     expect(within(change).getByRole("button", { name: copy.book.choose, hidden: true })).toBeTruthy();
-    expect(within(change).getByRole("button", { name: copy.book.edit, hidden: true })).toBeTruthy();
+    expect(within(change).queryByRole("button", { name: copy.book.rename, hidden: true })).toBeNull();
     fireEvent.click(within(change).getByRole("button", { name: copy.book.paste, hidden: true }));
     const paste = await titled(copy.book.paste);
     fireEvent.change(within(paste).getByLabelText(copy.book.pasteText), { target: { value: "Once." } });

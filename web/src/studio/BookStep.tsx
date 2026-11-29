@@ -123,16 +123,16 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
   return (
     <section aria-labelledby="book-step">
       <h2 id="book-step">{copy.book.heading}</h2>
-      <p>
+      <p className="book-title">
         <strong>{book.title}</strong>
-        {book.author ? ` ${copy.book.by} ${book.author}` : ""}
+        {book.author ? ` ${copy.book.by} ${book.author}` : ""}{" "}
+        <EditDialog key={book.book_id} book={book} onBook={onBook} />
       </p>
       <Dialog open={changing} onOpenChange={(open) => { setChanging(open); setError(null); }}>
         <DialogTrigger>{copy.book.change}</DialogTrigger>
         <DialogBackdrop />
         <DialogContent>
           <DialogTitle>{copy.book.change}</DialogTitle>
-          <EditDialog key={book.book_id} book={book} onBook={onBook} />
           <BookPicker current={bookId} onPick={(b) => { onBook(b); setChanging(false); }} showPerson={owner} />
           {bringing}
           {notes}
@@ -196,7 +196,7 @@ function EditDialog({ book, onBook }: { book: Book; onBook: (book: Book) => void
   }
   return (
     <Dialog>
-      <DialogTrigger>{copy.book.edit}</DialogTrigger>
+      <DialogTrigger>{copy.book.rename}</DialogTrigger>
       <DialogBackdrop />
       <DialogContent>
         <DialogTitle>{copy.book.editHeading}</DialogTitle>

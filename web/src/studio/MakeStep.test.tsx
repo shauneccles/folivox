@@ -118,6 +118,11 @@ describe("MakeStep", () => {
     expect(onFix).toHaveBeenCalledTimes(3);
   });
 
+  it("with no chapters chosen the summary says so", async () => {
+    make(fake(), { chapters: [] });
+    expect(await screen.findByText(copy.make.noChaptersChosen)).toBeTruthy();
+  });
+
   it("free local summary shows \"free\"; paid shows \"$\" and cost tick problem", async () => {
     const view = make(fake());
     expect(await screen.findByText("2 chapters · about 34 min · free")).toBeTruthy();
@@ -500,6 +505,18 @@ describe("MakeStep", () => {
     expect((screen.getByLabelText(copy.pron.raw) as HTMLTextAreaElement).value).toBe("tomato = toh-may-toh\n# my note\nneigh = nay");
   });
 
+  it("Saved. goes with the next edit", async () => {
+    const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 1, warnings: [] }));
+    make(fake({ getPronounce: async () => ({ text: "tomato = toh-may-toh", count: 1, warnings: [] }), putPronounce }));
+    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
+    await screen.findByLabelText(copy.pron.rowWord(1));
+    fireEvent.click(screen.getByRole("button", { name: copy.pron.save }));
+    expect(await screen.findByText(copy.pron.saved)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(copy.pron.rowSay(1)), { target: { value: "tuh-mah-toh" } });
+    expect(screen.queryByText(copy.pron.saved)).toBeNull();
+  });
+
   it("a failed pronunciation save says so in the server's words", async () => {
     const putPronounce = vi.fn(async () => { throw new ApiFailure("That word is too long", 400); });
     make(fake({ putPronounce }));
@@ -639,11 +656,11 @@ describe("Studio", () => {
     const roles = ["button", "checkbox", "radio", "combobox", "textbox", "link"];
     const named = (el: HTMLElement) => el.getAttribute("aria-label") || el.textContent || el.closest("label")?.textContent || "";
     const controls = roles.flatMap((role) => screen.queryAllByRole(role).map((el) => ({ role, name: named(el) })));
-    let radios = 0;
-    const counted = controls.filter((c) => c.role !== "radio" || ++radios <= 3); // the chapter rows are options, not counted
+    // a radio group is one control, one tab stop (the Task 7 ruling), as the chapter listbox is (its rows are options)
+    const counted = [...controls.filter((c) => c.role !== "radio"), ...(controls.some((c) => c.role === "radio") ? [{ role: "radiogroup", name: copy.voice.heading }] : [])];
     const names = counted.map((c) => `${c.role} "${c.name.trim()}"`);
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
-    // the ruled default: Change book, All chapters, 3 voices, Hear, Make your own voice, More options, Preview, Make
-    expect(names).toHaveLength(10);
+    // Change book, Rename, All chapters, the voices, Hear, Make your own voice, More options, Preview, Make
+    expect(names, names.join("\n")).toHaveLength(9);
   });
 });

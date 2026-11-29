@@ -5,6 +5,7 @@ import { ApiProvider, Unauthorized, useApi, type Api } from "../api/client";
 import type { Me, Template } from "../api/types";
 import { copy } from "../copy";
 import { usePoll } from "./usePoll";
+import { page } from "./useMe";
 
 const GUEST: Me = {
   id: "g1", name: "Gina", role: "guest", engines: [], default_engine: "cosyvoice3", default_voice: "anna",
@@ -66,6 +67,21 @@ describe("App", () => {
     open(fake(OWNER), "#/people");
     expect(await screen.findByRole("heading", { name: copy.menu.people, hidden: true })).toBeTruthy();
     expect(screen.queryByText(copy.ownerOnly)).toBeNull();
+  });
+
+  it("on window focus /me is asked again, and another person reloads the page", async () => {
+    const reload = vi.spyOn(page, "reload").mockImplementation(() => {});
+    let who: Me = OWNER;
+    const me = vi.fn(async () => who);
+    open(fake(OWNER, { me }));
+    await screen.findByRole("button", { name: /Olly/ });
+    fireEvent.focus(window);
+    await waitFor(() => expect(me).toHaveBeenCalledTimes(2));
+    expect(reload).not.toHaveBeenCalled(); // the same person: the page stays
+    who = GUEST; // another tab signed this browser in as someone else
+    fireEvent.focus(window);
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    reload.mockRestore();
   });
 
   it("an Unauthorized from the first call shows the ended screen", async () => {
