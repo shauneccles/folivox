@@ -171,6 +171,7 @@ export const copy = {
       confirm_cost: "Agree to the cost",
       raise_cap: "Raise the spending cap",
       open_classic_keys: "Open the classic studio",
+      open_classic: "Open the classic studio",
     },
     more: "More options",
     speed: "Speed",

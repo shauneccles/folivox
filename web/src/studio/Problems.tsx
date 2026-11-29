@@ -28,7 +28,7 @@ export function Problems({ problems, can, onFix }: Props) {
           <li key={`${p.code}:${p.message}`} data-blocking={p.blocking ? "" : undefined}>
             {p.blocking ? null : <strong>{copy.make.note} </strong>}
             <span>{p.message}</span>{" "}
-            {fix === "open_classic_keys" ? (
+            {fix === "open_classic_keys" || fix === "open_classic" ? (
               <a href={CLASSIC}>{copy.make.fixes[fix]}</a>
             ) : fix ? (
               <button type="button" onClick={() => onFix(fix)}>{copy.make.fixes[fix]}</button>

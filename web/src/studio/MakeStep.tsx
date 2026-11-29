@@ -101,7 +101,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
     if (fix === "pick_engine") return otherChoices(me.engines, me.allowance.left, engine).length > 0;
     if (fix === "confirm_cost") return !!caps?.paid;
     if (fix === "raise_cap") return owner && !!caps?.paid;
-    if (fix === "open_classic_keys") return owner;
+    if (fix === "open_classic_keys" || fix === "open_classic") return owner;
     return true;
   }
 

@@ -91,6 +91,7 @@ describe("MakeStep", () => {
       problem("cost_unconfirmed", "This costs about $0.40. Tick to confirm.", "confirm_cost"),
       problem("cap_below_estimate", "The spending cap is below the estimate of $0.40.", "raise_cap"),
       problem("no_key", "Add the key in the classic studio.", "open_classic_keys"),
+      problem("engine_not_installed", "Set it up in the classic studio.", "open_classic"),
       problem("future", "Something new.", "do_something_new"),
     ];
     const preflight = vi.fn(async (_p: PlanBody) => ({ problems, estimate: { seconds: 2040, usd: 0.4 } }));
@@ -111,7 +112,11 @@ describe("MakeStep", () => {
     fireEvent.click(button(copy.make.fixes.raise_cap));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(copy.make.cap)));
     // the keys live in the classic studio
-    expect(screen.getByRole("link", { name: copy.make.fixes.open_classic_keys }).getAttribute("href")).toBe("/classic");
+    const keys = screen.getByText("Add the key in the classic studio.").closest("li")!;
+    expect(within(keys).getByRole("link", { name: copy.make.fixes.open_classic_keys }).getAttribute("href")).toBe("/classic");
+    // so does setting up an engine
+    const setUp = screen.getByText("Set it up in the classic studio.").closest("li")!;
+    expect(within(setUp).getByRole("link", { name: copy.make.fixes.open_classic }).getAttribute("href")).toBe("/classic");
     // a fix this page doesn't know is a plain note
     const unknown = screen.getByText("Something new.").closest("li")!;
     expect(within(unknown).queryByRole("button")).toBeNull();

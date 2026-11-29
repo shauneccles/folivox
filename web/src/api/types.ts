@@ -89,7 +89,8 @@ export interface Problem {
   code: string;
   message: string;
   blocking: boolean;
-  /** A page action ("pick_voice", "pick_engine", "pick_all_chapters", "raise_cap", "confirm_cost", "open_classic_keys"). */
+  /** A page action ("pick_voice", "pick_engine", "pick_all_chapters", "raise_cap", "confirm_cost", "open_classic_keys",
+   *  "open_classic"). */
   fix: string | null;
 }
 
