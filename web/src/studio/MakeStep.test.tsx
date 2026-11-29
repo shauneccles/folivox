@@ -526,7 +526,7 @@ describe("Studio", () => {
   });
 
   it("a guest with no allowance left sees no design tab and no paid reader to change to", async () => {
-    const broke = { ...GUEST, may_design: true, can_describe: true, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 0 } };
+    const broke = { ...GUEST, may_design: true, can_describe: false, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 0 } };
     await openStudio(studio(broke));
     fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
     await screen.findByRole("dialog", { hidden: true });
@@ -535,7 +535,7 @@ describe("Studio", () => {
   });
 
   it("a guest with something left sees the design tab and the paid reader", async () => {
-    const some = { ...GUEST, may_design: true, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 1 } };
+    const some = { ...GUEST, may_design: true, can_describe: true, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 1 } };
     await openStudio(studio(some));
     expect(screen.getByRole("button", { name: copy.voice.change })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));

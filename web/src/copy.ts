@@ -6,6 +6,11 @@ export const copy = {
   ownerOnly: "This page is for the studio's owner.",
   loading: "Loading...",
   somethingWentWrong: "Something went wrong. Please try again.",
+  /** What a disabled button waits for: needs(["add a name", "tick the consent box"]) is "Add a name and tick the consent box to continue." */
+  needs: (parts: string[]) => {
+    const all = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0] ?? "";
+    return `${all.charAt(0).toUpperCase()}${all.slice(1)} to continue.`;
+  },
   book: {
     heading: "Your book",
     drop: "Drop a book here, or choose a file.",
@@ -14,6 +19,8 @@ export const copy = {
     pasteTitle: "Title",
     pasteText: "Text",
     pasteUse: "Use this text",
+    needText: "paste some text",
+    needTitle: "add a title",
     reading: "Reading your book...",
     badType: "This file type can't be read. Use EPUB, FB2, DOCX, PDF, TXT or a ZIP of them.",
     edit: "✎ Edit title and author",
@@ -73,6 +80,14 @@ export const copy = {
     tooShort: "Keep going for at least 10 seconds.",
     recorded: "Recording ready.",
     chooseAudio: "Choose a recording",
+    chosenFile: (name: string) => `Chosen: ${name}`,
+    transcript: "What's said in the recording (optional)",
+    needRecord: "make a recording",
+    needUpload: "choose a recording",
+    needName: "add a name",
+    needConsent: "tick the consent box",
+    needDescription: "describe the voice",
+    needAgree: "tick to agree to the price",
     dropAudio: "Drop a recording here, or choose a file.",
     badAudio: "This file type can't be read. Use WAV, MP3, M4A, OGG or FLAC.",
     name: "Name",
@@ -207,6 +222,7 @@ export const copy = {
     inviteHeading: "Invite someone",
     inviteName: "Name",
     inviteCreate: "Create a link",
+    needName: "add a name",
     linkHeading: (name: string) => `Link for ${name}`,
     link: "Link",
     linkNote: "This link works once. Send it to them privately.",

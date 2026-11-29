@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { ApiFailure, useApi } from "../api/client";
 import { copy } from "../copy";
+import { Needs } from "../Needs";
 
 /** The server's refusal in the owner's words; a message that names a field is never shown as it is. */
 export function failure(e: unknown): string {
@@ -49,6 +50,7 @@ export function Invite({ onInvited }: { onInvited: () => void }) {
   const [busy, setBusy] = useState(false);
   /** Bumped each time the dialog opens or closes, so an answer that arrives after that is dropped. */
   const session = useRef(0);
+  const needs = useId();
 
   async function create() {
     if (busy || !name.trim()) return;
@@ -79,7 +81,10 @@ export function Invite({ onInvited }: { onInvited: () => void }) {
               <Input value={name} onChange={(e) => setName(e.currentTarget.value)} />
             </Field>
             {error ? <p role="alert">{error}</p> : null}
-            <button type="submit" disabled={busy || !name.trim()}>{copy.people.inviteCreate}</button>
+            <button type="submit" disabled={busy || !name.trim()} aria-describedby={name.trim() ? undefined : needs}>
+              {copy.people.inviteCreate}
+            </button>
+            <Needs id={needs} text={name.trim() ? null : copy.needs([copy.people.needName])} />
           </form>
         ) : (
           <LinkShown link={link} />

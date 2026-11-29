@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useState, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useState, type Ref } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
@@ -8,6 +8,7 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import { ApiFailure, useApi } from "../api/client";
 import type { Book, Chapter } from "../api/types";
 import { copy } from "../copy";
+import { Needs } from "../Needs";
 import { BookPicker } from "./BookPicker";
 import { ChapterList } from "./ChapterList";
 
@@ -147,6 +148,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
 function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => Promise<boolean> }) {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
+  const needs = useId();
   return (
     <Dialog>
       <DialogTrigger>{copy.book.paste}</DialogTrigger>
@@ -168,7 +170,8 @@ function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => Pr
               setText("");
             }
           }}
-          disabled={!text.trim()}>{copy.book.pasteUse}</DialogClose>
+          disabled={!text.trim()} aria-describedby={text.trim() ? undefined : needs}>{copy.book.pasteUse}</DialogClose>
+        <Needs id={needs} text={text.trim() ? null : copy.needs([copy.book.needText])} />
         <DialogClose>{copy.book.cancel}</DialogClose>
       </DialogContent>
     </Dialog>
@@ -180,6 +183,7 @@ function EditDialog({ book, onBook }: { book: Book; onBook: (book: Book) => void
   const [title, setTitle] = useState(book.title);
   const [author, setAuthor] = useState(book.author);
   const [failed, setFailed] = useState(false);
+  const needs = useId();
   async function save() {
     setFailed(false);
     try {
@@ -205,7 +209,8 @@ function EditDialog({ book, onBook }: { book: Book; onBook: (book: Book) => void
           <Input value={author} onChange={(e) => setAuthor(e.currentTarget.value)} />
         </Field>
         {failed ? <p role="alert">{copy.somethingWentWrong}</p> : null}
-        <DialogClose action={save} disabled={!title.trim()}>{copy.book.save}</DialogClose>
+        <DialogClose action={save} disabled={!title.trim()} aria-describedby={title.trim() ? undefined : needs}>{copy.book.save}</DialogClose>
+        <Needs id={needs} text={title.trim() ? null : copy.needs([copy.book.needTitle])} />
         <DialogClose action={() => { setTitle(book.title); setAuthor(book.author); setFailed(false); }}>{copy.book.cancel}</DialogClose>
       </DialogContent>
     </Dialog>

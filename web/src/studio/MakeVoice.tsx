@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
@@ -10,6 +10,7 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { DesignEstimate, Entry, Me, Voice } from "../api/types";
 import { copy } from "../copy";
+import { Needs } from "../Needs";
 import { Tick } from "../Tick";
 import { usePoll } from "../shell/usePoll";
 import { ManageVoices, Sample } from "./VoiceList";
@@ -50,9 +51,8 @@ interface Props {
 
 export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMade }: Props) {
   const api = useApi();
-  const left = me.allowance.left;
-  /** A person with nothing left to spend is offered nothing paid. */
-  const canDesign = me.may_design && (left === null || left > 0);
+  /** The server's word: turned on, something left to pay with, and a provider to ask. */
+  const canDesign = me.can_describe;
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [tab, setTab] = useState<Tab>("record");
@@ -61,7 +61,10 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
   const [gender, setGender] = useState("");
   const [lang, setLang] = useState("en");
   const [consent, setConsent] = useState(false);
+  /** What is said in an uploaded recording (a recording made here says the script it showed). */
+  const [transcript, setTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const needsId = useId();
   /** Bumped on every open and close, so the parts that keep their own state start empty each time. */
   const [session, setSession] = useState(0);
 
@@ -95,6 +98,7 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
     setGender("");
     setLang("en");
     setConsent(false);
+    setTranscript("");
     setError(null);
     setSession((n) => n + 1);
   }
@@ -109,6 +113,8 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
     form.append("lang", lang);
     form.append("engine", engine);
     form.append("consent", "true");
+    const said = tab === "record" ? copy.voice.scriptText : transcript.trim();
+    if (said) form.append("transcript", said);
     setAdding(true);
     try {
       const voice = await api.createVoice(form);
@@ -124,6 +130,11 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
     }
   }
 
+  const missing = [
+    ...(file ? [] : [tab === "record" ? copy.voice.needRecord : copy.voice.needUpload]),
+    ...(name.trim() ? [] : [copy.voice.needName]),
+    ...(consent ? [] : [copy.voice.needConsent]),
+  ];
   return (
     <Dialog onOpenChange={(next) => reset(next)}>
       <DialogTrigger>{copy.voice.make}</DialogTrigger>
@@ -158,6 +169,11 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
                 <FileInputTrigger>{copy.voice.chooseAudio}</FileInputTrigger>
               </FileInputDropzone>
             </FileInput>
+            {file ? <p>{copy.voice.chosenFile(file.name)}</p> : null}
+            <Field>
+              <FieldLabel>{copy.voice.transcript}</FieldLabel>
+              <Textarea value={transcript} onChange={(e) => setTranscript(e.currentTarget.value)} />
+            </Field>
           </TabsPanel>
           {canDesign ? (
             <TabsPanel value="describe">
@@ -179,7 +195,10 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
             <LanguageField value={lang} onChange={setLang} />
             <Tick checked={consent} onChange={setConsent} label={copy.voice.consent} />
             {error ? <p role="alert">{error}</p> : null}
-            <DialogClose action={add} disabled={!file || !name.trim() || !consent || adding}>{adding ? copy.voice.adding : copy.voice.add}</DialogClose>
+            <DialogClose action={add} disabled={missing.length > 0 || adding} aria-describedby={missing.length ? needsId : undefined}>
+              {adding ? copy.voice.adding : copy.voice.add}
+            </DialogClose>
+            <Needs id={needsId} text={missing.length ? copy.needs(missing) : null} />
           </>
         ) : null}
         <DialogClose>{copy.voice.cancel}</DialogClose>
@@ -310,6 +329,9 @@ function Describe({ me, design, onDesign, onKept }: {
   const [error, setError] = useState<string | null>(null);
   /** The design request is on its way. */
   const [making, setMaking] = useState(false);
+  const priceNeeds = useId();
+  const makeNeeds = useId();
+  const keepNeeds = useId();
 
   // A design held from before the dialog was closed: its entry is read from the queue again.
   useEffect(() => {
@@ -395,7 +417,9 @@ function Describe({ me, design, onDesign, onKept }: {
             <Textarea value={description} onChange={(e) => ask(() => setDescription(e.currentTarget.value))} />
           </Field>
           <LanguageField value={lang} only={DESIGN_LANGUAGES} onChange={(l) => ask(() => setLang(l))} />
-          <button type="button" disabled={!description.trim()} onClick={price}>{copy.voice.checkPrice}</button>
+          <button type="button" disabled={!description.trim()} onClick={price}
+            aria-describedby={description.trim() ? undefined : priceNeeds}>{copy.voice.checkPrice}</button>
+          <Needs id={priceNeeds} text={description.trim() ? null : copy.needs([copy.voice.needDescription])} />
           {estimate ? (
             <>
               <p role="status">
@@ -405,7 +429,9 @@ function Describe({ me, design, onDesign, onKept }: {
               {!free ? (
                 <Tick checked={agreed} onChange={setAgreed} label={copy.voice.confirmCost} />
               ) : null}
-              <button type="button" disabled={(!free && !agreed) || over || making} onClick={make}>{copy.voice.makeVoices}</button>
+              <button type="button" disabled={(!free && !agreed) || over || making} onClick={make}
+                aria-describedby={!free && !agreed && !over ? makeNeeds : undefined}>{copy.voice.makeVoices}</button>
+              <Needs id={makeNeeds} text={!free && !agreed && !over ? copy.needs([copy.voice.needAgree]) : null} />
               {over && left !== null ? <span role="status">{copy.voice.overAllowance(left)}</span> : null}
             </>
           ) : null}
@@ -435,7 +461,8 @@ function Describe({ me, design, onDesign, onKept }: {
             <Input value={name} onChange={(e) => setName(e.currentTarget.value)} />
           </Field>
           <GenderField value={gender} onChange={setGender} />
-          <DialogClose action={keep} disabled={!name.trim()}>{copy.voice.keep}</DialogClose>
+          <DialogClose action={keep} disabled={!name.trim()} aria-describedby={name.trim() ? undefined : keepNeeds}>{copy.voice.keep}</DialogClose>
+          <Needs id={keepNeeds} text={name.trim() ? null : copy.needs([copy.voice.needName])} />
           <button type="button" onClick={another}>{copy.voice.another}</button>
         </>
       ) : null}

@@ -83,6 +83,7 @@ label:has([data-slot="radio"]) { display: flex; align-items: center; gap: 0.5rem
 .voices-off li { min-height: 2.75rem; }
 
 [role="alert"] { color: var(--ui-destructive, red); font-weight: 600; }
+.needs { margin: 0.25rem 0 0.5rem; color: var(--ui-muted-foreground); font-size: 0.875rem; }
 .problems { list-style: none; padding: 0; margin: 0.5rem 0; }
 .problems li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.25rem 0; }
 .problems li[data-blocking] { font-weight: 600; }

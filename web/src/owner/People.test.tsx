@@ -101,6 +101,15 @@ describe("People", () => {
     expect(within(again).getByLabelText(copy.people.inviteName)).toBeTruthy();
   });
 
+  it("Create a link names what it needs while it is off", async () => {
+    page(fake());
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.invite }));
+    const dialog = await titled(copy.people.inviteHeading);
+    expect(within(dialog).getByText(copy.needs([copy.people.needName])).textContent).toBe("Add a name to continue.");
+    fireEvent.change(within(dialog).getByLabelText(copy.people.inviteName), { target: { value: "Hal" } });
+    expect(within(dialog).queryByText(copy.needs([copy.people.needName]))).toBeNull();
+  });
+
   it("has no Copy button when the browser has no clipboard", async () => {
     page(fake({ invite: async (name: string) => ({ person: person({ name }), link: "https://studio/in/z" }) }));
     fireEvent.click(await screen.findByRole("button", { name: copy.people.invite }));

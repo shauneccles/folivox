@@ -80,6 +80,26 @@ describe("BookStep", () => {
     await waitFor(() => expect(onBook).toHaveBeenCalledWith(BOOK));
   });
 
+  it("Use this text names what it needs while it is off", async () => {
+    open(fake(), null);
+    fireEvent.click(screen.getByRole("button", { name: copy.book.paste }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    const use = within(dialog).getByRole("button", { name: copy.book.pasteUse, hidden: true });
+    const line = within(dialog).getByText(copy.needs([copy.book.needText]));
+    expect(use.getAttribute("aria-describedby")).toBe(line.id);
+    fireEvent.change(within(dialog).getByLabelText(copy.book.pasteText), { target: { value: "Once." } });
+    expect(within(dialog).queryByText(copy.needs([copy.book.needText]))).toBeNull();
+  });
+
+  it("Save in Title and author names what it needs while it is off", async () => {
+    open(fake(), BOOK);
+    const change = await changeBook();
+    fireEvent.click(within(change).getByRole("button", { name: copy.book.edit, hidden: true }));
+    const dialog = await titled(copy.book.editHeading);
+    fireEvent.change(within(dialog).getByLabelText(copy.book.title), { target: { value: " " } });
+    expect(within(dialog).getByText(copy.needs([copy.book.needTitle])).textContent).toBe("Add a title to continue.");
+  });
+
   it("the pencil saves title and author and shows them", async () => {
     const putBookMeta = vi.fn(async () => ({ meta: { title: "Moby-Dick", author: "H. Melville" } }));
     const onBook = vi.fn();
