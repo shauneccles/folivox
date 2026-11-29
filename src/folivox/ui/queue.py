@@ -2,8 +2,10 @@
 
 Each entry waits until the job manager is free, including of a job started outside the queue (the classic page's
 render), so nothing fails because the GPU is busy. The waiting entries are kept in queue.json, payload and all, so a
-restart runs them afterwards in the same order. An entry that was running when the server stopped is not kept: its job
-died with the server, and its journal lets the next render of that book resume.
+restart runs them afterwards in the same order. A render or preview that was running when the server stopped (or
+died) is kept too and runs first at the next start, its journal resuming it; what each of its runs spent is recorded
+on the entry (``spent_usd``), so the money settles at the sum once the entry ends. A voice made from a description
+is not resumed: a new run would make (and bill) every take again.
 
 How an entry becomes a job depends on its kind: each kind's start function is registered with :meth:`JobQueue.register`.
 """
@@ -24,6 +26,7 @@ from folivox.ui.jobs import Job, JobManager
 EVERY = 0.5  # seconds between the worker's checks that the manager is free
 
 State = Literal["waiting", "running", "done", "error", "cancelled"]
+RESUMABLE = ("render", "preview")  # kinds whose job resumes from its journal after a restart
 
 
 @dataclass
@@ -38,9 +41,11 @@ class Entry:
     job_id: str | None = None
     error: str | None = None
     payload: dict = field(default_factory=dict, repr=False)  # what the kind's start function needs; never shown
+    spent_usd: float = 0.0  # what the entry's runs spent so far (each run's last spend), never shown
 
     def public(self) -> dict:
-        return {k: v for k, v in asdict(self).items() if k != "payload"}
+        return {k: v for k, v in asdict(self).items() if k not in ("payload", "spent_usd")}
+
 
 
 def new_id() -> str:
@@ -62,26 +67,42 @@ class JobQueue:
         self.manager, self.path = manager, Path(path)
         self._kinds: dict[str, Callable[[Entry], Job]] = {}
         self.ended: list[Callable[[Entry, Job | None], None]] = []  # run once an entry ends; job None: never started
+        self.spend_of: Callable[[Entry, Job], float] = lambda entry, job: 0.0  # what one run spent, in USD
         self._lock = threading.Lock()
         self._entries: list[Entry] = self._load()
         self._cancel_asked: set[str] = set()  # entries cancelled while their job was being started
+        self._stop_asked: set[str] = set()  # running entries someone cancelled: ended, never resumed
         self._wake, self._stop = threading.Event(), threading.Event()
         self._worker: threading.Thread | None = None
 
-    # ---- persistence: the waiting entries ----------------------------------------------------------------------
+    # ---- persistence: the waiting entries, and the running ones that resume -----------------------------------
     def _load(self) -> list[Entry]:
+        """The running entries first, in their order, then the waiting ones: all of them waiting."""
         try:
             d = json.loads(self.path.read_bytes().decode("utf-8"))
-            return [Entry(**{**e, "state": "waiting", "job_id": None, "error": None}) for e in d["waiting"]]
+            kept = [*d.get("running", []), *d["waiting"]]
+            return [Entry(**{**e, "state": "waiting", "job_id": None, "error": None}) for e in kept]
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return []  # missing or unreadable: nothing waits
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         part = self.path.with_suffix(".json.part")
-        waiting = [asdict(e) for e in self._entries if e.state == "waiting"]
-        part.write_text(json.dumps({"waiting": waiting}, ensure_ascii=False), encoding="utf-8")
+        kept = {state: [asdict(e) for e in self._entries
+                        if e.state == state and (state == "waiting" or e.kind in RESUMABLE)]
+                for state in ("running", "waiting")}
+        part.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
         os.replace(part, self.path)
+
+    def _save_ended(self) -> None:
+        """Save after a running entry ended, so a restart does not run it again; a failure is logged, never raised:
+        the entry's money must still settle."""
+        try:
+            self._save()
+        except OSError:
+            from folivox import diag
+
+            diag.event("queue save failed", level=40, exc_info=True)
 
     # ---- what the routes call ----------------------------------------------------------------------------------
     def register(self, kind: str, fn: Callable[[Entry], Job]) -> None:
@@ -125,6 +146,7 @@ class JobQueue:
             if entry is None or entry.state not in ("waiting", "running"):
                 return
             if entry.state == "running":
+                self._stop_asked.add(entry.id)
                 job = self.manager.jobs.get(entry.job_id) if entry.job_id else None
                 if job is None:
                     self._cancel_asked.add(entry.id)
@@ -141,8 +163,30 @@ class JobQueue:
             self.cancel(entry.id)
 
     def drain(self) -> None:
-        """End the entries whose jobs have ended, now (at shutdown, once the jobs are stopped: the worker is gone)."""
-        self._collect()
+        """At shutdown, once the jobs are stopped (the worker is gone). A render or preview the shutdown stopped stays
+        running in queue.json, with what this run spent, to run first at the next start; one whose job ended of
+        itself (done, failed, stopped at its spending cap, cancelled by a person) ends now, as does any other kind."""
+        kept, finished = [], []
+        with self._lock:
+            for entry in self._entries:
+                if entry.state != "running":
+                    continue
+                job = self.manager.jobs.get(entry.job_id) if entry.job_id else None
+                if entry.kind in RESUMABLE and entry.id not in self._stop_asked and not _capped(job):
+                    kept.append((entry, job))
+                elif job is not None and job.state != "running":
+                    entry.state, entry.error = job.state, job.error
+                    self._stop_asked.discard(entry.id)
+                    finished.append((entry, job))
+        for entry, job in kept:
+            if job is not None:
+                self._record(entry, job)
+            entry.job_id = None
+        with self._lock:
+            self._save_ended()
+        for entry, job in finished:
+            self._record(entry, job)
+            self._ended(entry, job)
 
     def job_done(self, job: Job) -> None:
         """The manager's done hook: the entry of a job that finished is done before the job's "done" event, so a page
@@ -152,6 +196,9 @@ class JobQueue:
             if entry is None:
                 return  # a job started outside the queue
             entry.state = "done"
+            self._stop_asked.discard(entry.id)
+            self._save_ended()
+        self._record(entry, job)
         self._ended(entry, job)
 
     # ---- the worker --------------------------------------------------------------------------------------------
@@ -203,6 +250,8 @@ class JobQueue:
             with self._lock:
                 entry.state, entry.error = "error", str(e) or type(e).__name__
                 self._cancel_asked.discard(entry.id)
+                self._stop_asked.discard(entry.id)
+                self._save_ended()
             self._ended(entry, None)
             return
         with self._lock:
@@ -219,9 +268,22 @@ class JobQueue:
                 job = self.manager.jobs.get(entry.job_id) if entry.state == "running" and entry.job_id else None
                 if job is not None and job.state != "running":
                     entry.state, entry.error = job.state, job.error
+                    self._stop_asked.discard(entry.id)
                     finished.append((entry, job))
+            if finished:
+                self._save_ended()
         for entry, job in finished:
+            self._record(entry, job)
             self._ended(entry, job)
+
+    def _record(self, entry: Entry, job: Job) -> None:
+        """A run of the entry has ended: what it spent joins what the earlier runs did."""
+        try:
+            entry.spent_usd += float(self.spend_of(entry, job) or 0.0)
+        except Exception:  # noqa: BLE001 — bookkeeping must not stop the queue
+            from folivox import diag
+
+            diag.event("queue spend record failed", level=40, exc_info=True, entry=entry.id)
 
     def _ended(self, entry: Entry, job: Job | None) -> None:
         for hook in self.ended:
@@ -231,3 +293,12 @@ class JobQueue:
                 from folivox import diag
 
                 diag.event("queue end hook failed", level=40, exc_info=True, entry=entry.id)
+
+
+def _capped(job: Job | None) -> bool:
+    """The job stopped at its spending cap: it ended of itself (raise the cap and render again to go on)."""
+    if job is None:
+        return False
+    with job.cond:
+        last = job.events[-1] if job.events else {}
+    return last.get("type") == "cancelled" and last.get("reason") == "cost_cap"

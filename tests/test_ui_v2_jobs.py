@@ -203,7 +203,7 @@ def test_waits_for_classic_job(studio):
 
 
 def test_restart_keeps_waiting_entries(studio):
-    studio.busy()
+    running = studio.busy()
     ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
     waiting = studio.queued(ann, **paid())
     held = studio.ui.ledger.open_reservations()
@@ -212,7 +212,7 @@ def test_restart_keeps_waiting_entries(studio):
     studio.app.state.ui.queue.stop()  # the server stops, with the owner's render still running
 
     studio.app, studio.owner = studio.make(start=False)  # and starts again
-    assert [e.id for e in studio.ui.queue.entries(None)] == [waiting["id"]]
+    assert [e.id for e in studio.ui.queue.entries(None)] == [running["id"], waiting["id"]]  # the render resumes
     assert studio.ui.ledger.open_reservations() == held  # the crashed job's money is back, the waiting job's held
     studio.renders.go.set()
     studio.ui.queue.start()
@@ -289,6 +289,19 @@ def test_failed_job_settles_what_it_spent(studio):
     assert studio.entry(studio.owner, e["id"], OWNER)["error"] == "the provider refused the request"
     assert studio.ui.ledger.open_reservations() == []
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.07)
+
+
+def test_a_stopped_render_cancelled_before_it_resumes_settles_what_it_spent(studio):
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    first = studio.queued(ann, **paid())
+    until(lambda: studio.ui.manager.current and studio.ui.manager.current.events
+          and studio.ui.manager.current.events[-1]["type"] == "spend")
+    studio.app.state.shutdown()
+    studio.app, studio.owner = studio.make(start=False)
+    ann = TestClient(studio.app, base_url=BASE, follow_redirects=False, cookies=ann.cookies)
+    assert ann.post(f"/api/v2/jobs/{first['id']}/cancel").json()["state"] == "cancelled"
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12)  # its first run's spending, not given back
 
 
 def test_guest_cannot_name_the_owners_kept_online_voice(studio):
@@ -392,16 +405,31 @@ def test_people_never_share_a_work_dir(studio, monkeypatch, deliver):
     assert studio.owner.get(f"/api/jobs/{job}/chapters/1", headers=OWNER).text == "The owner's tale."
 
 
-def test_shutdown_settles_a_running_job(studio):
+def test_a_render_stopped_by_shutdown_resumes_first(studio):
     ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
-    studio.queued(ann, **paid())
+    first = studio.queued(ann, **paid())
     until(lambda: len(studio.renders.seen) == 1)
     until(lambda: studio.ui.manager.current.events and studio.ui.manager.current.events[-1]["type"] == "spend")
+    second = studio.queued(ann, **paid())
+    held = studio.ui.ledger.open_reservations()
+    assert len(held) == 2
     studio.app.state.shutdown()
+    assert studio.ui.ledger.open_reservations() == held  # nothing settled yet: the render goes on at the next start
+
+    studio.app, studio.owner = studio.make(start=False)
+    assert [(e.id, e.state) for e in studio.ui.queue.entries(None)] == [(first["id"], "waiting"),
+                                                                        (second["id"], "waiting")]
+    assert studio.ui.ledger.open_reservations() == held  # the next start reaps neither
+    studio.renders.spend = [0.03]
+    studio.renders.go.set()
+    studio.ui.queue.start()
+    ann = TestClient(studio.app, base_url=BASE, follow_redirects=False, cookies=ann.cookies)
+    until(lambda: studio.state_of(ann, second["id"]) == "done")
+    assert studio.state_of(ann, first["id"]) == "done"
+    # the resumed run may spend what is left, less what its first run spent
+    assert studio.renders.seen[1].max_cost == pytest.approx(5.0 - 2 * PAID_USD + PAID_USD - 0.12)
     assert studio.ui.ledger.open_reservations() == []
-    studio.app, studio.owner = studio.make(start=False)  # the next start reaps nothing that was spent
-    assert studio.ui.ledger.open_reservations() == []
-    assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12)
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12 + 0.03 + 0.03)  # both runs of the first, the second
 
 
 JOB_ROUTES = [("GET", ""), ("GET", "/events"), ("POST", "/cancel"), ("GET", "/chapters/1")]

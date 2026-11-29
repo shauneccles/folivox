@@ -336,7 +336,8 @@ def routes(ApiError, state) -> list[Route]:
         p = entry.payload
         options = dict(p["options"])
         if person.role != "owner" and engine_caps(p["engine"]).paid:  # never past what the allowance has left
-            allowed = (state.ledger.left(person) or 0.0) + (p["usd"] if p["rid"] else 0.0)
+            # what the reservation holds, less what earlier runs of a resumed render spent from it
+            allowed = (state.ledger.left(person) or 0.0) + (p["usd"] if p["rid"] else 0.0) - entry.spent_usd
             asked = preflight.spending_cap(options)
             options["max_cost"] = allowed if asked is None else min(asked, allowed)
         delivered = person.role == "owner" or person.deliver_abs
@@ -380,19 +381,19 @@ def routes(ApiError, state) -> list[Route]:
         return usd * min(made, total) / total
 
     def settle(entry: Entry, job: Job | None) -> None:
-        """An entry has ended: its reservation becomes what the job spent, or goes back whole when the job never
-        started. A job that reserved nothing (the owner, on an engine with no known price) still has its spending
-        recorded."""
+        """An entry has ended: its reservation becomes what its runs spent (the queue adds up each run's last
+        spend, a render resumed after a restart having several), or goes back whole when no run ever started. A job
+        that reserved nothing (the owner, on an engine with no known price) still has its spending recorded."""
         with settle_lock:
             if entry.id in settled:
                 return
             settled.add(entry.id)
         rid = entry.payload.get("rid")
-        if job is None:
+        usd = entry.spent_usd
+        if job is None and not usd:
             if rid:
                 state.ledger.release(rid)
             return
-        usd = spent(entry, job)
         if rid:
             state.ledger.settle(rid, usd)
         elif usd > 0 and (person := state.people.get(entry.pid)) is not None:
@@ -400,6 +401,7 @@ def routes(ApiError, state) -> list[Route]:
 
     state.queue.register("render", start_render)
     state.queue.register("preview", start_render)
+    state.queue.spend_of = spent
     state.queue.ended.append(settle)
 
     def job_item(entry: Entry, for_guest: bool) -> dict:

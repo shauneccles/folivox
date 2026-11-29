@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from folivox.pipeline import RenderOptions
+from folivox.pipeline import Cancelled, RenderOptions
 from folivox.ui.jobs import JobManager
 from folivox.ui.queue import JobQueue, status
 
@@ -29,7 +29,11 @@ class Studio:
 
     def render(self, book, opts, events):
         self.ran.append(opts.output.stem)
-        assert self.go.wait(10)
+        end = time.time() + 10
+        while not self.go.wait(0.02):
+            if events.cancelled():
+                raise Cancelled()
+            assert time.time() < end
         return opts.output
 
     def start(self, entry):
@@ -77,23 +81,71 @@ def test_waits_for_a_job_outside_the_queue(studio):
     assert studio.ran == ["classic", "a"]
 
 
-def test_restart_keeps_waiting_entries(studio, tmp_path):
+def test_restart_keeps_waiting_and_running_entries(studio, tmp_path):
     a, b, c, d = (studio.submit(x, n=i) for i, x in enumerate("abcd"))
     studio.queue.cancel(c.id)
     studio.queue.start()
-    until(lambda: a.state == "running" and a.job_id)  # a was running when the server stopped: its journal resumes it
+    until(lambda: a.state == "running" and a.job_id)  # the server dies with a running: its journal resumes it
     studio.queue.stop()
 
     again = Studio(tmp_path)  # the server starts again
     restored = again.queue.entries(None)
-    assert [(e.id, e.book_id, e.pid, e.label, e.state, e.payload) for e in restored] == [
-        (b.id, "b", "g-ann", "Book b", "waiting", {"n": 1}), (d.id, "d", "g-ann", "Book d", "waiting", {"n": 3})]
-    assert [e.created for e in restored] == [b.created, d.created]
+    assert [(e.id, e.book_id, e.pid, e.label, e.state, e.job_id, e.payload) for e in restored] == [
+        (a.id, "a", "g-ann", "Book a", "waiting", None, {"n": 0}),  # first, as it was
+        (b.id, "b", "g-ann", "Book b", "waiting", None, {"n": 1}), (d.id, "d", "g-ann", "Book d", "waiting", None,
+                                                                    {"n": 3})]
+    assert [e.created for e in restored] == [a.created, b.created, d.created]
     again.go.set()
     again.queue.start()
     until(lambda: all(e.state == "done" for e in restored))
     again.queue.stop()
-    assert again.ran == ["b", "d"]
+    assert again.ran == ["a", "b", "d"]
+
+
+def shut_down(studio):
+    """What the studio's shutdown does: the worker stops, the jobs are stopped, the queue drains."""
+    studio.queue.stop()
+    studio.manager.cancel_all()
+    until(lambda: not studio.manager.busy())
+    studio.queue.drain()
+
+
+def test_shutdown_keeps_a_stopped_render_with_what_it_spent(studio, tmp_path):
+    studio.queue.spend_of = lambda entry, job: 0.25
+    ended = []
+    studio.queue.ended.append(lambda entry, job: ended.append(entry.id))
+    a, b = studio.submit("a"), studio.submit("b")
+    studio.queue.start()
+    until(lambda: a.job_id is not None)
+    shut_down(studio)
+    assert ended == [] and (a.state, a.spent_usd) == ("running", 0.25)
+
+    again = Studio(tmp_path)
+    assert [(e.id, e.state, e.spent_usd) for e in again.queue.entries(None)] == [
+        (a.id, "waiting", 0.25), (b.id, "waiting", 0.0)]
+    again.queue.spend_of = lambda entry, job: 0.5
+    done = []
+    again.queue.ended.append(lambda entry, job: done.append((entry.id, entry.spent_usd)))
+    again.go.set()
+    again.queue.start()
+    until(lambda: len(done) == 2)
+    again.queue.stop()
+    assert done == [(a.id, 0.75), (b.id, 0.5)]  # every run's last spend, added up
+
+
+@pytest.mark.parametrize("why", ["cancelled", "voice"])
+def test_shutdown_ends_what_was_cancelled_or_cannot_resume(studio, tmp_path, why):
+    studio.queue.register("voice", studio.start)  # a voice made from a description is made again, not resumed
+    a = studio.submit("a", kind="render" if why == "cancelled" else "voice")
+    ended = []
+    studio.queue.ended.append(lambda entry, job: ended.append(entry.id))
+    studio.queue.start()
+    until(lambda: a.job_id is not None)
+    if why == "cancelled":
+        studio.queue.cancel(a.id)  # the person stopped it just before the server stopped
+    shut_down(studio)
+    assert a.state == "cancelled" and ended == [a.id]
+    assert Studio(tmp_path).queue.entries(None) == []
 
 
 def test_unreadable_queue_file_starts_empty(tmp_path):
