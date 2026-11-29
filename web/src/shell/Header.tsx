@@ -3,10 +3,11 @@ import { CLASSIC, PEOPLE, QUEUE } from "../routes";
 import { copy } from "../copy";
 import type { Me } from "../api/types";
 
-export function Header({ me }: { me: Me }) {
+/** The name links back to the studio, and shows only where the page has no heading of its own saying it. */
+export function Header({ me, brand = false }: { me: Me; brand?: boolean }) {
   return (
     <header>
-      <span className="brand">{copy.title}</span>
+      {brand ? <a className="brand" href="#">{copy.title}</a> : <span />}
       {me.role === "owner" ? (
         <Menu>
           <MenuTrigger>{me.name}</MenuTrigger>

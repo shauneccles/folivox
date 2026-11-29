@@ -88,8 +88,8 @@ function openedDialog(title: string) {
   });
 }
 
-/** The dialog is modal (the SDK traps focus in a modal one; jsdom cannot show that, so the browser pass checks it) and Escape closes it. */
-async function modalAndEscapes(dialog: HTMLElement) {
+/** The dialog is marked modal and Escape closes it. Focus cycling is not checked here: jsdom does not move focus into a dialog; the browser pass does. */
+async function markedModalAndEscapeCloses(dialog: HTMLElement) {
   expect(dialog.getAttribute("aria-modal")).toBe("true");
   fireEvent.keyDown(dialog, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
@@ -122,7 +122,7 @@ describe("accessibility", () => {
       fireEvent.click(within(dialog).getByRole("tab", { name: tab, hidden: true }));
       everyInputIsNamed();
     }
-    await modalAndEscapes(dialog);
+    await markedModalAndEscapeCloses(dialog);
   });
 
   it("Invite names its input, is modal and closes on Escape", async () => {
@@ -131,7 +131,7 @@ describe("accessibility", () => {
     fireEvent.click(await screen.findByRole("button", { name: copy.people.invite }));
     const dialog = await openedDialog(copy.people.inviteHeading);
     everyInputIsNamed();
-    await modalAndEscapes(dialog);
+    await markedModalAndEscapeCloses(dialog);
     window.location.hash = "";
   });
 
@@ -143,7 +143,7 @@ describe("accessibility", () => {
     await waitFor(() => expect(within(dialog).getByRole("checkbox", { name: "CosyVoice 3", hidden: true })).toBeTruthy());
     expect(within(dialog).getByRole("group", { name: copy.people.editorEngines, hidden: true })).toBeTruthy();
     everyInputIsNamed();
-    await modalAndEscapes(dialog);
+    await markedModalAndEscapeCloses(dialog);
     window.location.hash = "";
   });
 });

@@ -23,9 +23,11 @@ interface Props {
   onVoice: (voice: string) => void;
   /** The chosen voice's name, reported as it becomes known; empty while it isn't. */
   onVoiceName?: (name: string) => void;
+  /** The open book's language. */
+  lang?: string;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName }: Props) {
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, lang }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
@@ -70,7 +72,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName }
       {voices === null ? (
         failed ? null : <p role="status">{copy.voice.loading}</p>
       ) : (
-        <VoiceList voices={voices} voice={voice} onVoice={onVoice} />
+        <VoiceList voices={voices} voice={voice} onVoice={onVoice} lang={lang} />
       )}
       {warnings.map((w) => <p key={w} role="status">{w}</p>)}
       {me ? (
