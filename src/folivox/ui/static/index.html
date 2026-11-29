@@ -46,6 +46,7 @@ details > summary { cursor:pointer; color:var(--mute); } .grid { display:grid; g
 .built { display:flex; gap:10px; align-items:center; padding:3px 0; } .built audio { height:30px; flex:1; max-width:420px; }
 
 main { position:relative; }
+.new-studio { display:inline-block; margin-bottom:8px; }
 .langsw { position:absolute; top:24px; inset-inline-end:16px; } .langsw select { font-size:13px; padding:4px 8px; max-width:130px; }
 h1 { padding-inline-end:140px; }
 #av-script-label { text-transform:uppercase; }
@@ -293,6 +294,7 @@ dialog ul { padding-inline-start:18px; margin:10px 0; } dialog li { margin:6px 0
 </head>
 <body>
 <main>
+<a href="/" class="new-studio">← New studio</a>
 <div id="offline" class="err" hidden data-i18n-html="offline" style="padding:8px 12px;border:1px solid var(--err);border-radius:8px">Cannot reach the Folivox server — is <code>folivox ui</code> still running? This page will reconnect by itself.</div>
 <div id="stale" class="err" hidden data-i18n-html="stale" style="padding:8px 12px;border:1px solid var(--err);border-radius:8px;margin-top:8px">This page is newer than the studio server: it was started before an update and lacks the new features. Run <code>folivox ui --restart</code> (or press Ctrl+C in its terminal and start it again).</div>
 <h1>Folivox <small data-i18n="app.tagline">local audiobook generator — everything stays on this computer</small></h1>

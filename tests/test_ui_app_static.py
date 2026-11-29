@@ -34,7 +34,9 @@ def test_root_serves_built_app_when_present(client, tmp_path):
     assert r.status_code == 200 and "the new studio" in r.text
     js = client.get("/assets/app.js")
     assert js.status_code == 200 and js.text == "console.log(1)"
-    assert "the new studio" not in client.get("/classic").text  # the classic page stays at /classic
+    classic = client.get("/classic").text
+    assert "the new studio" not in classic  # the classic page stays at /classic
+    assert '<a href="/" class="new-studio">← New studio</a>' in classic  # and leads back to the new one
 
 
 def test_assets_never_leave_the_build_folder(client, tmp_path):
