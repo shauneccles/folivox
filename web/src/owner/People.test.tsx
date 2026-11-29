@@ -73,6 +73,8 @@ describe("People", () => {
     page(fake());
     const row = (await screen.findByRole("row", { name: /Gina/ }));
     expect(within(row).getByText("CosyVoice 3")).toBeTruthy();
+    // someone with every reader the studio has
+    expect(within(screen.getByRole("row", { name: /Olly/ })).getByText(copy.people.allReaders)).toBeTruthy();
     expect(within(row).getByText(copy.people.allowanceLine(5, "month", 1.25))).toBeTruthy();
     const owner = screen.getByRole("row", { name: /Olly/ });
     expect(within(owner).queryByRole("button")).toBeNull();
@@ -204,12 +206,13 @@ describe("People", () => {
     }
   });
 
-  it("New link says what it does", async () => {
+  it("New link says what it does, on the button itself and not under Invite someone", async () => {
     page(fake());
     const relink = await screen.findByRole("button", { name: copy.people.newLinkFor("Gina") });
+    expect(relink.getAttribute("title")).toBe(copy.people.newLinkNote);
     const note = document.getElementById(relink.getAttribute("aria-describedby") ?? "");
-    expect(note).not.toBeNull();
     expect(note!.textContent).toBe(copy.people.newLinkNote);
+    expect(note!.classList.contains("sr-only")).toBe(true); // the tooltip shows it; nothing sits on the page
   });
 
   it("Remove access cannot be pressed twice while it runs", async () => {

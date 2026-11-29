@@ -231,6 +231,7 @@ export const copy = {
     newLink: "New link",
     newLinkFor: (name: string) => `New link for ${name}`,
     newLinkNote: "Makes a new one-time link; the old one stops working.",
+    allReaders: "All readers",
     remove: "Remove",
     removeFor: (name: string) => `Remove ${name}`,
     removeHeading: "Remove access",

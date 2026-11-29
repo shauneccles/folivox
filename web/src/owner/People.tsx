@@ -85,6 +85,9 @@ export function People() {
 
   const engines = me?.engines ?? [];
   const labelOf = (name: string) => engines.find((e) => e.name === name)?.label ?? name;
+  /** "All readers" for someone who has every reader the studio has, else their readers' names. */
+  const readersOf = (p: Person) =>
+    engines.length > 0 && engines.every((e) => p.engines.includes(e.name)) ? copy.people.allReaders : p.engines.map(labelOf).join(", ");
 
   return (
     <>
@@ -98,7 +101,7 @@ export function People() {
         <p>{copy.people.empty}</p>
       ) : (
         <div className="table-scroll people" role="region" aria-label={copy.people.list} tabIndex={0}>
-          <p id="new-link-note" className="needs">{copy.people.newLinkNote}</p>
+          <p id="new-link-note" className="sr-only">{copy.people.newLinkNote}</p>
           <table>
             <thead>
               <tr>
@@ -114,7 +117,7 @@ export function People() {
               {people.map((p) => (
                 <tr key={p.id}>
                   <th scope="row">{p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}</th>
-                  <td data-label={copy.people.readers}>{p.engines.map(labelOf).join(", ")}</td>
+                  <td data-label={copy.people.readers}>{readersOf(p)}</td>
                   <td data-label={copy.people.canDescribe}>{yesNo(p.may_design)}</td>
                   <td data-label={copy.people.allowance}>{p.role === "owner" ? copy.people.noLimit : copy.people.allowanceLine(p.allowance_usd, p.allowance_period, p.spent)}</td>
                   <td data-label={copy.people.deliver}>{yesNo(p.deliver_abs)}</td>
@@ -122,7 +125,7 @@ export function People() {
                     {p.role === "owner" ? null : (
                       <>
                         <button type="button" aria-label={copy.people.editFor(p.name)} onClick={() => { acting(); setEditing(p); }}>{copy.people.edit}</button>
-                        <button type="button" aria-label={copy.people.newLinkFor(p.name)} aria-describedby="new-link-note" onClick={() => void relink(p)}>{copy.people.newLink}</button>
+                        <button type="button" aria-label={copy.people.newLinkFor(p.name)} aria-describedby="new-link-note" title={copy.people.newLinkNote} onClick={() => void relink(p)}>{copy.people.newLink}</button>
                         <button type="button" aria-label={copy.people.removeFor(p.name)} onClick={() => { acting(); setRemoving(p); }}>{copy.people.remove}</button>
                       </>
                     )}
