@@ -1,9 +1,12 @@
 import { useEffect, useId, useImperativeHandle, useState, type Ref } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
+import {
+  createDialogController, Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger, type DialogController,
+} from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { Input } from "@ui-sdk/react/input";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { ApiFailure, useApi } from "../api/client";
 import type { Book, Chapter } from "../api/types";
@@ -35,6 +38,9 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
   const [busy, setBusy] = useState(false);
   /** The Change book dialog, open while another book is being chosen for the open one. */
   const [changing, setChanging] = useState(false);
+  // the Book menu's dialogs live outside it, opened through their controllers, so closing one returns the focus to Book
+  const [changeDialog] = useState(() => createDialogController());
+  const [renameDialog] = useState(() => createDialogController());
   const bookId = book?.book_id ?? null;
 
   useEffect(() => {
@@ -75,7 +81,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
 
   function upload(files: File[]) {
     const file = files[0];
-    if (file) void bring(() => api.uploadBook(file)).then((ok) => { if (ok) setChanging(false); });
+    if (file) void bring(() => api.uploadBook(file)).then((ok) => { if (ok) changeDialog.close(); });
   }
 
   function change(next: number[]) {
@@ -102,7 +108,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
       <PasteDialog
         onPaste={async (title, text) => {
           const ok = await bring(() => api.pasteText(text, title || undefined));
-          if (ok) setChanging(false);
+          if (ok) changeDialog.close();
           return ok;
         }}
       />
@@ -123,17 +129,23 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
   return (
     <section aria-labelledby="book-step">
       <h2 id="book-step">{copy.book.heading}</h2>
-      <p className="book-title">
+      <div className="book-title">
         <strong>{book.title}</strong>
         {book.author ? ` ${copy.book.by} ${book.author}` : ""}{" "}
-        <EditDialog key={book.book_id} book={book} onBook={onBook} />
-      </p>
-      <Dialog open={changing} onOpenChange={(open) => { setChanging(open); setError(null); }}>
-        <DialogTrigger>{copy.book.change}</DialogTrigger>
+        <Menu>
+          <MenuTrigger>{copy.book.menu}</MenuTrigger>
+          <MenuContent>
+            <MenuItem value="change" onSelect={() => { void changeDialog.open(); }}>{copy.book.changeItem}</MenuItem>
+            <MenuItem value="rename" onSelect={() => { void renameDialog.open(); }}>{copy.book.renameItem}</MenuItem>
+          </MenuContent>
+        </Menu>
+      </div>
+      <EditDialog key={book.book_id} book={book} onBook={onBook} controller={renameDialog} />
+      <Dialog controller={changeDialog} onOpenChange={(open) => { setChanging(open); setError(null); }}>
         <DialogBackdrop />
         <DialogContent>
           <DialogTitle>{copy.book.change}</DialogTitle>
-          <BookPicker current={bookId} onPick={(b) => { onBook(b); setChanging(false); }} showPerson={owner} />
+          <BookPicker current={bookId} onPick={(b) => { onBook(b); changeDialog.close(); }} showPerson={owner} />
           {bringing}
           {notes}
           <DialogClose>{copy.book.close}</DialogClose>
@@ -178,7 +190,7 @@ function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => Pr
   );
 }
 
-function EditDialog({ book, onBook }: { book: Book; onBook: (book: Book) => void }) {
+function EditDialog({ book, onBook, controller }: { book: Book; onBook: (book: Book) => void; controller: DialogController }) {
   const api = useApi();
   const [title, setTitle] = useState(book.title);
   const [author, setAuthor] = useState(book.author);
@@ -195,8 +207,7 @@ function EditDialog({ book, onBook }: { book: Book; onBook: (book: Book) => void
     }
   }
   return (
-    <Dialog>
-      <DialogTrigger>{copy.book.rename}</DialogTrigger>
+    <Dialog controller={controller}>
       <DialogBackdrop />
       <DialogContent>
         <DialogTitle>{copy.book.editHeading}</DialogTitle>
