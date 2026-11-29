@@ -83,6 +83,22 @@ describe("MakeVoice", () => {
     expect(createVoice.mock.calls[0]![0].get("transcript")).toBe("Hello there.");
   });
 
+  it("Gender is optional, says so, and is never what Add waits for", async () => {
+    const createVoice = vi.fn(async (_f: FormData) => MADE);
+    const dialog = await open({ createVoice });
+    fireEvent.click(tab(copy.voice.upload));
+    expect(within(dialog).getByText(copy.voice.gender).textContent).toBe("Gender (optional)");
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["x"], "me.wav")] } });
+    fireEvent.change(field(dialog, copy.voice.name), { target: { value: "Me" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
+    const add = within(dialog).getByRole("button", { name: copy.voice.add, hidden: true }) as HTMLButtonElement;
+    await waitFor(() => expect(add.disabled).toBe(false)); // no gender picked
+    fireEvent.click(add);
+    await waitFor(() => expect(createVoice).toHaveBeenCalled());
+    expect(createVoice.mock.calls[0]![0].get("gender")).toBe("");
+  });
+
   it("Check the price names what it needs while it is off", async () => {
     const dialog = await open(await priced(0.4), { ...ME, may_design: true, can_describe: true });
     fireEvent.click(tab(copy.voice.describe));

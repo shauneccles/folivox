@@ -95,7 +95,7 @@ export const copy = {
     dropAudio: "Drop a recording here, or choose a file.",
     badAudio: "This file type can't be read. Use WAV, MP3, M4A, OGG or FLAC.",
     name: "Name",
-    gender: "Gender",
+    gender: "Gender (optional)",
     language: "Language",
     consent: "This is my voice, or the voice of someone who agreed to this",
     add: "Add this voice",
