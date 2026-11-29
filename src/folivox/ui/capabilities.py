@@ -1,0 +1,90 @@
+"""What each engine can take: which voices, and whether speed, device and the quality check apply.
+
+One place for the rules the studio shows a guest; the engine rules themselves live where they are enforced
+(fish_check, consent, builds, pipeline) and are only asked here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from folivox.ui.ownership import Owners
+from folivox.voices import VoiceEntry
+
+VoiceKind = Literal["bundled", "recorded", "designed", "public"]
+
+LABELS = {
+    "cosyvoice3": "CosyVoice 3 — free, on this computer",
+    "fish-s2": "Fish S2 Pro — free, on this computer",
+    "fish-drama3": "Fish Drama 3 — free, on this computer",
+    "fish": "Fish Audio online — paid",
+    "gemini": "Gemini online — paid",
+    "openai": "OpenAI online — paid",
+    "elevenlabs": "ElevenLabs online — paid",
+    "cartesia": "Cartesia online — paid",
+}
+
+BUNDLED_ON_FISH = ("These built-in voices are recordings of real readers, so Fish engines can't use them. "
+                   "Pick your own voice or a made one, or switch to CosyVoice 3.")
+PUBLIC_OFF_COSYVOICE = "This voice is of a public figure, so it only works with CosyVoice 3."
+LOCAL_ON_CLOUD = "Online engines use their own voices."
+
+
+@dataclass(frozen=True)
+class EngineCaps:
+    name: str
+    label: str
+    local: bool
+    paid: bool
+    voice_kinds: frozenset[VoiceKind]  # local voices this engine accepts; empty for cloud preset-only engines
+    speed: bool
+    device: bool
+    quality_check: bool
+
+
+def engine_caps(name: str) -> EngineCaps:
+    from folivox.pipeline import is_cloud
+    from folivox.tts import runtime
+    from folivox.tts.builds import is_fish_engine
+    from folivox.tts.fish_check import bundled_voices_allowed
+
+    cloud = is_cloud(name)  # raises for an unknown engine
+    fish = is_fish_engine(name)
+    kinds: set[VoiceKind] = set()
+    if not cloud and fish:
+        kinds = {"recorded", "designed"} | ({"bundled"} if bundled_voices_allowed() else set())
+    elif not cloud:
+        kinds = {"bundled", "recorded", "designed", "public"}
+    return EngineCaps(
+        name=name, label=LABELS.get(name, name), local=not cloud, paid=cloud, voice_kinds=frozenset(kinds),
+        speed=not cloud and not fish,
+        device=name == "cosyvoice3" and runtime.resolve(name) == "pytorch",
+        quality_check=not cloud)
+
+
+def voice_kind(entry: VoiceEntry, owners: Owners) -> VoiceKind:
+    """Public beats designed beats recorded beats bundled."""
+    from folivox.tts.consent import is_public
+    from folivox.tts.fish_check import is_bundled_voice
+
+    if is_public(entry.name):
+        return "public"
+    origin = owners.meta("voice", entry.id).get("origin")
+    if origin == "designed":
+        return "designed"
+    if origin == "recorded":
+        return "recorded"
+    return "bundled" if entry.bundled or is_bundled_voice(entry.path or None) else "recorded"
+
+
+def voice_reason(entry: VoiceEntry, engine: str, owners: Owners) -> str | None:
+    """Why this engine cannot use the voice, in words a guest can act on; None when it can."""
+    caps = engine_caps(engine)
+    kind = voice_kind(entry, owners)
+    if kind in caps.voice_kinds:
+        return None
+    if not caps.local:
+        return LOCAL_ON_CLOUD
+    if kind == "public":
+        return PUBLIC_OFF_COSYVOICE
+    return BUNDLED_ON_FISH
