@@ -31,6 +31,7 @@ from folivox.book import BlockKind
 from folivox.pipeline import QA_LEVELS, RenderOptions
 from folivox.text import pronounce as pronunciations
 from folivox.ui import PRIVATE_NETS, fish_routes, lifecycle, markup_routes, outputs, runtime_routes, v2_routes
+from folivox.ui.allowance import Ledger
 from folivox.ui.core import StudioCore
 from folivox.ui.jobs import JobManager, chapter_files
 from folivox.ui.ownership import Owners
@@ -186,6 +187,18 @@ def _registries():
     return {r.kind: r for r in (ENGINES, ASR_PROVIDERS, GENERATORS, LLMS)}
 
 
+def mask(value: str) -> str:
+    return "•" * 8 + value[-4:] if len(value) > 8 else "•" * 8
+
+
+def key_state(cls) -> dict:
+    """Where a cloud engine's key would come from and whether it is there; never the key itself."""
+    env = config.section(f"voicegen.{cls.name}").get("api_key_env", cls.key_env)
+    stored = config.keychain_get(env)
+    return {"key_env": env, "key_in_env": config.env_key_set(env), "key_saved": bool(stored),
+            "key_masked": mask(stored) if stored else ""}
+
+
 def create_app(token: str | None = None, port: int | None = None, data_dir: Path | None = None,
                render=None, services: dict | None = None, network: bool = False,
                allowed_hosts: set[str] | None = None, open_access: bool = False,
@@ -207,6 +220,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.people = People(state.data_dir / "people.json")
     state.owners = Owners(state.data_dir / "owners.json")
     state.sessions = Sessions(state.data_dir / "sessions.json")
+    state.ledger = Ledger(state.data_dir / "spend.json")
     fish_install = fish_routes.Install()
     native_install = fish_routes.Install()
     state.installs = [fish_install, native_install]
@@ -658,35 +672,37 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
 
     lang_cache: dict[tuple, dict] = {}
 
-    async def book_languages(request: Request):
-        """The languages of the whole book (letter shares), what each speaker reads and the gaps of their voices.
-        ``?voice=<id>`` is the voice of the narrator (the book's main voice)."""
+    def language_use(bid: str, depth: int = 2) -> dict:
+        """The book's letter shares per language, what each speaker reads (``{speaker: {lang: letters}}``) and the
+        speakers' voices; cached until the book or its markup changes."""
         from folivox import markup as mk
         from folivox.lang import usage
         from folivox.lang.detect import shares
 
-        bid = request.path_params["book_id"]
-        entry = state.book(bid)
-        book = entry["book"]
-        depth = int(request.query_params.get("depth", 2))
+        book = state.book(bid)["book"]
         f = markup_file(bid)
         stamp = (bid, book.lang, depth, f.stat().st_mtime_ns if f.is_file() else 0)
+        if stamp not in lang_cache:
+            chapters = book.chapters(depth)
+            text = "\n".join(b.text for ch in chapters for b in ch.blocks)
+            try:
+                m = mk.Markup.load(f) if f.is_file() else mk.Markup()
+                m, _ = mk.bind(m, chapters)
+            except mk.MarkupError:
+                m = mk.Markup()
+            lang_cache.clear()
+            lang_cache[stamp] = {"shares": shares(text), "used": usage.speaker_languages(chapters, m, book.lang),
+                                 "speakers": {s.id: s.voice for s in m.speakers}}
+        return lang_cache[stamp]
 
-        def compute() -> dict:
-            if stamp not in lang_cache:
-                chapters = book.chapters(depth)
-                text = "\n".join(b.text for ch in chapters for b in ch.blocks)
-                try:
-                    m = mk.Markup.load(f) if f.is_file() else mk.Markup()
-                    m, _ = mk.bind(m, chapters)
-                except mk.MarkupError:
-                    m = mk.Markup()
-                lang_cache.clear()
-                lang_cache[stamp] = {"shares": shares(text), "used": usage.speaker_languages(chapters, m, book.lang),
-                                     "speakers": {s.id: s.voice for s in m.speakers}}
-            return lang_cache[stamp]
+    async def book_languages(request: Request):
+        """The languages of the whole book (letter shares), what each speaker reads and the gaps of their voices.
+        ``?voice=<id>`` is the voice of the narrator (the book's main voice)."""
+        from folivox.lang import usage
 
-        data = await asyncio.to_thread(compute)
+        bid = request.path_params["book_id"]
+        book = state.book(bid)["book"]
+        data = await asyncio.to_thread(language_use, bid, int(request.query_params.get("depth", 2)))
         narrator = request.query_params.get("voice", "")
         out = {}
         for sid, used in sorted(data["used"].items()):
@@ -1448,9 +1464,6 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                         f"{kind}/{p.name}")
         return [{"name": n, "used_by": u} for n, u in sorted(owners.items())]
 
-    def mask(value: str) -> str:
-        return "•" * 8 + value[-4:] if len(value) > 8 else "•" * 8
-
     async def get_keys(request: Request):
         out = []
         for k in key_names():
@@ -1510,12 +1523,6 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         if cls is None:
             raise ApiError(f"Unknown cloud voice provider {name!r}", 404)
         return cls
-
-    def key_state(cls) -> dict:
-        env = config.section(f"voicegen.{cls.name}").get("api_key_env", cls.key_env)
-        stored = config.keychain_get(env)
-        return {"key_env": env, "key_in_env": config.env_key_set(env), "key_saved": bool(stored),
-                "key_masked": mask(stored) if stored else ""}
 
     def make_generator(name: str, model: str = ""):
         from folivox.providers import ProviderError
@@ -1636,21 +1643,9 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             cls = generator_class(str(o.get("tts") or ""))
         except Exception:  # noqa: BLE001
             raise ApiError("Pick a cloud engine", 400) from None
-        from folivox.pipeline import parse_selection
-
-        depth = int(o.get("depth", 2))
-        total = len(entry["book"].chapters(depth))
-        chapters = body.get("chapters") or []
-        chosen = [i + 1 for i in parse_selection(",".join(str(int(n)) for n in chapters) or None, total)]
         preview = int(o.get("preview_chars", PREVIEW_CHARS)) if body.get("kind") == "preview" else None
-        if preview:
-            chosen = chosen[:1]
-        chars = cost.book_chars(entry["book"], depth, chosen, preview)
-        model = str(o.get("tts_model") or "auto")
-        if model in ("auto", "latest"):
-            model = cls.models[0]["id"] if cls.models else ""
-        est = cost.estimate(cls.name, chars, model, int(o.get("takes") or 2), bool(o.get("qa", True)),
-                            str(o.get("tts_mode") or "preset"), str(o.get("lang") or entry["book"].lang or ""))
+        chars = cost.chosen_chars(entry["book"], body.get("chapters") or [], int(o.get("depth", 2)), preview)
+        est = cost.estimate_with(cls.name, chars, o, entry["book"].lang)
         return JSONResponse({**est, "summary": cost.describe(est), "notice": COMMERCIAL_NOTICE,
                              "label": cls.label, "price_note": cls.price_note})
 
@@ -2048,7 +2043,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.core = StudioCore(
         handlers={name: scope[name] for name in CORE_HANDLERS},
         build_options=build_options, store_book=store_book, store_text=store_text, library_read=library_read,
-        on_done=extra_done)
+        language_use=language_use, on_done=extra_done)
     app.state.request_exit = None  # set by `folivox ui`: asks uvicorn to stop
     app.state.watchdog = lifecycle.Watchdog(state, presence)
     app.state.batch_sweeper = markup_routes.BatchSweeper(state, services)  # started with the server (`folivox ui`)

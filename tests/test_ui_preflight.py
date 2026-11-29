@@ -1,0 +1,346 @@
+"""Preflight: every reason a render or preview would not start, found before the click, in words a guest can act on."""
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, replace
+from pathlib import Path
+
+import pytest
+
+from folivox import config
+from folivox.tts import builds
+from folivox.ui import capabilities as cap
+from folivox.ui.capabilities import engine_caps, voice_reason
+from folivox.ui.ownership import Owners
+from folivox.ui.people import OWNER_ENGINES, Person
+from folivox.ui.preflight import Env, Estimate, Plan, Problem, applicable_options, check, engine_reads
+from folivox.voices import PACKAGE_DIR, VoiceEntry
+
+USD = 1.25  # what the fake estimate says a paid engine costs
+
+
+@pytest.fixture(autouse=True)
+def _config(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.delenv("FOLIVOX_RUNTIME", raising=False)
+    config.load.cache_clear()
+    yield
+    config.load.cache_clear()
+
+
+@pytest.fixture
+def owners(tmp_path):
+    o = Owners(tmp_path / "owners.json")
+    o.set("voice", "mine", "g-ann", origin="recorded")
+    return o
+
+
+VOICES = {
+    "bundled": VoiceEntry(id="bundled", name="Reader", gender="f", lang="en", transcript="x", bundled=True,
+                          path=PACKAGE_DIR / "bundled.wav"),
+    "mine": VoiceEntry(id="mine", name="My voice", gender="f", lang="en", transcript="x", path=Path("/v/mine.wav")),
+    "famous": VoiceEntry(id="famous", name="Famous Person (public)", gender="m", lang="en", transcript="x",
+                         path=Path("/v/famous.wav")),
+}
+
+
+def person(role="guest", engines=None, allowance=5.0):
+    return Person(id="owner" if role == "owner" else "g-ann", name="Ann", role=role,
+                  engines=list(engines if engines is not None else OWNER_ENGINES), default_engine="cosyvoice3",
+                  default_voice="", may_design=False, allowance_usd=allowance, allowance_period="month",
+                  deliver_abs=False, created=0.0)
+
+
+OWNER = person("owner")
+GUEST = person()
+
+
+def fake_env(owners, **over) -> Env:
+    """Everything fine; each test breaks the one lookup it is about."""
+    base = dict(
+        caps=engine_caps,
+        voice=lambda who, vid: VOICES.get(vid),
+        voice_reason=lambda entry, engine: voice_reason(entry, engine, owners),
+        installed=lambda engine: True,
+        licence_accepted=lambda engine: True,
+        key_present=lambda engine: True,
+        book_languages=lambda book_id, depth: ("en", []),
+        reads=lambda engine, lang: True,
+        language_name=lambda code: {"en": "English", "ru": "Russian", "nl": "Dutch"}[code],
+        memory=lambda engine: None,
+        estimate=lambda book_id, engine, chapters, kind, options: Estimate(3600.0, 0.0 if engine_caps(engine).local
+                                                                          else USD),
+        left=lambda who: None if who.role == "owner" else who.allowance_usd)
+    return Env(**{**base, **over})
+
+
+def plan(who=OWNER, engine="cosyvoice3", voice="mine", chapters=(1,), kind="render", options=None,
+         confirm_cost=False) -> Plan:
+    return Plan(person=who, book_id="b1", chapters=list(chapters), engine=engine, voice=voice, kind=kind,
+                options=dict(options or {}), confirm_cost=confirm_cost)
+
+
+def problems(p: Plan, env: Env) -> list[Problem]:
+    return check(p, env)[0]
+
+
+def test_clean_plan_has_no_problems(owners):
+    assert problems(plan(), fake_env(owners)) == []
+    assert check(plan(), fake_env(owners))[1] == Estimate(3600.0, 0.0)
+
+
+def test_no_chapters(owners):
+    assert problems(plan(chapters=()), fake_env(owners)) == [
+        Problem("no_chapters", "Pick at least one chapter.", True, "pick_all_chapters")]
+
+
+def test_engine_not_allowed(owners):
+    want = [Problem("engine_not_allowed", "This engine isn't available to you.", True, "pick_engine")]
+    assert problems(plan(person(engines=["cosyvoice3"]), engine="fish-s2"), fake_env(owners)) == want
+    assert problems(plan(engine="no-such-engine"), fake_env(owners)) == want  # the owner too
+
+
+def test_engine_not_installed(owners):
+    assert problems(plan(engine="fish-s2"), fake_env(owners, installed=lambda e: False)) == [
+        Problem("engine_not_installed", "This engine isn't set up on the server yet. Ask the studio's owner.", True)]
+
+
+def test_licence_needed(owners):
+    assert problems(plan(engine="fish-s2"), fake_env(owners, licence_accepted=lambda e: False)) == [
+        Problem("licence_needed", "This engine's licence hasn't been accepted on the server yet. "
+                "Ask the studio's owner.", True)]
+
+
+def test_no_key(owners):
+    env = fake_env(owners, key_present=lambda e: False)
+    assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == [
+        Problem("no_key", "The online service isn't connected yet. Ask the studio's owner.", True)]
+    assert problems(plan(OWNER, engine="gemini", voice="Kore", confirm_cost=True), env) == [
+        Problem("no_key", "Add the key in the classic studio, under Advanced settings, API keys.", True,
+                "open_classic_keys")]
+
+
+def test_voice_unusable(owners):
+    assert problems(plan(engine="fish-s2", voice="bundled"), fake_env(owners)) == [
+        Problem("voice_unusable", cap.BUNDLED_ON_FISH, True, "pick_voice")]
+
+
+def test_voice_unknown(owners):
+    want = [Problem("voice_unknown", "Pick a voice.", True, "pick_voice")]
+    assert problems(plan(voice=""), fake_env(owners)) == want
+    assert problems(plan(voice="not-a-voice"), fake_env(owners)) == want  # a local engine reads catalog voices only
+    assert problems(plan(engine="gemini", voice="", confirm_cost=True), fake_env(owners)) == want
+
+
+def test_cost_unconfirmed(owners):
+    assert problems(plan(engine="gemini", voice="Kore"), fake_env(owners)) == [
+        Problem("cost_unconfirmed", "This costs about $1.25. Tick to confirm.", True, "confirm_cost")]
+    assert problems(plan(engine="gemini", voice="Kore", confirm_cost=True), fake_env(owners)) == []
+
+
+def test_over_allowance(owners):
+    env = fake_env(owners, left=lambda who: 0.5)
+    assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == [
+        Problem("over_allowance", "This would cost about $1.25, and you have $0.50 left.", True)]
+
+
+def test_cap_below_estimate(owners):
+    p = plan(engine="gemini", voice="Kore", confirm_cost=True, options={"max_cost": 1.0})
+    assert problems(p, fake_env(owners)) == [
+        Problem("cap_below_estimate", "The spending cap is below the estimate of $1.25.", True, "raise_cap")]
+
+
+def test_language(owners):
+    env = fake_env(owners, book_languages=lambda b, d: ("en", ["ru"]), reads=lambda e, lang: lang != "ru")
+    assert problems(plan(), env) == [
+        Problem("language", "This engine can't read Russian; those parts will be read in English.", False,
+                "pick_engine")]
+
+
+def test_memory(owners):
+    b = builds.load().build("s2pro-mlx-8bit")
+    gate = builds.memory_gate(b, builds.Hardware("darwin", "arm64", 64.0, 1.0))
+    assert builds.IGNORE_MEMORY_ENV in gate  # the classic message names the variable; a guest's must not
+    assert problems(plan(engine="fish-s2"), fake_env(owners, memory=lambda e: gate)) == [
+        Problem("memory", f"Only 1 GB of memory is free and {b.title} needs 7 GB just for its weights (up to 18 GB "
+                "at the peak). Close heavy applications (virtual machines, containers) and try again.", True)]
+
+
+def test_all_blockers_reported_at_once(owners):
+    # Fish Audio online: paid, so its cost needs a tick, and it uses its own voices, not the bundled ones
+    got = problems(plan(engine="fish", voice="bundled", chapters=()), fake_env(owners))
+    assert [x.code for x in got] == ["no_chapters", "voice_unusable", "cost_unconfirmed"]
+
+
+def test_appendix_1_fish_bundled(owners):
+    for engine in ("fish-s2", "fish-drama3"):
+        assert [(x.code, x.message) for x in problems(plan(engine=engine, voice="bundled"), fake_env(owners))] == [
+            ("voice_unusable", cap.BUNDLED_ON_FISH)]
+        # "Automatic" resolved to a bundled voice after the click; here no voice is no voice
+        assert [x.code for x in problems(plan(engine=engine, voice=""), fake_env(owners))] == ["voice_unknown"]
+    assert problems(plan(engine="fish-s2", voice="mine"), fake_env(owners)) == []
+
+
+def test_appendix_2_fish_bundled_speaker_not_offered(owners):
+    # several voices come from the book's markup; one voice reads the book, so a bundled speaker never reaches Fish
+    for engine in ("fish-s2", "fish-drama3", "cosyvoice3", "gemini"):
+        assert applicable_options(engine, {"use_markup": True})["use_markup"] is False
+        assert applicable_options(engine, {})["use_markup"] is False
+
+
+def test_appendix_3_public(owners):
+    for engine in ("fish-s2", "fish-drama3"):
+        assert problems(plan(engine=engine, voice="famous"), fake_env(owners)) == [
+            Problem("voice_unusable", cap.PUBLIC_OFF_COSYVOICE, True, "pick_voice")]
+    assert problems(plan(engine="cosyvoice3", voice="famous"), fake_env(owners)) == []
+
+
+def test_appendix_4_hidden_voice_not_posted(owners):
+    for voice in ("mine", "bundled", "famous"):
+        assert problems(plan(engine="gemini", voice=voice, confirm_cost=True), fake_env(owners)) == [
+            Problem("voice_unusable", cap.LOCAL_ON_CLOUD, True, "pick_voice")]
+    assert problems(plan(engine="gemini", voice="Kore", confirm_cost=True), fake_env(owners)) == []  # its own
+
+
+def test_appendix_8_language_warning(owners):
+    assert not engine_reads("cosyvoice3", "nl") and engine_reads("fish-s2", "nl")
+    assert not engine_reads("fish-s2", "xx")  # no text rules here: read in the book's language too
+    env = fake_env(owners, book_languages=lambda b, d: ("en", ["nl"]), reads=engine_reads)
+    got = problems(plan(engine="cosyvoice3"), env)
+    assert [(x.code, x.blocking, x.message) for x in got] == [
+        ("language", False, "This engine can't read Dutch; those parts will be read in English.")]
+    assert problems(plan(engine="fish-s2"), env) == []
+
+
+def test_appendix_9_unsupported_options_dropped(monkeypatch):
+    posted = {"speed": 1.3, "device": "cuda", "qa": True, "takes": 4, "stress": "all", "max_cost": 2.0,
+              "output_dir": "/etc", "tts": "openai", "max_chars": 80, "depth": 2}
+    fish = applicable_options("fish-s2", posted)
+    assert "speed" not in fish and "device" not in fish and "max_cost" not in fish
+    assert fish["qa"] is True and fish["takes"] == 4 and fish["stress"] == "all" and fish["depth"] == 2
+    monkeypatch.setenv("FOLIVOX_RUNTIME", "pytorch")
+    cosy = applicable_options("cosyvoice3", posted)
+    assert cosy["speed"] == 1.3 and cosy["device"] == "cuda"
+    online = applicable_options("gemini", posted)
+    assert online["max_cost"] == 2.0
+    assert not {"speed", "device", "qa", "takes", "stress"} & set(online)
+    for out in (fish, cosy, online):  # never posted by the new studio: where files go, the engine, the fragment size
+        assert not {"output_dir", "tts", "max_chars"} & set(out)
+
+
+def test_appendix_14_cap_below_estimate(owners):
+    p = plan(engine="gemini", voice="Kore", confirm_cost=True, options={"max_cost": 1.0})
+    assert [x.code for x in problems(p, fake_env(owners))] == ["cap_below_estimate"]
+    assert problems(replace(p, options={"max_cost": 2.0}), fake_env(owners)) == []
+    # a guest's cap is the allowance
+    over = fake_env(owners, left=lambda who: 1.0)
+    assert [x.code for x in problems(replace(p, person=GUEST), over)] == ["over_allowance"]
+
+
+def every_problem(owners) -> list[Problem]:
+    b = builds.load().build("s2pro-mlx-8bit")
+    gate = builds.memory_gate(b, builds.Hardware("darwin", "arm64", 64.0, 1.0))
+    broken = fake_env(owners, installed=lambda e: False, licence_accepted=lambda e: False,
+                      key_present=lambda e: False, left=lambda who: 0.1, memory=lambda e: gate,
+                      book_languages=lambda b, d: ("en", ["ru"]), reads=lambda e, lang: False)
+    out = []
+    for p in (plan(person(engines=[]), engine="fish-s2", chapters=()),
+              plan(engine="fish-s2", voice="bundled"), plan(engine="fish-s2", voice="famous"),
+              plan(engine="cosyvoice3", voice=""),
+              plan(GUEST, engine="gemini", voice="mine"), plan(OWNER, engine="gemini", voice="Kore",
+                                                                 options={"max_cost": 0.5})):
+        out += problems(p, broken)
+    out += problems(plan(engine="fish-s2"), fake_env(owners, installed=lambda e: True, memory=lambda e: gate))
+    return out
+
+
+def test_messages_have_no_cli_or_config(owners):
+    got = every_problem(owners)
+    assert {x.code for x in got} == {"no_chapters", "engine_not_allowed", "engine_not_installed", "licence_needed",
+                                     "no_key", "voice_unusable", "voice_unknown", "cost_unconfirmed",
+                                     "over_allowance", "cap_below_estimate", "language", "memory"}
+    for x in got:
+        assert "folivox " not in x.message and "config" not in x.message and "`" not in x.message, x
+        assert not re.search(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", x.message), x  # no environment variable
+        assert "--" not in x.message and "=" not in x.message, x
+        assert x.fix is None or re.fullmatch(r"[a-z_]+", x.fix), x
+
+
+# -- the route -----------------------------------------------------------------------------------------------
+
+pytest.importorskip("starlette")
+pytest.importorskip("multipart")
+from starlette.testclient import TestClient  # noqa: E402
+
+from folivox import voices as catalog  # noqa: E402
+from folivox.ui.app import create_app  # noqa: E402
+from folivox.ui.preflight import studio_env  # noqa: E402
+
+TOKEN = "network-token-0123456789"
+BASE = "http://192.168.1.20:8765"
+HEADERS = {"X-Folivox-Token": TOKEN}
+BOOK = ("Tale.txt", ("Chapter 1\n\n" + "Once there was a fox in a quiet village. " * 30).encode())
+MAC = builds.Hardware("darwin", "arm64", 64.0, 50.0)
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    monkeypatch.setattr(builds, "engines_root", lambda: tmp_path / "engines")
+    monkeypatch.setattr(builds, "detect_hardware", lambda: MAC)
+    app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True,
+                     render=lambda b, o, e: o.output)
+    return app, TestClient(app, base_url=BASE, follow_redirects=False)
+
+
+def guest(app, engines=("cosyvoice3",)):
+    person_, code = app.state.ui.people.invite("Ann")
+    app.state.ui.people.update(person_.id, engines=list(engines))
+    c = TestClient(app, base_url=BASE, follow_redirects=False)
+    assert c.post(f"/join/{code}").status_code == 303
+    return c, app.state.ui.people.get(person_.id)
+
+
+def test_preflight_route_matches_check(studio):
+    app, owner = studio
+    ann, ann_p = guest(app)
+    book = ann.post("/api/v2/books", files={"file": BOOK}).json()["book_id"]
+    reader = catalog.bundled()[0].id
+    for c, who, headers, engine in ((ann, ann_p, {}, "fish-s2"), (ann, ann_p, {}, "cosyvoice3"),
+                                    (owner, app.state.ui.people.owner(), HEADERS, "fish-s2")):
+        body = {"book_id": book, "chapters": [1], "engine": engine, "voice": reader, "kind": "render",
+                "options": {"speed": 1.1}, "confirm_cost": False}
+        r = c.post("/api/v2/preflight", json=body, headers=headers)
+        assert r.status_code == 200, r.text
+        want, est = check(Plan(person=who, book_id=book, chapters=[1], engine=engine, voice=reader, kind="render",
+                               options={"speed": 1.1}, confirm_cost=False), studio_env(app.state.ui))
+        assert r.json() == {"problems": [asdict(x) for x in want], "estimate": asdict(est)}
+    codes = [p["code"] for p in r.json()["problems"]]  # the owner, Fish S2 Pro not installed, a bundled voice
+    assert codes == ["engine_not_installed", "licence_needed", "voice_unusable"]
+    assert r.json()["estimate"]["usd"] == 0.0 and r.json()["estimate"]["seconds"] > 0
+
+
+def test_preflight_route_refuses_other_books_and_bad_bodies(studio):
+    app, owner = studio
+    ann, _ = guest(app)
+    bob, _ = guest(app)
+    book = ann.post("/api/v2/books", files={"file": BOOK}).json()["book_id"]
+    body = {"book_id": book, "chapters": [1], "engine": "cosyvoice3", "voice": "", "kind": "render"}
+    assert bob.post("/api/v2/preflight", json=body).status_code == 404
+    assert ann.post("/api/v2/preflight", json={**body, "kind": "nope"}).status_code == 400
+    assert ann.post("/api/v2/preflight", json={**body, "chapters": ["x"]}).status_code == 400
+    assert ann.post("/api/v2/preflight", json=[1]).status_code == 400
+
+
+def test_guest_cannot_use_another_persons_voice(studio, tmp_path, monkeypatch):
+    app, _ = studio
+    _, ann_p = guest(app)
+    _, bob_p = guest(app)
+    entry = VoiceEntry(id="anns", name="Ann", gender="f", lang="en", transcript="x", path=tmp_path / "anns.wav")
+    app.state.ui.owners.set("voice", "anns", ann_p.id, origin="recorded")
+    find = catalog.find
+    monkeypatch.setattr(catalog, "find", lambda vid: entry if vid == "anns" else find(vid))
+    env = studio_env(app.state.ui)
+    assert env.voice(ann_p, "anns") is entry
+    assert env.voice(bob_p, "anns") is None  # Bob's preflight says "Pick a voice."
+    assert env.voice(app.state.ui.people.owner(), "anns") is entry
+    assert env.voice(bob_p, catalog.bundled()[0].id) is not None  # the built-in voices are everyone's

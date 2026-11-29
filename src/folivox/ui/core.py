@@ -22,4 +22,5 @@ class StudioCore:
     store_book: Callable[[bytes, str, str], dict]  # (data, filename, salt) -> book summary
     store_text: Callable[[str, str, str], dict]  # (title, text, salt) -> book summary
     library_read: Callable[[], dict]
+    language_use: Callable[[str, int], dict]  # (book_id, depth) -> {"shares", "used": {speaker: {lang: letters}}, ...}
     on_done: list[Callable[[Job], None]] = field(default_factory=list)  # run after the library's own recorder

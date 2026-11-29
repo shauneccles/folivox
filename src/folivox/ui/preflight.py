@@ -1,0 +1,271 @@
+"""Preflight: every reason a render or preview would not start, found before the click and listed at once.
+
+:func:``check`` is pure: every lookup it needs comes through :class:``Env``, so the studio passes real ones
+(:func:``studio_env``) and the tests pass fakes. No lookup loads a model, installs anything or calls a provider. The
+messages are for a guest: no command lines, settings files or environment variables.
+"""
+from __future__ import annotations
+
+import functools
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal
+
+from folivox.providers import ProviderError
+from folivox.ui.capabilities import EngineCaps, engine_caps
+from folivox.ui.people import OWNER_ID, Person
+from folivox.voices import VoiceEntry
+
+NO_CHAPTERS = "Pick at least one chapter."
+ENGINE_NOT_ALLOWED = "This engine isn't available to you."
+ENGINE_NOT_INSTALLED = "This engine isn't set up on the server yet. Ask the studio's owner."
+LICENCE_NEEDED = "This engine's licence hasn't been accepted on the server yet. Ask the studio's owner."
+NO_KEY = "The online service isn't connected yet. Ask the studio's owner."
+NO_KEY_OWNER = "Add the key in the classic studio, under Advanced settings, API keys."
+VOICE_UNKNOWN = "Pick a voice."
+
+# Options the new studio may send, by what they need from the engine (see EngineCaps). Anything else is dropped:
+# where files go, the engine itself, fragment sizes and the cloud voice modes are not the guest's to set.
+COMMON_OPTIONS = frozenset({"depth", "preview_chars", "mp3", "bitrate"})
+LOCAL_OPTIONS = frozenset({"stress"})  # stress marks are local-engine markup; a cloud voice would read them aloud
+SPEED_OPTIONS = frozenset({"speed"})
+DEVICE_OPTIONS = frozenset({"device"})
+QUALITY_OPTIONS = frozenset({"qa", "qa_level", "takes"})
+PAID_OPTIONS = frozenset({"tts_model", "max_cost"})
+
+_ENV_CLAUSE = re.compile(r",?\s*(?:or\s+)?set\s+[A-Z][A-Z0-9_]*=\S*[^.]*")  # "…, or set FOO=1 to start anyway"
+
+
+@dataclass(frozen=True)
+class Problem:
+    code: str
+    message: str
+    blocking: bool
+    fix: str | None = None  # a UI action name, never prose
+
+
+@dataclass(frozen=True)
+class Plan:
+    person: Person
+    book_id: str
+    chapters: list[int]
+    engine: str
+    voice: str  # a catalog voice id for a local engine; for an online one, one of the provider's voices
+    kind: Literal["preview", "render"]
+    options: dict
+    confirm_cost: bool
+
+
+@dataclass(frozen=True)
+class Estimate:
+    seconds: float  # length of the audio
+    usd: float  # 0.0 for local engines
+
+
+@dataclass(frozen=True)
+class Env:
+    caps: Callable[[str], EngineCaps]  # raises for an unknown engine
+    voice: Callable[[Person, str], VoiceEntry | None]  # a catalog voice this person may use, by id
+    voice_reason: Callable[[VoiceEntry, str], str | None]  # (voice, engine): why the engine cannot use it
+    installed: Callable[[str], bool]  # a local engine is ready to run
+    licence_accepted: Callable[[str], bool]
+    key_present: Callable[[str], bool]  # an online engine's key is in the environment or saved
+    book_languages: Callable[[str, int], tuple[str, list[str]]]  # (book_id, depth) -> (its language, others most first)
+    reads: Callable[[str, str], bool]  # (engine, language): the engine reads it here
+    language_name: Callable[[str], str]
+    memory: Callable[[str], str | None]  # the memory gate's reason not to start a local engine
+    estimate: Callable[[str, str, list[int], str, dict], Estimate]  # (book_id, engine, chapters, kind, options)
+    left: Callable[[Person], float | None]  # allowance left; None: unlimited (the owner)
+
+
+def _usd(x: float) -> str:
+    return f"${x:.2f}"
+
+
+def _without_env(message: str) -> str:
+    return _ENV_CLAUSE.sub("", message)
+
+
+def _applicable(caps: EngineCaps, options: dict) -> dict:
+    keys = set(COMMON_OPTIONS)
+    for wanted, group in ((caps.local, LOCAL_OPTIONS), (caps.speed, SPEED_OPTIONS), (caps.device, DEVICE_OPTIONS),
+                          (caps.quality_check, QUALITY_OPTIONS), (caps.paid, PAID_OPTIONS)):
+        if wanted:
+            keys |= group
+    # one voice reads the book: the speakers of the markup (several voices) are not used, its languages are
+    return {**{k: v for k, v in options.items() if k in keys}, "use_markup": False}
+
+
+def applicable_options(engine: str, options: dict) -> dict:
+    """The options the engine uses, to build RenderOptions from; the rest are dropped instead of warned about after
+    the click."""
+    return _applicable(engine_caps(engine), options)
+
+
+def _cap(options: dict) -> float | None:
+    try:
+        cap = options.get("max_cost")
+        return float(cap) if cap not in (None, "") else None
+    except (TypeError, ValueError):
+        return None  # not a number: building the render options says so
+
+
+def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
+    out: list[Problem] = []
+
+    def problem(code: str, message: str, fix: str | None = None, blocking: bool = True) -> None:
+        out.append(Problem(code, message, blocking, fix))
+
+    if not plan.chapters:
+        problem("no_chapters", NO_CHAPTERS, "pick_all_chapters")
+    caps = None
+    if plan.engine in plan.person.engines:
+        try:
+            caps = env.caps(plan.engine)
+        except ProviderError:  # an engine this studio does not know
+            caps = None
+    if caps is None:
+        problem("engine_not_allowed", ENGINE_NOT_ALLOWED, "pick_engine")
+        if not plan.voice:
+            problem("voice_unknown", VOICE_UNKNOWN, "pick_voice")
+        return out, Estimate(0.0, 0.0)
+
+    owner = plan.person.role == "owner"
+    installed = True
+    if caps.local:
+        installed = env.installed(plan.engine)
+        if not installed:
+            problem("engine_not_installed", ENGINE_NOT_INSTALLED)
+        if not env.licence_accepted(plan.engine):
+            problem("licence_needed", LICENCE_NEEDED)
+    elif not env.key_present(plan.engine):
+        problem("no_key", NO_KEY_OWNER if owner else NO_KEY, "open_classic_keys" if owner else None)
+
+    entry = env.voice(plan.person, plan.voice) if plan.voice else None
+    if entry is not None:
+        reason = env.voice_reason(entry, plan.engine)
+        if reason:
+            problem("voice_unusable", reason, "pick_voice")
+    elif not plan.voice or caps.local:  # an online engine's own voices are not in the catalog
+        problem("voice_unknown", VOICE_UNKNOWN, "pick_voice")
+
+    options = _applicable(caps, plan.options)
+    est = env.estimate(plan.book_id, plan.engine, plan.chapters, plan.kind, options)
+    if caps.paid:
+        if not plan.confirm_cost:
+            problem("cost_unconfirmed", f"This costs about {_usd(est.usd)}. Tick to confirm.", "confirm_cost")
+        left = env.left(plan.person)
+        if left is not None and est.usd > left + 1e-9:
+            problem("over_allowance", f"This would cost about {_usd(est.usd)}, and you have {_usd(left)} left.")
+        cap = _cap(options)
+        if owner and cap is not None and cap < est.usd:
+            problem("cap_below_estimate", f"The spending cap is below the estimate of {_usd(est.usd)}.", "raise_cap")
+
+    book_lang, others = env.book_languages(plan.book_id, int(options.get("depth", 2)))
+    for lang in others:
+        if not env.reads(plan.engine, lang):
+            problem("language", f"This engine can't read {env.language_name(lang)}; those parts will be read in "
+                                f"{env.language_name(book_lang)}.", "pick_engine", blocking=False)
+
+    if caps.local and installed:
+        why = env.memory(plan.engine)
+        if why:
+            problem("memory", _without_env(why))
+    return out, est
+
+
+def engine_reads(engine: str, lang: str) -> bool:
+    """Whether a fragment in this language is read in it, or falls back to the book's language (as the chunker
+    decides: a language without text rules here, or one the engine cannot read)."""
+    from folivox import lang as languages
+    from folivox.pipeline import engine_languages
+
+    try:
+        languages.get(lang)
+    except ValueError:
+        return False
+    speaks = engine_languages(engine)
+    return speaks is None or lang in speaks
+
+
+def language_name(code: str) -> str:
+    from folivox import lang as languages
+
+    try:
+        return languages.get(code).name
+    except ValueError:
+        return code
+
+
+def studio_env(state) -> Env:
+    """The real lookups, from the functions the render path itself uses; hardware is probed once per Env."""
+    from folivox import voices as catalog
+    from folivox.lang import usage
+    from folivox.pipeline import is_cloud
+    from folivox.tts import builds, cost, fish_check, licences
+    from folivox.tts import runtime as tts_runtime
+    from folivox.tts.cloud import CHARS_PER_SECOND, generator_class
+    from folivox.ui.app import PREVIEW_CHARS, key_state
+    from folivox.ui.capabilities import voice_reason
+
+    hardware = functools.cache(builds.detect_hardware)
+
+    @functools.cache
+    def build(engine: str):
+        """The build "auto" runs, as the classic check finds it; None when none fits this computer."""
+        try:
+            return builds.build_for(engine, "auto", hardware(), runtime=tts_runtime.resolve(engine, None))
+        except builds.CatalogError:
+            return None
+
+    def fish(engine: str) -> bool:
+        return builds.is_fish_engine(engine)
+
+    def installed(engine: str) -> bool:
+        return not fish(engine) or (build(engine) is not None and builds.is_installed(build(engine)))
+
+    def licence_accepted(engine: str) -> bool:
+        b = build(engine) if fish(engine) else None
+        return b is None or licences.is_accepted(builds.load().licences[b.licence])  # no build: "not set up" says it
+
+    def memory(engine: str) -> str | None:
+        b = build(engine) if fish(engine) else None
+        return builds.memory_gate(b, hardware()) if b is not None else None
+
+    def voice(person: Person, voice_id: str) -> VoiceEntry | None:
+        """Guests use the built-in voices and their own; the owner, every voice."""
+        v = catalog.find(voice_id)
+        if v is None or person.id == OWNER_ID:
+            return v
+        if v.bundled or fish_check.is_bundled_voice(v.path or None):
+            return v
+        return v if state.owners.owner_of("voice", v.id) == person.id else None
+
+    def key_present(engine: str) -> bool:
+        ks = key_state(generator_class(engine))
+        return bool(ks["key_in_env"] or ks["key_saved"])
+
+    def book_languages(book_id: str, depth: int) -> tuple[str, list[str]]:
+        lang = state.book(book_id)["book"].lang
+        letters: dict[str, int] = {}
+        for used in state.core.language_use(book_id, depth)["used"].values():
+            for code, n in used.items():
+                letters[code] = letters.get(code, 0) + n
+        return lang, [code for code in usage.significant(letters) if code != lang]
+
+    def estimate(book_id: str, engine: str, chapters: list[int], kind: str, options: dict) -> Estimate:
+        if not chapters:
+            return Estimate(0.0, 0.0)
+        book = state.book(book_id)["book"]
+        preview = int(options.get("preview_chars", PREVIEW_CHARS)) if kind == "preview" else None
+        chars = cost.chosen_chars(book, chapters, int(options.get("depth", 2)), preview)
+        usd = 0.0
+        if is_cloud(engine):
+            usd = float(cost.estimate_with(engine, chars, options, book.lang)["usd"] or 0.0)
+        return Estimate(round(chars / CHARS_PER_SECOND, 1), usd)
+
+    return Env(caps=engine_caps, voice=voice, voice_reason=lambda e, engine: voice_reason(e, engine, state.owners),
+               installed=installed, licence_accepted=licence_accepted, key_present=key_present,
+               book_languages=book_languages, reads=engine_reads, language_name=language_name, memory=memory,
+               estimate=estimate, left=state.ledger.left)

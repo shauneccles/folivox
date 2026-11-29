@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import asdict
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from folivox.ui import preflight
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import OWNER_ID
 from folivox.ui.sessions import person_of
@@ -92,6 +94,35 @@ def routes(ApiError, state) -> list[Route]:
         state.owners.drop("book", bid)
         return out
 
+    def plan_of(request: Request, body) -> preflight.Plan:
+        """The plan a preflight (or a job) body describes, for the person asking; a book they cannot see is 404."""
+        if not isinstance(body, dict):
+            raise ApiError("The request body must be a JSON object")
+        kind = body.get("kind", "render")
+        if kind not in ("render", "preview"):
+            raise ApiError("kind must be render or preview")
+        book_id = str(body.get("book_id") or "")
+        require(request, "book", book_id)
+        options = body.get("options") or {}
+        if not isinstance(options, dict) or not isinstance(body.get("chapters") or [], list):
+            raise ApiError("chapters must be a list and options an object")
+        try:
+            chapters = [int(n) for n in body.get("chapters") or []]
+        except (TypeError, ValueError):
+            raise ApiError("chapters must be chapter numbers") from None
+        return preflight.Plan(person=person_of(request), book_id=book_id, chapters=chapters,
+                              engine=str(body.get("engine") or ""), voice=str(body.get("voice") or ""), kind=kind,
+                              options=options, confirm_cost=body.get("confirm_cost") is True)
+
+    async def run_preflight(request: Request):
+        plan = plan_of(request, await request.json())
+        def run():
+            state.book(plan.book_id)  # 404 for a book that is gone
+            return preflight.check(plan, preflight.studio_env(state))
+
+        problems, estimate = await asyncio.to_thread(run)
+        return JSONResponse({"problems": [asdict(p) for p in problems], "estimate": asdict(estimate)})
+
     def delegate(name: str):
         async def handler(request: Request):
             require(request, "book", request.path_params["book_id"])
@@ -103,7 +134,8 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/books", upload_book, methods=["POST"]),
            Route("/api/v2/books/text", paste_text, methods=["POST"]),
            Route("/api/v2/books/{book_id}", get_book),
-           Route("/api/v2/books/{book_id}", remove_book, methods=["DELETE"])]
+           Route("/api/v2/books/{book_id}", remove_book, methods=["DELETE"]),
+           Route("/api/v2/preflight", run_preflight, methods=["POST"])]
     for suffix, method, name in BOOK_HANDLERS:
         out.append(Route(f"/api/v2/books/{{book_id}}{suffix}", delegate(name), methods=[method]))
     return out

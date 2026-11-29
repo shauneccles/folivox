@@ -23,6 +23,28 @@ def book_chars(book, depth: int = 2, selected: list[int] | None = None, preview:
     return total
 
 
+def chosen_chars(book, chapters: list[int], depth: int = 2, preview: int | None = None) -> int:
+    """Characters sent for the chosen chapters (1-based numbers; none chosen means all); a preview reads only the
+    first of them, up to ``preview`` characters."""
+    from folivox.pipeline import parse_selection
+
+    total = len(book.chapters(depth))
+    chosen = [i + 1 for i in parse_selection(",".join(str(int(n)) for n in chapters) or None, total)]
+    if preview:
+        chosen = chosen[:1]
+    return book_chars(book, depth, chosen, preview)
+
+
+def estimate_with(provider: str, chars: int, options: dict, lang: str = "") -> dict:
+    """:func:`estimate` for the studio's render options: model "auto" or "latest" is the provider's first one."""
+    cls = generator_class(provider)
+    model = str(options.get("tts_model") or "auto")
+    if model in ("auto", "latest"):
+        model = cls.models[0]["id"] if cls.models else ""
+    return estimate(cls.name, chars, model, int(options.get("takes") or 2), bool(options.get("qa", True)),
+                    str(options.get("tts_mode") or "preset"), str(options.get("lang") or lang or ""))
+
+
 def _normalised_ratio(texts: list[str], lang: str) -> float:
     """Normalised / raw length over an evenly spread sample of blocks; never below 1 (estimate errs high)."""
     if not texts:
