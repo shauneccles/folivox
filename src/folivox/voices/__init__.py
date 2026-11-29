@@ -131,6 +131,17 @@ def add(voice_id: str, audio: Path, transcript: str, *, name: str = "", gender: 
     return entry
 
 
+def rename(voice_id: str, name: str) -> VoiceEntry:
+    """Give a user voice another display name; its id, and so every choice of it already saved, stays."""
+    entry = next((v for v in user() if v.id == voice_id), None)
+    if entry is None:
+        raise FileNotFoundError(_("No user voice {id!r}", id=voice_id))
+    entry.name = name
+    (entry.path.parent / "meta.json").write_text(json.dumps(entry.to_meta(), ensure_ascii=False, indent=2),
+                                                 encoding="utf-8")
+    return entry
+
+
 def remove(voice_id: str) -> None:
     target = user_voices_dir() / voice_id
     if not target.exists():

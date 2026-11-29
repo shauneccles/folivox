@@ -5,14 +5,16 @@ re-implementing it: `state.core.handlers["get_meta"](request)` runs the same cod
 """
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable
 
 from starlette.requests import Request
 from starlette.responses import Response
 
 from folivox.pipeline import RenderOptions
+from folivox.ui.gen import GenJob
 from folivox.ui.jobs import Job
+from folivox.voices import VoiceEntry
 
 
 @dataclass
@@ -23,4 +25,10 @@ class StudioCore:
     store_text: Callable[[str, str, str], dict]  # (title, text, salt) -> book summary
     library_read: Callable[[], dict]
     language_use: Callable[[str, int], dict]  # (book_id, depth) -> {"shares", "used": {speaker: {lang: letters}}, ...}
+    # (upload, voice id, *, name, gender, lang, transcript, engine) -> (the voice, warnings about the sample)
+    save_voice: Callable[..., Awaitable[tuple[VoiceEntry, list[str]]]]
+    gen_params: Callable[[dict], dict]  # a generation's body, checked as /api/gen/start checks it
+    gen_cost: Callable[[dict], dict]  # checked params -> {"chars", "usd" (None: no published price), "note"}
+    gen_launch: Callable[[dict, str], GenJob]  # (checked params, book_id); RuntimeError while another job runs
+    gen_keep: Callable[..., VoiceEntry]  # (job, take name, voice id, *, name, gender, lang), blocking
     on_done: list[Callable[[Job], None]] = field(default_factory=list)  # run after the library's own recorder

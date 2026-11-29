@@ -49,7 +49,7 @@ PREVIEW_CHARS = 600
 # carrying the path_params of its classic route.
 CORE_HANDLERS = ("get_meta", "put_meta", "get_pronounce", "put_pronounce", "get_cover", "book_audio", "book_chapters",
                  "chapter_text", "job_events", "job_chapter", "voice_sample", "tts_estimate", "gen_estimate",
-                 "gen_start", "gen_take", "gen_add", "remove_book")
+                 "gen_start", "gen_take", "gen_add", "gen_voices", "remove_book")
 
 
 class ApiError(Exception):
@@ -936,17 +936,17 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             raise ApiError("Unknown voice", 404)
         return FileResponse(v.path, media_type="audio/flac")
 
-    async def add_voice(request: Request):
+    async def save_voice(f, voice_id: str, *, name: str, gender: str, lang: str, transcript: str,
+                         engine: str) -> tuple[catalog.VoiceEntry, list[str]]:
+        """An uploaded sample stored as a catalog voice, its transcript recognised here when none is given; with what
+        the person should check about the sample."""
         from folivox import lang as languages
         from folivox.tts.voice import VoiceError, load_voice, transcript_warnings
 
-        form = await request.form()
-        f = form.get("file")
         if f is None or not hasattr(f, "read"):
             raise ApiError("No audio file in the request")
-        voice_id = str(form.get("id", "")).strip()
         try:
-            code = languages.get(str(form.get("lang") or "en")).code
+            code = languages.get(lang or "en").code
         except ValueError as e:
             raise ApiError(str(e)) from None
         tmp = state.data_dir / "tmp" / uuid.uuid4().hex
@@ -958,7 +958,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 raise ApiError("File is too large", 413)
             audio.write_bytes(data)
             transcribe = None
-            text = str(form.get("transcript") or "").strip()
+            text = transcript.strip()
             if not text:
                 from folivox.qa.asr import Transcriber
 
@@ -966,15 +966,20 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             try:
                 v = await asyncio.to_thread(load_voice, audio, text or None, transcribe)
                 entry = await asyncio.to_thread(
-                    catalog.add, voice_id, audio, v.transcript, name=str(form.get("name") or ""),
-                    gender=str(form.get("gender") or ""), lang=code, overwrite=False)
+                    catalog.add, voice_id, audio, v.transcript, name=name, gender=gender, lang=code, overwrite=False)
             except (VoiceError, ValueError, FileExistsError) as e:
                 raise ApiError(str(e)) from None
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        return JSONResponse({**_voice_json(entry),
-                             "warnings": v.warnings_for(str(form.get("engine") or ""))
-                             + transcript_warnings(v.transcript, v.duration, code)})
+        return entry, v.warnings_for(engine) + transcript_warnings(v.transcript, v.duration, code)
+
+    async def add_voice(request: Request):
+        form = await request.form()
+        entry, warnings = await save_voice(
+            form.get("file"), str(form.get("id", "")).strip(), name=str(form.get("name") or ""),
+            gender=str(form.get("gender") or ""), lang=str(form.get("lang") or "en"),
+            transcript=str(form.get("transcript") or ""), engine=str(form.get("engine") or ""))
+        return JSONResponse({**_voice_json(entry), "warnings": warnings})
 
     async def find_voice(request: Request):
         """A video or long recording in, a few clean 6–15 s stretches of speech out (to preview and pick)."""
@@ -1815,45 +1820,51 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         return {"cls": cls, "mode": mode, "lang": lang, "texts": texts, "takes": takes, "description": description,
                 "speaker": speaker, "model": model, "reference": reference, "rank": body.get("rank", True) is not False}
 
+    def gen_cost(prm: dict) -> dict:
+        """What a checked generation (:func:`gen_params`) sends and, where the provider publishes a price, costs."""
+        cls = prm["cls"]
+        model = cls.models[0]["id"] if prm["model"] in ("auto", "latest") and cls.models else prm["model"]
+        return cls.estimate_for(sum(len(t) for t in prm["texts"]), prm["takes"], prm["mode"], model)
+
     async def gen_estimate(request: Request):
         from folivox.voicegen.cloud import COMMERCIAL_NOTICE
 
         prm = gen_params(await request.json())
-        cls = prm["cls"]
-        model = cls.models[0]["id"] if prm["model"] in ("auto", "latest") and cls.models else prm["model"]
-        est = cls.estimate_for(sum(len(t) for t in prm["texts"]), prm["takes"], prm["mode"], model)
-        return JSONResponse({**est, "notice": COMMERCIAL_NOTICE, "terms_url": cls.terms_url})
+        return JSONResponse({**gen_cost(prm), "notice": COMMERCIAL_NOTICE, "terms_url": prm["cls"].terms_url})
 
-    async def gen_start(request: Request):
+    def asr_factory(lang):
+        if "asr" in services:
+            return services["asr"](lang)
+        from folivox.qa.asr import Transcriber
+
+        return Transcriber(language=lang)
+
+    def gen_launch(prm: dict, book_id: str):
+        """Start a checked generation as the manager's voice-generation job; RuntimeError while another job runs."""
         from folivox.ui.gen import GenJob, run_generation
 
+        name = prm["cls"].name
+        gen = make_generator(name, prm["model"])
+        gen.mode = prm["mode"]
+        out_dir = state.data_dir / "gen" / uuid.uuid4().hex[:10]
+        out_dir.mkdir(parents=True)
+        job = GenJob(name, book_id, out_dir, {k: v for k, v in prm.items() if k != "cls"})
+        texts = prm["texts"]
+        state.manager.start_task(job, lambda j: run_generation(j, gen, texts, asr_factory=asr_factory, wave=_wave))
+        state.gen_jobs[job.id] = job
+        return job
+
+    async def gen_start(request: Request):
         body = await request.json()
         prm = gen_params(body)
         if body.get("acknowledged") is not True:
             raise ApiError("Confirm that the text is sent to the provider and billed to your account", 400)
         if state.manager.busy():
             raise ApiError("Another job is running; cancel it or wait", 409)
-        name = prm["cls"].name
-        gen = make_generator(name, prm["model"])
-        gen.mode = prm["mode"]
-        out_dir = state.data_dir / "gen" / uuid.uuid4().hex[:10]
-        out_dir.mkdir(parents=True)
-        job = GenJob(name, str(body.get("book_id") or ""), out_dir,
-                     {k: v for k, v in prm.items() if k != "cls"})
-        texts = prm["texts"]
-
-        def asr_factory(lang):
-            if "asr" in services:
-                return services["asr"](lang)
-            from folivox.qa.asr import Transcriber
-
-            return Transcriber(language=lang)
-
         try:
-            state.manager.start_task(job, lambda j: run_generation(j, gen, texts, asr_factory=asr_factory, wave=_wave))
+            job = gen_launch(prm, str(body.get("book_id") or ""))
         except RuntimeError as e:
             raise ApiError(str(e), 409) from None
-        state.gen_jobs[job.id] = job
         return JSONResponse(job.summary(), status_code=202)
 
     def get_gen_job(request: Request):
@@ -1870,25 +1881,30 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             raise ApiError("Unknown take", 404)
         return FileResponse(path, media_type="audio/wav")
 
-    async def gen_add(request: Request):
+    def gen_keep(job, take_name: str, voice_id: str, *, name: str, gender: str, lang: str) -> catalog.VoiceEntry:
+        """One of a finished generation's takes added to the catalog, with where it came from (blocking)."""
         from folivox import lang as languages
 
-        job = get_gen_job(request)
-        body = await request.json()
-        take = next((t for t in job.takes if t["name"] == body.get("take")), None)
+        take = next((t for t in job.takes if t["name"] == take_name), None)
         if take is None:
             raise ApiError("Pick one of the generated takes", 404)
         cls = gen_class(job.provider)
         try:
-            code = languages.get(str(body.get("lang") or job.params["lang"])).code
-            entry = await asyncio.to_thread(
-                catalog.add, str(body.get("id", "")).strip(), job.out_dir / take["name"], take["text"],
-                name=str(body.get("name") or ""), gender=str(body.get("gender") or ""), lang=code,
+            code = languages.get(lang or job.params["lang"]).code
+            return catalog.add(
+                voice_id, job.out_dir / take["name"], take["text"], name=name, gender=gender, lang=code,
                 source=f"{cls.label} {job.params['model']} (commercial API): "
                        f"{job.params['description'] or job.params['speaker'] or job.params['mode']}",
                 license=cls.license, url=cls.terms_url, commercial=True)
         except (ValueError, FileExistsError) as e:
             raise ApiError(str(e)) from None
+
+    async def gen_add(request: Request):
+        job = get_gen_job(request)
+        body = await request.json()
+        entry = await asyncio.to_thread(
+            gen_keep, job, body.get("take"), str(body.get("id", "")).strip(), name=str(body.get("name") or ""),
+            gender=str(body.get("gender") or ""), lang=str(body.get("lang") or ""))
         return JSONResponse(_voice_json(entry))
 
     # ---- plumbing ---
@@ -2048,7 +2064,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.core = StudioCore(
         handlers={name: scope[name] for name in CORE_HANDLERS},
         build_options=build_options, store_book=store_book, store_text=store_text, library_read=library_read,
-        language_use=language_use, on_done=extra_done)
+        language_use=language_use, save_voice=save_voice, gen_params=gen_params, gen_cost=gen_cost,
+        gen_launch=gen_launch, gen_keep=gen_keep, on_done=extra_done)
     app.state.request_exit = None  # set by `folivox ui`: asks uvicorn to stop
     app.state.watchdog = lifecycle.Watchdog(state, presence)
     app.state.batch_sweeper = markup_routes.BatchSweeper(state, services)  # started with the server (`folivox ui`)

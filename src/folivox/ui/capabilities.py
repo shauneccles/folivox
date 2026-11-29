@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from folivox.ui.ownership import Owners
+from folivox.ui.people import OWNER_ID
 from folivox.voices import VoiceEntry
 
 VoiceKind = Literal["bundled", "recorded", "designed", "public"]
@@ -75,6 +76,14 @@ def voice_kind(entry: VoiceEntry, owners: Owners) -> VoiceKind:
     if origin == "recorded":
         return "recorded"
     return "bundled" if entry.bundled or is_bundled_voice(entry.path or None) else "recorded"
+
+
+def voice_visible(entry: VoiceEntry, pid: str, owners: Owners) -> bool:
+    """Guests see the built-in voices and their own; the owner, every voice."""
+    from folivox.tts.fish_check import is_bundled_voice
+
+    return (pid == OWNER_ID or entry.bundled or is_bundled_voice(entry.path or None)
+            or owners.owner_of("voice", entry.id) == pid)
 
 
 def voice_reason(entry: VoiceEntry, engine: str, owners: Owners) -> str | None:

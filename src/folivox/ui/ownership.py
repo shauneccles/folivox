@@ -50,6 +50,11 @@ class Owners:
             rec = self._records.get(kind, {}).get(oid)
             return rec["pid"] if rec else OWNER_ID
 
+    def has(self, kind: Kind, oid: str) -> bool:
+        """Whether anyone's record is kept for it (the owner's things made before people existed have none)."""
+        with self._lock:
+            return oid in self._records.get(kind, {})
+
     def meta(self, kind: Kind, oid: str) -> dict:
         with self._lock:
             rec = self._records.get(kind, {}).get(oid) or {}

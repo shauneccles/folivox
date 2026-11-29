@@ -1,10 +1,14 @@
-"""The people-aware API: /api/v2/..., each route checks who owns the book or job, then calls the classic handler."""
+"""The people-aware API: /api/v2/..., each route checks who owns the book, job or voice, then calls the classic
+handler."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import re
 import threading
+import unicodedata
 from dataclasses import asdict
 from pathlib import Path
 
@@ -13,20 +17,44 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from folivox import config
+from folivox import voices as catalog
 from folivox.audio.assemble import safe_name
+from folivox.providers import ProviderError
+from folivox.tts.consent import is_public
 from folivox.ui import preflight
 from folivox.ui.allowance import OverAllowance
-from folivox.ui.capabilities import engine_caps
+from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_visible
 from folivox.ui.jobs import Job
 from folivox.ui.ownership import require, visible
-from folivox.ui.people import OWNER_ID
-from folivox.ui.queue import Entry, status
+from folivox.ui.people import OWNER_ID, Person
+from folivox.ui.queue import Entry, new_id, status
 from folivox.ui.sessions import person_of
+from folivox.voices import VoiceEntry
 
 BOOK_HANDLERS = (("/meta", "GET", "get_meta"), ("/meta", "PUT", "put_meta"),
                  ("/pronounce", "GET", "get_pronounce"), ("/pronounce", "PUT", "put_pronounce"),
                  ("/cover", "GET", "get_cover"), ("/audio", "GET", "book_audio"),
                  ("/chapters", "GET", "book_chapters"))
+CONSENT = "Please confirm this is your voice, or the voice of someone who agreed."
+PUBLIC_IS_THE_OWNERS = "Only the studio's owner can add a public figure's voice."
+DESIGN_OFF = "Making voices from a description isn't turned on for you."
+NAME_TAKEN = "That name is taken"
+DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
+# The classic page's transliteration for voice ids (its slug()), so the owner's voices get the ids they always had
+CYRILLIC = dict(zip("абвгдеёжзийклмнопрстуфхцчшщыэюя",
+                    "a b v g d e e zh z i y k l m n o p r s t u f h ts ch sh sch y e yu ya".split(), strict=True))
+
+
+def slug(name: str) -> str:
+    s = unicodedata.normalize("NFD", "".join(CYRILLIC.get(c, c) for c in name.lower()))
+    return re.sub(r"[^a-z0-9]+", "-", re.sub("[\u0300-\u036f]", "", s)).strip("-")[:40]
+
+
+def voice_id(pid: str, name: str) -> str:
+    """A person's voice is "<person>-<name>"; the owner's is the name alone, as upstream names it. A name with no
+    latin letters or digits gets a short hash of itself."""
+    base = slug(name) or hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
+    return base if pid == OWNER_ID else f"{pid}-{base}"[:41].rstrip("-")
 
 
 def routes(ApiError, state) -> list[Route]:
@@ -154,13 +182,24 @@ def routes(ApiError, state) -> list[Route]:
             try:
                 rid = state.ledger.reserve(plan.person, usd, label or plan.book_id)
             except OverAllowance as e:  # another tab's job took the money since the preflight
-                return unprocessable([preflight.Problem(
-                    "over_allowance", f"This would cost about ${usd:.2f}, and you have ${e.left:.2f} left.", True)])
+                return unprocessable([preflight.over_allowance(usd, e.left)])
         payload = {"engine": plan.engine, "voice": plan.voice, "chapters": plan.chapters, "options": options,
                    "confirm_cost": plan.confirm_cost, "rid": rid, "usd": usd}
-        entry = state.queue.submit(plan.person.id, plan.kind, label or plan.book_id, plan.book_id, payload)
-        state.owners.set("job", entry.id, plan.person.id)
+        entry = enqueue(plan.person.id, plan.kind, label or plan.book_id, plan.book_id, payload)
         return JSONResponse(job_item(entry), status_code=202)
+
+    def enqueue(pid: str, kind: str, label: str, book_id: str, payload: dict) -> Entry:
+        """Queue an entry whose owner record is written before it can start; one that cannot be queued gives its
+        reservation (payload["rid"]) back."""
+        eid = new_id()
+        try:
+            state.owners.set("job", eid, pid)
+            return state.queue.submit(pid, kind, label, book_id, payload, entry_id=eid)
+        except BaseException:
+            state.owners.drop("job", eid)
+            if payload.get("rid"):
+                state.ledger.release(payload["rid"])
+            raise
 
     def start_render(entry: Entry) -> Job:
         """A queued render or preview, started as the classic page starts one. A guest whose books are not delivered
@@ -203,10 +242,24 @@ def routes(ApiError, state) -> list[Route]:
     settled: set[str] = set()
     settle_lock = threading.Lock()
 
+    def spent(entry: Entry, job: Job) -> float:
+        """What a job that started cost: a render reports its spending; a voice made from a description is billed
+        for the takes the provider made, all of them when it finished (whether or not one is kept)."""
+        with job.cond:
+            if entry.kind != "voice":
+                return next((e["usd"] for e in reversed(job.events)
+                             if e["type"] == "spend" and e.get("usd") is not None), 0.0)
+            made = sum(1 for e in job.events if e["type"] == "take")
+        usd = entry.payload.get("usd") or 0.0
+        if entry.state == "done":
+            return usd
+        total = job.params["takes"] * len(job.params["texts"])
+        return usd * min(made, total) / total
+
     def settle(entry: Entry, job: Job | None) -> None:
-        """An entry has ended: its reservation becomes what the job last reported spending, or goes back whole when
-        the job never started. A job that reserved nothing (the owner, on an engine with no known price) still has
-        its spending recorded."""
+        """An entry has ended: its reservation becomes what the job spent, or goes back whole when the job never
+        started. A job that reserved nothing (the owner, on an engine with no known price) still has its spending
+        recorded."""
         with settle_lock:
             if entry.id in settled:
                 return
@@ -216,9 +269,7 @@ def routes(ApiError, state) -> list[Route]:
             if rid:
                 state.ledger.release(rid)
             return
-        with job.cond:
-            usd = next((e["usd"] for e in reversed(job.events) if e["type"] == "spend" and e.get("usd") is not None),
-                       0.0)
+        usd = spent(entry, job)
         if rid:
             state.ledger.settle(rid, usd)
         elif usd > 0 and (person := state.people.get(entry.pid)) is not None:
@@ -255,6 +306,220 @@ def routes(ApiError, state) -> list[Route]:
         state.queue.cancel(entry.id)
         return JSONResponse(job_item(entry))
 
+    # ---- voices: the built-in ones for everyone, a person's own for them alone ---------------------------------
+    def engine_for(person: Person, engine: str) -> str:
+        """The engine a voice list is for: the person's default when none is named."""
+        engine = engine or person.default_engine
+        if person.id != OWNER_ID and engine not in person.engines:
+            raise ApiError(preflight.ENGINE_NOT_ALLOWED, 403)
+        try:
+            engine_caps(engine)
+        except ProviderError:
+            raise ApiError(preflight.ENGINE_NOT_ALLOWED, 403) from None
+        return engine
+
+    def voice_item(v: VoiceEntry, engine: str, pid: str) -> dict:
+        from folivox.ui.app import _wave
+
+        reason = voice_reason(v, engine, state.owners)
+        holder = None if v.bundled else state.owners.owner_of("voice", v.id)
+        return {**_wave(v.path), "id": v.id, "name": v.name, "gender": v.gender, "lang": v.lang,
+                "kind": voice_kind(v, state.owners), "mine": holder == pid, "usable": reason is None,
+                "reason": reason, "person": named(holder) if holder else None}
+
+    async def list_voices(request: Request):
+        person = person_of(request)
+        engine = engine_for(person, request.query_params.get("engine", ""))
+        if not engine_caps(engine).local:  # an online engine reads with its provider's voices, as the classic lists
+            request.scope["path_params"] = {**request.path_params, "provider": engine}
+            try:
+                rows = json.loads((await state.core.handlers["gen_voices"](request)).body)["voices"]
+            except ApiError as e:
+                if e.status == 412 and person.id != OWNER_ID:  # no key: the classic words name a setting
+                    raise ApiError(preflight.NO_KEY, 412) from None
+                raise
+            return JSONResponse({"voices": [{"peaks": [], "seconds": 0, **r, "kind": "preset", "mine": False,
+                                             "usable": True, "reason": None, "person": None} for r in rows]})
+
+        def items():
+            return [voice_item(v, engine, person.id) for v in catalog.all_voices()
+                    if voice_visible(v, person.id, state.owners)]
+
+        return JSONResponse({"voices": await asyncio.to_thread(items)})
+
+    def voice_name(raw) -> str:
+        return " ".join(str(raw or "").split())[:60]
+
+    def check_name(pid: str, name: str) -> None:
+        if not name:
+            raise ApiError("Give the voice a name")
+        if pid != OWNER_ID and is_public(name):
+            raise ApiError(PUBLIC_IS_THE_OWNERS)
+
+    claim_lock = threading.Lock()
+
+    def claim(pid: str, name: str, origin: str) -> str:
+        """The id of a person's new voice, held for them before the voice is written, so it is never anyone else's
+        even for a moment. An id already in the catalog or on anyone's record is refused, never overwritten."""
+        check_name(pid, name)
+        vid = voice_id(pid, name)
+        with claim_lock:
+            if catalog.find(vid) is not None or state.owners.has("voice", vid):
+                raise ApiError(NAME_TAKEN, 409)
+            state.owners.set("voice", vid, pid, origin=origin)
+        return vid
+
+    async def add_voice(request: Request):
+        person = person_of(request)
+        form = await request.form()
+        if form.get("consent") != "true":
+            raise ApiError(CONSENT)
+        engine = engine_for(person, str(form.get("engine") or ""))
+        name = voice_name(form.get("name"))
+        vid = claim(person.id, name, "recorded")
+        try:
+            v, warnings = await state.core.save_voice(
+                form.get("file"), vid, name=name, gender=str(form.get("gender") or ""),
+                lang=str(form.get("lang") or "en"), transcript=str(form.get("transcript") or ""), engine=engine)
+        except BaseException:
+            state.owners.drop("voice", vid)
+            raise
+        return JSONResponse({**voice_item(v, engine, person.id), "warnings": warnings})
+
+    def own_voice(request: Request) -> VoiceEntry:
+        """A voice someone added, for its owner (or the studio's) to change; a built-in voice is nobody's."""
+        vid = request.path_params["voice_id"]
+        require(request, "voice", vid)
+        v = next((x for x in catalog.user() if x.id == vid), None)
+        if v is None:
+            raise ApiError("Not found", 404)
+        return v
+
+    async def rename_voice(request: Request):
+        v = own_voice(request)
+        body = await request.json()
+        name = voice_name(body.get("name") if isinstance(body, dict) else "")
+        check_name(state.owners.owner_of("voice", v.id), name)
+        v = await asyncio.to_thread(catalog.rename, v.id, name)
+        person = person_of(request)
+        return JSONResponse(voice_item(v, person.default_engine, person.id))
+
+    async def remove_voice(request: Request):
+        v = own_voice(request)
+        await asyncio.to_thread(catalog.remove, v.id)
+        state.owners.drop("voice", v.id)
+        return JSONResponse({"ok": True})
+
+    async def voice_sample(request: Request):
+        v = catalog.find(request.path_params["voice_id"])
+        if v is None or not voice_visible(v, person_of(request).id, state.owners):
+            raise ApiError("Not found", 404)
+        return await state.core.handlers["voice_sample"](request)
+
+    # ---- voices made from a description: a generation, queued and paid for like a render ------------------------
+    def designer(request: Request) -> Person:
+        person = person_of(request)
+        if not person.may_design:
+            raise ApiError(DESIGN_OFF, 403)
+        return person
+
+    def design_of(person: Person, body) -> tuple[dict, float | None]:
+        """What a description asks for, at the cheapest provider with a key: the classic generation's body, and its
+        price (None: the provider publishes none)."""
+        from folivox import lang as languages
+        from folivox.ui.app import key_state
+        from folivox.voicegen.cloud import cloud_providers
+        from folivox.voices.design import safe_texts
+
+        if not isinstance(body, dict):
+            raise ApiError("The request body must be a JSON object")
+        try:
+            lang = languages.get(str(body.get("lang") or "en")).code
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        texts = safe_texts(lang)[:1]  # what each candidate says
+        if not texts:
+            raise ApiError("Voices can't be made from a description in this language yet.")
+        ask = {"mode": "design", "lang": lang, "texts": texts, "takes": DESIGN_TAKES,
+               "description": str(body.get("description") or "")}
+        offers = []
+        for cls in cloud_providers().values():  # in the registry's order: the first of equal prices wins
+            ks = key_state(cls)
+            if "design" in cls.modes and lang in cls.languages and (ks["key_in_env"] or ks["key_saved"]):
+                gen = {**ask, "provider": cls.name}
+                offers.append((gen, state.core.gen_cost(state.core.gen_params(gen))["usd"]))
+        if not offers:
+            raise ApiError(preflight.NO_KEY_OWNER if person.id == OWNER_ID else preflight.NO_KEY, 412)
+        return min(offers, key=lambda o: (o[1] is None, o[1] or 0.0))
+
+    async def design_estimate(request: Request):
+        person = designer(request)
+        gen, usd = design_of(person, await request.json())
+        return JSONResponse({"usd": usd, "provider": gen["provider"]})
+
+    async def design_voice(request: Request):
+        person = designer(request)
+        body = await request.json()
+        gen, usd = design_of(person, body)
+        confirmed = isinstance(body, dict) and body.get("confirm_cost") is True
+        problems = preflight.spend_problems(person, usd, confirmed, state.ledger.left(person))
+        if problems:
+            return unprocessable(problems)
+        label = f"Voice: {voice_name(gen['description'])[:40]}"
+        rid = None
+        if usd:
+            try:
+                rid = state.ledger.reserve(person, usd, label)
+            except OverAllowance as e:
+                return unprocessable([preflight.over_allowance(usd, e.left)])
+        entry = enqueue(person.id, "voice", label, "", {"gen": gen, "rid": rid, "usd": usd})
+        return JSONResponse(job_item(entry), status_code=202)
+
+    def start_design(entry: Entry) -> Job:
+        person = state.people.get(entry.pid)
+        if person is None or person.revoked or not person.may_design:
+            raise ValueError(DESIGN_OFF)
+        return state.core.gen_launch(state.core.gen_params(entry.payload["gen"]), "")
+
+    state.queue.register("voice", start_design)
+
+    def made(request: Request):
+        """The generation a person's design entry became, once its takes are there."""
+        entry = entry_of(request)
+        if entry.kind != "voice":
+            raise ApiError("Not found", 404)
+        job = state.gen_jobs.get(entry.job_id) if entry.job_id else None
+        if job is None or not job.takes:
+            raise ApiError("The voices aren't made yet", 409)
+        return entry, job
+
+    async def design_take(request: Request):
+        _, job = made(request)
+        i = request.path_params["i"]
+        if not 0 <= i < len(job.takes):
+            raise ApiError("Unknown take", 404)
+        request.scope["path_params"] = {**request.path_params, "job_id": job.id, "name": job.takes[i]["name"]}
+        return await state.core.handlers["gen_take"](request)
+
+    async def keep_design(request: Request):
+        entry, job = made(request)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ApiError("The request body must be a JSON object")
+        i = body.get("take")
+        if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(job.takes):
+            raise ApiError("Pick one of the voices made", 404)
+        name = voice_name(body.get("name"))
+        vid = claim(entry.pid, name, "designed")  # the voice is its maker's, whoever keeps it
+        try:
+            v = await asyncio.to_thread(state.core.gen_keep, job, job.takes[i]["name"], vid, name=name,
+                                        gender=str(body.get("gender") or ""), lang="")
+        except BaseException:
+            state.owners.drop("voice", vid)
+            raise
+        person = person_of(request)
+        return JSONResponse(voice_item(v, person.default_engine, person.id))
+
     def to_job(name: str):
         """A classic job route, for the job a queued entry became."""
         async def handler(request: Request):
@@ -283,7 +548,16 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/jobs/{entry_id}", get_job),
            Route("/api/v2/jobs/{entry_id}/events", to_job("job_events")),
            Route("/api/v2/jobs/{entry_id}/cancel", cancel_job, methods=["POST"]),
-           Route("/api/v2/jobs/{entry_id}/chapters/{n:int}", to_job("job_chapter"))]
+           Route("/api/v2/jobs/{entry_id}/chapters/{n:int}", to_job("job_chapter")),
+           Route("/api/v2/voices", list_voices),
+           Route("/api/v2/voices", add_voice, methods=["POST"]),
+           Route("/api/v2/voices/design/estimate", design_estimate, methods=["POST"]),
+           Route("/api/v2/voices/design", design_voice, methods=["POST"]),
+           Route("/api/v2/voices/design/{entry_id}/takes/{i:int}", design_take),
+           Route("/api/v2/voices/design/{entry_id}/keep", keep_design, methods=["POST"]),
+           Route("/api/v2/voices/{voice_id}", rename_voice, methods=["PATCH"]),
+           Route("/api/v2/voices/{voice_id}", remove_voice, methods=["DELETE"]),
+           Route("/api/v2/voices/{voice_id}/sample", voice_sample)]
     for suffix, method, name in BOOK_HANDLERS:
         out.append(Route(f"/api/v2/books/{{book_id}}{suffix}", delegate(name), methods=[method]))
     return out

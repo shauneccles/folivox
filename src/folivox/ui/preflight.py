@@ -14,7 +14,7 @@ from typing import Literal
 
 from folivox.providers import ProviderError
 from folivox.ui.capabilities import EngineCaps, engine_caps
-from folivox.ui.people import OWNER_ID, Person
+from folivox.ui.people import Person
 from folivox.voices import VoiceEntry
 
 NO_CHAPTERS = "Pick at least one chapter."
@@ -114,6 +114,24 @@ def spending_cap(options: dict) -> float | None:
         return None  # not a number: building the render options says so
 
 
+def over_allowance(usd: float, left: float) -> Problem:
+    return Problem("over_allowance", f"This would cost about {_usd(usd)}, and you have {_usd(left)} left.", True)
+
+
+def spend_problems(person: Person, usd: float | None, confirmed: bool, left: float | None) -> list[Problem]:
+    """What stops a paid action before anything is sent: a cost not confirmed, a price nobody knows (a guest's
+    allowance cannot hold it), an allowance it would pass. ``left`` None: unlimited (the owner)."""
+    out = []
+    if not confirmed:
+        out.append(Problem("cost_unconfirmed", COST_UNKNOWN_UNCONFIRMED if usd is None
+                           else f"This costs about {_usd(usd)}. Tick to confirm.", True, "confirm_cost"))
+    if person.role != "owner" and usd is None:
+        out.append(Problem("price_unknown", PRICE_UNKNOWN, True))
+    if left is not None and usd is not None and usd > left + 1e-9:
+        out.append(over_allowance(usd, left))
+    return out
+
+
 def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     out: list[Problem] = []
 
@@ -156,14 +174,7 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     options = _applicable(caps, plan.options)
     est = env.estimate(plan.book_id, plan.engine, plan.chapters, plan.kind, options)
     if caps.paid:
-        if not plan.confirm_cost:
-            problem("cost_unconfirmed", COST_UNKNOWN_UNCONFIRMED if est.usd is None
-                    else f"This costs about {_usd(est.usd)}. Tick to confirm.", "confirm_cost")
-        if not owner and est.usd is None:  # an allowance cannot be held against a price nobody knows
-            problem("price_unknown", PRICE_UNKNOWN)
-        left = env.left(plan.person)
-        if left is not None and est.usd is not None and est.usd > left + 1e-9:
-            problem("over_allowance", f"This would cost about {_usd(est.usd)}, and you have {_usd(left)} left.")
+        out.extend(spend_problems(plan.person, est.usd, plan.confirm_cost, env.left(plan.person)))
         cap = spending_cap(options)
         if owner and cap is not None and est.usd is not None and cap < est.usd:
             problem("cap_below_estimate", f"The spending cap is below the estimate of {_usd(est.usd)}.", "raise_cap")
@@ -209,11 +220,11 @@ def studio_env(state) -> Env:
     from folivox import voices as catalog
     from folivox.lang import usage
     from folivox.pipeline import is_cloud
-    from folivox.tts import builds, cost, fish_check, licences
+    from folivox.tts import builds, cost, licences
     from folivox.tts import runtime as tts_runtime
     from folivox.tts.cloud import CHARS_PER_SECOND, generator_class
     from folivox.ui.app import PREVIEW_CHARS, key_state
-    from folivox.ui.capabilities import voice_reason
+    from folivox.ui.capabilities import voice_reason, voice_visible
 
     hardware = functools.cache(builds.detect_hardware)
 
@@ -240,13 +251,8 @@ def studio_env(state) -> Env:
         return builds.memory_gate(b, hardware()) if b is not None else None
 
     def voice(person: Person, voice_id: str) -> VoiceEntry | None:
-        """Guests use the built-in voices and their own; the owner, every voice."""
         v = catalog.find(voice_id)
-        if v is None or person.id == OWNER_ID:
-            return v
-        if v.bundled or fish_check.is_bundled_voice(v.path or None):
-            return v
-        return v if state.owners.owner_of("voice", v.id) == person.id else None
+        return v if v is not None and voice_visible(v, person.id, state.owners) else None
 
     def key_present(engine: str) -> bool:
         ks = key_state(generator_class(engine))

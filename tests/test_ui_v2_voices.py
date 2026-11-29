@@ -1,0 +1,380 @@
+"""Voices on /api/v2: built-in voices for everyone, a person's own voices for them alone, and voices made from a
+description, paid for from the allowance."""
+from __future__ import annotations
+
+import io
+import time
+
+import numpy as np
+import pytest
+
+pytest.importorskip("starlette")
+pytest.importorskip("multipart")
+import soundfile as sf  # noqa: E402
+from starlette.testclient import TestClient  # noqa: E402
+
+from folivox import config  # noqa: E402
+from folivox import voices as catalog  # noqa: E402
+from folivox.ui import preflight  # noqa: E402
+from folivox.ui.app import create_app  # noqa: E402
+from folivox.ui.capabilities import BUNDLED_ON_FISH  # noqa: E402
+from folivox.voicegen.cloud import CloudError, cloud_providers  # noqa: E402
+from folivox.voicegen.cloud_apis import ElevenLabs, Gemini  # noqa: E402
+from folivox.voices.design import safe_texts  # noqa: E402
+
+TOKEN = "network-token-0123456789"
+BASE = "http://192.168.1.20:8765"
+OWNER = {"X-Folivox-Token": TOKEN}
+TEXT = "In the morning a light mist rose above the river. The old bridge slowly appeared out of the haze."
+WARM = "A warm, unhurried older woman with a low voice and a gentle Irish lilt"
+CONSENT = "Please confirm this is your voice, or the voice of someone who agreed."
+SPOKEN = len(safe_texts("en")[0])  # what a made voice says: the first built-in English text
+GEMINI_USD = Gemini.estimate_for(SPOKEN, 3, "design", Gemini.models[0]["id"])["usd"]
+
+
+def until(cond, timeout=10.0):
+    end = time.time() + timeout
+    while not cond():
+        assert time.time() < end, "timed out"
+        time.sleep(0.02)
+
+
+def wav(seconds=7.0) -> bytes:
+    buf = io.BytesIO()
+    t = np.arange(int(24000 * seconds)) / 24000
+    sf.write(buf, (0.3 * np.sin(2 * np.pi * 180 * t)).astype("float32"), 24000, format="WAV")
+    return buf.getvalue()
+
+
+class FakeGen:
+    """Stands in for a cloud generator (as in test_ui_gen): a 7 s tone per take."""
+
+    def __init__(self, cls):
+        self.name, self.label, self.modes, self.mode = cls.name, cls.label, cls.modes, cls.modes[0]
+        self.model, self.local, self.seen, self.fail_after = cls.models[0]["id"], False, [], None
+
+    def generate(self, jobs, progress=None):
+        for j in jobs:
+            if self.fail_after is not None and len(self.seen) >= self.fail_after:
+                raise CloudError("The provider refused the request", "server")
+            self.seen.append(j)
+            sf.write(str(j.out), (0.2 * np.sin(np.arange(24000 * 7) / 15)).astype("float32"), 24000)
+            if progress:
+                progress(j, 0.1)
+        return [j.out for j in jobs]
+
+
+class FakeASR:
+    def transcribe(self, audio, sr):
+        return safe_texts("en")[0]
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setattr("folivox.voices.user_voices_dir", lambda: tmp_path / "voices")
+    monkeypatch.setattr("folivox.config.keychain_get", lambda n: None)
+    for cls in cloud_providers().values():
+        monkeypatch.delenv(cls.key_env, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    config.load.cache_clear()
+    s = Studio(tmp_path)
+    yield s
+    s.app.state.ui.queue.stop()
+    config.load.cache_clear()
+
+
+class Studio:
+    def __init__(self, tmp_path):
+        self.gen = FakeGen(Gemini)
+        self.app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True,
+                              render=lambda b, o, e: o.output,
+                              services={"generator": lambda n, model="": self.gen, "asr": lambda lang: FakeASR()})
+        self.app.state.ui.queue.start()
+        self.owner = TestClient(self.app, base_url=BASE, follow_redirects=False, headers=OWNER)
+
+    @property
+    def ui(self):
+        return self.app.state.ui
+
+    def guest(self, name="Ann", **fields):
+        p, code = self.ui.people.invite(name)
+        if fields:
+            self.ui.people.update(p.id, **fields)
+        c = TestClient(self.app, base_url=BASE, follow_redirects=False)
+        assert c.post(f"/join/{code}").status_code == 303
+        return c, self.ui.people.get(p.id)
+
+    def designer(self, name="Ann", **fields):
+        return self.guest(name, **{"may_design": True, "allowance_usd": 5.0, **fields})
+
+
+def record(c, name="Ann reads", **over):
+    data = {"name": name, "gender": "f", "lang": "en", "consent": "true", "transcript": TEXT, **over}
+    return c.post("/api/v2/voices", data=data, files={"file": ("me.wav", wav(), "audio/wav")})
+
+
+def recorded(c, name="Ann reads", **over) -> dict:
+    r = record(c, name, **over)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def listed(c, engine="cosyvoice3") -> dict[str, dict]:
+    r = c.get(f"/api/v2/voices?engine={engine}")
+    assert r.status_code == 200, r.text
+    return {v["id"]: v for v in r.json()["voices"]}
+
+
+def design(c, **over):
+    return c.post("/api/v2/voices/design", json={"description": WARM, "lang": "en", "confirm_cost": True, **over})
+
+
+def made(studio, c, **over) -> dict:
+    """A finished generation of the person's: its queue entry."""
+    r = design(c, **over)
+    assert r.status_code == 202, r.text
+    eid = r.json()["id"]
+    until(lambda: c.get(f"/api/v2/jobs/{eid}").json()["state"] == "done")
+    return c.get(f"/api/v2/jobs/{eid}").json()
+
+
+BUILT_IN = {v.id for v in catalog.bundled()}
+
+
+def test_fish_list_marks_bundled_unusable_with_reason(studio):
+    ann, _ = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    fish = listed(ann, "fish-s2")
+    some = next(iter(BUILT_IN))
+    assert BUILT_IN <= set(fish)
+    assert fish[some]["kind"] == "bundled" and fish[some]["mine"] is False
+    assert fish[some]["usable"] is False and fish[some]["reason"] == BUNDLED_ON_FISH
+    assert set(fish[some]) >= {"id", "name", "gender", "lang", "kind", "mine", "usable", "reason", "peaks", "seconds"}
+    cosy = listed(ann, "cosyvoice3")
+    assert all(cosy[v]["usable"] and cosy[v]["reason"] is None for v in BUILT_IN)
+
+
+def test_list_refuses_an_engine_not_offered(studio):
+    ann, _ = studio.guest()
+    r = ann.get("/api/v2/voices?engine=fish-s2")
+    assert r.status_code == 403 and r.json() == {"error": "This engine isn't available to you."}
+    assert set(listed(ann, "")) >= BUILT_IN  # no engine: the person's default one
+
+
+def test_cloud_engine_lists_the_providers_voices(studio):
+    class Presets(FakeGen):
+        names = {"Kore": "Kore"}
+
+        def speakers(self, lang=None):
+            return {"Kore": ("", "f"), "Puck": ("", "m")}
+
+    studio.gen = Presets(Gemini)
+    vs = listed(studio.owner, "gemini")
+    assert set(vs) == {"Kore", "Puck"}
+    assert vs["Kore"]["usable"] is True and vs["Kore"]["reason"] is None and vs["Kore"]["gender"] == "f"
+    assert vs["Kore"]["kind"] == "preset" and vs["Kore"]["mine"] is False
+    ann, _ = studio.guest(engines=["openai"])  # no key for it
+    r = ann.get("/api/v2/voices?engine=openai")
+    assert r.status_code == 412 and r.json() == {"error": preflight.NO_KEY}
+
+
+def test_guest_sees_builtins_and_own_only(studio):
+    ann, ann_p = studio.guest()
+    bob, bob_p = studio.guest("Bob")
+    a, b = recorded(ann), recorded(bob, "Bob reads")
+    o = recorded(studio.owner, "Narrator")
+    assert o["id"] == "narrator" and a["id"] == f"{ann_p.id}-ann-reads"  # the owner keeps upstream's ids
+    assert set(listed(ann)) == BUILT_IN | {a["id"]} and listed(ann)[a["id"]]["mine"] is True
+    assert set(listed(bob)) == BUILT_IN | {b["id"]}
+    every = listed(studio.owner)
+    assert set(every) == BUILT_IN | {a["id"], b["id"], o["id"]}
+    assert every[a["id"]]["person"] == {"id": ann_p.id, "name": "Ann"} and every[a["id"]]["mine"] is False
+    assert every[o["id"]]["person"] == {"id": "owner", "name": "Owner"} and every[o["id"]]["mine"] is True
+    assert ann.get(f"/api/v2/voices/{b['id']}/sample").status_code == 404
+    assert ann.get(f"/api/v2/voices/{next(iter(BUILT_IN))}/sample").status_code == 200
+
+
+def test_record_requires_consent(studio):
+    ann, _ = studio.guest()
+    for consent in ({}, {"consent": "false"}, {"consent": "yes"}):
+        data = {"name": "Ann reads", "lang": "en", "transcript": TEXT, **consent}
+        r = ann.post("/api/v2/voices", data=data, files={"file": ("me.wav", wav(), "audio/wav")})
+        assert r.status_code == 400 and r.json() == {"error": CONSENT}, consent
+    assert catalog.user() == [] and studio.ui.owners.ids_of("voice", "owner") == set()
+
+
+def test_guest_cannot_add_public(studio):
+    ann, _ = studio.guest()
+    r = record(ann, "Famous Reader (public)")
+    assert r.status_code == 400 and r.json() == {"error": "Only the studio's owner can add a public figure's voice."}
+    assert catalog.user() == []
+    mine = recorded(ann)
+    r = ann.patch(f"/api/v2/voices/{mine['id']}", json={"name": "Famous Reader (public)"})
+    assert r.status_code == 400 and listed(ann)[mine["id"]]["name"] == "Ann reads"
+    public = recorded(studio.owner, "Famous Reader (public)")
+    assert public["kind"] == "public"
+
+
+def test_recorded_voice_usable_on_fish(studio):
+    ann, ann_p = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    v = recorded(ann)
+    assert studio.ui.owners.owner_of("voice", v["id"]) == ann_p.id
+    assert studio.ui.owners.meta("voice", v["id"]) == {"origin": "recorded"}
+    fish = listed(ann, "fish-s2")[v["id"]]
+    assert (fish["kind"], fish["mine"], fish["usable"], fish["reason"]) == ("recorded", True, True, None)
+    assert fish["peaks"] and fish["seconds"] > 5 and fish["lang"] == "en" and fish["gender"] == "f"
+    sample = ann.get(f"/api/v2/voices/{v['id']}/sample")
+    assert sample.status_code == 200 and sample.content[:4] == b"fLaC"
+
+
+def test_a_taken_name_is_refused(studio):
+    ann, _ = studio.guest()
+    first = recorded(ann)
+    r = record(ann)
+    assert r.status_code == 409 and r.json() == {"error": "That name is taken"}
+    assert record(studio.owner, next(iter(BUILT_IN))).status_code == 409  # a built-in voice's id
+    studio.ui.owners.set("voice", "narrator", "g-someone")  # another person's, even with its voice gone
+    assert record(studio.owner, "Narrator").status_code == 409
+    assert [v.id for v in catalog.user()] == [first["id"]]
+
+
+def test_rename_delete_own_only(studio):
+    ann, ann_p = studio.guest()
+    bob, _ = studio.guest("Bob")
+    v = recorded(ann)
+    assert bob.patch(f"/api/v2/voices/{v['id']}", json={"name": "Mine now"}).status_code == 404
+    assert bob.delete(f"/api/v2/voices/{v['id']}").status_code == 404
+    assert ann.patch(f"/api/v2/voices/{next(iter(BUILT_IN))}", json={"name": "Mine"}).status_code == 404
+    r = ann.patch(f"/api/v2/voices/{v['id']}", json={"name": "  Morning   voice "})
+    assert r.status_code == 200 and r.json()["name"] == "Morning voice" and r.json()["id"] == v["id"]
+    assert listed(ann)[v["id"]]["name"] == "Morning voice"
+    assert ann.patch(f"/api/v2/voices/{v['id']}", json={"name": " "}).status_code == 400
+    assert ann.delete(f"/api/v2/voices/{v['id']}").status_code == 200
+    assert v["id"] not in listed(ann) and catalog.user() == []
+    assert studio.ui.owners.ids_of("voice", ann_p.id) == set()
+
+
+def test_design_off_by_default_403(studio):
+    ann, _ = studio.guest(allowance_usd=5.0)
+    off = {"error": "Making voices from a description isn't turned on for you."}
+    r = ann.post("/api/v2/voices/design/estimate", json={"description": WARM, "lang": "en"})
+    assert r.status_code == 403 and r.json() == off
+    r = design(ann)
+    assert r.status_code == 403 and r.json() == off
+    assert studio.ui.queue.entries(None) == [] and studio.ui.ledger.open_reservations() == []
+
+
+def test_design_estimate_picks_the_cheapest_provider_with_a_key(studio, monkeypatch):
+    ann, _ = studio.designer()
+    r = ann.post("/api/v2/voices/design/estimate", json={"description": WARM, "lang": "en"})
+    assert r.status_code == 200 and r.json() == {"usd": GEMINI_USD, "provider": "gemini"}
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")  # dearer, and now the only one with a key
+    eleven = ElevenLabs.estimate_for(SPOKEN, 3, "design", ElevenLabs.models[0]["id"])["usd"]
+    assert eleven > GEMINI_USD
+    r = ann.post("/api/v2/voices/design/estimate", json={"description": WARM, "lang": "en"})
+    assert r.json() == {"usd": eleven, "provider": "elevenlabs"}
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    assert ann.post("/api/v2/voices/design/estimate", json={"description": WARM, "lang": "en"}).json()["provider"] \
+        == "gemini"
+    assert ann.post("/api/v2/voices/design/estimate", json={"description": "short", "lang": "en"}).status_code == 400
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.delenv("ELEVENLABS_API_KEY")
+    r = ann.post("/api/v2/voices/design/estimate", json={"description": WARM, "lang": "en"})
+    assert r.status_code == 412 and r.json() == {"error": preflight.NO_KEY}
+
+
+def test_design_needs_the_cost_confirmed(studio):
+    ann, _ = studio.designer()
+    r = design(ann, confirm_cost=False)
+    assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["cost_unconfirmed"]
+    assert studio.ui.queue.entries(None) == []
+
+
+def test_design_over_allowance_refused(studio):
+    ann, _ = studio.designer(allowance_usd=GEMINI_USD / 2)
+    r = design(ann)
+    assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["over_allowance"]
+    assert studio.ui.queue.entries(None) == [] and studio.ui.ledger.open_reservations() == []
+
+
+def test_design_keep_adds_designed_voice_and_settles(studio):
+    ann, ann_p = studio.designer(engines=["cosyvoice3", "fish-s2"])
+    r = design(ann)
+    assert r.status_code == 202, r.text
+    entry = r.json()
+    assert entry["kind"] == "voice" and entry["pid"] == ann_p.id and entry["person"]["name"] == "Ann"
+    assert [(x["pid"], x["usd"]) for x in studio.ui.ledger.open_reservations()] == [(ann_p.id, GEMINI_USD)]
+    assert studio.ui.owners.owner_of("job", entry["id"]) == ann_p.id
+    until(lambda: ann.get(f"/api/v2/jobs/{entry['id']}").json()["state"] == "done")
+    assert studio.gen.mode == "design" and studio.gen.seen[0].description == WARM
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(GEMINI_USD)  # the provider bills the takes made
+    take = ann.get(f"/api/v2/voices/design/{entry['id']}/takes/0")
+    assert take.status_code == 200 and take.content[:4] == b"RIFF"
+    assert ann.get(f"/api/v2/voices/design/{entry['id']}/takes/9").status_code == 404
+    r = ann.post(f"/api/v2/voices/design/{entry['id']}/keep", json={"take": 0, "name": "Warm Lady"})
+    assert r.status_code == 200, r.text
+    v = r.json()
+    assert v["id"] == f"{ann_p.id}-warm-lady" and v["kind"] == "designed" and v["mine"] is True
+    assert studio.ui.owners.meta("voice", v["id"]) == {"origin": "designed"}
+    assert listed(ann, "fish-s2")[v["id"]]["usable"] is True
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(GEMINI_USD)
+    r = ann.post(f"/api/v2/voices/design/{entry['id']}/keep", json={"take": 1, "name": "Warm Lady"})
+    assert r.status_code == 409
+
+
+def test_design_cancelled_before_it_starts_costs_nothing(studio):
+    ann, ann_p = studio.designer()
+    studio.ui.queue.stop()  # nothing starts
+    e = design(ann).json()
+    assert studio.ui.ledger.left(ann_p) == pytest.approx(5.0 - GEMINI_USD)
+    assert ann.post(f"/api/v2/jobs/{e['id']}/cancel").json()["state"] == "cancelled"
+    assert studio.ui.ledger.open_reservations() == [] and studio.ui.ledger.spent(ann_p) == 0
+
+
+def test_design_that_fails_is_billed_for_the_takes_made(studio):
+    ann, ann_p = studio.designer()
+    studio.gen.fail_after = 1
+    e = design(ann).json()
+    until(lambda: ann.get(f"/api/v2/jobs/{e['id']}").json()["state"] == "error")
+    assert "refused" in ann.get(f"/api/v2/jobs/{e['id']}").json()["error"]
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(GEMINI_USD / 3)  # one take of three
+    r = ann.post(f"/api/v2/voices/design/{e['id']}/keep", json={"take": 0, "name": "Half"})
+    assert r.status_code == 409 and r.json() == {"error": "The voices aren't made yet"}
+
+
+VOICE_ROUTES = [("GET", "/sample", None), ("PATCH", "", {"name": "Taken"}), ("DELETE", "", None)]
+
+
+@pytest.mark.parametrize("method,suffix,body", VOICE_ROUTES)
+def test_route_matrix_hides_other_peoples_voices(studio, method, suffix, body):
+    ann, _ = studio.guest()
+    bob, _ = studio.guest("Bob")
+    theirs, owners = recorded(bob, "Bob reads")["id"], recorded(studio.owner, "Narrator")["id"]
+    send = {"json": body} if body else {}
+    for vid in (theirs, owners, "nope"):
+        r = ann.request(method, f"/api/v2/voices/{vid}{suffix}", **send)
+        assert r.status_code == 404 and r.json() == {"error": "Not found"}, (vid, r.text)
+    r = ann.request(method, f"/api/v2/voices/{recorded(ann)['id']}{suffix}", **send)
+    assert r.status_code == 200, r.text
+    r = studio.owner.request(method, f"/api/v2/voices/{theirs}{suffix}", **send)
+    assert r.status_code == 200, r.text  # the owner looks after everyone's
+
+
+DESIGN_ROUTES = [("GET", "/takes/0", None), ("POST", "/keep", {"take": 0, "name": "Kept"})]
+
+
+@pytest.mark.parametrize("method,suffix,body", DESIGN_ROUTES)
+def test_route_matrix_hides_other_peoples_designs(studio, method, suffix, body):
+    ann, _ = studio.designer()
+    bob, _ = studio.designer("Bob")
+    theirs = made(studio, bob)["id"]
+    own = made(studio, ann)["id"]
+    send = {"json": body} if body else {}
+    for eid in (theirs, "nope"):
+        r = ann.request(method, f"/api/v2/voices/design/{eid}{suffix}", **send)
+        assert r.status_code == 404 and r.json() == {"error": "Not found"}, (eid, r.text)
+    r = ann.request(method, f"/api/v2/voices/design/{own}{suffix}", **send)
+    assert r.status_code == 200, r.text

@@ -43,6 +43,10 @@ class Entry:
         return {k: v for k, v in asdict(self).items() if k != "payload"}
 
 
+def new_id() -> str:
+    return secrets.token_hex(6)
+
+
 def status(position: int | None) -> str | None:
     """What a waiting entry's place in line says: the next one waits for the job that is running."""
     if position is None:
@@ -83,12 +87,19 @@ class JobQueue:
     def register(self, kind: str, fn: Callable[[Entry], Job]) -> None:
         self._kinds[kind] = fn
 
-    def submit(self, pid: str, kind: str, label: str, book_id: str, payload: dict) -> Entry:
-        entry = Entry(id=secrets.token_hex(6), pid=pid, kind=kind, label=label, book_id=book_id, created=time.time(),
+    def submit(self, pid: str, kind: str, label: str, book_id: str, payload: dict,
+               entry_id: str | None = None) -> Entry:
+        """Queue an entry (``entry_id``: one from :func:`new_id`, for records written before it can start). An
+        entry that cannot be saved is not queued."""
+        entry = Entry(id=entry_id or new_id(), pid=pid, kind=kind, label=label, book_id=book_id, created=time.time(),
                       payload=payload)
         with self._lock:
             self._entries.append(entry)
-            self._save()
+            try:
+                self._save()
+            except BaseException:
+                self._entries.remove(entry)
+                raise
         self._wake.set()
         return entry
 
