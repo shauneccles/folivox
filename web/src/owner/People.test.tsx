@@ -1,0 +1,221 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure, ApiProvider, type Api } from "../api/client";
+import type { EngineCaps, Entry, Me, Person, Template, Voice } from "../api/types";
+import { copy } from "../copy";
+import { MeContext } from "../shell/useMe";
+import { People } from "./People";
+import { Queue } from "./Queue";
+
+const COSY: EngineCaps = {
+  name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded"], speed: true,
+  device: true, quality_check: true,
+};
+const FISH: EngineCaps = { ...COSY, name: "fish-s2", label: "Fish S2 Pro", voice_kinds: ["recorded"] };
+
+const OWNER_ME: Me = {
+  id: "o", name: "Olly", role: "owner", engines: [COSY, FISH], default_engine: "cosyvoice3", default_voice: "bella",
+  may_design: true, deliver_abs: false, allowance: { usd: 0, period: "once", left: null },
+};
+
+const TEMPLATE: Template = {
+  engines: ["cosyvoice3"], default_engine: "cosyvoice3", default_voice: "bella", may_design: false, allowance_usd: 5,
+  allowance_period: "month", deliver_abs: false,
+};
+const person = (over: Partial<Person>): Person => ({
+  ...TEMPLATE, id: "g1", name: "Gina", role: "guest", created: 0, revoked: false, spent: 1.25, left: 3.75, ...over,
+});
+const OWNER_ROW = person({ id: "o", name: "Olly", role: "owner", engines: ["cosyvoice3", "fish-s2"], left: null, spent: 0 });
+const GINA = person({});
+
+const voice = (over: Partial<Voice>): Voice => ({
+  id: "x", name: "X", gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null,
+  peaks: [], seconds: 3, ...over,
+});
+const BELLA = voice({ id: "bella", name: "Bella" });
+const ADAM = voice({ id: "adam", name: "Adam", gender: "m" });
+
+function fake(extra: Partial<Api> = {}): Api {
+  return {
+    me: async () => OWNER_ME,
+    people: async () => [OWNER_ROW, GINA],
+    template: async () => TEMPLATE,
+    voices: async () => [BELLA, ADAM],
+    ...extra,
+  } as unknown as Api;
+}
+
+function page(api: Api, ui = <People />) {
+  return render(<ApiProvider api={api}><MeContext.Provider value={OWNER_ME}>{ui}</MeContext.Provider></ApiProvider>);
+}
+
+/** The open dialog with this title (jsdom gives a popover dialog no accessible name, so its title is read). */
+function titled(title: string) {
+  return waitFor(() => {
+    const found = screen.queryAllByRole("dialog", { hidden: true })
+      .find((d) => document.getElementById(d.getAttribute("aria-labelledby") ?? "")?.textContent === title);
+    if (!found) throw new Error(`no dialog titled ${title}`);
+    return found;
+  });
+}
+
+const entry = (over: Partial<Entry>): Entry => ({
+  id: "e1", pid: "g1", kind: "render", label: "Moby", book_id: "b1", created: 0, state: "waiting", job_id: null, error: null,
+  person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, ...over,
+});
+
+afterEach(() => {
+  Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+});
+
+describe("People", () => {
+  it("lists everyone with their readers and what is spent, and hides the owner's actions", async () => {
+    page(fake());
+    const row = (await screen.findByRole("row", { name: /Gina/ }));
+    expect(within(row).getByText("CosyVoice 3")).toBeTruthy();
+    expect(within(row).getByText(copy.people.allowanceLine(5, "month", 1.25))).toBeTruthy();
+    const owner = screen.getByRole("row", { name: /Olly/ });
+    expect(within(owner).queryByRole("button")).toBeNull();
+  });
+
+  it("invite shows link once with copy", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const invite = vi.fn(async (name: string) => ({ person: person({ id: "g2", name }), link: "https://studio/in/abc123" }));
+    page(fake({ invite }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.invite }));
+    const dialog = await titled(copy.people.inviteHeading);
+    fireEvent.change(within(dialog).getByLabelText(copy.people.inviteName), { target: { value: "Hal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.inviteCreate, hidden: true }));
+    await waitFor(() => expect((within(dialog).getByLabelText(copy.people.link) as HTMLInputElement).value).toBe("https://studio/in/abc123"));
+    expect(invite).toHaveBeenCalledWith("Hal");
+    expect(within(dialog).getByText(copy.people.linkNote)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.copy, hidden: true }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://studio/in/abc123"));
+    // closing it forgets the link: opening again asks for a name
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.done, hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: copy.people.invite }));
+    const again = await titled(copy.people.inviteHeading);
+    expect(within(again).queryByLabelText(copy.people.link)).toBeNull();
+    expect(within(again).getByLabelText(copy.people.inviteName)).toBeTruthy();
+  });
+
+  it("has no Copy button when the browser has no clipboard", async () => {
+    page(fake({ invite: async (name: string) => ({ person: person({ name }), link: "https://studio/in/z" }) }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.invite }));
+    const dialog = await titled(copy.people.inviteHeading);
+    fireEvent.change(within(dialog).getByLabelText(copy.people.inviteName), { target: { value: "Hal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.inviteCreate, hidden: true }));
+    await within(dialog).findByLabelText(copy.people.link);
+    expect(within(dialog).queryByRole("button", { name: copy.people.copy, hidden: true })).toBeNull();
+  });
+
+  it("a new link for someone is shown in a dialog", async () => {
+    const relink = vi.fn(async () => ({ link: "https://studio/in/new" }));
+    page(fake({ relink }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.newLinkFor("Gina") }));
+    const dialog = await titled(copy.people.linkHeading("Gina"));
+    expect((within(dialog).getByLabelText(copy.people.link) as HTMLInputElement).value).toBe("https://studio/in/new");
+    expect(relink).toHaveBeenCalledWith("g1");
+  });
+
+  it("editor only offers default voices usable with the default engine", async () => {
+    const voices = vi.fn(async (engine?: string) =>
+      engine === "fish-s2"
+        ? [voice({ id: "bella", name: "Bella", usable: false, reason: "Needs a recorded voice." }), voice({ id: "mine", name: "Mine", kind: "recorded" })]
+        : [BELLA, ADAM]);
+    const updatePerson = vi.fn(async (_id: string, c: Partial<Template>) => ({ ...GINA, ...c }));
+    page(fake({ voices, updatePerson }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
+    const dialog = await titled(copy.people.editHeading("Gina"));
+    await waitFor(() => expect(voices).toHaveBeenCalledWith("cosyvoice3"));
+    // allow fish, then make it the default reader
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Fish S2 Pro", hidden: true }));
+    fireEvent.click(within(dialog).getByRole("combobox", { name: copy.people.editorEngine, hidden: true }));
+    fireEvent.click(await screen.findByRole("option", { name: "Fish S2 Pro", hidden: true }));
+    await waitFor(() => expect(voices).toHaveBeenCalledWith("fish-s2"));
+    // the chosen Bella cannot be used by it: cleared, with why
+    expect((await within(dialog).findByRole("status", { hidden: true })).textContent).toBe(copy.people.voiceCleared("Bella", "Needs a recorded voice."));
+    fireEvent.click(within(dialog).getByRole("combobox", { name: copy.people.editorVoice, hidden: true }));
+    expect(await screen.findByRole("option", { name: "Mine", hidden: true })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Bella", hidden: true })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: "Mine", hidden: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.save, hidden: true }));
+    await waitFor(() => expect(updatePerson).toHaveBeenCalledWith("g1", expect.objectContaining({
+      engines: ["cosyvoice3", "fish-s2"], default_engine: "fish-s2", default_voice: "mine", allowance_usd: 5, allowance_period: "month",
+    })));
+  });
+
+  it("the editor shows the server's refusal", async () => {
+    const updatePerson = vi.fn(async () => { throw new ApiFailure("default_engine must be one of the person's engines", 400); });
+    page(fake({ updatePerson }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
+    const dialog = await titled(copy.people.editHeading("Gina"));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.save, hidden: true }));
+    expect((await within(dialog).findByRole("alert", { hidden: true })).textContent).toBe("default_engine must be one of the person's engines");
+  });
+
+  it("revoke asks first, then calls revoke", async () => {
+    const revoke = vi.fn(async () => ({ ...GINA, revoked: true }));
+    const people = vi.fn(async () => [OWNER_ROW, GINA]);
+    page(fake({ revoke, people }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.removeFor("Gina") }));
+    const dialog = await titled(copy.people.removeHeading);
+    expect(within(dialog).getByText(copy.people.removeSure("Gina"))).toBeTruthy();
+    expect(revoke).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.removeConfirm, hidden: true }));
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("g1"));
+    await waitFor(() => expect(people).toHaveBeenCalledTimes(2));
+  });
+
+  it("revoke does nothing when cancelled", async () => {
+    const revoke = vi.fn(async () => GINA);
+    page(fake({ revoke }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.removeFor("Gina") }));
+    const dialog = await titled(copy.people.removeHeading);
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.cancel, hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it("template saves", async () => {
+    const putTemplate = vi.fn(async (c: Partial<Template>) => ({ ...TEMPLATE, ...c }));
+    page(fake({ putTemplate }));
+    const heading = await screen.findByRole("heading", { name: copy.people.templateHeading });
+    const section = heading.closest("section")!;
+    await waitFor(() => expect(within(section).getByRole("button", { name: copy.people.save })).toBeTruthy());
+    fireEvent.click(within(section).getByRole("checkbox", { name: copy.people.editorDeliver }));
+    fireEvent.change(within(section).getByLabelText(copy.people.editorAllowance), { target: { value: "8" } });
+    fireEvent.click(within(section).getByRole("button", { name: copy.people.save }));
+    await waitFor(() => expect(putTemplate).toHaveBeenCalledWith(expect.objectContaining({
+      deliver_abs: true, allowance_usd: 8, engines: ["cosyvoice3"], default_engine: "cosyvoice3", default_voice: "bella",
+    })));
+    expect((await within(section).findByRole("status")).textContent).toBe(copy.people.saved);
+  });
+});
+
+describe("Queue", () => {
+  it("queue lists everyone's entries with cancel", async () => {
+    const entries = [
+      entry({ id: "e1", label: "Moby", state: "running", person: { id: "g1", name: "Gina" } }),
+      entry({ id: "e2", label: "Emma", state: "waiting", person: { id: "g2", name: "Hal" } }),
+      entry({ id: "e3", label: "Dracula", state: "done", person: { id: "o", name: "Olly" } }),
+    ];
+    const cancelJob = vi.fn(async (id: string) => entry({ id, label: "Emma", state: "cancelled", person: { id: "g2", name: "Hal" } }));
+    page(fake({ queue: async () => entries, cancelJob }), <Queue pollMs={20} />);
+    const hal = await screen.findByRole("row", { name: /Hal/ });
+    expect(within(hal).getByText("Emma")).toBeTruthy();
+    expect(within(hal).getByText(copy.queue.states.waiting)).toBeTruthy();
+    expect(within(screen.getByRole("row", { name: /Gina/ })).getByText(copy.queue.states.running)).toBeTruthy();
+    expect(within(screen.getByRole("row", { name: /Olly/ })).queryByRole("button")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: copy.queue.cancel("Hal: Emma") }));
+    await waitFor(() => expect(cancelJob).toHaveBeenCalledWith("e2"));
+  });
+
+  it("asks the queue again", async () => {
+    const queue = vi.fn(async () => [entry({})]);
+    page(fake({ queue }), <Queue pollMs={20} />);
+    await waitFor(() => expect(queue.mock.calls.length).toBeGreaterThan(1));
+  });
+});

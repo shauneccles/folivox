@@ -5,6 +5,8 @@ import { BookStep, type BookStepHandle } from "./studio/BookStep";
 import { MakeStep } from "./studio/MakeStep";
 import type { Fix } from "./studio/Problems";
 import { VoiceStep, type VoiceStepHandle } from "./studio/VoiceStep";
+import { People } from "./owner/People";
+import { Queue } from "./owner/Queue";
 import { PEOPLE, QUEUE } from "./routes";
 import { Ended } from "./shell/Ended";
 import { Header } from "./shell/Header";
@@ -53,19 +55,19 @@ export function App() {
   if (failed) return <main><p role="alert">{copy.somethingWentWrong}</p></main>;
   if (!me) return <main><p>{copy.loading}</p></main>;
 
-  const ownerPage = hash === PEOPLE ? copy.menu.people : hash === QUEUE ? copy.menu.queue : null;
+  const OwnerPage = hash === PEOPLE ? People : hash === QUEUE ? Queue : null;
   return (
     <MeContext.Provider value={me}>
       <Header me={me} />
       <main>
-        {ownerPage === null ? (
+        {OwnerPage === null ? (
           <>
             <h1>{copy.title}</h1>
             <p>{copy.tagline}</p>
             <Studio me={me} />
           </>
         ) : me.role === "owner" ? (
-          <h1>{ownerPage}</h1>
+          <OwnerPage />
         ) : (
           <p role="alert">{copy.ownerOnly}</p>
         )}

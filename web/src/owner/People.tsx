@@ -1,0 +1,159 @@
+import { useCallback, useEffect, useState } from "react";
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
+import { useApi } from "../api/client";
+import type { Person, Template } from "../api/types";
+import { copy } from "../copy";
+import { useMe } from "../shell/useMe";
+import { Invite, LinkShown, failure } from "./Invite";
+import { PersonEditor } from "./PersonEditor";
+
+const yesNo = (on: boolean) => (on ? copy.people.yes : copy.people.no);
+
+const settingsOf = (p: Template): Template => ({
+  engines: p.engines, default_engine: p.default_engine, default_voice: p.default_voice, may_design: p.may_design,
+  allowance_usd: p.allowance_usd, allowance_period: p.allowance_period, deliver_abs: p.deliver_abs,
+});
+
+export function People() {
+  const api = useApi();
+  const { me } = useMe();
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [template, setTemplate] = useState<Template | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Person | null>(null);
+  const [removing, setRemoving] = useState<Person | null>(null);
+  /** A link the server has just sent; held only while its dialog is open. */
+  const [link, setLink] = useState<{ name: string; link: string } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setPeople((await api.people()).filter((p) => !p.revoked));
+    } catch {
+      setError(copy.somethingWentWrong);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void load();
+    api.template().then(setTemplate, () => setError(copy.somethingWentWrong));
+  }, [api, load]);
+
+  async function relink(p: Person) {
+    setError(null);
+    try {
+      setLink({ name: p.name, link: (await api.relink(p.id)).link });
+    } catch (e) {
+      setError(failure(e));
+    }
+  }
+
+  async function revoke(p: Person) {
+    setError(null);
+    try {
+      await api.revoke(p.id);
+      setRemoving(null);
+      await load();
+    } catch (e) {
+      setRemoving(null);
+      setError(failure(e));
+    }
+  }
+
+  const engines = me?.engines ?? [];
+  const labelOf = (name: string) => engines.find((e) => e.name === name)?.label ?? name;
+
+  return (
+    <>
+      <h1>{copy.menu.people}</h1>
+      {error ? <p role="alert">{error}</p> : null}
+      <Invite onInvited={() => void load()} />
+      {people === null ? (
+        <p>{copy.loading}</p>
+      ) : people.length === 0 ? (
+        <p>{copy.people.empty}</p>
+      ) : (
+        <div className="table-scroll" role="region" aria-label={copy.people.list} tabIndex={0}>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{copy.people.name}</th>
+                <th scope="col">{copy.people.readers}</th>
+                <th scope="col">{copy.people.canDescribe}</th>
+                <th scope="col">{copy.people.allowance}</th>
+                <th scope="col">{copy.people.deliver}</th>
+                <th scope="col">{copy.people.actions}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {people.map((p) => (
+                <tr key={p.id}>
+                  <th scope="row">{p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}</th>
+                  <td>{p.engines.map(labelOf).join(", ")}</td>
+                  <td>{yesNo(p.may_design)}</td>
+                  <td>{p.role === "owner" ? copy.people.noLimit : copy.people.allowanceLine(p.allowance_usd, p.allowance_period, p.spent)}</td>
+                  <td>{yesNo(p.deliver_abs)}</td>
+                  <td>
+                    {p.role === "owner" ? null : (
+                      <>
+                        <button type="button" aria-label={copy.people.editFor(p.name)} onClick={() => setEditing(p)}>{copy.people.edit}</button>
+                        <button type="button" aria-label={copy.people.newLinkFor(p.name)} onClick={() => void relink(p)}>{copy.people.newLink}</button>
+                        <button type="button" aria-label={copy.people.removeFor(p.name)} onClick={() => setRemoving(p)}>{copy.people.remove}</button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <section aria-labelledby="template-heading">
+        <h2 id="template-heading">{copy.people.templateHeading}</h2>
+        <p>{copy.people.templateNote}</p>
+        {template ? (
+          <PersonEditor engines={engines} value={template} onSave={async (s) => { setTemplate(await api.putTemplate(s)); }} />
+        ) : null}
+      </section>
+
+      <Dialog open={editing !== null} onOpenChange={(open) => { if (!open) setEditing(null); }}>
+        <DialogBackdrop />
+        <DialogContent>
+          <DialogTitle>{editing ? copy.people.editHeading(editing.name) : ""}</DialogTitle>
+          {editing ? (
+            <PersonEditor
+              key={editing.id}
+              engines={engines}
+              value={settingsOf(editing)}
+              onSave={async (s) => {
+                await api.updatePerson(editing.id, s);
+                setEditing(null);
+                await load();
+              }}
+            />
+          ) : null}
+          <DialogClose>{copy.people.cancel}</DialogClose>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={removing !== null} onOpenChange={(open) => { if (!open) setRemoving(null); }}>
+        <DialogBackdrop />
+        <DialogContent>
+          <DialogTitle>{copy.people.removeHeading}</DialogTitle>
+          <p>{removing ? copy.people.removeSure(removing.name) : ""}</p>
+          <button type="button" onClick={() => removing && void revoke(removing)}>{copy.people.removeConfirm}</button>
+          <DialogClose>{copy.people.cancel}</DialogClose>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={link !== null} onOpenChange={(open) => { if (!open) setLink(null); }}>
+        <DialogBackdrop />
+        <DialogContent>
+          <DialogTitle>{link ? copy.people.linkHeading(link.name) : ""}</DialogTitle>
+          {link ? <LinkShown link={link.link} /> : null}
+          <DialogClose>{copy.people.done}</DialogClose>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ApiProvider, Unauthorized, useApi, type Api } from "../api/client";
-import type { Me } from "../api/types";
+import type { Me, Template } from "../api/types";
 import { copy } from "../copy";
 import { usePoll } from "./usePoll";
 
@@ -11,10 +11,14 @@ const GUEST: Me = {
   may_design: false, deliver_abs: false, allowance: { usd: 5, period: "once", left: 5 },
 };
 const OWNER: Me = { ...GUEST, id: "o1", name: "Olly", role: "owner" };
+const TEMPLATE: Template = {
+  engines: [], default_engine: "", default_voice: "", may_design: false, allowance_usd: 5, allowance_period: "month", deliver_abs: false,
+};
 
 function fake(me: Me | Error, extra: Partial<Api> = {}): Api {
   return {
     me: async () => { if (me instanceof Error) throw me; return me; }, books: async () => [], voices: async () => [], jobs: async () => [],
+    people: async () => [], template: async () => TEMPLATE, queue: async () => [],
     ...extra,
   } as unknown as Api;
 }
