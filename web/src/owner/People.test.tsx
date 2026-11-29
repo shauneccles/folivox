@@ -4,7 +4,7 @@ import { ApiFailure, ApiProvider, type Api } from "../api/client";
 import type { EngineCaps, Entry, Me, Person, Template, Voice } from "../api/types";
 import { copy } from "../copy";
 import { MeContext } from "../shell/useMe";
-import { People } from "./People";
+import { People, REMOVED_MS } from "./People";
 import { Queue } from "./Queue";
 
 const COSY: EngineCaps = {
@@ -179,6 +179,29 @@ describe("People", () => {
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("g1"));
     await waitFor(() => expect(people).toHaveBeenCalledTimes(2));
     expect((await screen.findByText(copy.people.removed("Gina"))).getAttribute("role")).toBe("status");
+  });
+
+  it("Removed <name>. goes with the next action, or after a few seconds", async () => {
+    const removeAndSee = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: copy.people.removeFor("Gina") }));
+      const dialog = await titled(copy.people.removeHeading);
+      fireEvent.click(within(dialog).getByRole("button", { name: copy.people.removeConfirm("Gina"), hidden: true }));
+      expect(await screen.findByText(copy.people.removed("Gina"))).toBeTruthy();
+    };
+    const view = page(fake({ revoke: async () => ({ ...GINA, revoked: true }), relink: async () => ({ link: "https://studio/in/x" }) }));
+    await removeAndSee();
+    fireEvent.click(screen.getByRole("button", { name: copy.people.newLinkFor("Gina") }));
+    await waitFor(() => expect(screen.queryByText(copy.people.removed("Gina"))).toBeNull());
+    view.unmount();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      page(fake({ revoke: async () => ({ ...GINA, revoked: true }) }));
+      await removeAndSee();
+      await act(async () => { await vi.advanceTimersByTimeAsync(REMOVED_MS); });
+      expect(screen.queryByText(copy.people.removed("Gina"))).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("New link says what it does", async () => {
@@ -412,6 +435,18 @@ describe("Queue", () => {
     fireEvent.click(screen.getByRole("button", { name: copy.queue.remove("Olly: Dracula") }));
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));
     await waitFor(() => expect(screen.queryByRole("row", { name: /Olly/ })).toBeNull());
+  });
+
+  it("removing a design nobody kept asks first, as its takes go with it", async () => {
+    const design = entry({ id: "v1", kind: "voice", label: "Voice: calm", state: "done", kept: null, person: { id: "g2", name: "Hal" } });
+    const removeJob = vi.fn(async () => {});
+    page(fake({ queue: async () => [design], removeJob }), <Queue pollMs={20} />);
+    fireEvent.click(await screen.findByRole("button", { name: copy.queue.remove("Hal: Voice: calm") }));
+    const dialog = await titled(copy.queue.removeHeading);
+    expect(within(dialog).getByText(copy.queue.takesLost)).toBeTruthy();
+    expect(removeJob).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.queue.removeText, hidden: true }));
+    await waitFor(() => expect(removeJob).toHaveBeenCalledWith("v1"));
   });
 
   it("asks the queue again", async () => {

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { useApi } from "../api/client";
 import type { Entry } from "../api/types";
 import { copy } from "../copy";
@@ -9,6 +10,8 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
   const api = useApi();
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** A finished voice design nobody kept, waiting for the owner to confirm its takes go too. */
+  const [unkept, setUnkept] = useState<Entry | null>(null);
 
   usePoll(async () => {
     setEntries(await api.queue());
@@ -71,7 +74,8 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
                           {copy.queue.cancelText}
                         </button>
                       ) : (
-                        <button type="button" aria-label={copy.queue.remove(named)} onClick={() => void remove(e.id)}>
+                        <button type="button" aria-label={copy.queue.remove(named)}
+                          onClick={() => (e.kind === "voice" && e.state === "done" && e.kept === null ? setUnkept(e) : void remove(e.id))}>
                           {copy.queue.removeText}
                         </button>
                       )}
@@ -83,6 +87,15 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
           </table>
         </div>
       )}
+      <Dialog open={unkept !== null} onOpenChange={(open) => { if (!open) setUnkept(null); }}>
+        <DialogBackdrop />
+        <DialogContent>
+          <DialogTitle>{copy.queue.removeHeading}</DialogTitle>
+          <p>{copy.queue.takesLost}</p>
+          <DialogClose action={() => { if (unkept) void remove(unkept.id); }}>{copy.queue.removeText}</DialogClose>
+          <DialogClose>{copy.queue.cancelText}</DialogClose>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

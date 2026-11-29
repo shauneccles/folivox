@@ -75,6 +75,12 @@ export function voiceGroups(voices: Voice[], lang: string | undefined, chosen: s
   };
 }
 
+/** Each voice's name as the list shows it, numbered, with `chosen` the voice picked. */
+export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: string): Map<string, string> {
+  const { mine, main, other, unusable } = voiceGroups(voices, lang, chosen);
+  return numbered([...mine, ...main, ...other, ...unusable]);
+}
+
 interface Props {
   voices: Voice[];
   voice: string;
@@ -92,7 +98,7 @@ interface Props {
 export function VoiceList({ voices, voice, onVoice, lang, viewerId }: Props) {
   const api = useApi();
   const { mine, main, other, unusable } = voiceGroups(voices, lang, voice);
-  const label = numbered([...mine, ...main, ...other, ...unusable]);
+  const label = voiceLabels(voices, lang, voice);
   const chosen = voices.find((v) => v.id === voice && v.usable);
   const reasons = [...new Set(unusable.map((v) => v.reason).filter((r): r is string => !!r))];
 

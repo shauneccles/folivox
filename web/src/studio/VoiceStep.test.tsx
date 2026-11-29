@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiFailure, ApiProvider, type Api } from "../api/client";
+import { ApiFailure, ApiProvider, httpApi, type Api } from "../api/client";
 import type { EngineCaps, Me, Voice } from "../api/types";
 import { copy } from "../copy";
 import { VoiceStep } from "./VoiceStep";
@@ -101,6 +101,49 @@ describe("VoiceStep", () => {
     expect((await screen.findByText(copy.voice.changedFor("My voice"))).getAttribute("aria-live")).toBe("polite");
   });
 
+  it("a reader change keeps a voice it can still use, and says nothing stale", async () => {
+    const a = voice({ id: "a", name: "Anna" });
+    const b = voice({ id: "b", name: "Ben", gender: "m" });
+    const mine = voice({ id: "g1-m", name: "Meine", lang: "de", kind: "recorded", mine: true });
+    const voices = vi.fn(async (engine?: string) =>
+      engine === "fish-s2" ? [{ ...a, usable: false, reason: "No." }, b, mine] : [a, b, mine]);
+    const onVoice = vi.fn();
+    render(<Harness api={fake({ voices }, { ...ME, default_voice: "", engines: [COSY, FISH] })} start="" onVoice={onVoice} lang="en" />);
+    await waitFor(() => expect(onVoice).toHaveBeenLastCalledWith("a")); // CosyVoice: the page picks Anna
+    expect(screen.queryByText(/Voice changed/)).toBeNull();
+    await changeReader("Fish S2");
+    await waitFor(() => expect(onVoice).toHaveBeenLastCalledWith("b")); // Fish can't use Anna: Ben, said
+    expect(await screen.findByText(copy.voice.changedFor("Ben"))).toBeTruthy();
+    await changeReader("CosyVoice 3");
+    await waitFor(() => expect(voices).toHaveBeenLastCalledWith("cosyvoice"));
+    await screen.findByRole("radio", { name: /Anna/ });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onVoice).toHaveBeenLastCalledWith("b"); // Ben still reads: kept, no silent switch back to Anna
+    expect(screen.queryByText(/Voice changed/)).toBeNull();
+  });
+
+  it("the page's own change is said with the voice's listed name, and a new book's language re-picks with a word", async () => {
+    const first = voice({ id: "b1", name: "Bella" });
+    const second = voice({ id: "b2", name: "Bella", kind: "recorded" });
+    const third = voice({ id: "b3", name: "Bella", kind: "recorded" }); // the start voice, listed after b2 on Fish
+    const hans = voice({ id: "hans", name: "Hans", lang: "de", gender: "m" });
+    const voices = vi.fn(async (engine?: string) =>
+      engine === "fish-s2" ? [{ ...first, usable: false, reason: "No." }, second, third, hans]
+        : [first, second, { ...third, usable: false, reason: "No." }, hans]);
+    const onVoice = vi.fn();
+    const api = fake({ voices }, { ...ME, default_voice: "b3", engines: [COSY, FISH] });
+    const view = render(<Harness api={api} start="" onVoice={onVoice} lang="en" />);
+    await waitFor(() => expect(onVoice).toHaveBeenLastCalledWith("b1"));
+    await changeReader("Fish S2");
+    expect(await screen.findByText(copy.voice.changedFor("Bella (2)"))).toBeTruthy();
+    view.rerender(<Harness api={api} start="" onVoice={onVoice} lang="de" />);
+    await waitFor(() => expect(onVoice).toHaveBeenLastCalledWith("hans"));
+    expect(await screen.findByText(copy.voice.changedForBook("Hans"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.more }));
+    fireEvent.click((await screen.findAllByRole("radio", { name: /Bella/ }))[0]!); // the person's own pick clears the line
+    expect(screen.queryByText(/Voice changed/)).toBeNull();
+  });
+
   it("with no voice the reader can use, the step says so and offers only Change the reader", async () => {
     const voices = vi.fn(async (engine?: string) =>
       engine === "fish-s2" ? [voice({ id: "bella", name: "Bella", usable: false, reason: "No." })] : [BELLA]);
@@ -139,6 +182,14 @@ describe("VoiceStep", () => {
     render(<Harness api={fake({ voices: async () => { throw new ApiFailure(said, 412); } })} />);
     expect((await screen.findByRole("alert")).textContent).toBe(said);
     expect(screen.queryByText(copy.somethingWentWrong)).toBeNull();
+  });
+
+  it("a voice list that fails without the server's words says the voices couldn't be loaded", async () => {
+    const fetchFn = (async () => new Response("<html>bad gateway</html>", { status: 502 })) as unknown as typeof fetch;
+    const failing = httpApi(fetchFn);
+    render(<Harness api={fake({ voices: (e?: string) => failing.voices(e) })} />);
+    expect((await screen.findByRole("alert")).textContent).toBe(copy.voice.loadFailed);
+    expect(screen.queryByText(/HTTP/)).toBeNull();
   });
 
   it("the owner with no key for an online reader is pointed to the classic studio", async () => {

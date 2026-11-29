@@ -6,7 +6,7 @@ import { CLASSIC } from "../routes";
 import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
-import { VoiceList } from "./VoiceList";
+import { VoiceList, voiceLabels } from "./VoiceList";
 
 /** What the make step's fixes ask of this step. */
 export interface VoiceStepHandle {
@@ -62,6 +62,8 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const autoPicked = useRef<string | null>(null);
   /** The person has picked, or made, a voice themselves, so a new book leaves the choice alone. */
   const picked = useRef(false);
+  /** The book language the page last picked for (undefined: no book). */
+  const pickedFor = useRef<string | undefined>(undefined);
   const owner = me?.role === "owner";
 
   useEffect(() => {
@@ -72,7 +74,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       (v) => { if (live) setVoices(v); },
       (e: unknown) => {
         if (!live) return;
-        setFailed(e instanceof ApiFailure ? { message: e.message, status: e.status } : { message: copy.voice.loadFailed, status: null });
+        setFailed(e instanceof ApiFailure && e.said ? { message: e.message, status: e.status } : { message: copy.voice.loadFailed, status: null });
       },
     );
     return () => { live = false; };
@@ -83,21 +85,26 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   // is replaced whoever chose it, and the live line says so.
   useEffect(() => {
     if (voices === null) return;
+    const bookChanged = lang !== pickedFor.current;
+    pickedFor.current = lang;
     const current = voices.find((v) => v.id === voice);
     const next = autoPick(voices, lang, me?.default_voice ?? "");
+    const say = (words: (name: string) => string) => setAnnounced(words(voiceLabels(voices, lang, next!).get(next!)!));
+    setAnnounced(""); // a line about the last reader or book is stale now
     if (voice && !current?.usable) {
       if (next === null) return; // nothing to change to: the step says no voice is ready
       autoPicked.current = next;
       picked.current = false;
-      setAnnounced(copy.voice.changedFor(voices.find((v) => v.id === next)!.name));
+      say(copy.voice.changedFor);
       onVoice(next);
       return;
     }
-    if (lang === undefined || picked.current || (voice !== "" && voice !== autoPicked.current)) return;
-    if (next !== null && next !== voice) {
-      autoPicked.current = next;
-      onVoice(next);
-    }
+    // a voice that still reads stays: the page picks only for no voice yet, or for a book in another language
+    const own = voice === "" || (bookChanged && voice === autoPicked.current);
+    if (lang === undefined || picked.current || !own || next === null || next === voice) return;
+    autoPicked.current = next;
+    if (voice) say(copy.voice.changedForBook);
+    onVoice(next);
   }, [voices, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const usable = voices?.filter((v) => v.usable) ?? [];

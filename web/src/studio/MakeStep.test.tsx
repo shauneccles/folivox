@@ -298,7 +298,11 @@ describe("MakeStep", () => {
   it("after Make the new row is scrolled into view and takes the focus; after Preview the player does", async () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;
-    make(fake());
+    const made: Entry[] = []; // the queue lists what was submitted, as the server's does
+    make(fake({
+      submitJob: async (p: PlanBody) => { const e = entry({ id: p.kind === "preview" ? "p1" : "e1", kind: p.kind ?? "render" }); made.push(e); return e; },
+      jobs: async () => made,
+    }));
     await enabled();
     fireEvent.click(button(copy.make.render));
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });
@@ -656,7 +660,11 @@ describe("Studio", () => {
   });
 
   it("default guest view has at most 10 interactive controls", async () => {
-    await openStudio(studio(GUEST));
+    const api = studio(GUEST);
+    // a voice in another language puts "More voices…" in the default view too
+    (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [...VOICES, { ...voice("hans", "Hans"), lang: "de" }];
+    await openStudio(api);
+    expect(screen.getByRole("button", { name: copy.voice.more })).toBeTruthy();
     await enabled();
     const roles = ["button", "checkbox", "radio", "combobox", "textbox", "link"];
     const named = (el: HTMLElement) => el.getAttribute("aria-label") || el.textContent || el.closest("label")?.textContent || "";
@@ -665,7 +673,7 @@ describe("Studio", () => {
     const counted = [...controls.filter((c) => c.role !== "radio"), ...(controls.some((c) => c.role === "radio") ? [{ role: "radiogroup", name: copy.voice.heading }] : [])];
     const names = counted.map((c) => `${c.role} "${c.name.trim()}"`);
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
-    // Change book, Rename, All chapters, the voices, Hear, Make your own voice, More options, Preview, Make
-    expect(names, names.join("\n")).toHaveLength(9);
+    // Change book, Rename, All chapters, the voices, Hear, More voices…, Make your own voice, More options, Preview, Make
+    expect(names, names.join("\n")).toHaveLength(10);
   });
 });

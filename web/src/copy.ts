@@ -53,6 +53,7 @@ export const copy = {
     otherLanguages: "Other languages",
     notForReader: "Not for this reader",
     changedFor: (name: string) => `Voice changed to ${name} for this reader.`,
+    changedForBook: (name: string) => `Voice changed to ${name} for this book.`,
     loadFailed: "The voices couldn't be loaded. Try again later.",
     loading: "Loading voices...",
     none: "No voices are ready for this reader.",
@@ -285,6 +286,8 @@ export const copy = {
     cancelText: "Cancel",
     remove: (label: string) => `Remove ${label}`,
     removeText: "Remove",
+    removeHeading: "Remove these voices?",
+    takesLost: "Their takes will be lost.",
     made: "Made",
     states: {
       waiting: "Waiting",

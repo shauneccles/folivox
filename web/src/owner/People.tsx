@@ -7,6 +7,9 @@ import { useMe } from "../shell/useMe";
 import { Invite, LinkShown, failure } from "./Invite";
 import { PersonEditor } from "./PersonEditor";
 
+/** How long "Removed <name>." stays, unless the next action clears it first. */
+export const REMOVED_MS = 5000;
+
 const yesNo = (on: boolean) => (on ? copy.people.yes : copy.people.no);
 
 const settingsOf = (p: Template): Template => ({
@@ -28,6 +31,14 @@ export function People() {
   /** A link the server has just sent; held only while its dialog is open. */
   const [link, setLink] = useState<{ name: string; link: string } | null>(null);
 
+  useEffect(() => {
+    if (removedName === null) return;
+    const timer = setTimeout(() => setRemovedName(null), REMOVED_MS);
+    return () => clearTimeout(timer);
+  }, [removedName]);
+  /** The owner's next action: the last one's "Removed" line goes. */
+  const acting = () => setRemovedName(null);
+
   const load = useCallback(async () => {
     try {
       setPeople((await api.people()).filter((p) => !p.revoked));
@@ -45,6 +56,7 @@ export function People() {
   const linkRequest = useRef(0);
   async function relink(p: Person) {
     setError(null);
+    acting();
     const mine = ++linkRequest.current;
     try {
       const made = await api.relink(p.id);
@@ -79,7 +91,7 @@ export function People() {
       <h1>{copy.menu.people}</h1>
       {error ? <p role="alert">{error}</p> : null}
       {removedName ? <p role="status">{copy.people.removed(removedName)}</p> : null}
-      <Invite onInvited={() => void load()} />
+      <Invite onInvited={() => { acting(); void load(); }} />
       {people === null ? (
         <p>{copy.loading}</p>
       ) : people.length === 0 ? (
@@ -109,9 +121,9 @@ export function People() {
                   <td data-label={copy.people.actions}>
                     {p.role === "owner" ? null : (
                       <>
-                        <button type="button" aria-label={copy.people.editFor(p.name)} onClick={() => setEditing(p)}>{copy.people.edit}</button>
+                        <button type="button" aria-label={copy.people.editFor(p.name)} onClick={() => { acting(); setEditing(p); }}>{copy.people.edit}</button>
                         <button type="button" aria-label={copy.people.newLinkFor(p.name)} aria-describedby="new-link-note" onClick={() => void relink(p)}>{copy.people.newLink}</button>
-                        <button type="button" aria-label={copy.people.removeFor(p.name)} onClick={() => setRemoving(p)}>{copy.people.remove}</button>
+                        <button type="button" aria-label={copy.people.removeFor(p.name)} onClick={() => { acting(); setRemoving(p); }}>{copy.people.remove}</button>
                       </>
                     )}
                   </td>

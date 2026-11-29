@@ -3,6 +3,7 @@ import type {
   Book, BookChapters, DesignBody, DesignEstimate, Entry, Estimate, Invited, JobEvent, Me, Person, PlanBody,
   Problem, Pronounce, Template, Voice,
 } from "./types";
+import { copy } from "../copy";
 
 /** The server ended the session (HTTP 401). */
 export class Unauthorized extends Error {
@@ -22,13 +23,16 @@ export class Blocked extends Error {
   }
 }
 
-/** Any other refusal; `message` is the server's own sentence. */
+/** Any other refusal; `message` is the server's own sentence when `said`, else the page's general one (never an
+ *  "HTTP 502"). */
 export class ApiFailure extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  readonly said: boolean;
+  constructor(message: string, status: number, said = true) {
     super(message);
     this.name = "ApiFailure";
     this.status = status;
+    this.said = said;
   }
 }
 
@@ -105,7 +109,8 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     }
     if (res.status === 401) throw new Unauthorized();
     if (res.status === 422 && Array.isArray(body.problems)) throw new Blocked(body.problems);
-    throw new ApiFailure(body.error ?? `HTTP ${res.status}`, res.status);
+    if (typeof body.error === "string") throw new ApiFailure(body.error, res.status);
+    throw new ApiFailure(copy.somethingWentWrong, res.status, false); // no words from the server: a proxy's page, a crash
   }
   const send = (method: string, json?: unknown) => ({ method, json });
   const id = encodeURIComponent;
