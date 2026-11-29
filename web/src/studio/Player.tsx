@@ -12,10 +12,13 @@ export interface PreviewMade {
   chapter: number;
 }
 
-/** The preview's state from the queue, and once it is made, a button that plays it (nothing plays before the click). */
+/**
+ * The preview's state from the queue, and once it is made, a button that plays it (nothing plays before the click).
+ * `entry` undefined: the queue no longer lists it, so it has ended without a clip to play.
+ */
 export function Player({ made, entry }: { made: PreviewMade; entry: Entry | undefined }) {
   const api = useApi();
-  const state = entry?.state ?? "waiting";
+  const state = entry?.state;
   return (
     <section aria-label={copy.make.previewHeading} className="player">
       <p>{copy.make.previewOf(made.voiceName, made.engineLabel)}</p>
@@ -29,7 +32,9 @@ export function Player({ made, entry }: { made: PreviewMade; entry: Entry | unde
           text={copy.make.play}
         />
       ) : null}
-      {state === "error" || state === "cancelled" ? <p role="alert">{entry?.error ?? copy.somethingWentWrong}</p> : null}
+      {state === "cancelled" ? <p role="status">{copy.make.stopped}</p> : null}
+      {state === "error" ? <p role="alert">{entry?.error ?? copy.somethingWentWrong}</p> : null}
+      {state === undefined ? <p role="status">{copy.make.previewGone}</p> : null}
     </section>
   );
 }

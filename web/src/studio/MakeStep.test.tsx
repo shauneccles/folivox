@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { ApiFailure, ApiProvider, Blocked, type Api } from "../api/client";
+import { ApiFailure, ApiProvider, Blocked, Unauthorized, type Api } from "../api/client";
 import type { Book, EngineCaps, Entry, JobEvent, Me, PlanBody, Problem, Voice } from "../api/types";
 import { copy } from "../copy";
 import { MakeStep } from "./MakeStep";
@@ -45,10 +45,13 @@ function fake(extra: Partial<Api> = {}): Api {
 }
 
 type Props = Parameters<typeof MakeStep>[0];
+/** The queue is asked this often in these tests (ms), so nothing waits on the page's own 2 s. */
+const POLL = 20;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function make(api: Api, over: Partial<Props> = {}) {
   const props: Props = {
-    me: GUEST, bookId: "b1", chapters: [1, 2], engine: "cosyvoice3", voice: "bella", voiceName: "Bella", onFix: () => {}, ...over,
+    me: GUEST, bookId: "b1", chapters: [1, 2], engine: "cosyvoice3", voice: "bella", voiceName: "Bella", onFix: () => {}, pollMs: POLL, ...over,
   };
   const view = render(<ApiProvider api={api}><MakeStep {...props} /></ApiProvider>);
   return { ...view, again: (more: Partial<Props>) => view.rerender(<ApiProvider api={api}><MakeStep {...props} {...more} /></ApiProvider>) };
@@ -99,7 +102,7 @@ describe("MakeStep", () => {
       expect(onFix).toHaveBeenLastCalledWith(code);
     }
     // the cost tick is this step's own
-    const tick = screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4) });
+    const tick = screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4, 0.4) });
     expect(tick.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(button(copy.make.fixes.confirm_cost));
     expect(tick.getAttribute("aria-checked")).toBe("true");
@@ -127,7 +130,7 @@ describe("MakeStep", () => {
     });
     expect(await screen.findByText("2 chapters · about 34 min · about $0.40")).toBeTruthy();
     expect(screen.getByText(tick.message)).toBeTruthy();
-    expect(screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4) }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4, 0.4) }).getAttribute("aria-checked")).toBe("false");
     expect(button(copy.make.render).disabled).toBe(true);
     paid.unmount();
 
@@ -233,21 +236,101 @@ describe("MakeStep", () => {
 
   it("preview player labels the voice it was made with after the voice changed", async () => {
     let preview: Entry = entry({ id: "p1", kind: "preview", status: "Waiting for another job", position: 1 });
-    const submitJob = vi.fn(async (_p: PlanBody) => preview);
-    const view = make(fake({ submitJob, jobs: async () => [preview] }));
+    let answer: (e: Entry) => void = () => {};
+    const submitJob = vi.fn((_p: PlanBody) => new Promise<Entry>((r) => { answer = r; }));
+    const listed: Entry[] = [];
+    const view = make(fake({ submitJob, jobs: async () => listed.map(() => preview) }));
     await enabled();
     fireEvent.click(button(copy.make.preview));
-    await waitFor(() => expect(submitJob).toHaveBeenCalledWith(expect.objectContaining({ kind: "preview", voice: "bella", engine: "cosyvoice3" })));
+    expect(submitJob).toHaveBeenCalledWith(expect.objectContaining({ kind: "preview", voice: "bella", engine: "cosyvoice3" }));
+    // the voice changes while the submit is still on its way
+    view.again({ voice: "adam", voiceName: "Adam" });
+    listed.push(preview);
+    answer(preview);
     const player = await screen.findByRole("region", { name: copy.make.previewHeading });
     expect(within(player).getByText(copy.make.previewOf("Bella", "CosyVoice 3"))).toBeTruthy();
-    view.again({ voice: "adam", voiceName: "Adam" });
     preview = { ...preview, state: "done", job_id: "j1", position: null, status: null };
-    const play = await within(player).findByRole("button", { name: copy.make.playPreview("Bella") }, { timeout: 3000 });
+    const play = await within(player).findByRole("button", { name: copy.make.playPreview("Bella") });
     expect(within(player).getByText(copy.make.previewOf("Bella", "CosyVoice 3"))).toBeTruthy();
     expect(within(player).queryByText(/Adam/)).toBeNull();
     expect(document.querySelector("audio")).toBeNull(); // nothing plays before the click
     fireEvent.click(play);
     expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
+  });
+
+  it("a cancelled preview says it stopped", async () => {
+    const preview = entry({ id: "p1", kind: "preview", state: "cancelled", error: "Stopped." });
+    make(fake({ submitJob: async () => preview, jobs: async () => [preview] }));
+    await enabled();
+    fireEvent.click(button(copy.make.preview));
+    const player = await screen.findByRole("region", { name: copy.make.previewHeading });
+    expect(await within(player).findByText(copy.make.stopped)).toBeTruthy();
+    expect(within(player).queryByText(copy.somethingWentWrong)).toBeNull();
+  });
+
+  it("a preview the queue no longer lists has ended, not waiting", async () => {
+    let listed = true;
+    const preview = entry({ id: "p1", kind: "preview", state: "running", job_id: "j1" });
+    make(fake({ submitJob: async () => preview, jobs: async () => (listed ? [preview] : []) }));
+    await enabled();
+    fireEvent.click(button(copy.make.preview));
+    const player = await screen.findByRole("region", { name: copy.make.previewHeading });
+    expect(await within(player).findByText(copy.make.previewMaking)).toBeTruthy();
+    listed = false;
+    expect(await within(player).findByText(copy.make.previewGone)).toBeTruthy();
+    expect(within(player).queryByText(copy.make.waiting)).toBeNull();
+  });
+
+  it("a paid job takes the tick with it: Make waits for a new tick", async () => {
+    const tick = problem("cost_unconfirmed", "This costs about $3.00. Tick to confirm.", "confirm_cost");
+    const preflight = vi.fn(async (p: PlanBody) => ({
+      problems: p.confirm_cost ? [] : [tick], estimate: p.kind === "render" ? { seconds: 2040, usd: 3 } : { seconds: 60, usd: 0.05 },
+    }));
+    const submitJob = vi.fn(async (_p: PlanBody) => entry());
+    make(fake({ preflight, submitJob }), { me: { ...GUEST, engines: [ONLINE] }, engine: "openai", voice: "alloy", voiceName: "Alloy" });
+    const box = await screen.findByRole("checkbox", { name: "I agree to pay about $0.05 to preview · about $3.00 for the audiobook" });
+    fireEvent.click(box);
+    await enabled();
+    fireEvent.click(button(copy.make.render));
+    await waitFor(() => expect(submitJob).toHaveBeenCalledWith(expect.objectContaining({ confirm_cost: true })));
+    await waitFor(() => expect(box.getAttribute("aria-checked")).toBe("false"));
+    await waitFor(() => expect(button(copy.make.render).disabled).toBe(true));
+    await pause(300); // the next check has answered: still off without a tick
+    expect(button(copy.make.render).disabled).toBe(true);
+    fireEvent.click(box);
+    await enabled();
+  });
+
+  it("events close when the list goes away, and when the session ends", async () => {
+    const running = entry({ state: "running", job_id: "j1" });
+    const stop = vi.fn();
+    const events = vi.fn(() => stop);
+    const view = make(fake({ jobs: async () => [running], events }));
+    await waitFor(() => expect(events).toHaveBeenCalledTimes(1));
+    view.unmount();
+    expect(stop).toHaveBeenCalledTimes(1);
+
+    let calls = 0;
+    const stop2 = vi.fn();
+    const jobs = vi.fn(async () => { calls += 1; if (calls >= 3) throw new Unauthorized(); return [running]; });
+    make(fake({ jobs, events: vi.fn(() => stop2) }));
+    await waitFor(() => expect(stop2).toHaveBeenCalledTimes(1)); // the session ended: the stream is closed
+  });
+
+  it("the queue is no longer asked once the step goes, or once the session ends", async () => {
+    const jobs = vi.fn(async () => []);
+    const view = make(fake({ jobs }));
+    await waitFor(() => expect(jobs.mock.calls.length).toBeGreaterThanOrEqual(2));
+    view.unmount();
+    const atUnmount = jobs.mock.calls.length;
+    await pause(POLL * 5);
+    expect(jobs.mock.calls.length).toBe(atUnmount);
+
+    const ending = vi.fn(async () => { throw new Unauthorized(); });
+    make(fake({ jobs: ending }));
+    await waitFor(() => expect(ending).toHaveBeenCalledTimes(1));
+    await pause(POLL * 5);
+    expect(ending).toHaveBeenCalledTimes(1);
   });
 
   it("Blocked on submit shows the returned problems", async () => {
@@ -272,6 +355,17 @@ describe("MakeStep", () => {
     expect(button(copy.make.render).disabled).toBe(true);
     expect(preflight.mock.calls.map(([p]) => p.kind).sort()).toEqual(["preview", "render"]); // one each, after one change
     expect(screen.getByText("2 chapters · about 34 min · about $3.00")).toBeTruthy(); // the summary is the render's
+  });
+
+  it("a preview's blocking problem is never shown as the render's note", async () => {
+    const note = problem("language", "German parts will be read in English.", "pick_engine", false);
+    const stop = problem("language", "A preview can't read German.", null, true);
+    make(fake({ preflight: async (p: PlanBody) => ({ problems: [p.kind === "render" ? note : stop], estimate: FREE }) }));
+    const blocking = (await screen.findByText(stop.message)).closest("li")!;
+    expect(blocking.hasAttribute("data-blocking")).toBe(true);
+    expect(within(blocking).queryByText(copy.make.note)).toBeNull();
+    expect(screen.getByText(note.message)).toBeTruthy();
+    expect(button(copy.make.preview).disabled).toBe(true);
   });
 
   it("a problem both checks report is listed once", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { Entry, Estimate, Me, PlanBody, Problem } from "../api/types";
@@ -14,7 +14,7 @@ type Refused = { render: Problem[] | null; preview: Problem[] | null };
 const NONE_REFUSED: Refused = { render: null, preview: null };
 
 /** How often "Your audiobooks" asks the queue how things stand. */
-const POLL_MS = 2000;
+export const POLL_MS = 2000;
 
 interface Props {
   me: Me;
@@ -26,6 +26,8 @@ interface Props {
   voiceName: string;
   /** The fixes another step carries out: pick_all_chapters, pick_engine, pick_voice. */
   onFix: (fix: Fix) => void;
+  /** How often the queue is asked; tests shorten it. */
+  pollMs?: number;
 }
 
 function summary(chapters: number, estimate: Estimate, paid: boolean): string {
@@ -34,7 +36,7 @@ function summary(chapters: number, estimate: Estimate, paid: boolean): string {
 }
 
 /** Step 3: what the plan costs and what stops it, Preview and Make, the preview's player and the person's audiobooks. */
-export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix }: Props) {
+export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix, pollMs = POLL_MS }: Props) {
   const api = useApi();
   const owner = me.role === "owner";
   const caps = me.engines.find((e) => e.name === engine) ?? null;
@@ -50,7 +52,8 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const [entries, setEntries] = useState<Entry[]>([]);
 
   const options = caps ? optionsFor(caps, owner, choices) : {};
-  // A tick agrees to one cost: another book, chapter choice, reader or option asks again.
+  // A tick agrees to one cost, once: another book, chapter choice, reader or option asks again, and so does each paid
+  // job it started (see start).
   const costKey = JSON.stringify([bookId, chapters, engine, options]);
   useEffect(() => { setConfirm(false); }, [costKey]);
   const plan: Omit<PlanBody, "kind"> | null = bookId
@@ -64,15 +67,22 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const previewCheck = usePreflight(plan && { ...plan, kind: "preview" });
   const estimate = renderCheck.estimate;
 
+  // An entry this page added (a submit, a cancel) is kept until a list asked for after it has had its chance to name
+  // it: a list that was on its way before the submit doesn't know it yet.
+  const changes = useRef(0);
+  const changedAt = useRef(new Map<string, number>());
   usePoll(async () => {
-    const all = await api.jobs();
-    setEntries(all.filter((e) => e.pid === me.id));
-  }, POLL_MS);
+    const asked = changes.current;
+    const mine = (await api.jobs()).filter((e) => e.pid === me.id);
+    const listed = new Set(mine.map((e) => e.id));
+    setEntries((all) => [...mine, ...all.filter((e) => !listed.has(e.id) && (changedAt.current.get(e.id) ?? -1) > asked)]);
+  }, pollMs);
 
   const renderProblems = refused.render ?? renderCheck.problems;
   const previewProblems = refused.preview ?? previewCheck.problems;
-  // every problem once: the render's, then what only the preview has
-  const shown = [...renderProblems, ...previewProblems.filter((p) => !renderProblems.some((r) => r.code === p.code))];
+  // every problem once: the render's, then what only the preview has (a preview's blocking problem is never a note)
+  const shown = [...renderProblems,
+    ...previewProblems.filter((p) => !renderProblems.some((r) => r.code === p.code && r.blocking === p.blocking))];
   const off = (check: { pending: boolean }, problems: Problem[]) =>
     plan === null || busy || check.pending || problems.some((p) => p.blocking);
   const renderOff = off(renderCheck, renderProblems);
@@ -95,6 +105,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   }
 
   function update(entry: Entry) {
+    changedAt.current.set(entry.id, ++changes.current);
     setEntries((all) => [...all.filter((e) => e.id !== entry.id), entry]);
   }
 
@@ -108,6 +119,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
       const entry = await api.submitJob({ ...plan, kind });
       if (kind === "preview") setPreview({ ...made, entryId: entry.id });
       update(entry);
+      if (caps?.paid) setConfirm(false); // the tick paid for this one; the next paid job asks again
     } catch (e) {
       if (e instanceof Blocked) setRefused((r) => ({ ...r, [kind]: (e as Blocked).problems }));
       else setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
@@ -129,7 +141,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
           <Checkbox checked={confirm} onCheckedChange={(c) => setConfirm(c === true)}>
             <CheckboxIndicator>✓</CheckboxIndicator>
           </Checkbox>
-          {copy.make.confirmCost(estimate?.usd ?? null)}
+          {copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)}
         </label>
       ) : null}
       <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />

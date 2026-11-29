@@ -127,7 +127,15 @@ export const copy = {
     checkFailed: "The checks couldn't run. Please try again.",
     preview: "▶ Preview a minute",
     render: "Make the audiobook",
-    confirmCost: (usd: number | null) => (usd === null ? "I agree to pay what this costs" : `I agree to pay about $${usd.toFixed(2)}`),
+    /** The tick's words name what each paid action costs; undefined: not known yet, null: no price published. */
+    confirmCost: (preview: number | null | undefined, render: number | null | undefined) => {
+      const price = (usd: number | null) => (usd === null ? "an unknown amount" : `about $${usd.toFixed(2)}`);
+      const parts = [
+        ...(preview !== undefined ? [`${price(preview)} to preview`] : []),
+        ...(render !== undefined ? [`${price(render)} for the audiobook`] : []),
+      ];
+      return parts.length ? `I agree to pay ${parts.join(" · ")}` : "I agree to pay what this costs";
+    },
     problems: "Before you start",
     note: "Note:",
     fixes: {
@@ -149,6 +157,7 @@ export const copy = {
     previewHeading: "Preview",
     previewOf: (voice: string, engine: string) => `Preview with ${voice}, read by ${engine}`,
     previewMaking: "Making the preview...",
+    previewGone: "This preview is no longer there. Make another.",
     playPreview: (voice: string) => `Play the preview with ${voice}`,
     stopPreview: (voice: string) => `Stop the preview with ${voice}`,
     play: "Play",
