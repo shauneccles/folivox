@@ -15,6 +15,8 @@ export function usePoll(fn: () => unknown, ms: number): void {
       running = true;
       try {
         await latest.current();
+      } catch {
+        /* a failed run is tried again on the next tick; a finished session stops the poll through `ended` */
       } finally {
         running = false;
       }

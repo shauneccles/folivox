@@ -26,9 +26,9 @@ afterEach(() => { window.location.hash = ""; });
 describe("App", () => {
   it("renders the studio for a guest without owner menu items", async () => {
     open(fake(GUEST));
-    const trigger = await screen.findByRole("button", { name: /Gina/ });
+    expect(await screen.findByText("Gina")).toBeTruthy();
     expect(screen.getByRole("heading", { name: copy.title })).toBeTruthy();
-    fireEvent.click(trigger);
+    expect(screen.queryByRole("button", { name: /Gina/ })).toBeNull();
     expect(screen.queryByText(copy.menu.people)).toBeNull();
     expect(screen.queryByText(copy.menu.queue)).toBeNull();
     expect(screen.queryByText(copy.menu.classic)).toBeNull();
@@ -93,6 +93,18 @@ describe("usePoll", () => {
     expect(screen.getByText(copy.ended)).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     expect(calls).toBe(2);
+  });
+
+  it("keeps polling after a run rejects", async () => {
+    let calls = 0;
+    function Poller() {
+      usePoll(async () => { calls += 1; if (calls === 1) throw new Error("boom"); }, 1000);
+      return null;
+    }
+    render(<ApiProvider api={fake(GUEST)}><Poller /></ApiProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(calls).toBe(3);
   });
 
   it("does not refetch the session when it ends", async () => {

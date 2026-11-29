@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { copy } from "./copy";
+import { PEOPLE, QUEUE } from "./routes";
 import { Ended } from "./shell/Ended";
 import { Header } from "./shell/Header";
 import { useMe } from "./shell/useMe";
@@ -21,7 +22,7 @@ export function App() {
   if (failed) return <main><p role="alert">{copy.somethingWentWrong}</p></main>;
   if (!me) return <main><p>{copy.loading}</p></main>;
 
-  const ownerPage = hash === "#/people" ? copy.menu.people : hash === "#/queue" ? copy.menu.queue : null;
+  const ownerPage = hash === PEOPLE ? copy.menu.people : hash === QUEUE ? copy.menu.queue : null;
   return (
     <>
       <Header me={me} />
