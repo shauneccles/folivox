@@ -17,7 +17,7 @@ from folivox.outbox import Outbox  # noqa: E402
 from folivox.pipeline import Cancelled  # noqa: E402
 from folivox.tts import builds  # noqa: E402
 from folivox.tts.cloud import generator_class  # noqa: E402
-from folivox.ui import preflight  # noqa: E402
+from folivox.ui import plain, preflight  # noqa: E402
 from folivox.ui.app import create_app  # noqa: E402
 
 TOKEN = "network-token-0123456789"
@@ -281,7 +281,8 @@ def test_failed_job_settles_what_it_spent(studio):
     studio.ui.manager._render = failing
     e = studio.queued(ann, **paid())
     until(lambda: studio.state_of(ann, e["id"]) == "error")
-    assert studio.entry(ann, e["id"])["error"] == "the provider refused the request"
+    assert studio.entry(ann, e["id"])["error"] == plain.RENDER_FAILED  # the guest reads plain words
+    assert studio.entry(studio.owner, e["id"], OWNER)["error"] == "the provider refused the request"
     assert studio.ui.ledger.open_reservations() == []
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.07)
 

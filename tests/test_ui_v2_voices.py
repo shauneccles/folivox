@@ -16,10 +16,12 @@ from starlette.testclient import TestClient  # noqa: E402
 
 from folivox import config  # noqa: E402
 from folivox import voices as catalog  # noqa: E402
+from folivox.qa.asr import ASRUnavailable  # noqa: E402
+from folivox.tts.cloud import generator_class  # noqa: E402
 from folivox.ui import preflight  # noqa: E402
 from folivox.ui.app import NO_SPEECH, create_app  # noqa: E402
 from folivox.ui.capabilities import BUNDLED_ON_FISH  # noqa: E402
-from folivox.ui.v2_routes import BUSY, FAILED  # noqa: E402
+from folivox.ui.plain import BUSY, DESCRIBE, FAILED  # noqa: E402
 from folivox.voicegen.cloud import CloudError, cloud_providers  # noqa: E402
 from folivox.voicegen.cloud_apis import ElevenLabs, Gemini  # noqa: E402
 from folivox.voices.design import safe_texts  # noqa: E402
@@ -97,10 +99,10 @@ def studio(tmp_path, monkeypatch):
 
 class Studio:
     def __init__(self, tmp_path):
-        self.gen = FakeGen(Gemini)
+        self.gen, self.asr = FakeGen(Gemini), lambda lang: FakeASR()
         self.app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True,
                               render=lambda b, o, e: o.output,
-                              services={"generator": lambda n, model="": self.gen, "asr": lambda lang: FakeASR()})
+                              services={"generator": lambda n, model="": self.gen, "asr": lambda lang: self.asr(lang)})
         self.app.state.ui.queue.start()
         self.owner = TestClient(self.app, base_url=BASE, follow_redirects=False, headers=OWNER)
 
@@ -288,7 +290,10 @@ def test_design_estimate_picks_the_cheapest_provider_with_a_key(studio, monkeypa
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     assert ann.post("/api/v2/voices/design/estimate", json={"description": WARM, "lang": "en"}).json()["provider"] \
         == "gemini"
-    assert ann.post("/api/v2/voices/design/estimate", json={"description": "short", "lang": "en"}).status_code == 400
+    r = ann.post("/api/v2/voices/design/estimate", json={"description": "short", "lang": "en"})
+    assert r.status_code == 400 and r.json() == {"error": DESCRIBE} and plain(r.text)
+    r = studio.owner.post("/api/v2/voices/design/estimate", json={"description": "short", "lang": "en"})
+    assert r.status_code == 400 and "Suggest" in r.json()["error"]  # the classic words, for the owner
     monkeypatch.delenv("GEMINI_API_KEY")
     monkeypatch.delenv("ELEVENLABS_API_KEY")
     r = ann.post("/api/v2/voices/design/estimate", json={"description": WARM, "lang": "en"})
@@ -450,19 +455,44 @@ def test_a_key_gone_while_a_design_waits_is_told_plainly(studio, monkeypatch):
     assert studio.ui.ledger.open_reservations() == []
 
 
+class Deaf:
+    def transcribe(self, audio, sr, *a, **k):
+        return "  "
+
+
+def not_this_one(*a, **k):
+    raise AssertionError("the studio's speech recognition service was not used")
+
+
 def test_a_recording_with_no_speech_is_told_plainly(studio, monkeypatch):
-    class Deaf:
-        def __init__(self, language="en", **kw):
-            pass
-
-        def transcribe_file(self, path):
-            return "  "
-
-    monkeypatch.setattr("folivox.qa.asr.Transcriber", Deaf)
+    monkeypatch.setattr("folivox.qa.asr.Transcriber", not_this_one)
+    studio.asr = lambda lang: Deaf()
     ann, ann_p = studio.guest()
     r = record(ann, transcript="")
     assert r.status_code == 400 and r.json() == {"error": NO_SPEECH} and plain(r.text)
     assert catalog.user() == [] and studio.ui.owners.ids_of("voice", ann_p.id) == set()
+
+
+def test_a_recording_is_heard_by_the_studios_recogniser(studio, monkeypatch):
+    monkeypatch.setattr("folivox.qa.asr.Transcriber", not_this_one)
+    ann, _ = studio.guest()
+    v = recorded(ann, transcript="")
+    assert catalog.find(v["id"]).transcript == safe_texts("en")[0]
+
+
+def test_no_speech_recognition_asks_for_the_words(studio, monkeypatch):
+    def missing(lang):
+        raise ASRUnavailable("faster-whisper is not installed: pip install 'folivox[qa]'")
+
+    monkeypatch.setattr("folivox.qa.asr.Transcriber", not_this_one)
+    studio.asr = missing
+    ann, ann_p = studio.guest()
+    r = record(ann, transcript="")
+    assert r.status_code == 400 and r.json() == {
+        "error": "Speech recognition isn't available here, so please type what you said."}
+    assert catalog.user() == [] and studio.ui.owners.ids_of("voice", ann_p.id) == set()
+    r = record(studio.owner, "Narrator", transcript="")
+    assert r.status_code == 400 and "faster-whisper" in r.json()["error"]  # the owner reads what to install
 
 
 def test_unreadable_audio_names_no_server_path(studio):
@@ -479,3 +509,29 @@ def test_a_transcript_is_text_never_a_file_on_the_server(studio, tmp_path):
     ann, _ = studio.guest()
     v = recorded(ann, transcript=str(secret))
     assert catalog.find(v["id"]).transcript == str(secret)
+
+
+def test_design_skips_a_provider_that_refuses_the_description(studio, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    monkeypatch.setattr(Gemini, "max_chars", 5)  # the cheaper provider refuses the text a candidate says
+    ann, _ = studio.designer()
+    r = ann.post("/api/v2/voices/design/estimate", json={"description": WARM, "lang": "en"})
+    assert r.status_code == 200 and r.json()["provider"] == "elevenlabs"
+    monkeypatch.delenv("ELEVENLABS_API_KEY")
+    r = ann.post("/api/v2/voices/design/estimate", json={"description": WARM, "lang": "en"})
+    assert r.status_code == 400 and plain(r.text)  # nobody accepts it: why, in plain words
+
+
+def test_guest_gets_no_sample_link_to_the_classic_page(studio, monkeypatch):
+    class Presets(FakeGen):
+        names = {"Kore": "Kore"}
+        details = {"Kore": {"preview_url": "https://provider.example/kore.wav"}}
+
+        def speakers(self, lang=None):
+            return {"Kore": ("", "f")}
+
+    studio.gen = Presets(Gemini)
+    monkeypatch.setenv(generator_class("cartesia").key_env, "k")
+    ann, _ = studio.guest(engines=["cartesia"], default_engine="cartesia")
+    assert "preview_url" not in listed(ann, "cartesia")["Kore"]
+    assert listed(studio.owner, "cartesia")["Kore"]["preview_url"] == "/api/tts/cartesia/sample/Kore"

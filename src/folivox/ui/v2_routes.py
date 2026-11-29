@@ -14,7 +14,7 @@ from math import isfinite
 from pathlib import Path
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 from folivox import config
@@ -23,7 +23,7 @@ from folivox.audio.assemble import safe_name
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES
 from folivox.tts.consent import is_public
-from folivox.ui import preflight
+from folivox.ui import plain, preflight
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_visible
 from folivox.ui.jobs import Job
@@ -39,11 +39,9 @@ BOOK_HANDLERS = (("/meta", "GET", "get_meta"), ("/meta", "PUT", "put_meta"),
                  ("/chapters", "GET", "book_chapters"))
 CONSENT = "Please confirm this is your voice, or the voice of someone who agreed."
 PUBLIC_IS_THE_OWNERS = "Only the studio's owner can add a public figure's voice."
-DESIGN_OFF = "Making voices from a description isn't turned on for you."
 NAME_TAKEN = "That name is taken"
-BUSY = "The online service is busy. Try again later."
-FAILED = "The online service couldn't make this voice. Try again later."
 OWNERS_ONLY = "Only the studio's owner can do this."
+NOT_STARTED = "This job hasn't started yet"
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
 # The classic page's transliteration for voice ids (its slug()), so the owner's voices get the ids they always had
@@ -56,18 +54,6 @@ def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", re.sub("[\u0300-\u036f]", "", s)).strip("-")[:40]
 
 
-def plain(e: BaseException) -> str:
-    """What a guest is told when an online service fails: never a setting, key or file name. An ApiError from the
-    classic code keeps the provider's error as its cause."""
-    kind = getattr(e, "kind", "") or getattr(e.__cause__, "kind", "")
-    status = getattr(e, "status", None)
-    if kind == "auth" or status == 412:
-        return preflight.NO_KEY
-    if kind in ("rate_limit", "quota") or status == 429:
-        return BUSY
-    return FAILED
-
-
 def voice_id(pid: str, name: str) -> str:
     """A person's voice is "<person>-<name>"; the owner's is the name alone, as upstream names it. A name with no
     latin letters or digits gets a short hash of itself."""
@@ -76,6 +62,10 @@ def voice_id(pid: str, name: str) -> str:
 
 
 def routes(ApiError, state) -> list[Route]:
+    def for_guest(request: Request) -> bool:
+        """The person asking reads a guest's words (see :mod:`folivox.ui.plain`), not the studio's own."""
+        return person_of(request).id != OWNER_ID
+
     def salt_of(request: Request) -> str:
         pid = person_of(request).id
         return "" if pid == OWNER_ID else pid  # the owner's books keep the ids they always had
@@ -205,7 +195,7 @@ def routes(ApiError, state) -> list[Route]:
         return JSONResponse(state.people.set_template(**changes))
 
     async def whole_queue(request: Request):
-        return JSONResponse({"jobs": [job_item(e) for e in state.queue.entries(None)]})
+        return JSONResponse({"jobs": [job_item(e, False) for e in state.queue.entries(None)]})
 
     async def list_books(request: Request):
         lib = state.core.library_read()
@@ -319,7 +309,7 @@ def routes(ApiError, state) -> list[Route]:
         payload = {"engine": plan.engine, "voice": plan.voice, "chapters": plan.chapters, "options": options,
                    "confirm_cost": plan.confirm_cost, "rid": rid, "usd": usd}
         entry = enqueue(plan.person.id, plan.kind, label or plan.book_id, plan.book_id, payload)
-        return JSONResponse(job_item(entry), status_code=202)
+        return JSONResponse(job_item(entry, for_guest(request)), status_code=202)
 
     def enqueue(pid: str, kind: str, label: str, book_id: str, payload: dict) -> Entry:
         """Queue an entry whose owner record is written before it can start; one that cannot be queued gives its
@@ -412,11 +402,17 @@ def routes(ApiError, state) -> list[Route]:
     state.queue.register("preview", start_render)
     state.queue.ended.append(settle)
 
-    def job_item(entry: Entry) -> dict:
+    def job_item(entry: Entry, for_guest: bool) -> dict:
+        """A queue entry with its job; for a guest, with no paths and its errors in plain words."""
         job = state.manager.jobs.get(entry.job_id) if entry.job_id else None
         position = state.queue.position(entry.id)
-        return {**entry.public(), "person": named(entry.pid), "job": job.summary() if job else None,
-                "position": position, "status": status(position)}
+        summary = job.summary() if job else None
+        item = {**entry.public(), "person": named(entry.pid), "job": summary, "position": position,
+                "status": status(position)}
+        if for_guest:
+            item["error"] = plain.job_error(entry.error, entry.state)
+            item["job"] = plain.job(summary) if summary else None
+        return item
 
     def entry_of(request: Request) -> Entry:
         eid = request.path_params["entry_id"]
@@ -429,15 +425,48 @@ def routes(ApiError, state) -> list[Route]:
     async def list_jobs(request: Request):
         person = person_of(request)
         entries = state.queue.entries(None if person.id == OWNER_ID else person.id)
-        return JSONResponse({"jobs": [job_item(e) for e in entries]})
+        return JSONResponse({"jobs": [job_item(e, for_guest(request)) for e in entries]})
 
     async def get_job(request: Request):
-        return JSONResponse(job_item(entry_of(request)))
+        return JSONResponse(job_item(entry_of(request), for_guest(request)))
 
     async def cancel_job(request: Request):
         entry = entry_of(request)
         state.queue.cancel(entry.id)
-        return JSONResponse(job_item(entry))
+        return JSONResponse(job_item(entry, for_guest(request)))
+
+    async def job_events(request: Request):
+        """The job's events as the classic stream sends them; a guest's are seen through :func:`plain.event` (the
+        ids stay the classic ones, so a reconnect resumes where it left off)."""
+        if not for_guest(request):
+            return await to_job("job_events")(request)
+        entry = entry_of(request)
+        if entry.job_id is None:
+            raise ApiError(NOT_STARTED, 409)
+        job = state.manager.jobs.get(entry.job_id)
+        if job is None:
+            raise ApiError("Not found", 404)
+        try:
+            idx = int(request.headers.get("last-event-id", -1)) + 1
+        except ValueError:
+            idx = 0
+
+        async def stream():
+            nonlocal idx
+            while True:
+                new, finished = await asyncio.to_thread(job.wait_events, idx)
+                for ev in new:
+                    shown = plain.event(ev)
+                    if shown is not None:
+                        yield f"id: {idx}\ndata: {json.dumps(shown)}\n\n"
+                    idx += 1
+                if finished:
+                    return
+                if not new:
+                    yield ": keep-alive\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     # ---- voices: the built-in ones for everyone, a person's own for them alone ---------------------------------
     def engine_for(person: Person, engine: str) -> str:
@@ -470,10 +499,11 @@ def routes(ApiError, state) -> list[Route]:
                 rows = json.loads((await state.core.handlers["gen_voices"](request)).body)["voices"]
             except ApiError as e:
                 if guest:  # the classic words name keys and settings
-                    raise ApiError(plain(e), e.status) from None
+                    raise ApiError(plain.service_error(e), e.status) from None
                 raise
             if guest:  # the account's own voices (clones, saved designs) are the owner's; guests get the library
-                rows = [r for r in rows if not r.get("own")]
+                rows = [{k: v for k, v in r.items() if not (k == "preview_url" and str(v).startswith("/"))}
+                        for r in rows if not r.get("own")]  # nor a sample played through the classic page
             return JSONResponse({"voices": [
                 {"peaks": [], "seconds": 0, **{k: v for k, v in r.items() if k != "own"}, "kind": "preset",
                  "mine": bool(r.get("own")), "usable": True, "reason": None, "person": None} for r in rows]})
@@ -507,6 +537,8 @@ def routes(ApiError, state) -> list[Route]:
         return vid
 
     async def add_voice(request: Request):
+        from folivox.qa.asr import ASRUnavailable
+
         person = person_of(request)
         form = await request.form()
         if form.get("consent") != "true":
@@ -518,6 +550,9 @@ def routes(ApiError, state) -> list[Route]:
             v, warnings = await state.core.save_voice(
                 form.get("file"), vid, name=name, gender=str(form.get("gender") or ""),
                 lang=str(form.get("lang") or "en"), transcript=str(form.get("transcript") or ""), engine=engine)
+        except ASRUnavailable as e:  # no recogniser on this server: the person types what they said
+            state.owners.drop("voice", vid)
+            raise ApiError(plain.ASR_OFF if for_guest(request) else str(e)) from None
         except BaseException:
             state.owners.drop("voice", vid)
             raise
@@ -557,12 +592,13 @@ def routes(ApiError, state) -> list[Route]:
     def designer(request: Request) -> Person:
         person = person_of(request)
         if not person.may_design:
-            raise ApiError(DESIGN_OFF, 403)
+            raise ApiError(plain.DESIGN_OFF, 403)
         return person
 
     def design_of(person: Person, body) -> tuple[dict, float | None]:
-        """What a description asks for, at the cheapest provider with a key: the classic generation's body, and its
-        price (None: the provider publishes none)."""
+        """What a description asks for, at the cheapest provider with a key that accepts it: the classic
+        generation's body, and its price (None: the provider publishes none). A guest reads why nobody accepts it in
+        plain words."""
         from folivox import lang as languages
         from folivox.ui.app import key_state
         from folivox.voicegen.cloud import cloud_providers
@@ -570,23 +606,30 @@ def routes(ApiError, state) -> list[Route]:
 
         if not isinstance(body, dict):
             raise ApiError("The request body must be a JSON object")
+        guest = person.id != OWNER_ID
         try:
             lang = languages.get(str(body.get("lang") or "en")).code
         except ValueError as e:
-            raise ApiError(str(e)) from None
+            raise ApiError(plain.DESIGN_LANGUAGE if guest else str(e)) from None
         texts = safe_texts(lang)[:1]  # what each candidate says
         if not texts:
-            raise ApiError("Voices can't be made from a description in this language yet.")
+            raise ApiError(plain.DESIGN_LANGUAGE)
         ask = {"mode": "design", "lang": lang, "texts": texts, "takes": DESIGN_TAKES,
                "description": str(body.get("description") or "")}
-        offers = []
+        offers, refusals = [], []
         for cls in cloud_providers().values():  # in the registry's order: the first of equal prices wins
             ks = key_state(cls)
             if "design" in cls.modes and lang in cls.languages and (ks["key_in_env"] or ks["key_saved"]):
                 gen = {**ask, "provider": cls.name}
-                offers.append((gen, state.core.gen_cost(state.core.gen_params(gen))["usd"]))
+                try:
+                    offers.append((gen, state.core.gen_cost(state.core.gen_params(gen))["usd"]))
+                except ApiError as e:  # this provider refuses the body (a text longer than it takes): the next
+                    refusals.append(e)
+        if not offers and refusals:
+            first = refusals[0]
+            raise ApiError(plain.design_refusal(str(first)) if guest else str(first), first.status)
         if not offers:
-            raise ApiError(preflight.NO_KEY_OWNER if person.id == OWNER_ID else preflight.NO_KEY, 412)
+            raise ApiError(preflight.NO_KEY if guest else preflight.NO_KEY_OWNER, 412)
         return min(offers, key=lambda o: (o[1] is None, o[1] or 0.0))
 
     async def design_estimate(request: Request):
@@ -610,19 +653,20 @@ def routes(ApiError, state) -> list[Route]:
             except OverAllowance as e:
                 return unprocessable([preflight.over_allowance(usd, e.left)])
         entry = enqueue(person.id, "voice", label, "", {"gen": gen, "rid": rid, "usd": usd})
-        return JSONResponse(job_item(entry), status_code=202)
+        return JSONResponse(job_item(entry, for_guest(request)), status_code=202)
 
     def start_design(entry: Entry) -> Job:
         person = state.people.get(entry.pid)
         if person is None or person.revoked or not person.may_design:
-            raise ValueError(DESIGN_OFF)
+            raise ValueError(plain.DESIGN_OFF)
         guest = person.id != OWNER_ID
         try:
-            return state.core.gen_launch(state.core.gen_params(entry.payload["gen"]), "", plain if guest else None)
+            return state.core.gen_launch(state.core.gen_params(entry.payload["gen"]), "",
+                                         plain.service_error if guest else None)
         except ApiError as e:  # a RuntimeError (another job started first) passes: the entry waits again
             if not guest:
                 raise
-            raise ValueError(plain(e)) from e
+            raise ValueError(plain.service_error(e)) from e
 
     state.queue.register("voice", start_design)
 
@@ -668,7 +712,7 @@ def routes(ApiError, state) -> list[Route]:
         async def handler(request: Request):
             entry = entry_of(request)
             if entry.job_id is None:
-                raise ApiError("This job hasn't started yet", 409)
+                raise ApiError(NOT_STARTED, 409)
             request.scope["path_params"] = {**request.path_params, "job_id": entry.job_id}
             return await state.core.handlers[name](request)
         return handler
@@ -697,7 +741,7 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/jobs", list_jobs),
            Route("/api/v2/jobs", submit_job, methods=["POST"]),
            Route("/api/v2/jobs/{entry_id}", get_job),
-           Route("/api/v2/jobs/{entry_id}/events", to_job("job_events")),
+           Route("/api/v2/jobs/{entry_id}/events", job_events),
            Route("/api/v2/jobs/{entry_id}/cancel", cancel_job, methods=["POST"]),
            Route("/api/v2/jobs/{entry_id}/chapters/{n:int}", to_job("job_chapter")),
            Route("/api/v2/voices", list_voices),

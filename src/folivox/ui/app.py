@@ -964,12 +964,11 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 def heard(_):  # what was typed, as text: never a path to read on this server
                     return text
             else:
-                from folivox.qa.asr import Transcriber
+                def heard(path):  # ASRUnavailable when this server has no recogniser
+                    import soundfile as sf
 
-                recognise = Transcriber(language=code).transcribe_file
-
-                def heard(path):
-                    said = recognise(path)
+                    samples, sr = sf.read(str(path), dtype="float32", always_2d=True)
+                    said = asr_factory(code).transcribe(samples.mean(axis=1), sr)
                     if not (said or "").strip():
                         raise ApiError(NO_SPEECH)
                     return said
