@@ -15,7 +15,7 @@ const MADE = { id: "g1-me", name: "Me", gender: "f", lang: "en", kind: "recorded
 
 const entry = (state: Entry["state"]): Entry => ({
   id: "e1", pid: "g1", kind: "voice", label: "Voice: calm", book_id: "", created: 0, state, job_id: null, error: null,
-  person: { id: "g1", name: "Gina" }, job: null, position: null, status: null,
+  person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, kept: null,
 });
 
 /** VoiceStep's part: it holds the design entry above the dialog. */
@@ -322,11 +322,49 @@ describe("MakeVoice", () => {
     expect(await within(dialog).findByRole("radio", { name: copy.voice.take(2), hidden: true })).toBeTruthy();
   });
 
+  it("a design the server says was kept is not offered after a reload", async () => {
+    const dialog = await open({
+      jobs: async () => [{ ...entry("done"), kept: "g1-calm" }], designTake: (id: string, i: number) => `/t/${id}/${i}`,
+    }, { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    await within(dialog).findByRole("button", { name: copy.voice.checkPrice, hidden: true });
+    expect(within(dialog).queryByRole("radio", { name: copy.voice.take(1), hidden: true })).toBeNull();
+  });
+
+  it("Describe another voice lets go of a held design without keeping it", async () => {
+    const keepDesign = vi.fn(async () => MADE);
+    const dialog = await open({
+      jobs: async () => [entry("done")], designTake: (id: string, i: number) => `/t/${id}/${i}`, keepDesign,
+    }, { ...ME, may_design: true });
+    await within(dialog).findByRole("radio", { name: copy.voice.take(1), hidden: true });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.another, hidden: true }));
+    expect(await within(dialog).findByRole("button", { name: copy.voice.checkPrice, hidden: true })).toBeTruthy();
+    expect(within(dialog).queryByRole("radio", { name: copy.voice.take(1), hidden: true })).toBeNull();
+    expect(keepDesign).not.toHaveBeenCalled();
+  });
+
+  it("a design that ended in error offers Describe another voice", async () => {
+    const dialog = await open({
+      ...(await priced(0)), design: async () => entry("waiting"),
+      jobs: async () => [{ ...entry("error"), error: "That didn't work." }],
+    }, { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: copy.voice.makeVoices, hidden: true }));
+    expect(await within(dialog).findByText("That didn't work.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.another, hidden: true }));
+    expect(await within(dialog).findByRole("button", { name: copy.voice.checkPrice, hidden: true })).toBeTruthy();
+    expect(within(dialog).queryByText("That didn't work.")).toBeNull();
+  });
+
   it("a design whose voice was kept is not offered again", async () => {
     let made = false;
+    let kept: string | null = null;
     const dialog = await open({
-      ...(await priced(0)), design: async () => { made = true; return entry("done"); }, jobs: async () => (made ? [entry("done")] : []),
-      designTake: (id: string, i: number) => `/t/${id}/${i}`, keepDesign: async () => MADE,
+      ...(await priced(0)), design: async () => { made = true; return entry("done"); },
+      jobs: async () => (made ? [{ ...entry("done"), kept }] : []), // the server marks the entry once a voice is kept
+      designTake: (id: string, i: number) => `/t/${id}/${i}`, keepDesign: async () => { kept = MADE.id; return MADE; },
     }, { ...ME, may_design: true });
     fireEvent.click(tab(copy.voice.describe));
     fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });

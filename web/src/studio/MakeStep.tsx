@@ -5,7 +5,7 @@ import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { usePoll } from "../shell/usePoll";
 import { Audiobooks } from "./Audiobooks";
-import { engineChoices } from "./EngineChange";
+import { otherChoices } from "./EngineChange";
 import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
 import { Player, type PreviewMade } from "./Player";
 import { Problems, type Fix } from "./Problems";
@@ -90,7 +90,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const previewOff = off(previewCheck, previewProblems);
 
   function can(fix: Fix): boolean {
-    if (fix === "pick_engine") return engineChoices(me.engines, me.allowance.left).length > 1;
+    if (fix === "pick_engine") return otherChoices(me.engines, me.allowance.left, engine).length > 0;
     if (fix === "confirm_cost") return !!caps?.paid;
     if (fix === "raise_cap") return owner && !!caps?.paid;
     if (fix === "open_classic_keys") return owner;

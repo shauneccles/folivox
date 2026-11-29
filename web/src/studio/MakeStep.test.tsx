@@ -25,7 +25,7 @@ const FREE = { seconds: 2040, usd: 0 };
 
 const entry = (over: Partial<Entry> = {}): Entry => ({
   id: "e1", pid: "g1", kind: "render", label: "Moby", book_id: "b1", created: 0, state: "waiting", job_id: null, error: null,
-  person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, ...over,
+  person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, kept: null, ...over,
 });
 
 const problem = (code: string, message: string, fix: string | null, blocking = true): Problem => ({ code, message, blocking, fix });
@@ -540,6 +540,15 @@ describe("Studio", () => {
     expect(screen.getByRole("button", { name: copy.voice.change })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
     expect(await screen.findByRole("tab", { name: copy.voice.describe, hidden: true })).toBeTruthy();
+  });
+
+  it("a guest with nothing left on a paid reader still gets Change and the pick_engine fix", async () => {
+    const broke = { ...GUEST, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 0 } };
+    const onFix = vi.fn();
+    const preflight = async () => ({ problems: [problem("language", "This engine can't read German.", "pick_engine", false)], estimate: FREE });
+    make(fake({ preflight }), { me: broke, engine: "openai", voice: "alloy", voiceName: "Alloy", onFix });
+    fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.pick_engine }));
+    expect(onFix).toHaveBeenCalledWith("pick_engine");
   });
 
   it("the fixes reach the step that owns them", async () => {

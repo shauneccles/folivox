@@ -422,7 +422,7 @@ def routes(ApiError, state) -> list[Route]:
         position = state.queue.position(entry.id)
         summary = job.summary() if job else None
         item = {**entry.public(), "person": named(entry.pid), "job": summary, "position": position,
-                "status": status(position)}
+                "status": status(position), "kept": entry.payload.get("kept")}  # kept: the voice a design became
         if for_guest:
             item["error"] = plain.job_error(entry.error, entry.state)
             item["job"] = plain.job(summary) if summary else None
@@ -705,6 +705,8 @@ def routes(ApiError, state) -> list[Route]:
 
     async def keep_design(request: Request):
         entry, job = made(request)
+        if entry.payload.get("kept"):
+            raise ApiError("This voice is already kept.", 409)
         body = await request.json()
         if not isinstance(body, dict):
             raise ApiError("The request body must be a JSON object")
@@ -719,6 +721,7 @@ def routes(ApiError, state) -> list[Route]:
         except BaseException:
             state.owners.drop("voice", vid)
             raise
+        entry.payload["kept"] = vid  # a done entry is not persisted, so the mark lives as long as the entry does
         person = person_of(request)
         return JSONResponse(voice_item(v, person.default_engine, person.id))
 

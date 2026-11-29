@@ -61,7 +61,7 @@ function titled(title: string) {
 
 const entry = (over: Partial<Entry>): Entry => ({
   id: "e1", pid: "g1", kind: "render", label: "Moby", book_id: "b1", created: 0, state: "waiting", job_id: null, error: null,
-  person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, ...over,
+  person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, kept: null, ...over,
 });
 
 afterEach(() => {

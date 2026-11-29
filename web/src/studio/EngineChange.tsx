@@ -23,9 +23,16 @@ interface Props {
   onEngine: (engine: string) => void;
 }
 
-/** The reader line; with more than one reader to pick from it has a Change link that opens the choice. */
+/** The readers a person could switch to: the choices other than the one in use (the current reader may be paid and
+ *  no longer offered, so a lone free reader still counts). */
+export function otherChoices(engines: EngineCaps[], left: number | null, engine: string): EngineCaps[] {
+  return engineChoices(engines, left).filter((e) => e.name !== engine);
+}
+
+/** The reader line; with another reader to pick it has a Change link that opens the choice. */
 export function EngineChange({ ref, engines: all, left, engine, onEngine }: Props) {
   const engines = engineChoices(all, left);
+  const another = otherChoices(all, left, engine).length > 0;
   const [open, setOpen] = useState(false);
   const [focus, setFocus] = useState(0);
   const choice = useRef<HTMLDivElement>(null);
@@ -46,11 +53,11 @@ export function EngineChange({ ref, engines: all, left, engine, onEngine }: Prop
     <div>
       <p>
         {caps ? copy.voice.reader(caps.label) : null}{" "}
-        {engines.length > 1 ? (
+        {another ? (
           <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}>{copy.voice.change}</button>
         ) : null}
       </p>
-      {open && engines.length > 1 ? (
+      {open && another ? (
         <div ref={choice}>
           <Field>
             <FieldLabel>{copy.voice.readerField}</FieldLabel>

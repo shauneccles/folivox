@@ -55,8 +55,6 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
   const canDesign = me.may_design && (left === null || left > 0);
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
-  /** Designs whose voice was kept: the queue still lists them, and nothing on the entry says so. */
-  const kept = useRef(new Set<string>());
   const [tab, setTab] = useState<Tab>("record");
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
@@ -80,7 +78,7 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
   async function findWaitingDesign() {
     if (!canDesign || design) return;
     try {
-      const waiting = (await api.jobs()).filter((e) => e.kind === "voice" && e.pid === me.id && e.state === "done" && !kept.current.has(e.id));
+      const waiting = (await api.jobs()).filter((e) => e.kind === "voice" && e.pid === me.id && e.state === "done" && e.kept === null);
       const latest = waiting.at(-1);
       if (latest) onDesign(latest.id);
     } catch {
@@ -164,7 +162,7 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
           {canDesign ? (
             <TabsPanel value="describe">
               <Describe key={session} me={me} design={design} onDesign={onDesign}
-                onKept={(v, entryId) => { kept.current.add(entryId); onDesign(null); onMade(v, []); }} />
+                onKept={(v) => { onDesign(null); onMade(v, []); }} />
             </TabsPanel>
           ) : null}
           {mine.length > 0 ? (
@@ -298,7 +296,7 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
 }
 
 function Describe({ me, design, onDesign, onKept }: {
-  me: Me; design: string | null; onDesign: (entryId: string | null) => void; onKept: (voice: Voice, entryId: string) => void;
+  me: Me; design: string | null; onDesign: (entryId: string | null) => void; onKept: (voice: Voice) => void;
 }) {
   const api = useApi();
   const [description, setDescription] = useState("");
@@ -368,11 +366,20 @@ function Describe({ me, design, onDesign, onKept }: {
     }
   }
 
+  /** Lets go of the held design without keeping it, so a new one can be described. */
+  function another() {
+    setEntry(null);
+    setError(null);
+    setEstimate(null);
+    setAgreed(false);
+    onDesign(null);
+  }
+
   async function keep() {
     if (!entry) return;
     setError(null);
     try {
-      onKept(await api.keepDesign(entry.id, Number(take), name.trim(), gender || undefined), entry.id);
+      onKept(await api.keepDesign(entry.id, Number(take), name.trim(), gender || undefined));
     } catch (e) {
       setError(failure(e));
       throw e; // keeps the dialog open
@@ -407,7 +414,12 @@ function Describe({ me, design, onDesign, onKept }: {
       {watching ? <Watch entryId={entry.id} onEntry={setEntry} /> : null}
       {entry?.state === "waiting" ? <p role="status">{copy.voice.waiting}</p> : null}
       {entry?.state === "running" ? <p role="status">{copy.voice.making}</p> : null}
-      {entry && (entry.state === "error" || entry.state === "cancelled") ? <p role="alert">{entry.error ?? copy.somethingWentWrong}</p> : null}
+      {entry && (entry.state === "error" || entry.state === "cancelled") ? (
+        <>
+          <p role="alert">{entry.error ?? copy.somethingWentWrong}</p>
+          <button type="button" onClick={another}>{copy.voice.another}</button>
+        </>
+      ) : null}
       {entry?.state === "done" ? (
         <>
           <RadioGroup value={take} onValueChange={(t) => setTake(String(t))} aria-label={copy.voice.takes}>
@@ -424,6 +436,7 @@ function Describe({ me, design, onDesign, onKept }: {
           </Field>
           <GenderField value={gender} onChange={setGender} />
           <DialogClose action={keep} disabled={!name.trim()}>{copy.voice.keep}</DialogClose>
+          <button type="button" onClick={another}>{copy.voice.another}</button>
         </>
       ) : null}
       {error ? <p role="alert">{error}</p> : null}

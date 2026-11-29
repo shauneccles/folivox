@@ -340,8 +340,20 @@ def test_design_keep_adds_designed_voice_and_settles(studio):
     assert listed(ann, "fish-s2")[v["id"]]["usable"] is True
     assert studio.ui.ledger.open_reservations() == []
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(GEMINI_USD)
-    r = ann.post(f"/api/v2/voices/design/{entry['id']}/keep", json={"take": 1, "name": "Warm Lady"})
-    assert r.status_code == 409
+    r = ann.post(f"/api/v2/voices/design/{entry['id']}/keep", json={"take": 1, "name": "Another"})
+    assert r.status_code == 409 and r.json() == {"error": "This voice is already kept."}
+    assert [v for v in listed(ann, "fish-s2") if v.endswith("-another")] == []  # no duplicate voice
+
+
+def test_design_job_item_says_which_voice_was_kept(studio):
+    ann, ann_p = studio.designer()
+    entry = design(ann).json()
+    until(lambda: ann.get(f"/api/v2/jobs/{entry['id']}").json()["state"] == "done")
+    assert ann.get(f"/api/v2/jobs/{entry['id']}").json()["kept"] is None
+    vid = ann.post(f"/api/v2/voices/design/{entry['id']}/keep", json={"take": 0, "name": "Warm Lady"}).json()["id"]
+    assert ann.get(f"/api/v2/jobs/{entry['id']}").json()["kept"] == vid
+    assert [j["kept"] for j in ann.get("/api/v2/jobs").json()["jobs"]] == [vid]
+    assert studio.owner.get(f"/api/v2/jobs/{entry['id']}").json()["kept"] == vid
 
 
 def test_design_cancelled_before_it_starts_costs_nothing(studio):

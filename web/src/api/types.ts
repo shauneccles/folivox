@@ -136,6 +136,8 @@ export interface Entry {
   job: JobSummary | null;
   position: number | null;
   status: string | null;
+  /** For a voice design: the id of the voice kept from it; null until one is. */
+  kept: string | null;
 }
 
 /** One event of a job's stream; the fields depend on `type`. */

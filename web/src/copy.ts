@@ -97,6 +97,7 @@ export const copy = {
     take: (n: number) => `Voice ${n}`,
     keepName: "Name for this voice",
     keep: "Keep this voice",
+    another: "Describe another voice",
   },
   pron: {
     heading: "Pronunciations",
