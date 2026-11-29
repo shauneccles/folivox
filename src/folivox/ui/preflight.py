@@ -20,7 +20,10 @@ from folivox.voices import VoiceEntry
 NO_CHAPTERS = "Pick at least one chapter."
 ENGINE_NOT_ALLOWED = "This engine isn't available to you."
 ENGINE_NOT_INSTALLED = "This engine isn't set up on the server yet. Ask the studio's owner."
+ENGINE_NOT_INSTALLED_OWNER = "This engine isn't set up yet. Choose it in the classic studio to install it."
 LICENCE_NEEDED = "This engine's licence hasn't been accepted on the server yet. Ask the studio's owner."
+LICENCE_NEEDED_OWNER = "This engine's licence hasn't been accepted yet. Choose it in the classic studio to accept it."
+MEMORY_BUSY = "The studio is busy right now. Try again in a few minutes."  # a guest's memory gate; the owner's has detail
 NO_KEY = "The online service isn't connected yet. Ask the studio's owner."
 NO_KEY_OWNER = "Add the key in the classic studio, under Advanced settings, API keys."
 VOICE_UNKNOWN = "Pick a voice."
@@ -78,6 +81,7 @@ class Env:
     saved_voice: Callable[[str, str], bool]  # (engine, voice): one the owner kept in the provider account
     book_languages: Callable[[str, int], tuple[str, list[str]]]  # (book_id, depth) -> (its language, others most first)
     reads: Callable[[str, str], bool]  # (engine, language): the engine reads it here
+    speaks: Callable[[str, str], bool]  # (engine, language): the engine reads a book written in it
     language_name: Callable[[str], str]
     memory: Callable[[str], str | None]  # the memory gate's reason not to start a local engine
     estimate: Callable[[str, str, list[int], str, dict], Estimate]  # (book_id, engine, chapters, kind, options)
@@ -124,12 +128,12 @@ def over_allowance(usd: float, left: float) -> Problem:
 def spend_problems(person: Person, usd: float | None, confirmed: bool, left: float | None) -> list[Problem]:
     """What stops a paid action before anything is sent: a cost not confirmed, a price nobody knows (a guest's
     allowance cannot hold it), an allowance it would pass. ``left`` None: unlimited (the owner)."""
+    if person.role != "owner" and usd is None:  # no tick can help: a guest is not asked for one
+        return [Problem("price_unknown", PRICE_UNKNOWN, True)]
     out = []
     if not confirmed:
         out.append(Problem("cost_unconfirmed", COST_UNKNOWN_UNCONFIRMED if usd is None
                            else f"This costs about {_usd(usd)}. Tick to confirm.", True, "confirm_cost"))
-    if person.role != "owner" and usd is None:
-        out.append(Problem("price_unknown", PRICE_UNKNOWN, True))
     if left is not None and usd is not None and usd > left + 1e-9:
         out.append(over_allowance(usd, left))
     return out
@@ -143,30 +147,33 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
 
     if not plan.chapters:
         problem("no_chapters", NO_CHAPTERS, "pick_all_chapters")
+    owner = plan.person.role == "owner"
+    not_installed = (ENGINE_NOT_INSTALLED_OWNER, "open_classic") if owner else (ENGINE_NOT_INSTALLED, None)
     caps = None
-    if plan.engine in plan.person.engines:
+    if plan.engine not in plan.person.engines:
+        problem("engine_not_allowed", ENGINE_NOT_ALLOWED, "pick_engine")
+    else:
         try:
             caps = env.caps(plan.engine)
-        except ProviderError:  # an engine this studio does not know
-            caps = None
+        except ProviderError:  # one of theirs the studio no longer has (a plugin removed): not set up here
+            problem("engine_not_installed", *not_installed)
     if caps is None:
-        problem("engine_not_allowed", ENGINE_NOT_ALLOWED, "pick_engine")
         if not plan.voice:
             problem("voice_unknown", VOICE_UNKNOWN, "pick_voice")
         return out, Estimate(0.0, 0.0)
 
-    owner = plan.person.role == "owner"
     installed = True
     if caps.local:  # a guest never downloads a model: the owner's render may, as the classic one does
         installed = env.installed(plan.engine) and (owner or env.weights_ready(plan.engine))
         if not installed:
-            problem("engine_not_installed", ENGINE_NOT_INSTALLED)
+            problem("engine_not_installed", *not_installed)
         if not env.licence_accepted(plan.engine):
-            problem("licence_needed", LICENCE_NEEDED)
+            problem("licence_needed", *((LICENCE_NEEDED_OWNER, "open_classic") if owner else (LICENCE_NEEDED, None)))
     elif not env.key_present(plan.engine):
         problem("no_key", NO_KEY_OWNER if owner else NO_KEY, "open_classic_keys" if owner else None)
 
     entry = env.voice(plan.person, plan.voice) if plan.voice else None
+    reason = None
     if entry is not None:
         reason = env.voice_reason(entry, plan.engine)
         if reason:
@@ -185,6 +192,12 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
             problem("cap_below_estimate", f"The spending cap is below the estimate of {_usd(est.usd)}.", "raise_cap")
 
     book_lang, others = env.book_languages(plan.book_id, int(options.get("depth", 2)))
+    if not env.speaks(plan.engine, book_lang):
+        problem("language_unsupported", f"This reader can't read {env.language_name(book_lang)}. Pick another reader.",
+                "pick_engine")
+    if entry is not None and not reason and entry.lang and entry.lang != book_lang:
+        problem("voice_language", f"This voice speaks {env.language_name(entry.lang)}; your book is in "
+                                  f"{env.language_name(book_lang)}.", "pick_voice", blocking=False)
     for lang in others:
         if not env.reads(plan.engine, lang):
             problem("language", f"This engine can't read {env.language_name(lang)}; those parts will be read in "
@@ -193,7 +206,7 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     if caps.local and installed:
         why = env.memory(plan.engine)
         if why:
-            problem("memory", _without_env(why))
+            problem("memory", _without_env(why) if owner else MEMORY_BUSY)
     return out, est
 
 
@@ -207,6 +220,15 @@ def engine_reads(engine: str, lang: str) -> bool:
         languages.get(lang)
     except ValueError:
         return False
+    speaks = engine_languages(engine)
+    return speaks is None or lang in speaks
+
+
+def engine_speaks(engine: str, lang: str) -> bool:
+    """Whether the engine reads a book whose main language this is: in its own list of languages (the one the chunker
+    checks fragments against), or any language when it publishes none (an online engine)."""
+    from folivox.pipeline import engine_languages
+
     speaks = engine_languages(engine)
     return speaks is None or lang in speaks
 
@@ -304,4 +326,5 @@ def studio_env(state) -> Env:
     return Env(caps=engine_caps, voice=voice, voice_reason=lambda e, engine: voice_reason(e, engine, state.owners),
                installed=installed, weights_ready=weights_ready, licence_accepted=licence_accepted,
                key_present=key_present, saved_voice=saved_voice, book_languages=book_languages, reads=engine_reads,
+               speaks=engine_speaks,
                language_name=language_name, memory=memory, estimate=estimate, left=state.ledger.left)

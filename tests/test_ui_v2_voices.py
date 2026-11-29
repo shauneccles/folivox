@@ -18,7 +18,7 @@ from folivox import config  # noqa: E402
 from folivox import voices as catalog  # noqa: E402
 from folivox.qa.asr import ASRUnavailable  # noqa: E402
 from folivox.tts.cloud import generator_class  # noqa: E402
-from folivox.ui import preflight  # noqa: E402
+from folivox.ui import preflight, v2_routes  # noqa: E402
 from folivox.ui.app import NO_SPEECH, create_app  # noqa: E402
 from folivox.ui.capabilities import BUNDLED_ON_FISH  # noqa: E402
 from folivox.ui.plain import BUSY, DESCRIBE, FAILED  # noqa: E402
@@ -189,6 +189,42 @@ def test_cloud_engine_lists_the_providers_voices(studio):
     ann, _ = studio.guest(engines=["openai"])  # no key for it
     r = ann.get("/api/v2/voices?engine=openai")
     assert r.status_code == 412 and r.json() == {"error": preflight.NO_KEY}
+    # the owner is told where the key goes, never a setting's name
+    r = studio.owner.get("/api/v2/voices?engine=openai")
+    assert r.status_code == 412 and r.json() == {"error": preflight.NO_KEY_OWNER}
+
+
+def test_a_reader_the_studio_no_longer_has_is_not_set_up(studio, monkeypatch):
+    from folivox.providers import ProviderError
+
+    real = v2_routes.engine_caps
+
+    def caps(name):
+        if name == "fish-s2":
+            raise ProviderError("Unknown tts provider 'fish-s2'")
+        return real(name)
+
+    monkeypatch.setattr(v2_routes, "engine_caps", caps)
+    ann, _ = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    r = ann.get("/api/v2/voices?engine=fish-s2")
+    assert r.status_code == 412 and r.json() == {"error": preflight.ENGINE_NOT_INSTALLED}
+    r = studio.owner.get("/api/v2/voices?engine=fish-s2")
+    assert r.status_code == 412 and r.json() == {"error": preflight.ENGINE_NOT_INSTALLED_OWNER}
+    r = ann.get("/api/v2/voices?engine=fish-drama3")  # never on her list
+    assert r.status_code == 403 and r.json() == {"error": preflight.ENGINE_NOT_ALLOWED}
+
+
+def test_me_says_whether_describing_is_offered(studio, monkeypatch):
+    def can(c):
+        return c.get("/api/v2/me").json()["can_describe"]
+
+    assert can(studio.guest("Ann")[0]) is False  # not turned on for her
+    designer, _ = studio.designer("Bea")
+    assert can(designer) is True  # turned on, an allowance, and Gemini has a key
+    assert can(studio.guest("Cy", may_design=True, allowance_usd=0.0)[0]) is False  # nothing to pay with
+    assert can(studio.owner) is True
+    monkeypatch.delenv("GEMINI_API_KEY")
+    assert can(designer) is False and can(studio.owner) is False  # no design provider has a key
 
 
 def test_guest_sees_builtins_and_own_only(studio):

@@ -15,9 +15,9 @@ from folivox.voices import VoiceEntry
 VoiceKind = Literal["bundled", "recorded", "designed", "public"]
 
 LABELS = {
-    "cosyvoice3": "CosyVoice 3 — free, on this computer",
-    "fish-s2": "Fish S2 Pro — free, on this computer",
-    "fish-drama3": "Fish Drama 3 — free, on this computer",
+    "cosyvoice3": "CosyVoice 3 — free, on the studio's computer",
+    "fish-s2": "Fish S2 Pro — free, on the studio's computer",
+    "fish-drama3": "Fish Drama 3 — free, on the studio's computer",
     "fish": "Fish Audio online — paid",
     "gemini": "Gemini online — paid",
     "openai": "OpenAI online — paid",

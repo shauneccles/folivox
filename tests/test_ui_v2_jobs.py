@@ -28,6 +28,7 @@ OWNER = {"X-Folivox-Token": TOKEN}
 BOOK = ("Tale.txt", ("Chapter 1\n\n" + "Once there was a fox in a quiet village. " * 30).encode())
 MAC = builds.Hardware("darwin", "arm64", 64.0, 50.0)
 PAID_USD = 0.5  # what the paid engine's estimate says
+EN_VOICE = next(v.id for v in catalog.bundled() if v.lang == "en")  # the book is English: no voice_language note
 
 
 def until(cond, timeout=5.0):
@@ -132,7 +133,7 @@ class Studio:
 
     def submit(self, c, headers=None, book=None, **over):
         body = {"book_id": book or self.book(c, headers), "chapters": [1], "engine": "cosyvoice3",
-                "voice": catalog.bundled()[0].id, "kind": "render", "options": {}, "confirm_cost": False, **over}
+                "voice": EN_VOICE, "kind": "render", "options": {}, "confirm_cost": False, **over}
         return c.post("/api/v2/jobs", json=body, headers=headers or {})
 
     def queued(self, c, headers=None, **over):
@@ -187,7 +188,7 @@ def test_waits_for_classic_job(studio):
     owner = studio.owner
     bid = studio.book(owner, OWNER)
     r = owner.post("/api/jobs", headers=OWNER, json={"book_id": bid, "kind": "render", "chapters": [1],
-                                                     "voice": catalog.bundled()[0].id})
+                                                     "voice": EN_VOICE})
     assert r.status_code == 202, r.text
     ann, _ = studio.guest()
     bob, _ = studio.guest("Bob")
@@ -248,6 +249,31 @@ def test_owner_cancels_anyones_job(studio):
     ann, _ = studio.guest()
     a = studio.queued(ann)
     assert studio.owner.post(f"/api/v2/jobs/{a['id']}/cancel", headers=OWNER).json()["state"] == "cancelled"
+
+
+def test_an_ended_entry_can_be_removed_and_a_live_one_cannot(studio):
+    running = studio.busy()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    for live in (a["id"], running["id"]):  # waiting, running
+        c, h = (ann, {}) if live == a["id"] else (studio.owner, OWNER)
+        r = c.delete(f"/api/v2/jobs/{live}", headers=h)
+        assert r.status_code == 409 and r.json() == {"error": "Stop it first."}
+    assert ann.post(f"/api/v2/jobs/{a['id']}/cancel").json()["state"] == "cancelled"
+    r = ann.delete(f"/api/v2/jobs/{a['id']}")
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert ann.get("/api/v2/jobs").json()["jobs"] == []
+    assert ann.get(f"/api/v2/jobs/{a['id']}").status_code == 404
+    assert studio.ui.queue.get(a["id"]) is None
+
+
+def test_owner_removes_anyones_ended_entry(studio):
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    assert studio.owner.delete(f"/api/v2/jobs/{a['id']}", headers=OWNER).status_code == 200
+    assert [e["id"] for e in studio.owner.get("/api/v2/queue", headers=OWNER).json()["jobs"]] == []
 
 
 def test_reservation_settled_with_spend(studio):
@@ -324,7 +350,7 @@ def test_a_job_whose_owner_cannot_be_written_never_starts(studio, monkeypatch):
 def test_a_guests_preview_is_no_longer_than_the_studios(studio):
     ann, _ = studio.guest()
     book = studio.book(ann)
-    body = {"book_id": book, "chapters": [1], "engine": "cosyvoice3", "voice": catalog.bundled()[0].id,
+    body = {"book_id": book, "chapters": [1], "engine": "cosyvoice3", "voice": EN_VOICE,
             "kind": "preview", "options": {"preview_chars": 10 ** 9}, "confirm_cost": False}
     short = ann.post("/api/v2/preflight", json={**body, "options": {}}).json()["estimate"]
     assert ann.post("/api/v2/preflight", json=body).json()["estimate"] == short
@@ -417,6 +443,9 @@ def test_guest_with_delivery_renders_as_owner(studio):
     assert studio.renders.outboxes == [books / ".chapters" / "Tale (Ann)", books / ".chapters" / "Tale"]
 
 
+ANNS_TALE = "Ann's own tale, about a fox who lived in a quiet village by the river."  # long enough to read as English
+
+
 @pytest.mark.parametrize("deliver", [False, True])
 def test_people_never_share_a_work_dir(studio, monkeypatch, deliver):
     work = studio.tmp_path / "work"
@@ -425,12 +454,12 @@ def test_people_never_share_a_work_dir(studio, monkeypatch, deliver):
     ann, ann_p = studio.guest(deliver_abs=deliver)
     o = studio.queued(studio.owner, OWNER, book=studio.book(studio.owner, OWNER, "The owner's tale."))
     until(lambda: studio.state_of(studio.owner, o["id"], OWNER) == "done")
-    a = studio.queued(ann, book=studio.book(ann, text="Ann's own tale."))  # another book, the same file name
+    a = studio.queued(ann, book=studio.book(ann, text=ANNS_TALE))  # another book, the same file name
     until(lambda: studio.state_of(ann, a["id"]) == "done")
     owner, guest = studio.renders.seen
     assert owner.resolved_work_dir() == work / "Tale.folivox"
     assert guest.resolved_work_dir().parent == work / "guests" / ann_p.id
-    assert ann.get(f"/api/v2/jobs/{a['id']}/chapters/1").text == "Ann's own tale."
+    assert ann.get(f"/api/v2/jobs/{a['id']}/chapters/1").text == ANNS_TALE
     job = studio.entry(studio.owner, o["id"], OWNER)["job_id"]
     assert studio.owner.get(f"/api/jobs/{job}/chapters/1", headers=OWNER).text == "The owner's tale."
 
@@ -462,7 +491,7 @@ def test_a_render_stopped_by_shutdown_resumes_first(studio):
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12 + 0.03 + 0.03)  # both runs of the first, the second
 
 
-JOB_ROUTES = [("GET", ""), ("GET", "/events"), ("POST", "/cancel"), ("GET", "/chapters/1")]
+JOB_ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/events"), ("POST", "/cancel"), ("GET", "/chapters/1")]
 
 
 @pytest.mark.parametrize("method,suffix", JOB_ROUTES)

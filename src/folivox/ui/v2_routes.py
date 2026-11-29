@@ -42,6 +42,7 @@ PUBLIC_IS_THE_OWNERS = "Only the studio's owner can add a public figure's voice.
 NAME_TAKEN = "That name is taken"
 OWNERS_ONLY = "Only the studio's owner can do this."
 NOT_STARTED = "This job hasn't started yet"
+STOP_FIRST = "Stop it first."
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
 # The classic page's transliteration for voice ids (its slug()), so the owner's voices get the ids they always had
@@ -78,8 +79,21 @@ def routes(ApiError, state) -> list[Route]:
         return {"book_id": book_id, **{k: v for k, v in info.items() if k != "output"},
                 "person": named(state.owners.owner_of("book", book_id))}
 
+    def design_keyed() -> bool:
+        """A provider that makes voices from a description has a key here."""
+        from folivox.ui.app import key_state
+        from folivox.voicegen.cloud import cloud_providers
+
+        for cls in cloud_providers().values():
+            if "design" in cls.modes:
+                ks = key_state(cls)
+                if ks["key_in_env"] or ks["key_saved"]:
+                    return True
+        return False
+
     async def me(request: Request):
         p = person_of(request)
+        left = state.ledger.left(p)
         engines = []
         for name in ENGINES.names():
             if p.id == OWNER_ID or name in p.engines:
@@ -91,8 +105,9 @@ def routes(ApiError, state) -> list[Route]:
         return JSONResponse({"id": p.id, "name": p.name, "role": p.role, "engines": engines,
                              "default_engine": p.default_engine, "default_voice": p.default_voice,
                              "may_design": p.may_design, "deliver_abs": p.deliver_abs,
-                             "allowance": {"usd": p.allowance_usd, "period": p.allowance_period,
-                                           "left": state.ledger.left(p)}})
+                             # Describe is offered: turned on, something left to pay with, and a provider to ask
+                             "can_describe": p.may_design and (left is None or left > 0) and design_keyed(),
+                             "allowance": {"usd": p.allowance_usd, "period": p.allowance_period, "left": left}})
 
     # ---- the owner's: people, their template, the queue ----------------------------------------------------------
     def owners(fn):
@@ -449,6 +464,14 @@ def routes(ApiError, state) -> list[Route]:
         state.queue.cancel(entry.id)
         return JSONResponse(job_item(entry, for_guest(request)))
 
+    async def remove_job(request: Request):
+        """An ended entry (done, failed or stopped) leaves its person's list; a live one is stopped first."""
+        entry = entry_of(request)
+        if not state.queue.remove(entry.id):
+            raise ApiError(STOP_FIRST, 409)
+        state.owners.drop("job", entry.id)
+        return JSONResponse({"ok": True})
+
     async def job_events(request: Request):
         """The job's events as the classic stream sends them; a guest's are seen through :func:`plain.event` (the
         ids stay the classic ones, so a reconnect resumes where it left off)."""
@@ -484,14 +507,16 @@ def routes(ApiError, state) -> list[Route]:
 
     # ---- voices: the built-in ones for everyone, a person's own for them alone ---------------------------------
     def engine_for(person: Person, engine: str) -> str:
-        """The engine a voice list is for: the person's default when none is named."""
+        """The engine a voice list is for: the person's default when none is named. One of theirs that the studio
+        cannot find (a plugin removed) is not set up, as the preflight says."""
         engine = engine or person.default_engine
         if person.id != OWNER_ID and engine not in person.engines:
             raise ApiError(preflight.ENGINE_NOT_ALLOWED, 403)
         try:
             engine_caps(engine)
         except ProviderError:
-            raise ApiError(preflight.ENGINE_NOT_ALLOWED, 403) from None
+            raise ApiError(preflight.ENGINE_NOT_INSTALLED_OWNER if person.id == OWNER_ID
+                           else preflight.ENGINE_NOT_INSTALLED, 412) from None
         return engine
 
     def voice_item(v: VoiceEntry, engine: str, pid: str) -> dict:
@@ -514,6 +539,8 @@ def routes(ApiError, state) -> list[Route]:
             except ApiError as e:
                 if guest:  # the classic words name keys and settings
                     raise ApiError(plain.service_error(e), e.status) from None
+                if e.status == 412:  # no key: the classic words name a setting and a field the new page lacks
+                    raise ApiError(preflight.NO_KEY_OWNER, 412) from None
                 raise
             if guest:  # the account's own voices (clones, saved designs) are the owner's; guests get the library
                 rows = [{k: v for k, v in r.items() if not (k == "preview_url" and str(v).startswith("/"))}
@@ -761,6 +788,7 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/jobs", list_jobs),
            Route("/api/v2/jobs", submit_job, methods=["POST"]),
            Route("/api/v2/jobs/{entry_id}", get_job),
+           Route("/api/v2/jobs/{entry_id}", remove_job, methods=["DELETE"]),
            Route("/api/v2/jobs/{entry_id}/events", job_events),
            Route("/api/v2/jobs/{entry_id}/cancel", cancel_job, methods=["POST"]),
            Route("/api/v2/jobs/{entry_id}/chapters/{n:int}", to_job("job_chapter", ("render", "preview"))),

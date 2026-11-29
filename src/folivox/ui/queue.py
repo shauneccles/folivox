@@ -157,6 +157,16 @@ class JobQueue:
             self._save()
         self._ended(entry, None)
 
+    def remove(self, entry_id: str) -> bool:
+        """Forget an ended entry (done, error or cancelled); False when it is still waiting or running. Ended entries
+        are never saved, so nothing is written."""
+        with self._lock:
+            entry = next((e for e in self._entries if e.id == entry_id), None)
+            if entry is None or entry.state in ("waiting", "running"):
+                return False
+            self._entries.remove(entry)
+            return True
+
     def drop_person(self, pid: str) -> None:
         """Cancel everything this person has waiting or running."""
         for entry in self.entries(pid):

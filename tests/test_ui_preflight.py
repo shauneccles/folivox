@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from folivox import config
+from folivox.providers import ProviderError
 from folivox.tts import ENGINES, builds
 from folivox.ui import capabilities as cap
 from folivox.ui import preflight
@@ -69,6 +70,7 @@ def fake_env(owners, **over) -> Env:
         saved_voice=lambda engine, voice: False,
         book_languages=lambda book_id, depth: ("en", []),
         reads=lambda engine, lang: True,
+        speaks=lambda engine, lang: True,
         language_name=lambda code: {"en": "English", "ru": "Russian", "nl": "Dutch"}[code],
         memory=lambda engine: None,
         estimate=lambda book_id, engine, chapters, kind, options: Estimate(3600.0, 0.0 if engine_caps(engine).local
@@ -104,8 +106,33 @@ def test_engine_not_allowed(owners):
 
 
 def test_engine_not_installed(owners):
-    assert problems(plan(engine="fish-s2"), fake_env(owners, installed=lambda e: False)) == [
+    env = fake_env(owners, installed=lambda e: False)
+    assert problems(plan(GUEST, engine="fish-s2", voice="mine"), env) == [
         Problem("engine_not_installed", "This engine isn't set up on the server yet. Ask the studio's owner.", True)]
+    # the owner is the one who sets it up: told where, never to ask themselves
+    assert problems(plan(OWNER, engine="fish-s2"), env) == [
+        Problem("engine_not_installed", preflight.ENGINE_NOT_INSTALLED_OWNER, True, "open_classic")]
+
+
+def test_an_engine_the_studio_no_longer_has_is_not_installed(owners):
+    """A reader on the person's list that the studio cannot find any more (a plugin removed) is not set up; one
+    that was never on their list is not theirs."""
+    def caps(name):
+        if name == "gone":
+            raise ProviderError("Unknown tts provider 'gone'")
+        return engine_caps(name)
+
+    env = fake_env(owners, caps=caps)
+    assert [(x.code, x.message) for x in problems(plan(person(engines=["gone"]), engine="gone"), env)] == [
+        ("engine_not_installed", preflight.ENGINE_NOT_INSTALLED)]
+    assert [x.code for x in problems(plan(person(engines=["cosyvoice3"]), engine="gone"), env)] == [
+        "engine_not_allowed"]
+
+
+def test_licence_needed_tells_the_owner_where(owners):
+    env = fake_env(owners, licence_accepted=lambda e: False)
+    assert problems(plan(OWNER, engine="fish-s2"), env) == [
+        Problem("licence_needed", preflight.LICENCE_NEEDED_OWNER, True, "open_classic")]
 
 
 def test_guest_never_starts_a_model_download(owners):
@@ -116,7 +143,7 @@ def test_guest_never_starts_a_model_download(owners):
 
 
 def test_licence_needed(owners):
-    assert problems(plan(engine="fish-s2"), fake_env(owners, licence_accepted=lambda e: False)) == [
+    assert problems(plan(GUEST, engine="fish-s2"), fake_env(owners, licence_accepted=lambda e: False)) == [
         Problem("licence_needed", "This engine's licence hasn't been accepted on the server yet. "
                 "Ask the studio's owner.", True)]
 
@@ -162,9 +189,11 @@ def no_price(book_id, engine, chapters, kind, options):
 
 def test_price_unknown_blocks_guest(owners):
     env = fake_env(owners, estimate=no_price, left=lambda who: 100.0)
-    assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == [
-        Problem("price_unknown", "The price of this service isn't known, so it can't be used from here. "
-                "Ask the studio's owner.", True)]
+    unknown = [Problem("price_unknown", "The price of this service isn't known, so it can't be used from here. "
+                       "Ask the studio's owner.", True)]
+    assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == unknown
+    # a tick cannot help: the guest is not asked for one
+    assert problems(plan(GUEST, engine="gemini", voice="Kore"), env) == unknown
     assert problems(plan(GUEST, engine="cosyvoice3"), env) == []  # local engines cost nothing
 
 
@@ -203,6 +232,29 @@ def test_memory(owners):
     assert problems(plan(engine="fish-s2"), fake_env(owners, memory=lambda e: gate)) == [
         Problem("memory", f"Only 1 GB of memory is free and {b.title} needs 7 GB just for its weights (up to 18 GB "
                 "at the peak). Close heavy applications (virtual machines, containers) and try again.", True)]
+
+
+def test_memory_for_a_guest_is_a_busy_studio(owners):
+    b = builds.load().build("s2pro-mlx-8bit")
+    gate = builds.memory_gate(b, builds.Hardware("darwin", "arm64", 64.0, 1.0))
+    assert problems(plan(GUEST, engine="fish-s2", voice="mine"), fake_env(owners, memory=lambda e: gate)) == [
+        Problem("memory", "The studio is busy right now. Try again in a few minutes.", True)]
+
+
+def test_a_book_the_reader_cannot_read_blocks(owners):
+    env = fake_env(owners, book_languages=lambda b, d: ("nl", []), speaks=lambda engine, lang: lang != "nl")
+    got = [x for x in problems(plan(), env) if x.code == "language_unsupported"]
+    assert got == [Problem("language_unsupported", "This reader can't read Dutch. Pick another reader.", True,
+                           "pick_engine")]
+
+
+def test_a_voice_in_another_language_is_a_note(owners):
+    env = fake_env(owners, book_languages=lambda b, d: ("ru", []))
+    assert problems(plan(voice="mine"), env) == [
+        Problem("voice_language", "This voice speaks English; your book is in Russian.", False, "pick_voice")]
+    assert problems(plan(voice=""), env) == [Problem("voice_unknown", "Pick a voice.", True, "pick_voice")]
+    # an online engine's own voices are the provider's: no language is known for them here
+    assert problems(plan(engine="gemini", voice="Kore", confirm_cost=True), env) == []
 
 
 def test_all_blockers_reported_at_once(owners):
@@ -282,7 +334,8 @@ def every_problem(owners) -> list[Problem]:
     broken = fake_env(owners, installed=lambda e: False, licence_accepted=lambda e: False,
                       key_present=lambda e: False, left=lambda who: 0.1, memory=lambda e: gate,
                       saved_voice=lambda e, v: v == "My voice",
-                      book_languages=lambda b, d: ("en", ["ru"]), reads=lambda e, lang: False)
+                      book_languages=lambda b, d: ("en", ["ru"]), reads=lambda e, lang: False,
+                      speaks=lambda e, lang: False)
     out = []
     for p in (plan(person(engines=[]), engine="fish-s2", chapters=()),
               plan(engine="fish-s2", voice="bundled"), plan(engine="fish-s2", voice="famous"),
@@ -293,6 +346,8 @@ def every_problem(owners) -> list[Problem]:
         out += problems(p, broken)
     out += problems(plan(engine="fish-s2"), fake_env(owners, installed=lambda e: True, memory=lambda e: gate))
     out += problems(plan(GUEST), fake_env(owners, weights_ready=lambda e: False))
+    out += problems(plan(GUEST, engine="fish-s2", voice="mine"), fake_env(owners, memory=lambda e: gate))
+    out += problems(plan(), fake_env(owners, book_languages=lambda b, d: ("ru", [])))  # a voice in another language
     for who in (GUEST, OWNER):  # a provider whose price is not known
         out += problems(plan(who, engine="gemini", voice="Kore"), fake_env(owners, estimate=no_price))
     return out
@@ -302,7 +357,8 @@ def test_messages_have_no_cli_or_config(owners):
     got = every_problem(owners)
     assert {x.code for x in got} == {"no_chapters", "engine_not_allowed", "engine_not_installed", "licence_needed",
                                      "no_key", "voice_unusable", "voice_unknown", "cost_unconfirmed",
-                                     "over_allowance", "cap_below_estimate", "language", "memory", "price_unknown"}
+                                     "over_allowance", "cap_below_estimate", "language", "memory", "price_unknown",
+                                     "language_unsupported", "voice_language"}
     assert "The cost of this isn't known. Tick to confirm." in {x.message for x in got}
     for x in got:
         assert "folivox " not in x.message and "config" not in x.message and "`" not in x.message, x

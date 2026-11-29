@@ -177,9 +177,9 @@ def test_voice_kind_bundled_by_path(owners):
 
 
 def test_labels_are_the_guest_facing_names():
-    assert engine_caps("cosyvoice3").label == "CosyVoice 3 \u2014 free, on this computer"
-    assert engine_caps("fish-s2").label == "Fish S2 Pro \u2014 free, on this computer"
-    assert engine_caps("fish-drama3").label == "Fish Drama 3 \u2014 free, on this computer"
+    assert engine_caps("cosyvoice3").label == "CosyVoice 3 \u2014 free, on the studio's computer"
+    assert engine_caps("fish-s2").label == "Fish S2 Pro \u2014 free, on the studio's computer"
+    assert engine_caps("fish-drama3").label == "Fish Drama 3 \u2014 free, on the studio's computer"
     assert engine_caps("fish").label == "Fish Audio online \u2014 paid"
     assert engine_caps("gemini").label == "Gemini online \u2014 paid"
 
