@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, ApiProvider, type Api } from "../api/client";
 import type { EngineCaps, Entry, Me, Person, Template, Voice } from "../api/types";
@@ -169,6 +169,20 @@ describe("People", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: copy.people.removeConfirm, hidden: true }));
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("g1"));
     await waitFor(() => expect(people).toHaveBeenCalledTimes(2));
+  });
+
+  it("Remove access cannot be pressed twice while it runs", async () => {
+    let finish: (p: Person) => void = () => {};
+    const revoke = vi.fn(() => new Promise<Person>((r) => { finish = r; }));
+    page(fake({ revoke }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.removeFor("Gina") }));
+    const dialog = await titled(copy.people.removeHeading);
+    const go = within(dialog).getByRole("button", { name: copy.people.removeConfirm, hidden: true }) as HTMLButtonElement;
+    fireEvent.click(go);
+    await waitFor(() => expect(go.disabled).toBe(true));
+    fireEvent.click(go);
+    expect(revoke).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(GINA); });
   });
 
   it("revoke does nothing when cancelled", async () => {

@@ -22,6 +22,7 @@ export function People() {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Person | null>(null);
   const [removing, setRemoving] = useState<Person | null>(null);
+  const [revoking, setRevoking] = useState(false);
   /** A link the server has just sent; held only while its dialog is open. */
   const [link, setLink] = useState<{ name: string; link: string } | null>(null);
 
@@ -53,6 +54,7 @@ export function People() {
 
   async function revoke(p: Person) {
     setError(null);
+    setRevoking(true);
     try {
       await api.revoke(p.id);
       setRemoving(null);
@@ -60,6 +62,8 @@ export function People() {
     } catch (e) {
       setRemoving(null);
       setError(failure(e));
+    } finally {
+      setRevoking(false);
     }
   }
 
@@ -146,7 +150,7 @@ export function People() {
         <DialogContent>
           <DialogTitle>{copy.people.removeHeading}</DialogTitle>
           <p>{removing ? copy.people.removeSure(removing.name) : ""}</p>
-          <button type="button" onClick={() => removing && void revoke(removing)}>{copy.people.removeConfirm}</button>
+          <button type="button" disabled={revoking} onClick={() => removing && void revoke(removing)}>{copy.people.removeConfirm}</button>
           <DialogClose>{copy.people.cancel}</DialogClose>
         </DialogContent>
       </Dialog>
