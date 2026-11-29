@@ -117,6 +117,13 @@ def test_unreadable_file_is_moved_aside(tmp_path, clock):
     assert (tmp_path / "people.json.bad.1000").read_text(encoding="utf-8") == "{again"
 
 
+def test_undecodable_file_is_moved_aside(tmp_path, clock):
+    f = tmp_path / "people.json"
+    f.write_bytes(b"\xff\xfe")
+    assert People(f, clock).owner().role == "owner"
+    assert (tmp_path / "people.json.bad").read_bytes() == b"\xff\xfe"
+
+
 def test_one_bad_guest_record_keeps_the_rest(people, tmp_path, clock):
     p, code = people.invite("Ann")
     f = tmp_path / "people.json"

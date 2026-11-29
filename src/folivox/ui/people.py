@@ -55,11 +55,11 @@ class People:
 
     def _load(self) -> None:
         try:
-            text = self.path.read_text(encoding="utf-8")
+            raw = self.path.read_bytes()
         except OSError:
             return  # missing: start fresh
         try:
-            d = json.loads(text)
+            d = json.loads(raw.decode("utf-8"))
             if not isinstance(d, dict):
                 raise ValueError("not an object")
             template = {**DEFAULT_TEMPLATE, **d.get("template", {})}
