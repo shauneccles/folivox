@@ -13,7 +13,10 @@ const GUEST: Me = {
 const OWNER: Me = { ...GUEST, id: "o1", name: "Olly", role: "owner" };
 
 function fake(me: Me | Error, extra: Partial<Api> = {}): Api {
-  return { me: async () => { if (me instanceof Error) throw me; return me; }, books: async () => [], ...extra } as unknown as Api;
+  return {
+    me: async () => { if (me instanceof Error) throw me; return me; }, books: async () => [], voices: async () => [], jobs: async () => [],
+    ...extra,
+  } as unknown as Api;
 }
 
 function open(api: Api, hash = "") {
@@ -74,7 +77,7 @@ describe("usePoll", () => {
   it("an Unauthorized from any call shows the ended screen and stops polling", async () => {
     let calls = 0;
     const api = fake(GUEST, {
-      jobs: async () => {
+      queue: async () => { // the studio itself polls jobs(); this counts the test's own poller only
         calls += 1;
         if (calls >= 2) throw new Unauthorized();
         return [];
@@ -82,7 +85,7 @@ describe("usePoll", () => {
     });
     function Poller() {
       const a = useApi();
-      usePoll(() => a.jobs().catch(() => {}), 1000);
+      usePoll(() => a.queue().catch(() => {}), 1000);
       return null;
     }
     render(<ApiProvider api={api}><App /><Poller /></ApiProvider>);

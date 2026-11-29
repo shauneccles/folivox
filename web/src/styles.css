@@ -17,6 +17,9 @@ body {
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .pron-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 
+.make-bar { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0; }
+.problems li[data-blocking] { font-weight: 600; }
+
 .chapter-bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .chapter-row { display: flex; gap: 0.5rem; align-items: center; box-sizing: border-box; }
 .chapter-row[data-current] { outline: 2px solid transparent; background: color-mix(in srgb, Highlight 15%, transparent); }

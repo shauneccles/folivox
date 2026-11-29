@@ -1,0 +1,75 @@
+import { useEffect, useState } from "react";
+import { ApiFailure, useApi, useEnded } from "../api/client";
+import type { Entry } from "../api/types";
+import { copy } from "../copy";
+
+interface Props {
+  /** This person's entries, as the queue last listed them. */
+  entries: Entry[];
+  /** An entry changed here (cancelled). */
+  onEntry: (entry: Entry) => void;
+}
+
+/** The person's audiobooks: each render's place in line, its progress, Cancel while it can, Download once made. */
+export function Audiobooks({ entries, onEntry }: Props) {
+  const books = entries.filter((e) => e.kind === "render");
+  if (books.length === 0) return null;
+  return (
+    <section aria-labelledby="audiobooks">
+      <h2 id="audiobooks">{copy.make.audiobooks}</h2>
+      <ul>{books.map((e) => <Audiobook key={e.id} entry={e} onEntry={onEntry} />)}</ul>
+    </section>
+  );
+}
+
+function share(done: unknown, total: unknown): number | null {
+  const d = Number(done);
+  const t = Number(total);
+  return Number.isFinite(d) && Number.isFinite(t) && t > 0 ? Math.min(100, Math.round((100 * d) / t)) : null;
+}
+
+function Audiobook({ entry, onEntry }: { entry: Entry; onEntry: (entry: Entry) => void }) {
+  const api = useApi();
+  const ended = useEnded();
+  const [progress, setProgress] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const running = entry.state === "running";
+
+  // A waiting entry's events answer 409, so the stream is opened only while it runs, and closed when it stops.
+  useEffect(() => {
+    if (!running || ended) return;
+    return api.events(entry.id, (ev) => {
+      if (ev.type !== "progress") return;
+      const p = share(ev.done_chars, ev.total_chars);
+      if (p !== null) setProgress(p);
+    });
+  }, [api, entry.id, running, ended]);
+
+  async function cancel() {
+    setError(null);
+    try {
+      onEntry(await api.cancelJob(entry.id));
+    } catch (e) {
+      setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+    }
+  }
+
+  const status =
+    entry.state === "waiting" ? entry.status ?? copy.make.waiting
+    : entry.state === "running" ? copy.make.making(progress ?? share(entry.job?.done_chars, entry.job?.total_chars))
+    : entry.state === "done" ? copy.make.ready
+    : entry.state === "cancelled" ? copy.make.stopped
+    : entry.error ?? copy.somethingWentWrong;
+  return (
+    <li>
+      <strong>{entry.label}</strong> <span role={entry.state === "error" ? "alert" : "status"}>{status}</span>{" "}
+      {entry.state === "waiting" || running ? (
+        <button type="button" aria-label={copy.make.cancel(entry.label)} onClick={cancel}>{copy.make.cancelText}</button>
+      ) : null}
+      {entry.state === "done" ? (
+        <a href={api.bookAudio(entry.book_id)} download aria-label={copy.make.download(entry.label)}>{copy.make.downloadText}</a>
+      ) : null}
+      {error ? <p role="alert">{error}</p> : null}
+    </li>
+  );
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
@@ -11,7 +11,13 @@ import { copy } from "../copy";
 import { BookPicker } from "./BookPicker";
 import { ChapterList } from "./ChapterList";
 
+/** What the make step's fixes ask of this step. */
+export interface BookStepHandle {
+  selectAll(): void;
+}
+
 interface Props {
+  ref?: Ref<BookStepHandle>;
   book: Book | null;
   onBook: (book: Book) => void;
   /** Chapter numbers chosen for the work, reported on every change and once a book's chapters arrive. */
@@ -20,7 +26,7 @@ interface Props {
   owner?: boolean;
 }
 
-export function BookStep({ book, onBook, onChapters, owner = false }: Props) {
+export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props) {
   const api = useApi();
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
@@ -73,6 +79,8 @@ export function BookStep({ book, onBook, onChapters, owner = false }: Props) {
     setSelected(next);
     onChapters?.(next);
   }
+
+  useImperativeHandle(ref, () => ({ selectAll: () => change(chapters.map((c) => c.n)) }));
 
   return (
     <section aria-labelledby="book-step">
