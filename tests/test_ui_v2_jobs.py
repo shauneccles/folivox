@@ -1,8 +1,10 @@
 """Jobs on /api/v2: checked by the preflight, queued, paid for from the allowance, and delivered per person."""
 from __future__ import annotations
 
+import io
 import threading
 import time
+import zipfile
 from dataclasses import replace
 
 import pytest
@@ -40,7 +42,8 @@ def until(cond, timeout=5.0):
 
 class Renders:
     """The render: notes its options and the chapter outbox folder it would write (None: none), reports ``spend``
-    for an online engine, waits for ``go`` (or a cancel), then writes its book's text as chapter 1's audio."""
+    for an online engine, waits for ``go`` (or a cancel), then writes its book's text as chapter 1's audio and its
+    output: "m4b" in the file, or a folder with 01.mp3 for MP3 per chapter."""
 
     def __init__(self):
         self.go, self.seen, self.outboxes, self.spend = threading.Event(), [], [], [0.05, 0.12]
@@ -58,6 +61,11 @@ class Renders:
         chapters = opts.resolved_work_dir() / "chapters"
         chapters.mkdir(parents=True, exist_ok=True)
         (chapters / "1.flac").write_text(" ".join(b.text for c in book.chapters(2) for b in c.blocks))
+        if opts.mp3:
+            opts.output.mkdir(parents=True, exist_ok=True)
+            (opts.output / "01.mp3").write_bytes(b"mp3")
+        else:
+            opts.output.write_bytes(b"m4b")
         return opts.output
 
 
@@ -506,7 +514,74 @@ def test_a_render_stopped_by_shutdown_resumes_first(studio):
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12 + 0.03 + 0.03)  # both runs of the first, the second
 
 
-JOB_ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/events"), ("POST", "/cancel"), ("GET", "/chapters/1")]
+def test_try_again_resubmits_an_ended_entrys_plan(studio):
+    studio.busy()
+    ann, ann_p = studio.guest()
+    a = studio.queued(ann, options={"mp3": True})
+    r = ann.post(f"/api/v2/jobs/{a['id']}/again")
+    assert r.status_code == 409 and r.json() == {"error": "Stop it first."}
+    assert ann.post(f"/api/v2/jobs/{a['id']}/cancel").json()["state"] == "cancelled"
+    r = ann.post(f"/api/v2/jobs/{a['id']}/again")
+    assert r.status_code == 202, r.text
+    again = r.json()
+    assert again["id"] != a["id"] and (again["state"], again["pid"], again["kind"]) == ("waiting", ann_p.id, "render")
+    assert (again["book_id"], again["label"], again["mp3"]) == (a["book_id"], a["label"], True)
+    assert studio.ui.owners.owner_of("job", again["id"]) == ann_p.id
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, again["id"]) == "done")
+    assert studio.renders.seen[-1].mp3 is True  # the same plan, options and all
+    assert studio.state_of(ann, a["id"]) == "cancelled"  # the old entry stays until it is removed
+
+
+def test_try_again_is_checked_and_paid_for_like_a_new_job(studio):
+    studio.ui.queue.stop()
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=0.8)
+    a = studio.queued(ann, **paid())
+    assert ann.post(f"/api/v2/jobs/{a['id']}/cancel").json()["state"] == "cancelled"
+    assert studio.ui.ledger.open_reservations() == []
+    r = ann.post(f"/api/v2/jobs/{a['id']}/again")
+    assert r.status_code == 202, r.text
+    assert [h["usd"] for h in studio.ui.ledger.open_reservations()] == [PAID_USD]  # held again, as a new job is
+    ann.post(f"/api/v2/jobs/{r.json()['id']}/cancel")
+    studio.ui.ledger.settle(studio.ui.ledger.reserve(ann_p, 0.5, "elsewhere"), 0.5)
+    r = ann.post(f"/api/v2/jobs/{a['id']}/again")
+    assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["over_allowance"]
+    assert studio.ui.ledger.open_reservations() == []
+
+
+def test_each_entry_downloads_its_own_audio(studio):
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    book = studio.book(ann)
+    m4b = studio.queued(ann, book=book)
+    until(lambda: studio.state_of(ann, m4b["id"]) == "done")
+    mp3 = studio.queued(ann, book=book, options={"mp3": True})
+    until(lambda: studio.state_of(ann, mp3["id"]) == "done")
+    assert (studio.entry(ann, m4b["id"])["mp3"], studio.entry(ann, mp3["id"])["mp3"]) == (False, True)
+    r = ann.get(f"/api/v2/jobs/{m4b['id']}/download")
+    assert r.status_code == 200 and r.content == b"m4b" and r.headers["content-type"] == "audio/mp4"
+    assert 'filename="Tale.m4b"' in r.headers["content-disposition"]
+    r = ann.get(f"/api/v2/jobs/{mp3['id']}/download")  # the book's own audio is the newer one; this is the first's
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert "Tale.zip" in r.headers["content-disposition"]
+    assert zipfile.ZipFile(io.BytesIO(r.content)).namelist() == ["01.mp3"]
+
+
+def test_an_entry_downloads_nothing_before_it_is_done(studio):
+    studio.busy()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    r = ann.get(f"/api/v2/jobs/{a['id']}/download")
+    assert r.status_code == 409 and r.json() == {"error": "Not ready yet."}
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    out = studio.renders.seen[-1].output
+    out.unlink()  # gone from the disk since
+    assert ann.get(f"/api/v2/jobs/{a['id']}/download").status_code == 404
+
+
+JOB_ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/events"), ("POST", "/cancel"), ("GET", "/chapters/1"),
+              ("POST", "/again"), ("GET", "/download")]
 
 
 @pytest.mark.parametrize("method,suffix", JOB_ROUTES)
@@ -521,4 +596,4 @@ def test_route_matrix_hides_other_peoples_jobs(studio, method, suffix):
         r = ann.request(method, f"/api/v2/jobs/{eid}{suffix}")
         assert r.status_code == 404 and r.json() == {"error": "Not found"}, (eid, r.text)
     r = ann.request(method, f"/api/v2/jobs/{own}{suffix}")
-    assert r.status_code == 200, r.text
+    assert r.status_code == (202 if suffix == "/again" else 200), r.text

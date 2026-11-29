@@ -139,6 +139,19 @@ def _zip_stream(files: list[Path], chunk: int = 1 << 20):
     yield sink.take()
 
 
+def audio_download(rec: dict, found: Path):
+    """A finished render as a download: the m4b, or the mp3 folder as a zip (stored, not recompressed), under the name
+    it was written with, whatever a mover renamed it to. ``rec``: its :func:`outputs.record`; ``found``: where it is."""
+    name = outputs.summary(rec, found)["name"]
+    if not found.is_dir():
+        media = "audio/mp4" if found.suffix.lower() in (".m4b", ".m4a") else "application/octet-stream"
+        return FileResponse(found, media_type=media, filename=name, content_disposition_type="attachment")
+    quoted = urllib.parse.quote(name)
+    return StreamingResponse(_zip_stream(sorted(p for p in found.glob("*.mp3") if p.is_file())),
+                             media_type="application/zip",
+                             headers={"Content-Disposition": f"attachment; filename*=utf-8''{quoted}"})
+
+
 def _book_summary(book_id: str, book, depth: int = 2, cover: str = "") -> dict:
     from folivox import lang as languages
 
@@ -1401,17 +1414,9 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         return rec, found
 
     async def book_audio(request: Request):
-        """The book's last finished render, as a download: the m4b, or the mp3 folder as a zip (stored, not
-        recompressed). Only ever the path recorded for this book; the request names no path."""
-        rec, found = await asyncio.to_thread(book_audio_path, request)
-        name = outputs.summary(rec, found)["name"]  # the name it was written under, whatever a mover renamed it to
-        if not found.is_dir():
-            media = "audio/mp4" if found.suffix.lower() in (".m4b", ".m4a") else "application/octet-stream"
-            return FileResponse(found, media_type=media, filename=name, content_disposition_type="attachment")
-        quoted = urllib.parse.quote(name)
-        return StreamingResponse(_zip_stream(sorted(p for p in found.glob("*.mp3") if p.is_file())),
-                                 media_type="application/zip",
-                                 headers={"Content-Disposition": f"attachment; filename*=utf-8''{quoted}"})
+        """The book's last finished render, as a download. Only ever the path recorded for this book; the request
+        names no path."""
+        return audio_download(*await asyncio.to_thread(book_audio_path, request))
 
     async def book_reveal(request: Request):
         """Show the book's audio in the file manager of the computer the studio runs on."""

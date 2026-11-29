@@ -451,8 +451,9 @@ def test_route_matrix_hides_other_peoples_designs(studio, method, suffix, body):
 def test_a_voice_entry_has_no_chapters(studio):
     ann, _ = studio.designer()
     eid = made(studio, ann)["id"]
-    r = ann.get(f"/api/v2/jobs/{eid}/chapters/1")
-    assert r.status_code == 404 and r.json() == {"error": "Not found"}
+    for method, suffix in (("GET", "/chapters/1"), ("POST", "/again"), ("GET", "/download")):
+        r = ann.request(method, f"/api/v2/jobs/{eid}{suffix}")
+        assert r.status_code == 404 and r.json() == {"error": "Not found"}, suffix
 
 
 def test_guest_sees_only_the_providers_ready_made_voices(studio):

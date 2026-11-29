@@ -8,6 +8,7 @@ import json
 import os
 import re
 import threading
+import time
 import unicodedata
 from dataclasses import asdict
 from math import isfinite
@@ -23,7 +24,7 @@ from folivox.audio.assemble import safe_name
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES
 from folivox.tts.consent import is_public
-from folivox.ui import plain, preflight
+from folivox.ui import outputs, plain, preflight
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_visible
 from folivox.ui.jobs import Job, new_job_id
@@ -43,6 +44,7 @@ NAME_TAKEN = "That name is taken"
 OWNERS_ONLY = "Only the studio's owner can do this."
 NOT_STARTED = "This job hasn't started yet"
 STOP_FIRST = "Stop it first."
+NOT_READY = "Not ready yet."
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
 # The classic page's transliteration for voice ids (its slug()), so the owner's voices get the ids they always had
@@ -313,7 +315,10 @@ def routes(ApiError, state) -> list[Route]:
         return JSONResponse({"problems": [asdict(p) for p in problems]}, status_code=422)
 
     async def submit_job(request: Request):
-        plan = plan_of(request, await request.json())
+        return await submit(request, plan_of(request, await request.json()))
+
+    async def submit(request: Request, plan: preflight.Plan) -> JSONResponse:
+        """A plan checked, its cost held from the allowance and queued: a new job, or one tried again."""
         problems, estimate = await checked(plan)
         if any(p.blocking for p in problems):
             return unprocessable(problems)
@@ -426,10 +431,25 @@ def routes(ApiError, state) -> list[Route]:
         elif usd > 0 and (person := state.people.get(entry.pid)) is not None:
             state.ledger.settle(state.ledger.reserve(person, 0.0, entry.label), usd)
 
+    def output_record(job: Job | None) -> dict | None:
+        """What a finished job wrote (see :func:`outputs.record`); None when it wrote nothing that is there."""
+        if job is None or job.state != "done" or not job.result or not Path(job.result).exists():
+            return None
+        return outputs.record(Path(job.result), seconds=None, chapters=None, now=time.time())
+
+    def keep_output(entry: Entry, job: Job | None) -> None:
+        """A finished render's output, recorded on its entry as it ends, so the entry downloads its own audio and finds
+        it again when something moved it (as the book's audio is found)."""
+        if entry.state == "done" and entry.kind in ("render", "preview"):
+            rec = output_record(job)
+            if rec is not None:
+                entry.payload["output"] = rec
+
     state.queue.register("render", start_render)
     state.queue.register("preview", start_render)
     state.queue.spend_of = spent
     state.queue.ended.append(settle)
+    state.queue.ended.append(keep_output)
 
     def job_item(entry: Entry, for_guest: bool) -> dict:
         """A queue entry with its job; for a guest, with no paths and its errors in plain words."""
@@ -437,7 +457,8 @@ def routes(ApiError, state) -> list[Route]:
         position = state.queue.position(entry.id)
         summary = job.summary() if job else None
         item = {**entry.public(), "person": named(entry.pid), "job": summary, "position": position,
-                "status": status(position), "kept": entry.payload.get("kept")}  # kept: the voice a design became
+                "status": status(position), "kept": entry.payload.get("kept"),  # kept: the voice a design became
+                "mp3": bool((entry.payload.get("options") or {}).get("mp3"))}  # its download is a zip of mp3s
         if for_guest:
             item["error"] = plain.job_error(entry.error, entry.state)
             item["job"] = plain.job(summary) if summary else None
@@ -463,6 +484,40 @@ def routes(ApiError, state) -> list[Route]:
         entry = entry_of(request)
         state.queue.cancel(entry.id)
         return JSONResponse(job_item(entry, for_guest(request)))
+
+    def rendered(request: Request) -> Entry:
+        """A render's or preview's entry of the person asking (or of anyone, for the owner)."""
+        entry = entry_of(request)
+        if entry.kind not in ("render", "preview"):
+            raise ApiError("Not found", 404)
+        return entry
+
+    async def again_job(request: Request):
+        """An ended render or preview, tried again: its plan goes through the checks, the allowance and the queue as a
+        new job does."""
+        entry = rendered(request)
+        if entry.state in ("waiting", "running"):
+            raise ApiError(STOP_FIRST, 409)
+        p = entry.payload
+        plan = preflight.Plan(person=person_of(request), book_id=entry.book_id, chapters=list(p["chapters"]),
+                              engine=p["engine"], voice=p["voice"], kind=entry.kind,
+                              options=dict(p["options"]), confirm_cost=p["confirm_cost"])
+        require(request, "book", plan.book_id)
+        return await submit(request, plan)
+
+    async def download_job(request: Request):
+        """This entry's own audio, whichever render of the book is newest: the m4b, or a zip of the mp3s."""
+        from folivox.ui.app import audio_download
+
+        entry = rendered(request)
+        if entry.state != "done":
+            raise ApiError(NOT_READY, 409)
+        # recorded as the entry ended; a request in that same moment reads the job itself
+        rec = entry.payload.get("output") or output_record(state.manager.jobs.get(entry.job_id or ""))
+        found = await asyncio.to_thread(outputs.locate, rec, outputs.moved_dirs()) if rec else None
+        if found is None:
+            raise ApiError("Not found", 404)
+        return audio_download(rec, found)
 
     async def remove_job(request: Request):
         """An ended entry (done, failed or stopped) leaves its person's list; a live one is stopped first."""
@@ -791,6 +846,8 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/jobs/{entry_id}", remove_job, methods=["DELETE"]),
            Route("/api/v2/jobs/{entry_id}/events", job_events),
            Route("/api/v2/jobs/{entry_id}/cancel", cancel_job, methods=["POST"]),
+           Route("/api/v2/jobs/{entry_id}/again", again_job, methods=["POST"]),
+           Route("/api/v2/jobs/{entry_id}/download", download_job),
            Route("/api/v2/jobs/{entry_id}/chapters/{n:int}", to_job("job_chapter", ("render", "preview"))),
            Route("/api/v2/voices", list_voices),
            Route("/api/v2/voices", add_voice, methods=["POST"]),
