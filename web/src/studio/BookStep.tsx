@@ -88,7 +88,7 @@ export function BookStep({ book, onBook, onChapters, owner = false }: Props) {
             <strong>{book.title}</strong>
             {book.author ? ` ${copy.book.by} ${book.author}` : ""}
           </p>
-          <EditDialog book={book} onBook={onBook} />
+          <EditDialog key={book.book_id} book={book} onBook={onBook} />
           <ChapterList chapters={chapters} selected={selected} onChange={change} />
         </>
       ) : null}
