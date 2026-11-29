@@ -76,7 +76,8 @@ def fake_env(owners, **over) -> Env:
         memory=lambda engine: None,
         estimate=lambda book_id, engine, chapters, kind, options: Estimate(3600.0, 0.0 if engine_caps(engine).local
                                                                           else USD),
-        left=lambda who: None if who.role == "owner" else who.allowance_usd)
+        left=lambda who: None if who.role == "owner" else who.allowance_usd,
+        price_known=lambda engine: True)
     return Env(**{**base, **over})
 
 
@@ -141,6 +142,20 @@ def test_guest_never_starts_a_model_download(owners):
     assert problems(plan(GUEST, engine="cosyvoice3"), env) == [
         Problem("engine_not_installed", "This engine isn't set up on the server yet. Ask the studio's owner.", True)]
     assert problems(plan(OWNER, engine="cosyvoice3"), env) == []  # the owner's render may download, as it always did
+
+
+@pytest.mark.parametrize("over,engine,guest_why,owner_why", [
+    ({}, "cosyvoice3", None, None),
+    ({"installed": lambda e: False}, "fish-s2", preflight.ENGINE_NOT_INSTALLED, preflight.ENGINE_NOT_INSTALLED_OWNER),
+    ({"weights_ready": lambda e: False}, "cosyvoice3", preflight.ENGINE_NOT_INSTALLED, None),  # the owner's downloads
+    ({"licence_accepted": lambda e: False}, "fish-s2", preflight.LICENCE_NEEDED, preflight.LICENCE_NEEDED_OWNER),
+    ({"key_present": lambda e: False}, "gemini", preflight.NO_KEY, preflight.NO_KEY_OWNER),
+    ({"price_known": lambda e: False}, "gemini", preflight.PRICE_UNKNOWN, None),
+])
+def test_readiness_says_why_a_reader_cannot_run(owners, over, engine, guest_why, owner_why):
+    env = fake_env(owners, **over)
+    assert preflight.readiness(GUEST, engine_caps(engine), env) == guest_why
+    assert preflight.readiness(OWNER, engine_caps(engine), env) == owner_why
 
 
 def test_licence_needed(owners):

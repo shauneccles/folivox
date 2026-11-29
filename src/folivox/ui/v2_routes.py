@@ -93,17 +93,25 @@ def routes(ApiError, state) -> list[Route]:
                     return True
         return False
 
-    async def me(request: Request):
-        p = person_of(request)
-        left = state.ledger.left(p)
-        engines = []
+    def readers(p: Person) -> list[dict]:
+        """The person's readers, each saying whether it can run now and, when not, why (as the preflight says it)."""
+        env = preflight.studio_env(state)
+        out = []
         for name in ENGINES.names():
             if p.id == OWNER_ID or name in p.engines:
                 try:
-                    caps = asdict(engine_caps(name))
+                    caps = engine_caps(name)
                 except ProviderError:  # a guest's engine that is no longer installed
                     continue
-                engines.append({**caps, "voice_kinds": sorted(caps["voice_kinds"])})
+                why = preflight.readiness(p, caps, env)
+                fields = asdict(caps)
+                out.append({**fields, "voice_kinds": sorted(fields["voice_kinds"]), "ready": why is None, "why": why})
+        return out
+
+    async def me(request: Request):
+        p = person_of(request)
+        left = state.ledger.left(p)
+        engines = await asyncio.to_thread(readers, p)
         return JSONResponse({"id": p.id, "name": p.name, "role": p.role, "engines": engines,
                              "default_engine": p.default_engine, "default_voice": p.default_voice,
                              "may_design": p.may_design, "deliver_abs": p.deliver_abs,

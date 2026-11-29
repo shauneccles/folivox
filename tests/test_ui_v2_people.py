@@ -8,8 +8,12 @@ import pytest
 pytest.importorskip("starlette")
 from starlette.testclient import TestClient  # noqa: E402
 
-from folivox.tts import ENGINES, builds  # noqa: E402
+from folivox import config  # noqa: E402
+from folivox.tts import ENGINES, builds, cost, weights  # noqa: E402
+from folivox.tts.cloud import generator_class  # noqa: E402
+from folivox.ui import preflight  # noqa: E402
 from folivox.ui.app import create_app  # noqa: E402
+from folivox.voicegen.cloud import cloud_providers  # noqa: E402
 
 TOKEN = "network-token-0123456789"
 BASE = "http://192.168.1.20:8765"
@@ -222,6 +226,43 @@ def test_me_filters_engines(studio, owner):
     assert (me["role"], me["default_engine"], me["default_voice"], me["may_design"], me["deliver_abs"]) == (
         "guest", "gemini", "warm", True, False)
     assert me["allowance"] == {"usd": 5.0, "period": "once", "left": 5.0}
+
+
+def test_me_says_which_readers_can_run_and_why_not(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.delenv("FOLIVOX_RUNTIME", raising=False)
+    monkeypatch.setattr("folivox.config.keychain_get", lambda n: None)
+    monkeypatch.setattr(builds, "engines_root", lambda: tmp_path / "engines")  # no Fish build installed here
+    monkeypatch.setattr(builds, "detect_hardware", lambda: builds.Hardware("darwin", "arm64", 64.0, 50.0))
+    monkeypatch.setattr(weights, "needs_download", lambda *a, **k: False)
+    for cls in cloud_providers().values():
+        monkeypatch.delenv(cls.key_env, raising=False)
+    for name in ("openai", "gemini"):
+        monkeypatch.setenv(generator_class(name).key_env, "k")
+    real = cost.estimate_with
+
+    def unpriced_gemini(provider, *a, **k):
+        out = real(provider, *a, **k)
+        return {**out, "usd": None} if provider == "gemini" else out
+
+    monkeypatch.setattr(cost, "estimate_with", unpriced_gemini)
+    config.load.cache_clear()
+    app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True)
+    owner = TestClient(app, base_url=BASE, follow_redirects=False, headers=OWNER)
+    readers = ["cosyvoice3", "fish-s2", "openai", "gemini", "elevenlabs"]
+    _, guest = invite(app, owner, "Ann", engines=readers, allowance_usd=5.0)
+
+    def ready(c):
+        return {e["name"]: (e["ready"], e["why"]) for e in c.get("/api/v2/me").json()["engines"] if e["name"] in readers}
+
+    assert ready(owner) == {"cosyvoice3": (True, None), "fish-s2": (False, preflight.ENGINE_NOT_INSTALLED_OWNER),
+                            "openai": (True, None), "gemini": (True, None),  # the owner pays whatever it costs
+                            "elevenlabs": (False, preflight.NO_KEY_OWNER)}
+    assert ready(guest) == {"cosyvoice3": (True, None), "fish-s2": (False, preflight.ENGINE_NOT_INSTALLED),
+                            "openai": (True, None), "gemini": (False, preflight.PRICE_UNKNOWN),
+                            "elevenlabs": (False, preflight.NO_KEY)}
+    app.state.ui.queue.stop()
+    config.load.cache_clear()
 
 
 def test_me_has_no_secrets(studio, owner):

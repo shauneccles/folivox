@@ -91,6 +91,7 @@ class Env:
     memory: Callable[[str], str | None]  # the memory gate's reason not to start a local engine
     estimate: Callable[[str, str, list[int], str, dict], Estimate]  # (book_id, engine, chapters, kind, options)
     left: Callable[[Person], float | None]  # allowance left; None: unlimited (the owner)
+    price_known: Callable[[str], bool]  # an online engine publishes a price (a guest's allowance can hold it)
 
 
 def _usd(x: float) -> str:
@@ -217,6 +218,24 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     return out, est
 
 
+def readiness(person: Person, caps: EngineCaps, env: Env) -> str | None:
+    """Why this reader cannot run for this person, in the words the preflight would use; None: it can. The same
+    checks as :func:`check`, with no book: installed (a guest's model already here), licence accepted, a key for an
+    online reader, and a price a guest's allowance can hold."""
+    owner = person.role == "owner"
+    if caps.local:
+        if not env.installed(caps.name) or not (owner or env.weights_ready(caps.name)):
+            return ENGINE_NOT_INSTALLED_OWNER if owner else ENGINE_NOT_INSTALLED
+        if not env.licence_accepted(caps.name):
+            return LICENCE_NEEDED_OWNER if owner else LICENCE_NEEDED
+        return None
+    if not env.key_present(caps.name):
+        return NO_KEY_OWNER if owner else NO_KEY
+    if caps.paid and not owner and not env.price_known(caps.name):
+        return PRICE_UNKNOWN
+    return None
+
+
 def engine_reads(engine: str, lang: str) -> bool:
     """Whether a fragment in this language is read in it, or falls back to the book's language (as the chunker
     decides: a language without text rules here, or one the engine cannot read)."""
@@ -339,8 +358,12 @@ def studio_env(state) -> Env:
             usd = None if price is None else float(price)
         return Estimate(round(chars / CHARS_PER_SECOND, 1), usd)
 
+    def price_known(engine: str) -> bool:
+        return cost.estimate_with(engine, 1000, {}, "")["usd"] is not None  # list prices: no call to the provider
+
     return Env(caps=engine_caps, voice=voice, voice_reason=lambda e, engine: voice_reason(e, engine, state.owners),
                installed=installed, weights_ready=weights_ready, licence_accepted=licence_accepted,
                key_present=key_present, saved_voice=saved_voice, book_languages=book_languages, reads=engine_reads,
                speaks=engine_speaks, detected=detected,
-               language_name=language_name, memory=memory, estimate=estimate, left=state.ledger.left)
+               language_name=language_name, memory=memory, estimate=estimate, left=state.ledger.left,
+               price_known=price_known)
