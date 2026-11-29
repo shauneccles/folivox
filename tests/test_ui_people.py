@@ -105,7 +105,31 @@ def test_atomic_write_survives_reload(people, tmp_path, clock):
     assert json.loads((tmp_path / "people.json").read_text(encoding="utf-8"))
 
 
-def test_unreadable_file_starts_fresh(tmp_path):
+def test_unreadable_file_is_moved_aside(tmp_path, clock):
     f = tmp_path / "people.json"
     f.write_text("{not json", encoding="utf-8")
-    assert People(f).list()[0].role == "owner"
+    assert People(f, clock).list()[0].role == "owner"
+    assert (tmp_path / "people.json.bad").read_text(encoding="utf-8") == "{not json"
+    assert not f.exists()
+    f.write_text("{again", encoding="utf-8")
+    People(f, clock)
+    assert (tmp_path / "people.json.bad").read_text(encoding="utf-8") == "{not json"
+    assert (tmp_path / "people.json.bad.1000").read_text(encoding="utf-8") == "{again"
+
+
+def test_one_bad_guest_record_keeps_the_rest(people, tmp_path, clock):
+    p, code = people.invite("Ann")
+    f = tmp_path / "people.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    good = {**d["guests"][0], "extra": 1}  # unknown keys are ignored
+    d["guests"] = [{"id": "g-bad00000"}, good]
+    f.write_text(json.dumps(d), encoding="utf-8")
+    again = People(f, clock)
+    assert [g.id for g in again.list()] == ["owner", p.id]
+    assert again.redeem(code) == again.get(p.id)
+
+
+def test_owner_cannot_be_updated(people):
+    with pytest.raises(ValueError):
+        people.update("owner", revoked=True)
+    assert people.owner().revoked is False

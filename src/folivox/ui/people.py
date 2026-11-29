@@ -55,15 +55,37 @@ class People:
 
     def _load(self) -> None:
         try:
-            d = json.loads(self.path.read_text(encoding="utf-8"))
+            text = self.path.read_text(encoding="utf-8")
+        except OSError:
+            return  # missing: start fresh
+        try:
+            d = json.loads(text)
             if not isinstance(d, dict):
-                return
-            guests = {g["id"]: Person(**g) for g in d.get("guests", [])}
-        except (OSError, ValueError, TypeError, KeyError):
-            return  # missing or unreadable: start fresh
-        self._guests = guests
-        self._template = {**DEFAULT_TEMPLATE, **d.get("template", {})}
-        self._codes = dict(d.get("codes", {}))
+                raise ValueError("not an object")
+            template = {**DEFAULT_TEMPLATE, **d.get("template", {})}
+            codes = dict(d.get("codes", {}))
+            records = list(d.get("guests", []))
+        except (ValueError, TypeError):
+            self._set_aside()
+            return
+        for g in records:
+            try:  # one bad record is skipped, the rest are kept
+                p = Person(**{k: v for k, v in g.items() if k in _PERSON_FIELDS})
+            except (TypeError, AttributeError):
+                continue
+            self._guests[p.id] = p
+        self._template = template
+        self._codes = {h: c for h, c in codes.items() if isinstance(c, dict) and c.get("pid") in self._guests}
+
+    def _set_aside(self) -> None:
+        """Keep an unparseable file as people.json.bad (timestamped if one exists) before starting fresh."""
+        bad = self.path.with_suffix(".json.bad")
+        if bad.exists():
+            bad = self.path.with_suffix(f".json.bad.{int(self.clock())}")
+        try:
+            os.replace(self.path, bad)
+        except OSError:
+            pass
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -138,14 +160,15 @@ class People:
             raise ValueError(f"unknown field: {', '.join(sorted(bad))}")
         if {"id", "role"} & set(fields_):
             raise ValueError("id and role cannot change")
+        if pid == OWNER_ID:
+            raise ValueError("the owner cannot be changed here")
         with self._lock:
-            p = self.get(pid)
+            p = self._guests.get(pid)
             if p is None:
                 raise ValueError(f"unknown person: {pid}")
             for k, v in fields_.items():
                 setattr(p, k, v)
-            if p.role == "guest":
-                self._save()
+            self._save()
             return p
 
     def revoke(self, pid: str) -> Person:
