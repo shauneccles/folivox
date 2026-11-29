@@ -1,0 +1,25 @@
+"""The seam between the classic studio handlers and the routes built on top of them.
+
+A person-scoped route checks who owns a book, then calls a classic handler (or one of the helpers here) instead of
+re-implementing it: `state.core.handlers["get_meta"](request)` runs the same code as `GET /api/books/{book_id}/meta`.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable
+
+from starlette.requests import Request
+from starlette.responses import Response
+
+from folivox.pipeline import RenderOptions
+from folivox.ui.jobs import Job
+
+
+@dataclass
+class StudioCore:
+    handlers: dict[str, Callable[[Request], Awaitable[Response]]]  # every classic handler, by function name
+    build_options: Callable[[dict, dict, str], RenderOptions]
+    store_book: Callable[[bytes, str, str], dict]  # (data, filename, salt) -> book summary
+    store_text: Callable[[str, str, str], dict]  # (title, text, salt) -> book summary
+    library_read: Callable[[], dict]
+    on_done: list[Callable[[Job], None]] = field(default_factory=list)  # run after the library's own recorder

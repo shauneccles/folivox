@@ -30,6 +30,7 @@ from folivox.book import BlockKind
 from folivox.pipeline import QA_LEVELS, RenderOptions
 from folivox.text import pronounce as pronunciations
 from folivox.ui import PRIVATE_NETS, fish_routes, lifecycle, markup_routes, outputs, runtime_routes
+from folivox.ui.core import StudioCore
 from folivox.ui.jobs import JobManager, chapter_files
 
 STATIC = Path(__file__).parent / "static"
@@ -38,6 +39,11 @@ STATIC = Path(__file__).parent / "static"
 API_LEVEL = 6
 MAX_UPLOAD = 200 * 1024 * 1024
 PREVIEW_CHARS = 600
+# The classic handlers that routes built on state.core call after their own checks; each is called with a Request
+# carrying the path_params of its classic route.
+CORE_HANDLERS = ("get_meta", "put_meta", "get_pronounce", "put_pronounce", "get_cover", "book_audio", "book_chapters",
+                 "chapter_text", "job_events", "job_chapter", "voice_sample", "tts_estimate", "gen_estimate",
+                 "gen_start", "gen_take", "gen_add", "remove_book")
 
 
 class ApiError(Exception):
@@ -355,7 +361,14 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 lib[job.book_id]["output"] = rec
                 library_write(lib)
 
-    state.manager.on_done = note_output
+    extra_done: list = []  # hooks added by routes built on the core; run after note_output
+
+    def job_done(job) -> None:
+        note_output(job)
+        for hook in extra_done:
+            hook(job)
+
+    state.manager.on_done = job_done
 
     def audio_record(book_id: str) -> tuple[dict | None, Path | None]:
         rec = library_read().get(Path(book_id).name, {}).get("output")
@@ -431,29 +444,26 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             pass
         return JSONResponse({"removed": bid, "had_markup": bool(had["spans"])})
 
-    async def upload_book(request: Request):
+    def book_id_of(content: bytes, salt: str) -> str:
+        """The id comes from the content, so the same file again is the same book; a salt (a person) gives that
+        person a book of their own."""
+        return hashlib.sha256(salt.encode() + b"\0" + content if salt else content).hexdigest()[:12]
+
+    def store_book(data: bytes, filename: str, salt: str) -> dict:
         from folivox.readers import UnsupportedFormat, read_book
 
-        form = await request.form()
-        f = form.get("file")
-        if f is None or not hasattr(f, "read"):
-            raise ApiError("No file in the request")
-        data = await f.read()
-        if len(data) > MAX_UPLOAD:
-            raise ApiError("File is too large", 413)
-        # the id comes from the content: the same file again is the same book, with its markup and settings
-        book_id = hashlib.sha256(data).hexdigest()[:12]
+        book_id = book_id_of(data, salt)
         folder = state.data_dir / "uploads" / book_id
         known = [p for p in folder.iterdir() if p.is_file()] if folder.is_dir() else []
         fresh = not known
         if fresh:
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / (Path(f.filename or "book").name or "book")
+            path = folder / (Path(filename or "book").name or "book")
             path.write_bytes(data)
         else:
             path = known[0]
         try:
-            book = await asyncio.to_thread(read_book, path)
+            book = read_book(path)
         except UnsupportedFormat as e:
             if fresh:
                 shutil.rmtree(folder, ignore_errors=True)
@@ -464,13 +474,47 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             raise ApiError(f"Cannot read the book: {e}") from None
         state.books[book_id] = {"book": book, "path": path}
         library_note(book_id, book, path)
-        write_session({"book_id": book_id})  # the last uploaded book survives a reload even before any other change
-        return JSONResponse(with_audio(book_id, _book_summary(book_id, book, cover=cover_kind(book_id, book))))
+        if not salt:  # the one session file is the classic studio's; a person's books do not move it
+            write_session({"book_id": book_id})  # the last uploaded book survives a reload even before any other change
+        return with_audio(book_id, _book_summary(book_id, book, cover=cover_kind(book_id, book)))
+
+    async def upload_book(request: Request):
+        form = await request.form()
+        f = form.get("file")
+        if f is None or not hasattr(f, "read"):
+            raise ApiError("No file in the request")
+        data = await f.read()
+        if len(data) > MAX_UPLOAD:
+            raise ApiError("File is too large", 413)
+        return JSONResponse(await asyncio.to_thread(store_book, data, f.filename or "", ""))
+
+    def store_text(title: str, text: str, salt: str) -> dict:
+        from folivox.readers import read_book
+
+        book_id = book_id_of((title + "\n" + text).encode("utf-8"), salt)
+        folder = state.data_dir / "uploads" / book_id
+        known = [p for p in folder.iterdir() if p.is_file()] if folder.is_dir() else []
+        fresh = not known
+        if fresh:
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"{title[:80].strip(' .')}.txt"
+            path.write_text(text, encoding="utf-8")
+        else:
+            path = known[0]
+        try:
+            book = read_book(path)
+        except Exception as e:  # noqa: BLE001 — a broken text must not kill the server
+            if fresh:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise ApiError(f"Cannot read the text: {e}") from None
+        state.books[book_id] = {"book": book, "path": path}
+        library_note(book_id, book, path)
+        if not salt:
+            write_session({"book_id": book_id})
+        return with_audio(book_id, _book_summary(book_id, book, cover=cover_kind(book_id, book)))
 
     async def paste_text(request: Request):
         """A book made of pasted text (an article, a note): stored as a .txt so it is read like any upload."""
-        from folivox.readers import read_book
-
         body = await request.json()
         text = str(body.get("text") or "").strip() if isinstance(body, dict) else ""
         if not text:
@@ -483,26 +527,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             title = first[:60].rstrip()
         # the file name carries the title; " - " would be read as "author - title", and path characters are unsafe
         title = re.sub(r'[\\/:*?"<>|]', " ", title).replace(" - ", " – ").strip(" .") or "Pasted text"
-        book_id = hashlib.sha256((title + "\n" + text).encode("utf-8")).hexdigest()[:12]
-        folder = state.data_dir / "uploads" / book_id
-        known = [p for p in folder.iterdir() if p.is_file()] if folder.is_dir() else []
-        fresh = not known
-        if fresh:
-            folder.mkdir(parents=True, exist_ok=True)
-            path = folder / f"{title[:80].strip(' .')}.txt"
-            path.write_text(text, encoding="utf-8")
-        else:
-            path = known[0]
-        try:
-            book = await asyncio.to_thread(read_book, path)
-        except Exception as e:  # noqa: BLE001 — a broken text must not kill the server
-            if fresh:
-                shutil.rmtree(folder, ignore_errors=True)
-            raise ApiError(f"Cannot read the text: {e}") from None
-        state.books[book_id] = {"book": book, "path": path}
-        library_note(book_id, book, path)
-        write_session({"book_id": book_id})
-        return JSONResponse(with_audio(book_id, _book_summary(book_id, book, cover=cover_kind(book_id, book))))
+        return JSONResponse(await asyncio.to_thread(store_text, title, text, ""))
 
     # ---- book details shown in the player (title, author, narrator, series…) -------------------------
     META_FIELDS = {"title": 300, "author": 300, "narrator": 300, "series": 300, "series_part": 20, "year": 20,
@@ -1968,6 +1993,11 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                                                       TypeError: bad_request, KeyError: bad_request})
     app.add_middleware(_Guard, check=check, presence=presence)
     app.state.ui = state
+    scope = locals()
+    state.core = StudioCore(
+        handlers={name: scope[name] for name in CORE_HANDLERS},
+        build_options=build_options, store_book=store_book, store_text=store_text, library_read=library_read,
+        on_done=extra_done)
     app.state.request_exit = None  # set by `folivox ui`: asks uvicorn to stop
     app.state.watchdog = lifecycle.Watchdog(state, presence)
     app.state.batch_sweeper = markup_routes.BatchSweeper(state, services)  # started with the server (`folivox ui`)
