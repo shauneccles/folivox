@@ -526,6 +526,9 @@ def test_try_again_resubmits_an_ended_entrys_plan(studio):
     again = r.json()
     assert again["id"] != a["id"] and (again["state"], again["pid"], again["kind"]) == ("waiting", ann_p.id, "render")
     assert (again["book_id"], again["label"], again["mp3"]) == (a["book_id"], a["label"], True)
+    # the plan a page checks before it asks again: what was asked, without the studio's own render settings
+    assert a["plan"] == again["plan"] == {"chapters": [1], "engine": "cosyvoice3", "voice": EN_VOICE,
+                                          "options": {"mp3": True}}
     assert studio.ui.owners.owner_of("job", again["id"]) == ann_p.id
     studio.renders.go.set()
     until(lambda: studio.state_of(ann, again["id"]) == "done")
@@ -539,12 +542,17 @@ def test_try_again_is_checked_and_paid_for_like_a_new_job(studio):
     a = studio.queued(ann, **paid())
     assert ann.post(f"/api/v2/jobs/{a['id']}/cancel").json()["state"] == "cancelled"
     assert studio.ui.ledger.open_reservations() == []
-    r = ann.post(f"/api/v2/jobs/{a['id']}/again")
+    # consent to spend is per action: the first job's tick is not this one's
+    for body in (None, {}, {"confirm_cost": False}):
+        r = ann.post(f"/api/v2/jobs/{a['id']}/again", json=body)
+        assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["cost_unconfirmed"], body
+    assert studio.ui.queue.entries(ann_p.id) == [studio.ui.queue.get(a["id"])] and studio.ui.ledger.open_reservations() == []
+    r = ann.post(f"/api/v2/jobs/{a['id']}/again", json={"confirm_cost": True})
     assert r.status_code == 202, r.text
     assert [h["usd"] for h in studio.ui.ledger.open_reservations()] == [PAID_USD]  # held again, as a new job is
     ann.post(f"/api/v2/jobs/{r.json()['id']}/cancel")
     studio.ui.ledger.settle(studio.ui.ledger.reserve(ann_p, 0.5, "elsewhere"), 0.5)
-    r = ann.post(f"/api/v2/jobs/{a['id']}/again")
+    r = ann.post(f"/api/v2/jobs/{a['id']}/again", json={"confirm_cost": True})
     assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["over_allowance"]
     assert studio.ui.ledger.open_reservations() == []
 

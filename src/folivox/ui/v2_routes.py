@@ -45,6 +45,7 @@ OWNERS_ONLY = "Only the studio's owner can do this."
 NOT_STARTED = "This job hasn't started yet"
 STOP_FIRST = "Stop it first."
 NOT_READY = "Not ready yet."
+ADDED_OPTIONS = ("tts", "tts_voice", "use_markup")  # what a job's stored options hold beyond what was asked
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
 # The classic page's transliteration for voice ids (its slug()), so the owner's voices get the ids they always had
@@ -464,6 +465,15 @@ def routes(ApiError, state) -> list[Route]:
     state.queue.ended.append(settle)
     state.queue.ended.append(keep_output)
 
+    def plan_asked(entry: Entry) -> dict | None:
+        """A render's or preview's plan as it was asked (a page checks it before it tries again), without the render
+        settings the studio added to it; None for another kind."""
+        p = entry.payload
+        if entry.kind not in ("render", "preview") or "engine" not in p:
+            return None
+        options = {k: v for k, v in (p.get("options") or {}).items() if k not in ADDED_OPTIONS}
+        return {"chapters": p["chapters"], "engine": p["engine"], "voice": p["voice"], "options": options}
+
     def job_item(entry: Entry, for_guest: bool) -> dict:
         """A queue entry with its job; for a guest, with no paths and its errors in plain words."""
         job = state.manager.jobs.get(entry.job_id) if entry.job_id else None
@@ -471,7 +481,8 @@ def routes(ApiError, state) -> list[Route]:
         summary = job.summary() if job else None
         item = {**entry.public(), "person": named(entry.pid), "job": summary, "position": position,
                 "status": status(position), "kept": entry.payload.get("kept"),  # kept: the voice a design became
-                "mp3": bool((entry.payload.get("options") or {}).get("mp3"))}  # its download is a zip of mp3s
+                "mp3": bool((entry.payload.get("options") or {}).get("mp3")),  # its download is a zip of mp3s
+                "plan": plan_asked(entry)}
         if for_guest:
             item["error"] = plain.job_error(entry.error, entry.state)
             item["job"] = plain.job(summary) if summary else None
@@ -507,14 +518,19 @@ def routes(ApiError, state) -> list[Route]:
 
     async def again_job(request: Request):
         """An ended render or preview, tried again: its plan goes through the checks, the allowance and the queue as a
-        new job does."""
+        new job does. Consent to spend is per action: a paid one needs {"confirm_cost": true} in this request, never
+        the first job's."""
         entry = rendered(request)
         if entry.state in ("waiting", "running"):
             raise ApiError(STOP_FIRST, 409)
+        try:
+            body = await request.json()
+        except ValueError:  # no body: nothing agreed to
+            body = None
         p = entry.payload
         plan = preflight.Plan(person=person_of(request), book_id=entry.book_id, chapters=list(p["chapters"]),
-                              engine=p["engine"], voice=p["voice"], kind=entry.kind,
-                              options=dict(p["options"]), confirm_cost=p["confirm_cost"])
+                              engine=p["engine"], voice=p["voice"], kind=entry.kind, options=dict(p["options"]),
+                              confirm_cost=isinstance(body, dict) and body.get("confirm_cost") is True)
         require(request, "book", plan.book_id)
         return await submit(request, plan)
 
