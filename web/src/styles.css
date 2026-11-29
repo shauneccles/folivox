@@ -16,3 +16,4 @@ body {
 
 .chapter-bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .chapter-row { display: flex; gap: 0.5rem; align-items: center; box-sizing: border-box; }
+.chapter-row[data-current] { outline: 2px solid transparent; background: color-mix(in srgb, Highlight 15%, transparent); }

@@ -31,6 +31,8 @@ export function BookStep({ book, onBook, onChapters, owner = false }: Props) {
   useEffect(() => {
     setChapters([]);
     setSelected([]);
+    setError(null);
+    onChapters?.([]);
     if (bookId === null) return;
     let live = true;
     api.chapters(bookId).then(
@@ -48,13 +50,15 @@ export function BookStep({ book, onBook, onChapters, owner = false }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, bookId]);
 
-  async function bring(work: () => Promise<Book>) {
+  async function bring(work: () => Promise<Book>): Promise<boolean> {
     setError(null);
     setBusy(true);
     try {
       onBook(await work());
+      return true;
     } catch (e) {
       setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -97,7 +101,7 @@ export function BookStep({ book, onBook, onChapters, owner = false }: Props) {
   );
 }
 
-function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => void }) {
+function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => Promise<boolean> }) {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   return (
@@ -114,7 +118,14 @@ function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => vo
           <FieldLabel>{copy.book.pasteText}</FieldLabel>
           <Textarea value={text} onChange={(e) => setText(e.currentTarget.value)} />
         </Field>
-        <DialogClose action={() => onPaste(title.trim(), text)} disabled={!text.trim()}>{copy.book.pasteUse}</DialogClose>
+        <DialogClose
+          action={async () => {
+            if (await onPaste(title.trim(), text)) {
+              setTitle("");
+              setText("");
+            }
+          }}
+          disabled={!text.trim()}>{copy.book.pasteUse}</DialogClose>
         <DialogClose>{copy.book.cancel}</DialogClose>
       </DialogContent>
     </Dialog>
@@ -152,7 +163,7 @@ function EditDialog({ book, onBook }: { book: Book; onBook: (book: Book) => void
         </Field>
         {failed ? <p role="alert">{copy.somethingWentWrong}</p> : null}
         <DialogClose action={save} disabled={!title.trim()}>{copy.book.save}</DialogClose>
-        <DialogClose>{copy.book.cancel}</DialogClose>
+        <DialogClose action={() => { setTitle(book.title); setAuthor(book.author); setFailed(false); }}>{copy.book.cancel}</DialogClose>
       </DialogContent>
     </Dialog>
   );
