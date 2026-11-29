@@ -45,6 +45,7 @@ STATIC = Path(__file__).parent / "static"
 API_LEVEL = 6
 MAX_UPLOAD = 200 * 1024 * 1024
 PREVIEW_CHARS = 600
+NO_SPEECH = "We couldn't hear any speech in this recording. Try again somewhere quieter, or type what you said."
 # The classic handlers that routes built on state.core call after their own checks; each is called with a Request
 # carrying the path_params of its classic route.
 CORE_HANDLERS = ("get_meta", "put_meta", "get_pronounce", "put_pronounce", "get_cover", "book_audio", "book_chapters",
@@ -957,18 +958,26 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             if len(data) > MAX_UPLOAD:
                 raise ApiError("File is too large", 413)
             audio.write_bytes(data)
-            transcribe = None
             text = transcript.strip()
-            if not text:
+            if text:
+                def heard(_):  # what was typed, as text: never a path to read on this server
+                    return text
+            else:
                 from folivox.qa.asr import Transcriber
 
-                transcribe = Transcriber(language=code).transcribe_file
+                recognise = Transcriber(language=code).transcribe_file
+
+                def heard(path):
+                    said = recognise(path)
+                    if not (said or "").strip():
+                        raise ApiError(NO_SPEECH)
+                    return said
             try:
-                v = await asyncio.to_thread(load_voice, audio, text or None, transcribe)
+                v = await asyncio.to_thread(load_voice, audio, None, heard)
                 entry = await asyncio.to_thread(
                     catalog.add, voice_id, audio, v.transcript, name=name, gender=gender, lang=code, overwrite=False)
             except (VoiceError, ValueError, FileExistsError) as e:
-                raise ApiError(str(e)) from None
+                raise ApiError(str(e).replace(str(audio), audio.name)) from None  # never a path on this server
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         return entry, v.warnings_for(engine) + transcript_warnings(v.transcript, v.duration, code)
@@ -1547,7 +1556,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 return services["generator"](name, model=model)
             return GENERATORS_create(name, model)
         except ProviderError as e:
-            raise ApiError(str(e), 502) from None
+            raise ApiError(str(e), 502) from e  # the cause keeps the provider's kind of failure
         except ValueError as e:
             raise ApiError(str(e), 412, missing_key=ks["key_env"], provider=name) from None
 
@@ -1563,7 +1572,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         try:
             return await asyncio.to_thread(fn, *args)
         except ProviderError as e:
-            raise ApiError(str(e), 429 if getattr(e, "kind", "") == "rate_limit" else 502) from None
+            raise ApiError(str(e), 429 if getattr(e, "kind", "") == "rate_limit" else 502) from e
 
     def book_text(book, limit: int = 60000) -> str:
         parts, n = [], 0
@@ -1839,8 +1848,10 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
 
         return Transcriber(language=lang)
 
-    def gen_launch(prm: dict, book_id: str):
-        """Start a checked generation as the manager's voice-generation job; RuntimeError while another job runs."""
+    def gen_launch(prm: dict, book_id: str, plain=None):
+        """Start a checked generation as the manager's voice-generation job; RuntimeError while another job runs.
+        ``plain(error) -> str``: what the job says instead when it fails (the raw error goes to the log)."""
+        from folivox.pipeline import Cancelled
         from folivox.ui.gen import GenJob, run_generation
 
         name = prm["cls"].name
@@ -1850,7 +1861,21 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         out_dir.mkdir(parents=True)
         job = GenJob(name, book_id, out_dir, {k: v for k, v in prm.items() if k != "cls"})
         texts = prm["texts"]
-        state.manager.start_task(job, lambda j: run_generation(j, gen, texts, asr_factory=asr_factory, wave=_wave))
+
+        def task(j):
+            try:
+                return run_generation(j, gen, texts, asr_factory=asr_factory, wave=_wave)
+            except Cancelled:
+                raise
+            except Exception as e:
+                if plain is None:
+                    raise
+                from folivox import diag
+
+                diag.event("voice generation failed", level=30, job=j.id, error=str(e))
+                raise RuntimeError(plain(e)) from e
+
+        state.manager.start_task(job, task)
         state.gen_jobs[job.id] = job
         return job
 

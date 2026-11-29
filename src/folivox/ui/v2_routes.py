@@ -39,6 +39,8 @@ CONSENT = "Please confirm this is your voice, or the voice of someone who agreed
 PUBLIC_IS_THE_OWNERS = "Only the studio's owner can add a public figure's voice."
 DESIGN_OFF = "Making voices from a description isn't turned on for you."
 NAME_TAKEN = "That name is taken"
+BUSY = "The online service is busy. Try again later."
+FAILED = "The online service couldn't make this voice. Try again later."
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
 # The classic page's transliteration for voice ids (its slug()), so the owner's voices get the ids they always had
 CYRILLIC = dict(zip("абвгдеёжзийклмнопрстуфхцчшщыэюя",
@@ -48,6 +50,18 @@ CYRILLIC = dict(zip("абвгдеёжзийклмнопрстуфхцчшщыэ�
 def slug(name: str) -> str:
     s = unicodedata.normalize("NFD", "".join(CYRILLIC.get(c, c) for c in name.lower()))
     return re.sub(r"[^a-z0-9]+", "-", re.sub("[\u0300-\u036f]", "", s)).strip("-")[:40]
+
+
+def plain(e: BaseException) -> str:
+    """What a guest is told when an online service fails: never a setting, key or file name. An ApiError from the
+    classic code keeps the provider's error as its cause."""
+    kind = getattr(e, "kind", "") or getattr(e.__cause__, "kind", "")
+    status = getattr(e, "status", None)
+    if kind == "auth" or status == 412:
+        return preflight.NO_KEY
+    if kind in ("rate_limit", "quota") or status == 429:
+        return BUSY
+    return FAILED
 
 
 def voice_id(pid: str, name: str) -> str:
@@ -332,14 +346,18 @@ def routes(ApiError, state) -> list[Route]:
         engine = engine_for(person, request.query_params.get("engine", ""))
         if not engine_caps(engine).local:  # an online engine reads with its provider's voices, as the classic lists
             request.scope["path_params"] = {**request.path_params, "provider": engine}
+            guest = person.id != OWNER_ID
             try:
                 rows = json.loads((await state.core.handlers["gen_voices"](request)).body)["voices"]
             except ApiError as e:
-                if e.status == 412 and person.id != OWNER_ID:  # no key: the classic words name a setting
-                    raise ApiError(preflight.NO_KEY, 412) from None
+                if guest:  # the classic words name keys and settings
+                    raise ApiError(plain(e), e.status) from None
                 raise
-            return JSONResponse({"voices": [{"peaks": [], "seconds": 0, **r, "kind": "preset", "mine": False,
-                                             "usable": True, "reason": None, "person": None} for r in rows]})
+            if guest:  # the account's own voices (clones, saved designs) are the owner's; guests get the library
+                rows = [r for r in rows if not r.get("own")]
+            return JSONResponse({"voices": [
+                {"peaks": [], "seconds": 0, **{k: v for k, v in r.items() if k != "own"}, "kind": "preset",
+                 "mine": bool(r.get("own")), "usable": True, "reason": None, "person": None} for r in rows]})
 
         def items():
             return [voice_item(v, engine, person.id) for v in catalog.all_voices()
@@ -479,7 +497,13 @@ def routes(ApiError, state) -> list[Route]:
         person = state.people.get(entry.pid)
         if person is None or person.revoked or not person.may_design:
             raise ValueError(DESIGN_OFF)
-        return state.core.gen_launch(state.core.gen_params(entry.payload["gen"]), "")
+        guest = person.id != OWNER_ID
+        try:
+            return state.core.gen_launch(state.core.gen_params(entry.payload["gen"]), "", plain if guest else None)
+        except ApiError as e:  # a RuntimeError (another job started first) passes: the entry waits again
+            if not guest:
+                raise
+            raise ValueError(plain(e)) from e
 
     state.queue.register("voice", start_design)
 

@@ -67,6 +67,16 @@ def test_voice_library_listing():
     assert g.details["a1"]["traits"].startswith("Fish Official")
     assert g.names["a1"] == "Anna" and g.details["a1"]["preview_url"] == "https://x/a.mp3"
     assert "female" not in g.details["a1"]["traits"]
+    assert all("own" not in d for d in g.details.values())  # library voices, none the account's
+
+
+def test_the_accounts_own_voices_are_marked():
+    mine = {"items": [{"_id": "m1", "type": "tts", "state": "trained", "title": "My clone", "tags": []}]}
+    library = {"items": [{"_id": "a1", "type": "tts", "state": "trained", "title": "Anna", "tags": ["female"],
+                          "author": {"nickname": "Fish Official"}}]}
+    g = make(FishAudio, Fake(ok(mine), ok(library)))
+    assert set(g.speakers("ru")) == {"m1", "a1"}
+    assert g.details["m1"]["own"] is True and "own" not in g.details["a1"]
 
 
 def test_featured_english_voices_come_first():

@@ -478,7 +478,8 @@ class Cartesia(CloudGenerator):
                     self.names[v["id"]] = v.get("name", v["id"])
                     self.details[v["id"]] = {"traits": v.get("tagline") or "",
                                              "description": v.get("description") or "",
-                                             "preview_url": v.get("preview_file_url") or ""}
+                                             "preview_url": v.get("preview_file_url") or "",
+                                             **({"own": True} if v.get("is_owner") else {})}  # the account's own
                 rows = data.get("data") or []
                 if not data.get("has_more") or not rows:
                     break
@@ -689,10 +690,11 @@ class FishAudio(CloudGenerator):
             own = self.call("GET", f"{self.BASE}/model?{urllib.parse.urlencode({'page_size': 100, 'self': 'true'})}")
             rows = [self.row(v) for v in own.json().get("items", [])
                     if v.get("type") == "tts" and v.get("state") == "trained" and v.get("_id")]
-            for r in rows + self.library_rows(lang):  # the account's own voices first, then the library
+            for r in [{**r, "own": True} for r in rows] + self.library_rows(lang):  # the account's own voices first
                 out.setdefault(r["id"], (r["lang"], r["sex"]))
                 self.names.setdefault(r["id"], r["name"])
-                self.details.setdefault(r["id"], {k: r[k] for k in ("traits", "description", "preview_url")})
+                self.details.setdefault(r["id"], {k: r[k] for k in ("traits", "description", "preview_url", "own")
+                                                  if k in r})
             cache[key] = out
         return cache[key]
 

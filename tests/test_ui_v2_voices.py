@@ -3,6 +3,7 @@ description, paid for from the allowance."""
 from __future__ import annotations
 
 import io
+import json
 import time
 
 import numpy as np
@@ -16,8 +17,9 @@ from starlette.testclient import TestClient  # noqa: E402
 from folivox import config  # noqa: E402
 from folivox import voices as catalog  # noqa: E402
 from folivox.ui import preflight  # noqa: E402
-from folivox.ui.app import create_app  # noqa: E402
+from folivox.ui.app import NO_SPEECH, create_app  # noqa: E402
 from folivox.ui.capabilities import BUNDLED_ON_FISH  # noqa: E402
+from folivox.ui.v2_routes import BUSY, FAILED  # noqa: E402
 from folivox.voicegen.cloud import CloudError, cloud_providers  # noqa: E402
 from folivox.voicegen.cloud_apis import ElevenLabs, Gemini  # noqa: E402
 from folivox.voices.design import safe_texts  # noqa: E402
@@ -30,6 +32,14 @@ WARM = "A warm, unhurried older woman with a low voice and a gentle Irish lilt"
 CONSENT = "Please confirm this is your voice, or the voice of someone who agreed."
 SPOKEN = len(safe_texts("en")[0])  # what a made voice says: the first built-in English text
 GEMINI_USD = Gemini.estimate_for(SPOKEN, 3, "design", Gemini.models[0]["id"])["usd"]
+# what providers and the CLI say, which a guest must never read
+RAW = "Gemini rejected the API key (401). Check GEMINI_API_KEY, or requests_per_minute in config.toml, or --voice"
+SETTING_WORDS = ("folivox", "config.toml", "_KEY", "FOLIVOX_", "--")
+PLAIN = [("auth", preflight.NO_KEY), ("rate_limit", BUSY), ("quota", BUSY), ("server", FAILED)]
+
+
+def plain(text: str) -> bool:
+    return not any(w in text for w in SETTING_WORDS)
 
 
 def until(cond, timeout=10.0):
@@ -52,11 +62,12 @@ class FakeGen:
     def __init__(self, cls):
         self.name, self.label, self.modes, self.mode = cls.name, cls.label, cls.modes, cls.modes[0]
         self.model, self.local, self.seen, self.fail_after = cls.models[0]["id"], False, [], None
+        self.fail = CloudError("The provider refused the request", "server")
 
     def generate(self, jobs, progress=None):
         for j in jobs:
             if self.fail_after is not None and len(self.seen) >= self.fail_after:
-                raise CloudError("The provider refused the request", "server")
+                raise self.fail
             self.seen.append(j)
             sf.write(str(j.out), (0.2 * np.sin(np.arange(24000 * 7) / 15)).astype("float32"), 24000)
             if progress:
@@ -338,7 +349,7 @@ def test_design_that_fails_is_billed_for_the_takes_made(studio):
     studio.gen.fail_after = 1
     e = design(ann).json()
     until(lambda: ann.get(f"/api/v2/jobs/{e['id']}").json()["state"] == "error")
-    assert "refused" in ann.get(f"/api/v2/jobs/{e['id']}").json()["error"]
+    assert ann.get(f"/api/v2/jobs/{e['id']}").json()["error"] == FAILED
     assert studio.ui.ledger.open_reservations() == []
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(GEMINI_USD / 3)  # one take of three
     r = ann.post(f"/api/v2/voices/design/{e['id']}/keep", json={"take": 0, "name": "Half"})
@@ -378,3 +389,93 @@ def test_route_matrix_hides_other_peoples_designs(studio, method, suffix, body):
         assert r.status_code == 404 and r.json() == {"error": "Not found"}, (eid, r.text)
     r = ann.request(method, f"/api/v2/voices/design/{own}{suffix}", **send)
     assert r.status_code == 200, r.text
+
+
+def test_guest_sees_only_the_providers_ready_made_voices(studio):
+    class Account(FakeGen):
+        details = {"Mine": {"own": True}}  # a clone saved in the owner's account
+
+        def speakers(self, lang=None):
+            return {"Mine": ("", "f"), "Puck": ("", "m")}
+
+    studio.gen = Account(Gemini)
+    ann, _ = studio.guest(engines=["gemini"])
+    assert set(listed(ann, "gemini")) == {"Puck"}
+    every = listed(studio.owner, "gemini")
+    assert set(every) == {"Mine", "Puck"} and every["Mine"]["mine"] is True and every["Puck"]["mine"] is False
+    assert "own" not in every["Mine"]
+
+
+@pytest.mark.parametrize("kind,said", PLAIN)
+def test_guest_hears_plain_words_when_the_voice_list_fails(studio, kind, said):
+    class Down(FakeGen):
+        def speakers(self, lang=None):
+            raise CloudError(RAW, kind)
+
+    studio.gen = Down(Gemini)
+    ann, _ = studio.guest(engines=["gemini"])
+    r = ann.get("/api/v2/voices?engine=gemini")
+    assert r.json() == {"error": said} and plain(r.text)
+    assert studio.owner.get("/api/v2/voices?engine=gemini").json()["error"] == RAW  # the owner reads the provider
+
+
+@pytest.mark.parametrize("kind,said", PLAIN)
+def test_guest_hears_plain_words_when_a_design_fails(studio, kind, said):
+    ann, _ = studio.designer()
+    studio.gen.fail_after, studio.gen.fail = 0, CloudError(RAW, kind)
+    e = design(ann).json()
+    until(lambda: ann.get(f"/api/v2/jobs/{e['id']}").json()["state"] == "error")
+    got = ann.get(f"/api/v2/jobs/{e['id']}").json()
+    assert got["error"] == said and got["job"]["error"] == said and plain(json.dumps(got))
+    events = ann.get(f"/api/v2/jobs/{e['id']}/events").text
+    assert said in events and plain(events)
+
+
+def test_owner_reads_the_providers_words_when_a_design_fails(studio):
+    studio.gen.fail_after, studio.gen.fail = 0, CloudError(RAW, "auth")
+    e = design(studio.owner).json()
+    until(lambda: studio.owner.get(f"/api/v2/jobs/{e['id']}").json()["state"] == "error")
+    assert studio.owner.get(f"/api/v2/jobs/{e['id']}").json()["error"] == RAW
+
+
+def test_a_key_gone_while_a_design_waits_is_told_plainly(studio, monkeypatch):
+    ann, _ = studio.designer()
+    studio.ui.queue.stop()
+    e = design(ann).json()
+    monkeypatch.delenv("GEMINI_API_KEY")
+    studio.ui.queue.start()
+    until(lambda: ann.get(f"/api/v2/jobs/{e['id']}").json()["state"] == "error")
+    got = ann.get(f"/api/v2/jobs/{e['id']}").json()
+    assert got["error"] == preflight.NO_KEY and plain(json.dumps(got))
+    assert studio.ui.ledger.open_reservations() == []
+
+
+def test_a_recording_with_no_speech_is_told_plainly(studio, monkeypatch):
+    class Deaf:
+        def __init__(self, language="en", **kw):
+            pass
+
+        def transcribe_file(self, path):
+            return "  "
+
+    monkeypatch.setattr("folivox.qa.asr.Transcriber", Deaf)
+    ann, ann_p = studio.guest()
+    r = record(ann, transcript="")
+    assert r.status_code == 400 and r.json() == {"error": NO_SPEECH} and plain(r.text)
+    assert catalog.user() == [] and studio.ui.owners.ids_of("voice", ann_p.id) == set()
+
+
+def test_unreadable_audio_names_no_server_path(studio):
+    ann, _ = studio.guest()
+    r = ann.post("/api/v2/voices", data={"name": "Ann", "lang": "en", "consent": "true", "transcript": TEXT},
+                 files={"file": ("me.wav", b"not audio at all", "audio/wav")})
+    assert r.status_code == 400 and "me.wav" in r.json()["error"] and plain(r.text)
+    assert str(studio.ui.data_dir) not in r.text
+
+
+def test_a_transcript_is_text_never_a_file_on_the_server(studio, tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("The server's own words, which nobody should read back.", encoding="utf-8")
+    ann, _ = studio.guest()
+    v = recorded(ann, transcript=str(secret))
+    assert catalog.find(v["id"]).transcript == str(secret)

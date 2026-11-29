@@ -29,6 +29,7 @@ class StudioCore:
     save_voice: Callable[..., Awaitable[tuple[VoiceEntry, list[str]]]]
     gen_params: Callable[[dict], dict]  # a generation's body, checked as /api/gen/start checks it
     gen_cost: Callable[[dict], dict]  # checked params -> {"chars", "usd" (None: no published price), "note"}
-    gen_launch: Callable[[dict, str], GenJob]  # (checked params, book_id); RuntimeError while another job runs
+    # (checked params, book_id, plain: error -> what the job says instead); RuntimeError while another job runs
+    gen_launch: Callable[..., GenJob]
     gen_keep: Callable[..., VoiceEntry]  # (job, take name, voice id, *, name, gender, lang), blocking
     on_done: list[Callable[[Job], None]] = field(default_factory=list)  # run after the library's own recorder

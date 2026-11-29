@@ -364,6 +364,9 @@ def test_voice_details_for_the_picker():
                                            "description": "Friendly.", "preview_file_url": None}], "has_more": False})))
     ca.speakers("ru")
     assert ca.details["u"] == {"traits": "Calm", "description": "Friendly.", "preview_url": ""}
+    mine = make(Cartesia, Fake(ok({"data": [{"id": "c", "name": "My clone", "is_owner": True}], "has_more": False})))
+    mine.speakers("ru")
+    assert mine.details["c"]["own"] is True  # the account's own voice, not the library's
     oa = make(OpenAIVoice, Fake(ok({})))
     assert oa.speakers()["onyx"] == ("", "m") and "openai.fm" in oa.voices_note and oa.details["onyx"]["traits"]
 
