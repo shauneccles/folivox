@@ -32,6 +32,8 @@ from folivox.text import pronounce as pronunciations
 from folivox.ui import PRIVATE_NETS, fish_routes, lifecycle, markup_routes, outputs, runtime_routes
 from folivox.ui.core import StudioCore
 from folivox.ui.jobs import JobManager, chapter_files
+from folivox.ui.people import People, Person
+from folivox.ui.sessions import SESSION_TTL, Sessions, person_of
 
 STATIC = Path(__file__).parent / "static"
 # Bumped when the page starts using a route that servers started before the update do not have: the page asks
@@ -200,6 +202,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         raise ValueError("network mode needs an access token")
     nets = allowed_nets or [ipaddress.ip_network(n) for n in PRIVATE_NETS]
     state = State(data_dir or Path(user_data_dir("folivox", appauthor=False)) / "ui", render)
+    state.people = People(state.data_dir / "people.json")
+    state.sessions = Sessions(state.data_dir / "sessions.json")
     fish_install = fish_routes.Install()
     native_install = fish_routes.Install()
     state.installs = [fish_install, native_install]
@@ -219,25 +223,34 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
 
     guesses = _Throttle()  # network mode: wrong tokens in a row lock the token checks for a while
 
-    def logged_in(request: Request) -> bool:
-        return same(request.cookies.get(cookie_name) or "", session)
+    def who(request: Request) -> Person | None:
+        """The person a session cookie stands for. Without a token nobody has to sign in: the owner."""
+        cookie = request.cookies.get(cookie_name) or ""
+        if token and same(cookie, session):
+            return state.people.owner()  # the cookie of the owner's token login
+        pid = state.sessions.person(cookie) if cookie else None
+        person = state.people.get(pid) if pid else None
+        if person is not None and not person.revoked:
+            return person
+        return None if token else state.people.owner()
 
-    def start_session(request: Request) -> RedirectResponse:
+    def start_session(request: Request, value: str = "", max_age: int | None = None) -> RedirectResponse:
         resp = RedirectResponse("/", status_code=303)
         # behind an HTTPS reverse proxy the browser must never send the cookie over plain http
         secure = request.url.scheme == "https" or (network and request.headers.get("x-forwarded-proto") == "https")
-        resp.set_cookie(cookie_name, session, httponly=True, samesite="strict", path="/", secure=secure,
-                        max_age=(30 if network else 90) * 86400)
+        resp.set_cookie(cookie_name, value or session, httponly=True, samesite="strict", path="/", secure=secure,
+                        max_age=max_age or (30 if network else 90) * 86400)
         return resp
 
     def token_ok(request: Request, given: str) -> bool | None:
         """Is ``given`` the token? None: too many wrong guesses, nothing is checked now (network mode only)."""
-        if network and guesses.locked():
+        key = _client_key(request)
+        if network and guesses.locked(key):
             return None
         if token and same(given, token):
             return True
         if network:
-            guesses.fail()
+            guesses.fail(key)
         return False
 
     def too_many(html: bool = False):
@@ -261,6 +274,27 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         """For container health checks: no token, and nothing but "the server answers"."""
         return JSONResponse({"ok": True})
 
+    async def join(request: Request):
+        """An invitation link: trade the single-use code for a session cookie of the invited person."""
+        person = state.people.redeem(request.path_params["code"])
+        if person is None:
+            return HTMLResponse(LOGIN_PAGE.replace("<!--error-->", '<p class="err">This invitation link has already '
+                                                   'been used or has expired. Ask for a new one.</p>'), status_code=410)
+        return start_session(request, state.sessions.create(person.id), SESSION_TTL)
+
+    def studio_page(request: Request):
+        if request.scope.get("folivox.person") is None and network and not open_access:
+            return HTMLResponse(LOGIN_PAGE.replace("<!--error-->", ""))
+        return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"))
+
+    async def classic(request: Request):
+        """The upstream page, for the owner only (check refuses guests)."""
+        return studio_page(request)
+
+    async def me(request: Request):
+        p = person_of(request)
+        return JSONResponse({"id": p.id, "name": p.name, "role": p.role})
+
     async def index(request: Request):
         given = request.query_params.get("token")
         if token and given is not None:  # the link printed by `folivox ui`: trade the token for a cookie, hide it
@@ -270,9 +304,10 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             if not ok:
                 return JSONResponse({"error": "Wrong token"}, status_code=401)
             return start_session(request)
-        if network and not open_access and not logged_in(request):
-            return HTMLResponse(LOGIN_PAGE.replace("<!--error-->", ""))
-        return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"))
+        person = request.scope.get("folivox.person")
+        if person is not None and person.role == "guest":
+            return HTMLResponse(GUEST_PAGE)  # until the guest studio ships
+        return studio_page(request)
 
     async def ping(request: Request):
         """Who is on this port: lets `folivox ui` tell its own studio from another program, and the page tell an
@@ -1899,14 +1934,22 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 return JSONResponse({"error": "Cross-site request refused"}, status_code=403)
         if request.url.path.startswith("/api/") and request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"error": "Cross-site request refused"}, status_code=403)
-        if token and request.url.path.startswith("/api/"):
+        path = request.url.path
+        person = who(request)
+        if token and path.startswith("/api/") and (person is None or person.role != "owner"):
             given = request.headers.get("x-folivox-token") or request.query_params.get("token") or ""
-            if not same(request.cookies.get(cookie_name) or "", session):  # a valid cookie is never throttled
-                ok = token_ok(request, given) if given else False
+            ok = token_ok(request, given) if given else False  # a valid cookie is never throttled
+            if ok:
+                person = state.people.owner()
+            elif person is None:
                 if ok is None:
                     return too_many()
-                if not ok:
-                    return JSONResponse({"error": "Missing or wrong token"}, status_code=401)
+                return JSONResponse({"error": "Missing or wrong token"}, status_code=401)
+        request.scope["folivox.person"] = person
+        if person is not None and person.role == "guest" and (
+                path == "/classic" or (path.startswith("/api/") and path != "/api/ping"
+                                       and not path.startswith("/api/v2/"))):
+            return JSONResponse({"error": "This part of the studio is for its owner"}, status_code=403)
         return None
 
     async def api_error(request: Request, exc: ApiError):
@@ -1917,7 +1960,10 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
 
     routes = [
         Route("/", index),
+        Route("/classic", classic),
+        Route("/join/{code}", join),
         Route("/healthz", health),
+        Route("/api/v2/me", me),
         Route("/login", login, methods=["POST"]),
         Route("/i18n/{code}.json", i18n_catalog),
         Route("/api/ping", ping),
@@ -2039,19 +2085,30 @@ class _Throttle:
     a valid session cookie does not go through it, so the owner is only held up while someone is guessing."""
 
     LIMIT, WINDOW, LOCK = 10, 60.0, 300
+    KEEP = 4096  # clients remembered at once
 
     def __init__(self):
-        self.misses: list[float] = []
-        self.until = 0.0
+        self.misses: dict[str, list[float]] = {}
+        self.until: dict[str, float] = {}
 
-    def locked(self) -> bool:
-        return time.monotonic() < self.until
+    def locked(self, key: str) -> bool:
+        return time.monotonic() < self.until.get(key, 0.0)
 
-    def fail(self) -> None:
+    def fail(self, key: str) -> None:
         now = time.monotonic()
-        self.misses = [t for t in self.misses if now - t < self.WINDOW] + [now]
-        if len(self.misses) >= self.LIMIT:
-            self.until, self.misses = now + self.LOCK, []
+        if len(self.misses) + len(self.until) > self.KEEP:
+            self.misses = {k: v for k, v in self.misses.items() if now - v[-1] < self.WINDOW}
+            self.until = {k: t for k, t in self.until.items() if t > now}
+        misses = [t for t in self.misses.get(key, []) if now - t < self.WINDOW] + [now]
+        if len(misses) >= self.LIMIT:
+            self.until[key] = now + self.LOCK
+            misses = []
+        self.misses[key] = misses
+
+
+def _client_key(request: Request) -> str:
+    """Who a wrong token is charged to: the visitor behind the Cloudflare tunnel, else the TCP peer."""
+    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "")
 
 
 LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
@@ -2059,9 +2116,15 @@ content="width=device-width"><title>Folivox</title><style>
 body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}
 input,button{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0}
 .err{color:#b00020}</style></head>
-<body><h1>Folivox</h1><p>Enter the access token set for this server (FOLIVOX_UI_TOKEN).</p><!--error-->
+<body><h1>Folivox</h1><p>Enter your access token.</p><!--error-->
 <form method="post" action="/login"><input type="password" name="token" autocomplete="current-password" autofocus
 required><button>Open the studio</button></form></body></html>"""
+
+
+GUEST_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
+content="width=device-width"><title>Folivox</title><style>
+body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}</style></head>
+<body><h1>Folivox</h1><p>Your studio is being set up.</p></body></html>"""
 
 
 LOCAL_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".localhost")

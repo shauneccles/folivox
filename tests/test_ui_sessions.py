@@ -1,0 +1,150 @@
+"""Who is asking: owner token and cookie, guests joined by invitation, and what a guest may reach."""
+from __future__ import annotations
+
+import hmac
+
+import pytest
+
+pytest.importorskip("starlette")
+pytest.importorskip("multipart")
+from starlette.routing import Route  # noqa: E402
+from starlette.testclient import TestClient  # noqa: E402
+
+from folivox.ui.app import LOGIN_PAGE, create_app  # noqa: E402
+from folivox.ui.sessions import SESSION_TTL, Sessions  # noqa: E402
+
+TOKEN = "network-token-0123456789"
+BASE = "http://192.168.1.20:8765"
+USED = "This invitation link has already been used or has expired. Ask for a new one."
+
+
+def make(tmp_path):
+    app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True)
+    return app, TestClient(app, base_url=BASE, follow_redirects=False)
+
+
+def guest(tmp_path):
+    """An app, a client signed in as a freshly invited guest, and the guest."""
+    app, c = make(tmp_path)
+    person, code = app.state.ui.people.invite("Ann")
+    assert c.get(f"/join/{code}").status_code == 303
+    return app, c, person
+
+
+def test_owner_token_header_is_owner(tmp_path):
+    _, c = make(tmp_path)
+    me = c.get("/api/v2/me", headers={"X-Folivox-Token": TOKEN})
+    assert me.json() == {"id": "owner", "name": "Owner", "role": "owner"}
+    assert c.get("/api/v2/me").status_code == 401
+
+
+def test_old_hmac_cookie_is_owner(tmp_path):
+    _, c = make(tmp_path)
+    old = hmac.new(TOKEN.encode(), b"folivox-ui-cookie", "sha256").hexdigest()  # what earlier versions set
+    c.cookies.set("folivox_session_8765", old)
+    assert c.get("/api/v2/me").json()["role"] == "owner"
+    assert c.get("/api/voices").status_code == 200
+
+
+def test_join_sets_cookie_once(tmp_path):
+    app, c = make(tmp_path)
+    person, code = app.state.ui.people.invite("Ann")
+    first = c.get(f"/join/{code}")
+    assert first.status_code == 303 and first.headers["location"] == "/"
+    cookie = first.headers["set-cookie"]
+    assert "folivox_session_8765=" in cookie and f"Max-Age={SESSION_TTL}" in cookie
+    assert "HttpOnly" in cookie and "SameSite=strict" in cookie.replace("samesite", "SameSite")
+    assert c.get("/api/v2/me").json() == {"id": person.id, "name": "Ann", "role": "guest"}
+    second = c.get(f"/join/{code}")
+    assert "folivox_session_8765" not in second.headers.get("set-cookie", "")
+    assert USED in second.text and "Enter your access token." in second.text
+    assert c.get("/join/not-a-code").text.count(USED) == 1
+
+
+def _classic_paths(app):
+    paths = []
+    for r in app.routes:
+        if isinstance(r, Route) and r.path.startswith("/api/") and not r.path.startswith("/api/v2/") \
+                and r.path != "/api/ping":
+            path = r.path.replace("{n:int}", "1")
+            while "{" in path:
+                path = path[:path.index("{")] + "x" + path[path.index("}") + 1:]
+            paths.append((sorted(r.methods)[0], path))
+    return paths
+
+
+def test_guest_refused_on_classic_api(tmp_path):
+    app, c, _ = guest(tmp_path)
+    paths = _classic_paths(app)
+    assert len(paths) > 40  # the whole classic API, not an empty parametrization
+    for method, path in paths:
+        r = c.request(method, path)
+        assert r.status_code == 403, (method, path)
+        assert r.json() == {"error": "This part of the studio is for its owner"}
+    assert c.get("/api/ping").status_code == 200
+    assert c.get("/api/v2/me").status_code == 200
+
+
+def test_guest_refused_on_classic_page(tmp_path):
+    app, c, _ = guest(tmp_path)
+    assert c.get("/classic").status_code == 403
+    owner = TestClient(app, base_url=BASE, follow_redirects=False, headers={"X-Folivox-Token": TOKEN})
+    owner.cookies.set("folivox_session_8765", hmac.new(TOKEN.encode(), b"folivox-ui-cookie", "sha256").hexdigest())
+    assert "<title>" in owner.get("/classic").text and owner.get("/classic").text == owner.get("/").text
+
+
+def test_guest_root_is_placeholder(tmp_path):
+    _, c, _ = guest(tmp_path)
+    r = c.get("/")
+    assert r.status_code == 200 and "Your studio is being set up." in r.text
+
+
+def test_revoked_guest_cookie_is_401(tmp_path):
+    app, c, person = guest(tmp_path)
+    assert c.get("/api/v2/me").status_code == 200
+    app.state.ui.people.revoke(person.id)
+    assert c.get("/api/v2/me").status_code == 401  # revoked at once
+    assert app.state.ui.sessions.end_all(person.id) == 1
+    assert c.get("/api/v2/me").status_code == 401
+    assert "Enter your access token." in c.get("/").text
+
+
+def test_sessions_expire_and_persist(tmp_path):
+    now = [1000.0]
+    s = Sessions(tmp_path / "s.json", clock=lambda: now[0])
+    sid = s.create("g-1")
+    assert Sessions(tmp_path / "s.json", clock=lambda: now[0]).person(sid) == "g-1"
+    assert s.person("nope") is None
+    now[0] += SESSION_TTL + 1
+    assert s.person(sid) is None
+    assert s.end_all("g-1") == 1  # the expired record is cleared too
+
+
+def test_throttle_keys_on_cf_connecting_ip(tmp_path):
+    _, c = make(tmp_path)
+    wrong = {"X-Folivox-Token": "wrong-" + "x" * 20, "CF-Connecting-IP": "1.1.1.1"}
+    for _ in range(10):
+        assert c.get("/api/v2/me", headers=wrong).status_code == 401
+    right = {"X-Folivox-Token": TOKEN}
+    assert c.get("/api/v2/me", headers={**right, "CF-Connecting-IP": "1.1.1.1"}).status_code == 429
+    assert c.get("/api/v2/me", headers={**right, "CF-Connecting-IP": "2.2.2.2"}).status_code == 200
+
+
+def test_throttle_without_header_keys_on_the_peer(tmp_path):
+    _, c = make(tmp_path)
+    for _ in range(10):
+        c.get("/api/v2/me", headers={"X-Folivox-Token": "wrong-" + "x" * 20})
+    assert c.get("/api/v2/me", headers={"X-Folivox-Token": TOKEN}).status_code == 429
+
+
+def test_guest_keeps_working_while_the_owner_token_is_locked(tmp_path):
+    app, c, _ = guest(tmp_path)
+    other = TestClient(app, base_url=BASE, follow_redirects=False)
+    for _ in range(10):
+        other.get("/api/v2/me", headers={"X-Folivox-Token": "wrong-" + "x" * 20})
+    assert other.get("/api/v2/me", headers={"X-Folivox-Token": TOKEN}).status_code == 429
+    assert c.get("/api/v2/me").status_code == 200
+
+
+def test_login_page_has_no_env_name():
+    assert "FOLIVOX_UI_TOKEN" not in LOGIN_PAGE

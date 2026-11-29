@@ -28,7 +28,8 @@ def test_lan_host_works_only_with_the_token(tmp_path):
     c = make(tmp_path)
     assert c.get("/api/voices").status_code == 401
     assert c.get("/api/voices", headers={"X-Folivox-Token": TOKEN}).status_code == 200
-    assert "Enter the access token" in c.get("/").text  # login page, not the studio
+    assert "Enter your access token" in c.get("/").text  # login page, not the studio
+    assert "Enter your access token" in c.get("/classic").text
     assert c.get("/healthz").json() == {"ok": True}  # health check needs no token and tells nothing else
 
 
@@ -39,7 +40,7 @@ def test_login_sets_a_cookie_and_opens_the_studio(tmp_path, monkeypatch):
     assert bad.status_code == 401 and "folivox_session_8765" not in bad.cookies
     ok = c.post("/login", data={"token": TOKEN}, headers={"Origin": "http://192.168.1.20:8765"})
     assert ok.status_code == 303 and "folivox_session_8765" in ok.cookies
-    assert "Enter the access token" not in c.get("/").text
+    assert "Enter your access token" not in c.get("/").text
     assert c.get("/api/voices").status_code == 200  # the cookie alone is enough
 
 
@@ -65,7 +66,7 @@ def test_loopback_mode_keeps_the_strict_host_guard(tmp_path):
     app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui")
     c = TestClient(app, base_url="http://127.0.0.1:8765", headers={"X-Folivox-Token": TOKEN})
     assert c.get("/api/voices", headers={"Host": "192.168.1.20:8765"}).status_code == 403
-    assert "Enter the access token" not in c.get("/").text
+    assert "Enter your access token" not in c.get("/").text
 
 
 @pytest.mark.parametrize("host,loop", [("127.0.0.1", True), ("localhost", True), ("::1", True), ("[::1]", True),
@@ -230,7 +231,7 @@ def test_every_route_but_the_login_ones_needs_the_token(tmp_path):
     """No page, download or stream is reachable without credentials (only /, /login, /healthz, /i18n)."""
     c = make(tmp_path)
     app_routes = c.app.routes
-    open_paths = {"/", "/healthz", "/login"}
+    open_paths = {"/", "/healthz", "/login", "/classic", "/join/{code}"}  # pages answer the login page, /join a code
     for r in app_routes:
         path = getattr(r, "path", "")
         if path in open_paths or path.startswith("/i18n/"):
@@ -272,7 +273,7 @@ def test_open_access_takes_private_clients_without_login(tmp_path, peer):
     c = open_client(tmp_path, peer)
     assert c.get("/api/voices").status_code == 200
     page = c.get("/")
-    assert page.status_code == 200 and "Enter the access token" not in page.text
+    assert page.status_code == 200 and "Enter your access token" not in page.text
     assert "set-cookie" not in page.headers
     assert c.get("/healthz").json() == {"ok": True}
 
