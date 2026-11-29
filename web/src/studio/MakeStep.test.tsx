@@ -17,7 +17,7 @@ const ONLINE: EngineCaps = {
 
 const GUEST: Me = {
   id: "g1", name: "Gina", role: "guest", engines: [COSY], default_engine: "cosyvoice3", default_voice: "bella",
-  may_design: false, deliver_abs: false, allowance: { usd: 5, period: "month", left: 5 },
+  may_design: false, can_describe: false, deliver_abs: false, allowance: { usd: 5, period: "month", left: 5 },
 };
 const OWNER: Me = { ...GUEST, id: "owner", name: "Olly", role: "owner", engines: [COSY, ONLINE], allowance: { usd: 0, period: "once", left: null } };
 
@@ -526,7 +526,7 @@ describe("Studio", () => {
   });
 
   it("a guest with no allowance left sees no design tab and no paid reader to change to", async () => {
-    const broke = { ...GUEST, may_design: true, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 0 } };
+    const broke = { ...GUEST, may_design: true, can_describe: true, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 0 } };
     await openStudio(studio(broke));
     fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
     await screen.findByRole("dialog", { hidden: true });
@@ -540,6 +540,22 @@ describe("Studio", () => {
     expect(screen.getByRole("button", { name: copy.voice.change })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
     expect(await screen.findByRole("tab", { name: copy.voice.describe, hidden: true })).toBeTruthy();
+  });
+
+  it("with no voice the reader can use, Pick a voice becomes Change the reader", async () => {
+    const onFix = vi.fn();
+    const preflight = async () => ({ problems: [problem("voice_unusable", "Pick another voice.", "pick_voice")], estimate: FREE });
+    make(fake({ preflight }), { me: { ...GUEST, engines: [COSY, FISH] }, engine: "fish-s2", noVoices: true, onFix });
+    fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.pick_engine }));
+    expect(onFix).toHaveBeenCalledWith("pick_engine");
+    expect(screen.queryByRole("button", { name: copy.make.fixes.pick_voice })).toBeNull();
+  });
+
+  it("no voice is chosen before a book is open", async () => {
+    render(<ApiProvider api={studio(GUEST)}><App /></ApiProvider>);
+    await screen.findByRole("radio", { name: /Bella/ });
+    await pause(50);
+    expect(screen.getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true")).toEqual([]);
   });
 
   it("a guest with nothing left on a paid reader still gets Change and the pick_engine fix", async () => {

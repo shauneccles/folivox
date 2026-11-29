@@ -77,8 +77,10 @@ legend { font-weight: 600; padding: 0 0.25rem; }
 .voice-name { flex: 1; min-width: 0; }
 .voice-name small { color: var(--ui-muted-foreground); font-size: 0.875rem; white-space: nowrap; }
 label:has([data-slot="radio"]) { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; }
-[data-slot="radio-group"] li { display: flex; align-items: center; gap: 0.5rem; }
-[data-slot="radio-group"] li > label { flex: 1; min-width: 0; }
+[data-slot="radio-group"] li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+/* a row's name keeps room to be read: its sample button wraps below it rather than squeezing it to one letter a line */
+[data-slot="radio-group"] li > label { flex: 1 1 12rem; min-width: 0; }
+.voices-off li { min-height: 2.75rem; }
 
 [role="alert"] { color: var(--ui-destructive, red); font-weight: 600; }
 .problems { list-style: none; padding: 0; margin: 0.5rem 0; }

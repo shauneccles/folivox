@@ -27,8 +27,9 @@ function Studio({ me }: { me: Me }) {
   const [book, setBook] = useState<Book | null>(null);
   const [chapters, setChapters] = useState<number[]>([]);
   const [engine, setEngine] = useState(me.default_engine);
-  const [voice, setVoice] = useState(me.default_voice);
+  const [voice, setVoice] = useState(""); // none before a book is open: the voice step picks one for its language
   const [voiceName, setVoiceName] = useState("");
+  const [noVoices, setNoVoices] = useState(false);
   const bookStep = useRef<BookStepHandle>(null);
   const voiceStep = useRef<VoiceStepHandle>(null);
   const bookId = book?.book_id ?? null;
@@ -42,8 +43,10 @@ function Studio({ me }: { me: Me }) {
   return (
     <>
       <BookStep ref={bookStep} book={book} onBook={setBook} onChapters={setChapters} owner={me.role === "owner"} />
-      <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={setVoice} onVoiceName={setVoiceName} lang={book?.lang} />
-      <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix} />
+      <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={setVoice} onVoiceName={setVoiceName}
+        onNoVoices={setNoVoices} lang={book?.lang} />
+      <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
+        noVoices={noVoices} />
     </>
   );
 }

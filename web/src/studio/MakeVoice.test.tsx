@@ -8,7 +8,7 @@ import { MakeVoice } from "./MakeVoice";
 
 const ME: Me = {
   id: "g1", name: "Gina", role: "guest", engines: [], default_engine: "cosyvoice", default_voice: "",
-  may_design: false, deliver_abs: false, allowance: { usd: 5, period: "month", left: 2.5 },
+  may_design: false, can_describe: false, deliver_abs: false, allowance: { usd: 5, period: "month", left: 2.5 },
 };
 const MADE = { id: "g1-me", name: "Me", gender: "f", lang: "en", kind: "recorded", mine: true, usable: true, reason: null,
   person: null, peaks: [], seconds: 4, warnings: [] } as Voice & { warnings: string[] };

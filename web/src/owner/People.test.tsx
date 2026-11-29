@@ -15,7 +15,7 @@ const FISH: EngineCaps = { ...COSY, name: "fish-s2", label: "Fish S2 Pro", voice
 
 const OWNER_ME: Me = {
   id: "o", name: "Olly", role: "owner", engines: [COSY, FISH], default_engine: "cosyvoice3", default_voice: "bella",
-  may_design: true, deliver_abs: false, allowance: { usd: 0, period: "once", left: null },
+  may_design: true, can_describe: true, deliver_abs: false, allowance: { usd: 0, period: "once", left: null },
 };
 
 const TEMPLATE: Template = {

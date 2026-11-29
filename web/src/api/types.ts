@@ -21,6 +21,8 @@ export interface Me {
   default_engine: string;
   default_voice: string;
   may_design: boolean;
+  /** Describe is offered: designing is turned on, something is left to pay with, and a provider has a key. */
+  can_describe: boolean;
   deliver_abs: boolean;
   /** `left` is null when there is no limit (the owner). */
   allowance: { usd: number; period: "once" | "month"; left: number | null };

@@ -1,9 +1,10 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { useApi } from "../api/client";
+import { ApiFailure, useApi } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
+import { CLASSIC } from "../routes";
 import { useMe } from "../shell/useMe";
-import { EngineChange, type EngineChangeHandle } from "./EngineChange";
+import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
 import { VoiceList } from "./VoiceList";
 
@@ -23,55 +24,86 @@ interface Props {
   onVoice: (voice: string) => void;
   /** The chosen voice's name, reported as it becomes known; empty while it isn't. */
   onVoiceName?: (name: string) => void;
-  /** The open book's language. */
+  /** Whether the reader has no voice it can use (true), once its list is in. */
+  onNoVoices?: (none: boolean) => void;
+  /** The open book's language; undefined while no book is open. */
   lang?: string;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, lang }: Props) {
+/**
+ * The voice the page picks for the person: their start voice when it is usable and reads the book's language, else
+ * their own voice in it, else any usable voice in it, else any usable voice. Null: the reader can use none.
+ */
+export function autoPick(voices: Voice[], lang: string | undefined, preferred: string): string | null {
+  const usable = voices.filter((v) => v.usable);
+  const inLang = usable.filter((v) => !lang || v.lang === lang);
+  const pick = inLang.find((v) => v.id === preferred) ?? inLang.find((v) => v.mine) ?? inLang[0] ?? usable[0];
+  return pick?.id ?? null;
+}
+
+/** A failed voice list in the server's own words (status null: no answer from it). */
+interface Failure {
+  message: string;
+  status: number | null;
+}
+
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onNoVoices, lang }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<Failure | null>(null);
   const [reload, setReload] = useState(0);
   const [warnings, setWarnings] = useState<string[]>([]);
+  /** What the page last did to the choice by itself, for the live line. */
+  const [announced, setAnnounced] = useState("");
   /** The design whose takes wait to be kept, held here so closing the dialog does not lose them. */
   const [design, setDesign] = useState<string | null>(null);
   /** A voice the page chose for the person (null: none). */
   const autoPicked = useRef<string | null>(null);
-  /** The person has picked, or made, a voice themselves, so the page leaves the choice alone. */
+  /** The person has picked, or made, a voice themselves, so a new book leaves the choice alone. */
   const picked = useRef(false);
-  /** Voices have been listed once, so the page's own choice has had its chance. */
-  const listedOnce = useRef(false);
+  const owner = me?.role === "owner";
 
   useEffect(() => {
     let live = true;
-    setFailed(false);
+    setFailed(null);
     setVoices(null); // the old reader's answers must not be shown for the new one
     api.voices(engine).then(
       (v) => { if (live) setVoices(v); },
-      () => { if (live) setFailed(true); },
+      (e: unknown) => {
+        if (!live) return;
+        setFailed(e instanceof ApiFailure ? { message: e.message, status: e.status } : { message: copy.voice.loadFailed, status: null });
+      },
     );
     return () => { live = false; };
   }, [api, engine, reload]);
 
-  // A new person has no voice yet, and a default the reader cannot use is no choice: the page picks the first usable
-  // voice, in the book's language when it can, and the radio shows it. Once the person picks, or the reader changes
-  // under a voice they have, the choice is left alone (the preflight says what is wrong with it).
+  // No voice is picked before a book is open. Once its language is known the page picks one (see autoPick), and
+  // picks again for a new book while the choice is still its own. A voice the reader cannot use, or does not list,
+  // is replaced whoever chose it, and the live line says so.
   useEffect(() => {
-    if (voices === null || picked.current) return;
-    const usable = voices.filter((v) => v.usable);
+    if (voices === null) return;
     const current = voices.find((v) => v.id === voice);
-    const mine = !listedOnce.current ? !current?.usable : voice === "" || voice === autoPicked.current;
-    listedOnce.current = true;
-    if (!mine) return;
-    const next = (usable.find((v) => v.lang === lang) ?? usable[0])?.id;
-    if (next && next !== voice) {
+    const next = autoPick(voices, lang, me?.default_voice ?? "");
+    if (voice && !current?.usable) {
+      if (next === null) return; // nothing to change to: the step says no voice is ready
+      autoPicked.current = next;
+      picked.current = false;
+      setAnnounced(copy.voice.changedFor(voices.find((v) => v.id === next)!.name));
+      onVoice(next);
+      return;
+    }
+    if (lang === undefined || picked.current || (voice !== "" && voice !== autoPicked.current)) return;
+    if (next !== null && next !== voice) {
       autoPicked.current = next;
       onVoice(next);
     }
   }, [voices, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A voice the reader cannot use stays chosen: it shows why, and the preflight blocks until the person picks another.
+  const usable = voices?.filter((v) => v.usable) ?? [];
+  const none = voices !== null && usable.length === 0;
+  useEffect(() => { if (voices !== null) onNoVoices?.(none); }, [voices, none]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const chosen = voices?.find((v) => v.id === voice);
   const chosenName = chosen?.name ?? "";
   useEffect(() => { onVoiceName?.(chosenName); }, [chosenName]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -88,20 +120,34 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
     },
   }));
 
+  const caps = me?.engines.find((e) => e.name === engine);
+  const another = me ? otherChoices(me.engines, me.allowance.left, engine).length > 0 : false;
   return (
     <section ref={section} aria-labelledby="voice-step">
       <h2 id="voice-step" ref={heading} tabIndex={-1}>{copy.voice.heading}</h2>
       {me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} engine={engine} onEngine={onEngine} /> : null}
-      {failed ? <p role="alert">{copy.somethingWentWrong}</p> : null}
-      {chosen && !chosen.usable && chosen.reason ? <p role="alert">{copy.voice.cantUse(chosen.name, chosen.reason)}</p> : null}
+      <p role="status" aria-live="polite">{announced}</p>
+      {failed ? (
+        <p role="alert">
+          {failed.message}
+          {owner && failed.status === 412 ? <>{" "}<a href={CLASSIC}>{copy.make.fixes.open_classic_keys}</a></> : null}
+        </p>
+      ) : null}
+      {none ? (
+        <p>
+          {copy.voice.none}
+          {another ? <>{" "}<button type="button" onClick={() => engineChange.current?.open()}>{copy.make.fixes.pick_engine}</button></> : null}
+        </p>
+      ) : null}
+      {chosen && !chosen.usable && chosen.reason && !none ? <p role="alert">{copy.voice.cantUse(chosen.name, chosen.reason)}</p> : null}
       {voices === null ? (
         failed ? null : <p role="status">{copy.voice.loading}</p>
       ) : (
         <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id}
-          onVoice={(id) => { picked.current = true; onVoice(id); }} />
+          onVoice={(id) => { picked.current = true; setAnnounced(""); onVoice(id); }} />
       )}
       {warnings.map((w) => <p key={w} role="status">{w}</p>)}
-      {me ? (
+      {me && caps?.local !== false ? (
         <MakeVoice
           me={me}
           engine={engine}

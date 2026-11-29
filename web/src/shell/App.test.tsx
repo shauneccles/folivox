@@ -8,7 +8,7 @@ import { usePoll } from "./usePoll";
 
 const GUEST: Me = {
   id: "g1", name: "Gina", role: "guest", engines: [], default_engine: "cosyvoice3", default_voice: "anna",
-  may_design: false, deliver_abs: false, allowance: { usd: 5, period: "once", left: 5 },
+  may_design: false, can_describe: false, deliver_abs: false, allowance: { usd: 5, period: "once", left: 5 },
 };
 const OWNER: Me = { ...GUEST, id: "o1", name: "Olly", role: "owner" };
 const TEMPLATE: Template = {

@@ -27,6 +27,8 @@ interface Props {
   voiceName: string;
   /** The fixes another step carries out: pick_all_chapters, pick_engine, pick_voice. */
   onFix: (fix: Fix) => void;
+  /** The reader has no voice it can use: picking a voice cannot help, changing the reader can. */
+  noVoices?: boolean;
   /** How often the queue is asked; tests shorten it. */
   pollMs?: number;
 }
@@ -37,7 +39,7 @@ function summary(chapters: number, estimate: Estimate, paid: boolean): string {
 }
 
 /** Step 3: what the plan costs and what stops it, Preview and Make, the preview's player and the person's audiobooks. */
-export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix, pollMs = POLL_MS }: Props) {
+export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, pollMs = POLL_MS }: Props) {
   const api = useApi();
   const owner = me.role === "owner";
   const caps = me.engines.find((e) => e.name === engine) ?? null;
@@ -83,7 +85,8 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const previewProblems = refused.preview ?? previewCheck.problems;
   // every problem once: the render's, then what only the preview has (a preview's blocking problem is never a note)
   const shown = [...renderProblems,
-    ...previewProblems.filter((p) => !renderProblems.some((r) => r.code === p.code && r.blocking === p.blocking))];
+    ...previewProblems.filter((p) => !renderProblems.some((r) => r.code === p.code && r.blocking === p.blocking))]
+    .map((p) => (noVoices && p.fix === "pick_voice" ? { ...p, fix: "pick_engine" } : p));
   const off = (check: { pending: boolean }, problems: Problem[]) =>
     plan === null || busy || check.pending || problems.some((p) => p.blocking);
   const renderOff = off(renderCheck, renderProblems);

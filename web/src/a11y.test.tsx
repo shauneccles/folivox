@@ -14,9 +14,9 @@ const ONLINE: EngineCaps = {
 };
 const OWNER: Me = {
   id: "o", name: "Olly", role: "owner", engines: [COSY, ONLINE], default_engine: "cosyvoice3", default_voice: "bella",
-  may_design: true, deliver_abs: false, allowance: { usd: 0, period: "once", left: null },
+  may_design: true, can_describe: true, deliver_abs: false, allowance: { usd: 0, period: "once", left: null },
 };
-const GUEST: Me = { ...OWNER, id: "g1", name: "Gina", role: "guest", engines: [COSY], may_design: false };
+const GUEST: Me = { ...OWNER, id: "g1", name: "Gina", role: "guest", engines: [COSY], may_design: false, can_describe: false };
 const TEMPLATE: Template = {
   engines: ["cosyvoice3"], default_engine: "cosyvoice3", default_voice: "bella", may_design: false, allowance_usd: 5,
   allowance_period: "month", deliver_abs: false,

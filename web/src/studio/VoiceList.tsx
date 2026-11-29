@@ -49,73 +49,112 @@ function languageFirst(voices: Voice[], lang?: string): Voice[] {
   return lang ? [...voices.filter((v) => v.lang === lang), ...voices.filter((v) => v.lang !== lang)] : voices;
 }
 
+/** Each voice's name as listed: a name met again further down the list is numbered " (2)", " (3)". */
+function numbered(order: Voice[]): Map<string, string> {
+  const seen = new Map<string, number>();
+  return new Map(order.map((v) => {
+    const n = (seen.get(v.name) ?? 0) + 1;
+    seen.set(v.name, n);
+    return [v.id, n > 1 ? `${v.name} (${n})` : v.name];
+  }));
+}
+
+/**
+ * The voices in the order they are listed: the person's own usable voices, the usable ones in the book's language
+ * (every usable one while no book is open), then under "More voices…" the usable ones in other languages and the
+ * ones the reader cannot use. A chosen voice from another language stays with the first group, in view.
+ */
+export function voiceGroups(voices: Voice[], lang: string | undefined, chosen: string) {
+  const usable = voices.filter((v) => v.usable);
+  const near = (v: Voice) => v.mine || !lang || v.lang === lang || v.id === chosen;
+  return {
+    mine: languageFirst(usable.filter((v) => v.mine), lang),
+    main: usable.filter((v) => !v.mine && near(v)),
+    other: usable.filter((v) => !near(v)),
+    unusable: voices.filter((v) => !v.usable),
+  };
+}
+
 interface Props {
   voices: Voice[];
   voice: string;
   onVoice: (id: string) => void;
-  /** The open book's language: voices in it are listed first. */
+  /** The open book's language: voices in it are listed first, the others wait under "More voices…". */
   lang?: string;
   /** The person looking: other people's voices (the owner sees them) say whose they are. */
   viewerId?: string;
 }
 
 /**
- * The usable voices as radios, and one button to hear the chosen one. The other voices, with a sample each, sit
- * behind "More voices…".
+ * The usable voices as radios, and one button to hear the chosen one. Voices in other languages, with a sample each,
+ * and the ones the reader cannot use, with why written once, sit behind "More voices…".
  */
 export function VoiceList({ voices, voice, onVoice, lang, viewerId }: Props) {
   const api = useApi();
-  const usable = voices.filter((v) => v.usable);
-  const mine = languageFirst(usable.filter((v) => v.mine), lang);
-  const others = languageFirst(usable.filter((v) => !v.mine), lang);
-  const unusable = voices.filter((v) => !v.usable);
-  const chosen = voices.find((v) => v.id === voice);
+  const { mine, main, other, unusable } = voiceGroups(voices, lang, voice);
+  const label = numbered([...mine, ...main, ...other, ...unusable]);
+  const chosen = voices.find((v) => v.id === voice && v.usable);
+  const reasons = [...new Set(unusable.map((v) => v.reason).filter((r): r is string => !!r))];
 
+  const details = (v: Voice) => (
+    <span className="voice-name">
+      <strong>{speaker({ ...v, name: label.get(v.id) ?? v.name })}</strong>{" "}
+      <small>{[languageName(v.lang), genderName(v.gender)].filter(Boolean).join(" · ")}</small>
+      {v.person_id && v.person && v.person_id !== viewerId ? <> <small>{copy.voice.heldBy(v.person.name)}</small></> : null}
+    </span>
+  );
   const row = (v: Voice, withSample: boolean) => (
     <li key={v.id}>
       <label>
-        <Radio value={v.id} disabled={!v.usable}><RadioIndicator /></Radio>
-        <span className="voice-name">
-          <strong>{speaker(v)}</strong> <small>{[languageName(v.lang), genderName(v.gender)].filter(Boolean).join(" · ")}</small>
-          {v.person_id && v.person && v.person_id !== viewerId ? <> <small>{copy.voice.heldBy(v.person.name)}</small></> : null}
-        </span>
+        <Radio value={v.id}><RadioIndicator /></Radio>
+        {details(v)}
       </label>
-      {withSample ? <Sample src={api.voiceSample(v.id)} label={copy.voice.sample(v.name)} stopLabel={copy.voice.stopSample(v.name)} /> : null}
-      {!v.usable && v.reason ? <span> {v.reason}</span> : null}
+      {withSample ? <Sample src={api.voiceSample(v.id)} label={copy.voice.sample(label.get(v.id) ?? v.name)} stopLabel={copy.voice.stopSample(label.get(v.id) ?? v.name)} /> : null}
     </li>
   );
 
   return (
-    <>
-      <RadioGroup value={voice} onValueChange={(next) => onVoice(String(next))} aria-label={copy.voice.heading}>
-        {usable.length === 0 ? <p>{copy.voice.none}</p> : null}
-        {mine.length > 0 ? (
-          <>
-            <h3>{copy.voice.yours}</h3>
-            <ul>{mine.map((v) => row(v, false))}</ul>
-          </>
-        ) : null}
-        {others.length > 0 ? (
-          <>
-            {mine.length > 0 ? <h3>{copy.voice.others}</h3> : null}
-            <ul>{others.map((v) => row(v, false))}</ul>
-          </>
-        ) : null}
-        <Sample
-          src={chosen ? api.voiceSample(chosen.id) : ""}
-          disabled={!chosen}
-          label={chosen ? copy.voice.hear(chosen.name) : copy.voice.sampleNone}
-          stopLabel={chosen ? copy.voice.stopSample(chosen.name) : undefined}
-          text={chosen ? copy.voice.hear(chosen.name) : copy.voice.sampleNone}
-        />
-        {unusable.length > 0 ? (
-          <Collapsible>
-            <CollapsibleTrigger>{copy.voice.more}</CollapsibleTrigger>
-            <CollapsiblePanel><ul>{unusable.map((v) => row(v, true))}</ul></CollapsiblePanel>
-          </Collapsible>
-        ) : null}
-      </RadioGroup>
-    </>
+    <RadioGroup value={voice} onValueChange={(next) => onVoice(String(next))} aria-label={copy.voice.heading}>
+      {mine.length > 0 ? (
+        <>
+          <h3>{copy.voice.yours}</h3>
+          <ul>{mine.map((v) => row(v, false))}</ul>
+        </>
+      ) : null}
+      {main.length > 0 ? (
+        <>
+          {mine.length > 0 ? <h3>{copy.voice.others}</h3> : null}
+          <ul>{main.map((v) => row(v, false))}</ul>
+        </>
+      ) : null}
+      <Sample
+        src={chosen ? api.voiceSample(chosen.id) : ""}
+        disabled={!chosen}
+        label={chosen ? copy.voice.hear(label.get(chosen.id) ?? chosen.name) : copy.voice.sampleNone}
+        stopLabel={chosen ? copy.voice.stopSample(label.get(chosen.id) ?? chosen.name) : undefined}
+        text={chosen ? copy.voice.hear(label.get(chosen.id) ?? chosen.name) : copy.voice.sampleNone}
+      />
+      {other.length > 0 || unusable.length > 0 ? (
+        <Collapsible className="more-voices">
+          <CollapsibleTrigger>{copy.voice.more}</CollapsibleTrigger>
+          <CollapsiblePanel>
+            {other.length > 0 ? (
+              <>
+                <h3>{copy.voice.otherLanguages}</h3>
+                <ul>{other.map((v) => row(v, true))}</ul>
+              </>
+            ) : null}
+            {unusable.length > 0 ? (
+              <>
+                <h3>{copy.voice.notForReader}</h3>
+                {reasons.map((r) => <p key={r}>{r}</p>)}
+                <ul className="voices-off">{unusable.map((v) => <li key={v.id}>{details(v)}</li>)}</ul>
+              </>
+            ) : null}
+          </CollapsiblePanel>
+        </Collapsible>
+      ) : null}
+    </RadioGroup>
   );
 }
 
