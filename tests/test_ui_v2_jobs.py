@@ -20,7 +20,7 @@ from folivox.tts import builds, saved, weights  # noqa: E402
 from folivox.tts import runtime as tts_runtime  # noqa: E402
 from folivox.tts.cloud import generator_class  # noqa: E402
 from folivox.ui import plain, preflight  # noqa: E402
-from folivox.ui.app import create_app  # noqa: E402
+from folivox.ui.app import PREVIEW_CHARS, create_app  # noqa: E402
 
 TOKEN = "network-token-0123456789"
 BASE = "http://192.168.1.20:8765"
@@ -302,6 +302,36 @@ def test_a_stopped_render_cancelled_before_it_resumes_settles_what_it_spent(stud
     assert ann.post(f"/api/v2/jobs/{first['id']}/cancel").json()["state"] == "cancelled"
     assert studio.ui.ledger.open_reservations() == []
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12)  # its first run's spending, not given back
+
+
+def test_a_job_whose_owner_cannot_be_written_never_starts(studio, monkeypatch):
+    studio.ui.queue.stop()
+    ann, _ = studio.guest()
+    e = studio.queued(ann)
+    real = studio.ui.owners.set
+
+    def full(kind, id_, pid, **meta):
+        if kind == "job":
+            raise OSError("No space left on device")
+        return real(kind, id_, pid, **meta)
+
+    monkeypatch.setattr(studio.ui.owners, "set", full)
+    studio.ui.queue.start()
+    until(lambda: studio.state_of(ann, e["id"]) == "error")
+    assert studio.renders.seen == [] and not studio.ui.manager.busy() and studio.ui.manager.jobs == {}
+
+
+def test_a_guests_preview_is_no_longer_than_the_studios(studio):
+    ann, _ = studio.guest()
+    book = studio.book(ann)
+    body = {"book_id": book, "chapters": [1], "engine": "cosyvoice3", "voice": catalog.bundled()[0].id,
+            "kind": "preview", "options": {"preview_chars": 10 ** 9}, "confirm_cost": False}
+    short = ann.post("/api/v2/preflight", json={**body, "options": {}}).json()["estimate"]
+    assert ann.post("/api/v2/preflight", json=body).json()["estimate"] == short
+    studio.queued(ann, book=book, kind="preview", options={"preview_chars": 10 ** 9})
+    until(lambda: len(studio.renders.seen) == 1)
+    assert studio.renders.seen[0].preview == PREVIEW_CHARS
+    assert ann.post("/api/v2/preflight", json={**body, "options": {"preview_chars": "lots"}}).status_code == 400
 
 
 def test_guest_cannot_name_the_owners_kept_online_voice(studio):

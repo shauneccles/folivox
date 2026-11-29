@@ -396,6 +396,13 @@ def test_route_matrix_hides_other_peoples_designs(studio, method, suffix, body):
     assert r.status_code == 200, r.text
 
 
+def test_a_voice_entry_has_no_chapters(studio):
+    ann, _ = studio.designer()
+    eid = made(studio, ann)["id"]
+    r = ann.get(f"/api/v2/jobs/{eid}/chapters/1")
+    assert r.status_code == 404 and r.json() == {"error": "Not found"}
+
+
 def test_guest_sees_only_the_providers_ready_made_voices(studio):
     class Account(FakeGen):
         details = {"Mine": {"own": True}}  # a clone saved in the owner's account

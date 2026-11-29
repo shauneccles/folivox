@@ -74,9 +74,13 @@ class UIEvents(Events):
         self.job.emit("chapter", index=index + 1, title=title, duration=duration)
 
 
+def new_job_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
 class Job:
-    def __init__(self, kind: str, book_id: str, opts: RenderOptions):
-        self.id = uuid.uuid4().hex[:12]
+    def __init__(self, kind: str, book_id: str, opts: RenderOptions, job_id: str | None = None):
+        self.id = job_id or new_job_id()
         self.kind, self.book_id, self.opts = kind, book_id, opts
         self.state = "running"  # running | done | cancelled | error
         self.result: str | None = None
@@ -138,12 +142,13 @@ class JobManager:
     def busy(self) -> bool:
         return any(j is not None and j.state == "running" for j in (self.current, self.gen_current))
 
-    def start(self, kind: str, book_id: str, book, opts: RenderOptions) -> Job:
-        """Start a render; in a child process unless a test injected its own ``render``."""
+    def start(self, kind: str, book_id: str, book, opts: RenderOptions, job_id: str | None = None) -> Job:
+        """Start a render; in a child process unless a test injected its own ``render``. ``job_id``: one from
+        :func:`new_job_id`, for records written before the job can run."""
         with self._lock:
             if self.busy():
                 raise RuntimeError("Another job is running")
-            job = Job(kind, book_id, opts)
+            job = Job(kind, book_id, opts, job_id)
             self.jobs[job.id] = job
             self.current = job
         target = self._run if self._render is not None else self._run_process

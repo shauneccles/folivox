@@ -26,7 +26,7 @@ from folivox.tts.consent import is_public
 from folivox.ui import plain, preflight
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_visible
-from folivox.ui.jobs import Job
+from folivox.ui.jobs import Job, new_job_id
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import DEFAULT_TEMPLATE, OWNER_ID, Person
 from folivox.ui.queue import Entry, new_id, status
@@ -266,11 +266,19 @@ def routes(ApiError, state) -> list[Route]:
         options = body.get("options") or {}
         if not isinstance(options, dict) or not isinstance(body.get("chapters") or [], list):
             raise ApiError("chapters must be a list and options an object")
+        person = person_of(request)
+        if person.id != OWNER_ID and "preview_chars" in options:  # a guest's preview is the studio's at most
+            from folivox.ui.app import PREVIEW_CHARS
+
+            try:
+                options = {**options, "preview_chars": min(int(options["preview_chars"]), PREVIEW_CHARS)}
+            except (TypeError, ValueError):
+                raise ApiError("preview_chars must be a number") from None
         try:
             chapters = [int(n) for n in body.get("chapters") or []]
         except (TypeError, ValueError):
             raise ApiError("chapters must be chapter numbers") from None
-        return preflight.Plan(person=person_of(request), book_id=book_id, chapters=chapters,
+        return preflight.Plan(person=person, book_id=book_id, chapters=chapters,
                               engine=str(body.get("engine") or ""), voice=str(body.get("voice") or ""), kind=kind,
                               options=options, confirm_cost=body.get("confirm_cost") is True)
 
@@ -359,9 +367,13 @@ def routes(ApiError, state) -> list[Route]:
                 root = Path(work).expanduser() if work else config.output_dir()
                 opts.work_dir = root / "guests" / person.id / f"{opts.output.stem}.folivox"
         opts.output.parent.mkdir(parents=True, exist_ok=True)
-        job = state.manager.start(entry.kind, entry.book_id, book_entry["book"], opts)
-        state.owners.set("job", job.id, entry.pid)
-        return job
+        jid = new_job_id()
+        state.owners.set("job", jid, entry.pid)  # before it runs: a job nobody owns never starts
+        try:
+            return state.manager.start(entry.kind, entry.book_id, book_entry["book"], opts, job_id=jid)
+        except BaseException:
+            state.owners.drop("job", jid)
+            raise
 
     settled: set[str] = set()
     settle_lock = threading.Lock()
@@ -709,10 +721,12 @@ def routes(ApiError, state) -> list[Route]:
         person = person_of(request)
         return JSONResponse(voice_item(v, person.default_engine, person.id))
 
-    def to_job(name: str):
-        """A classic job route, for the job a queued entry became."""
+    def to_job(name: str, kinds: tuple[str, ...] | None = None):
+        """A classic job route, for the job a queued entry became (``kinds``: the entry kinds it is for)."""
         async def handler(request: Request):
             entry = entry_of(request)
+            if kinds is not None and entry.kind not in kinds:
+                raise ApiError("Not found", 404)
             if entry.job_id is None:
                 raise ApiError(NOT_STARTED, 409)
             request.scope["path_params"] = {**request.path_params, "job_id": entry.job_id}
@@ -745,7 +759,7 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/jobs/{entry_id}", get_job),
            Route("/api/v2/jobs/{entry_id}/events", job_events),
            Route("/api/v2/jobs/{entry_id}/cancel", cancel_job, methods=["POST"]),
-           Route("/api/v2/jobs/{entry_id}/chapters/{n:int}", to_job("job_chapter")),
+           Route("/api/v2/jobs/{entry_id}/chapters/{n:int}", to_job("job_chapter", ("render", "preview"))),
            Route("/api/v2/voices", list_voices),
            Route("/api/v2/voices", add_voice, methods=["POST"]),
            Route("/api/v2/voices/design/estimate", design_estimate, methods=["POST"]),

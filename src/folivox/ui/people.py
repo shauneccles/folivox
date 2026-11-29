@@ -15,6 +15,7 @@ from typing import Literal
 from folivox.tts import ENGINES
 
 INVITE_TTL = 7 * 86400
+OWNER_DEFAULT_TTL = 30.0  # seconds the owner's default engine is reused: finding it probes the hardware
 DEFAULT_TEMPLATE = {"engines": ["cosyvoice3"], "default_engine": "cosyvoice3", "default_voice": "",
                     "may_design": False, "allowance_usd": 0.0, "allowance_period": "month", "deliver_abs": False}
 OWNER_ID = "owner"
@@ -43,16 +44,26 @@ def _hash(code: str) -> str:
     return hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
+def studio_default_engine() -> str:
+    """The engine the classic studio reads with when none is picked: the configured one, else the best one
+    installed here."""
+    from folivox import config
+    from folivox.tts import builds
+
+    return config.provider("tts") or builds.default_engine()
+
+
 class People:
-    def __init__(self, path: Path, clock: Callable[[], float] = time.time):
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time,
+                 default_engine: Callable[[], str] = studio_default_engine):
         self.path = Path(path)
         self.clock = clock
+        self._default_engine, self._default_until = default_engine, 0.0
         self._lock = threading.Lock()
         self._guests: dict[str, Person] = {}
         self._template: dict = dict(DEFAULT_TEMPLATE)
         self._codes: dict[str, dict] = {}  # sha256(code) -> {"pid", "expires"}
-        self._owner = Person(OWNER_ID, "Owner", "owner", [], "cosyvoice3", "", True, 0.0,
-                             "month", True, self.clock())
+        self._owner = Person(OWNER_ID, "Owner", "owner", [], "", "", True, 0.0, "month", True, self.clock())
         self._load()
 
     def _load(self) -> None:
@@ -99,6 +110,9 @@ class People:
 
     def owner(self) -> Person:
         self._owner.engines = ENGINES.names()  # the owner has every engine there is, plugins included
+        now = time.monotonic()
+        if now >= self._default_until:  # the studio's default, as the classic page has it
+            self._owner.default_engine, self._default_until = self._default_engine(), now + OWNER_DEFAULT_TTL
         return self._owner
 
     def get(self, pid: str) -> Person | None:

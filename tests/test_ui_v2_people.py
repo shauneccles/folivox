@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("starlette")
 from starlette.testclient import TestClient  # noqa: E402
 
-from folivox.tts import ENGINES  # noqa: E402
+from folivox.tts import ENGINES, builds  # noqa: E402
 from folivox.ui.app import create_app  # noqa: E402
 
 TOKEN = "network-token-0123456789"
@@ -138,6 +138,18 @@ def test_patch_and_delete_refuse_the_owner_and_strangers(owner):
     assert owner.delete("/api/v2/people/g-nobody").status_code == 404
 
 
+PEOPLE_ROUTES = [("POST", "/link", None), ("PATCH", "", {"name": "X"}), ("DELETE", "", None)]
+
+
+@pytest.mark.parametrize("method,suffix,body", PEOPLE_ROUTES)
+def test_route_matrix_unknown_people(studio, owner, method, suffix, body):
+    for pid in ("g-nobody", "nope"):
+        r = owner.request(method, f"/api/v2/people/{pid}{suffix}", json=body)
+        assert r.status_code == 404 and r.json() == {"error": "Not found"}, (pid, r.text)
+    pid, _ = invite(studio, owner)
+    assert owner.request(method, f"/api/v2/people/{pid}{suffix}", json=body).status_code == 200
+
+
 def test_template_applies_to_new_guests(studio, owner):
     assert owner.get("/api/v2/people/template").json()["engines"] == ["cosyvoice3"]
     r = owner.put("/api/v2/people/template", json={"engines": ["cosyvoice3", "openai"], "allowance_usd": 2.0})
@@ -187,6 +199,19 @@ def test_me_for_the_owner(owner):
     cosy = next(e for e in me["engines"] if e["name"] == "cosyvoice3")
     assert cosy["local"] is True and cosy["paid"] is False and "bundled" in cosy["voice_kinds"] and cosy["label"]
     assert next(e for e in me["engines"] if e["name"] == "gemini")["paid"] is True
+
+
+@pytest.mark.parametrize("configured,recommended,want", [(None, "fish-s2", "fish-s2"), ("gemini", "fish-s2", "gemini")])
+def test_owners_default_engine_is_the_studios(tmp_path, monkeypatch, configured, recommended, want):
+    monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))
+    if configured:
+        monkeypatch.setenv("FOLIVOX_TTS", configured)
+    else:
+        monkeypatch.delenv("FOLIVOX_TTS", raising=False)
+    monkeypatch.setattr(builds, "default_engine", lambda hw=None: recommended)  # the best installed build here
+    app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True)
+    owner = TestClient(app, base_url=BASE, follow_redirects=False, headers=OWNER)
+    assert owner.get("/api/v2/me").json()["default_engine"] == want  # what the classic page reads with
 
 
 def test_me_filters_engines(studio, owner):
