@@ -71,7 +71,7 @@ def fake_env(owners, **over) -> Env:
         book_languages=lambda book_id, depth: ("en", []),
         reads=lambda engine, lang: True,
         speaks=lambda engine, lang: True,
-        book_letters=lambda book_id, depth: 100_000,
+        detected=lambda book_id, depth: ("en", 100_000),
         language_name=lambda code: {"en": "English", "ru": "Russian", "nl": "Dutch"}[code],
         memory=lambda engine: None,
         estimate=lambda book_id, engine, chapters, kind, options: Estimate(3600.0, 0.0 if engine_caps(engine).local
@@ -243,17 +243,28 @@ def test_memory_for_a_guest_is_a_busy_studio(owners):
 
 
 def test_a_book_the_reader_cannot_read_blocks(owners):
+    """The text, read over enough letters, says the same language as the book: the reader can't read it."""
     env = fake_env(owners, book_languages=lambda b, d: ("nl", []), speaks=lambda engine, lang: lang != "nl",
-                   book_letters=lambda b, d: preflight.LANGUAGE_SURE_LETTERS)
+                   detected=lambda b, d: ("nl", preflight.LANGUAGE_SURE_LETTERS))
     got = [x for x in problems(plan(), env) if x.code == "language_unsupported"]
     assert got == [Problem("language_unsupported", "This reader can't read Dutch. Pick another reader.", True,
                            "pick_engine")]
 
 
+def test_a_language_from_the_files_details_that_the_text_does_not_confirm_is_a_note(owners):
+    """An EPUB's dc:language or a DOCX's language property can be wrong: unless the text says the same, a note."""
+    env = fake_env(owners, book_languages=lambda b, d: ("nl", []), speaks=lambda engine, lang: lang != "nl",
+                   detected=lambda b, d: ("en", 50_000))
+    got = problems(plan(), env)
+    assert [x for x in got if x.code == "language_unsupported"] == [
+        Problem("language_unsupported", "This reader can't read Dutch. Pick another reader.", False, "pick_engine")]
+    assert not any(x.blocking for x in got)
+
+
 def test_a_short_book_the_reader_cannot_read_is_a_note(owners):
     """Under LANGUAGE_SURE_LETTERS letters the detected language may be wrong: the same words, never a block."""
     env = fake_env(owners, book_languages=lambda b, d: ("nl", []), speaks=lambda engine, lang: lang != "nl",
-                   book_letters=lambda b, d: preflight.LANGUAGE_SURE_LETTERS - 1)
+                   detected=lambda b, d: ("nl", preflight.LANGUAGE_SURE_LETTERS - 1))
     got = problems(plan(), env)
     assert [x for x in got if x.code == "language_unsupported"] == [
         Problem("language_unsupported", "This reader can't read Dutch. Pick another reader.", False, "pick_engine")]
