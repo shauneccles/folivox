@@ -17,10 +17,10 @@ const entry = (state: Entry["state"]): Entry => ({
   person: { id: "g1", name: "Gina" }, job: null, position: null, status: null,
 });
 
-function open(api: Partial<Api>, me: Me = ME, onMade: (v: Voice, w: string[]) => void = () => {}) {
+function open(api: Partial<Api>, me: Me = ME, onMade: (v: Voice, w: string[]) => void = () => {}, mine: Voice[] = [], onChanged: (g: string | null) => void = () => {}) {
   render(
     <ApiProvider api={api as Api}>
-      <MakeVoice me={me} engine="cosyvoice" onMade={onMade} />
+      <MakeVoice me={me} engine="cosyvoice" mine={mine} onChanged={onChanged} onMade={onMade} />
     </ApiProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
@@ -31,6 +31,10 @@ const tab = (name: string) => screen.getByRole("tab", { name, hidden: true });
 const field = (dialog: HTMLElement, label: string) => within(dialog).getByLabelText(label, { selector: "input, textarea" });
 
 afterEach(() => vi.unstubAllGlobals());
+
+async function priced(usd: number | null, api: Partial<Api> = {}) {
+  return { designEstimate: async () => ({ usd, provider: "p" }), design: async () => entry("waiting"), jobs: async () => [entry("waiting")], ...api };
+}
 
 describe("MakeVoice", () => {
   it("Describe tab absent when may_design is false", async () => {
@@ -155,5 +159,88 @@ describe("MakeVoice", () => {
     fireEvent.click(keep);
     await waitFor(() => expect(keepDesign).toHaveBeenCalledWith("e1", 1, "Calm man", undefined));
     await waitFor(() => expect(onMade).toHaveBeenCalledWith(MADE, []));
+  });
+
+  it("reopening the dialog finds consent unticked and the form empty", async () => {
+    const dialog = await open({});
+    fireEvent.click(tab(copy.voice.upload));
+    fireEvent.change(field(dialog, copy.voice.name), { target: { value: "Me" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.cancel, hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
+    const again = await screen.findByRole("dialog", { hidden: true });
+    fireEvent.click(tab(copy.voice.upload));
+    expect(within(again).getByRole("checkbox", { name: copy.voice.consent, hidden: true }).getAttribute("aria-checked")).toBe("false");
+    expect((field(again, copy.voice.name) as HTMLInputElement).value).toBe("");
+  });
+
+  it("changing the description clears the confirm tick", async () => {
+    const dialog = await open(await priced(0.4), { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    const tick = await within(dialog).findByRole("checkbox", { name: copy.voice.confirmCost, hidden: true });
+    fireEvent.click(tick);
+    await waitFor(() => expect(tick.getAttribute("aria-checked")).toBe("true"));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm and low" } });
+    expect(within(dialog).queryByRole("checkbox", { name: copy.voice.confirmCost, hidden: true })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: copy.voice.makeVoices, hidden: true })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    const fresh = await within(dialog).findByRole("checkbox", { name: copy.voice.confirmCost, hidden: true });
+    expect(fresh.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("a free estimate needs no tick, an unknown price says so in plain words", async () => {
+    const dialog = await open(await priced(0), { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    expect(await within(dialog).findByText(/About \$0\.00/)).toBeTruthy();
+    expect(within(dialog).queryByRole("checkbox", { name: copy.voice.confirmCost, hidden: true })).toBeNull();
+    expect((within(dialog).getByRole("button", { name: copy.voice.makeVoices, hidden: true }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("an unknown price renders plain copy and still needs the tick", async () => {
+    const dialog = await open(await priced(null), { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    expect(await within(dialog).findByText(new RegExp(copy.voice.priceUnknown))).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: copy.voice.makeVoices, hidden: true }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("the Describe language list leaves out Dutch, Record and Upload keep it", async () => {
+    const dialog = await open({}, { ...ME, may_design: true });
+    fireEvent.click(within(dialog).getByRole("combobox", { name: copy.voice.language, hidden: true }));
+    expect(await screen.findByRole("option", { name: "Dutch", hidden: true })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("option", { name: "English", hidden: true }));
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.click(await within(dialog).findByRole("combobox", { name: copy.voice.language, hidden: true }));
+    expect(await screen.findByRole("option", { name: "German", hidden: true })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Dutch", hidden: true })).toBeNull();
+  });
+
+  it("Your voices tab appears only with own voices, and renames and deletes from there", async () => {
+    const own = { ...MADE, name: "My voice" } as Voice;
+    const renameVoice = vi.fn(async () => ({ ...own, name: "Me" }));
+    const deleteVoice = vi.fn(async () => {});
+    const onChanged = vi.fn();
+    const dialog = await open({ renameVoice, deleteVoice }, ME, () => {}, [own], onChanged);
+    fireEvent.click(tab(copy.voice.yourVoicesTab));
+    fireEvent.change(within(dialog).getByLabelText(copy.voice.renameField("My voice")), { target: { value: "Me" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.rename, hidden: true }));
+    await waitFor(() => expect(renameVoice).toHaveBeenCalledWith("g1-me", "Me"));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(null));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.remove, hidden: true }));
+    expect(deleteVoice).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.removeSure, hidden: true }));
+    await waitFor(() => expect(deleteVoice).toHaveBeenCalledWith("g1-me"));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith("g1-me"));
+  });
+
+  it("without own voices there is no Your voices tab", async () => {
+    await open({});
+    expect(screen.queryByRole("tab", { name: copy.voice.yourVoicesTab, hidden: true })).toBeNull();
   });
 });

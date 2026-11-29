@@ -91,35 +91,56 @@ describe("VoiceStep", () => {
     expect(onVoice).not.toHaveBeenCalled();
   });
 
-  it("a sample sets an audio source only when asked", async () => {
+  it("the default step has one Hear button and no per-voice samples or Manage button", async () => {
+    const reason = "Needs a recorded voice.";
+    const api = fake({
+      voices: async () => [BELLA, voice({ id: "adam", name: "Adam", gender: "m" }), MINE, voice({ id: "old", name: "Old", usable: false, reason })],
+    });
+    render(<Harness api={api} />);
+    await screen.findByRole("button", { name: copy.voice.make });
+    const names = screen.getAllByRole("button").map((b) => b.textContent);
+    expect([...names].sort()).toEqual([copy.voice.more, `▶ ${copy.voice.hear("Bella")}`, copy.voice.make, copy.pron.heading].sort());
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /Hear a sample of/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Manage/ })).toBeNull();
+    expect(document.querySelector("audio")).toBeNull();
+  });
+
+  it("Hear plays the chosen voice only when pressed, and is disabled with none chosen", async () => {
+    const { unmount } = render(<Harness api={fake()} start="" />);
+    expect((await screen.findByRole("button", { name: copy.voice.sampleNone }) as HTMLButtonElement).disabled).toBe(true);
+    unmount();
     render(<Harness api={fake()} />);
     await screen.findByRole("radio", { name: /Bella/ });
     expect(document.querySelector("audio")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Bella") }));
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.hear("Bella") }));
     expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/voices/bella/sample");
   });
 
-  it("picking a voice reports it", async () => {
-    const onVoice = vi.fn();
-    render(<Harness api={fake()} onVoice={onVoice} />);
-    fireEvent.click(await screen.findByRole("radio", { name: /My voice/ }));
-    expect(onVoice).toHaveBeenCalledWith("g1-me");
+  it("More voices lists a sample button per voice", async () => {
+    const api = fake({ voices: async () => [BELLA, voice({ id: "old", name: "Old", usable: false, reason: "No." })] });
+    render(<Harness api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: copy.voice.more }));
+    expect(await screen.findByRole("button", { name: copy.voice.sample("Old") })).toBeTruthy();
   });
 
-  it("managing your voices renames and deletes only after a second press", async () => {
-    const renameVoice = vi.fn(async () => ({ ...MINE, name: "Me" }));
-    const deleteVoice = vi.fn(async () => {});
-    const onVoice = vi.fn();
-    render(<Harness api={fake({ renameVoice, deleteVoice })} start="g1-me" onVoice={onVoice} />);
-    fireEvent.click(await screen.findByRole("button", { name: copy.voice.manage }));
-    fireEvent.change(screen.getByLabelText(copy.voice.renameField("My voice")), { target: { value: "Me" } });
-    fireEvent.click(screen.getByRole("button", { name: copy.voice.rename }));
-    await waitFor(() => expect(renameVoice).toHaveBeenCalledWith("g1-me", "Me"));
-    fireEvent.click(screen.getByRole("button", { name: copy.voice.remove }));
-    expect(deleteVoice).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: copy.voice.removeSure }));
-    await waitFor(() => expect(deleteVoice).toHaveBeenCalledWith("g1-me"));
-    await waitFor(() => expect(onVoice).toHaveBeenCalledWith(""));
+  it("changing engine clears the old list while the new one loads", async () => {
+    let release: (v: Voice[]) => void = () => {};
+    const voices = vi.fn((engine?: string) =>
+      engine === "fish-s2" ? new Promise<Voice[]>((r) => { release = r; }) : Promise.resolve([BELLA]));
+    render(<Harness api={fake({ voices }, { ...ME, engines: [COSY, FISH] })} />);
+    fireEvent.click(await screen.findByRole("button", { name: copy.voice.change }));
+    fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
+    fireEvent.click(await screen.findByRole("option", { name: "Fish S2", hidden: true }));
+    expect(await screen.findByText(copy.voice.loading)).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: /Bella/ })).toBeNull();
+    release([]);
+  });
+
+  it("the Pronunciations disclosure is hidden without a book", async () => {
+    render(<ApiProvider api={fake()}><VoiceStep engine="cosyvoice" voice="bella" bookId={null} onEngine={() => {}} onVoice={() => {}} /></ApiProvider>);
+    await screen.findByRole("radio", { name: /Bella/ });
+    expect(screen.queryByRole("button", { name: copy.pron.heading })).toBeNull();
   });
 
   it("pronunciation rows round-trip to word = respelling lines", async () => {

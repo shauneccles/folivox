@@ -12,14 +12,17 @@ import { ApiFailure, useApi } from "../api/client";
 import type { DesignEstimate, Entry, Me, Voice } from "../api/types";
 import { copy } from "../copy";
 import { usePoll } from "../shell/usePoll";
-import { Sample } from "./VoiceList";
+import { ManageVoices, Sample } from "./VoiceList";
 
 const MIN_SECONDS = 10;
 const MAX_SECONDS = 30;
 /** How many candidates the server makes from one description. */
 const TAKES = 3;
 
-type Tab = "record" | "upload" | "describe";
+type Tab = "record" | "upload" | "describe" | "yours";
+
+/** The languages a description can be made in: the ones a voice-design provider accepts. */
+const DESIGN_LANGUAGES = ["en", "ru", "de", "fr", "es", "it", "zh", "ja", "ko"];
 
 const failure = (e: unknown) => (e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
 
@@ -30,11 +33,15 @@ function canRecord(): boolean {
 interface Props {
   me: Me;
   engine: string;
+  /** The person's own voices, for the "Your voices" tab. */
+  mine: Voice[];
+  /** A voice was renamed (null) or deleted (its id). */
+  onChanged: (goneId: string | null) => void;
   /** The new voice, and anything the server noted about the recording. */
   onMade: (voice: Voice, warnings: string[]) => void;
 }
 
-export function MakeVoice({ me, engine, onMade }: Props) {
+export function MakeVoice({ me, engine, mine, onChanged, onMade }: Props) {
   const api = useApi();
   const [tab, setTab] = useState<Tab>("record");
   const [file, setFile] = useState<File | null>(null);
@@ -43,6 +50,19 @@ export function MakeVoice({ me, engine, onMade }: Props) {
   const [lang, setLang] = useState("en");
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Bumped on every open and close, so the parts that keep their own state start empty each time. */
+  const [session, setSession] = useState(0);
+
+  function reset() {
+    setTab("record");
+    setFile(null);
+    setName("");
+    setGender("");
+    setLang("en");
+    setConsent(false);
+    setError(null);
+    setSession((n) => n + 1);
+  }
 
   async function add() {
     if (!file) return;
@@ -67,7 +87,7 @@ export function MakeVoice({ me, engine, onMade }: Props) {
   }
 
   return (
-    <Dialog>
+    <Dialog onOpenChange={reset}>
       <DialogTrigger>{copy.voice.make}</DialogTrigger>
       <DialogBackdrop />
       <DialogContent>
@@ -85,8 +105,9 @@ export function MakeVoice({ me, engine, onMade }: Props) {
             <TabsTab value="record">{copy.voice.record}</TabsTab>
             <TabsTab value="upload">{copy.voice.upload}</TabsTab>
             {me.may_design ? <TabsTab value="describe">{copy.voice.describe}</TabsTab> : null}
+            {mine.length > 0 ? <TabsTab value="yours">{copy.voice.yourVoicesTab}</TabsTab> : null}
           </TabsList>
-          <TabsPanel value="record"><Recorder onFile={setFile} /></TabsPanel>
+          <TabsPanel value="record"><Recorder key={session} onFile={setFile} /></TabsPanel>
           <TabsPanel value="upload">
             <FileInput
               accept=".wav,.mp3,.m4a,.ogg,.opus,.flac,.webm"
@@ -102,11 +123,14 @@ export function MakeVoice({ me, engine, onMade }: Props) {
           </TabsPanel>
           {me.may_design ? (
             <TabsPanel value="describe">
-              <Describe me={me} onMade={(v) => onMade(v, [])} />
+              <Describe key={session} me={me} onMade={(v) => onMade(v, [])} />
             </TabsPanel>
           ) : null}
+          {mine.length > 0 ? (
+            <TabsPanel value="yours"><ManageVoices voices={mine} onChanged={onChanged} /></TabsPanel>
+          ) : null}
         </Tabs>
-        {tab !== "describe" ? (
+        {tab === "record" || tab === "upload" ? (
           <>
             <Field>
               <FieldLabel>{copy.voice.name}</FieldLabel>
@@ -142,18 +166,19 @@ function GenderField({ value, onChange }: { value: string; onChange: (g: string)
   );
 }
 
-function LanguageField({ value, onChange }: { value: string; onChange: (l: string) => void }) {
+function LanguageField({ value, onChange, only }: { value: string; onChange: (l: string) => void; only?: string[] }) {
+  const entries = Object.entries(copy.voice.languages).filter(([code]) => !only || only.includes(code));
   return (
     <Field>
       <FieldLabel>{copy.voice.language}</FieldLabel>
       <Select
-        items={Object.entries(copy.voice.languages).map(([v, label]) => ({ value: v, label }))}
+        items={entries.map(([v, label]) => ({ value: v, label }))}
         value={value}
         onValueChange={(next) => { if (next) onChange(next); }}
       >
         <SelectTrigger><SelectValue /></SelectTrigger>
         <SelectContent>
-          {Object.entries(copy.voice.languages).map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}
+          {entries.map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}
         </SelectContent>
       </Select>
     </Field>
@@ -167,6 +192,7 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
   const [seconds, setSeconds] = useState(0);
   const [done, setDone] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
+  const microphone = useRef<MediaStream | null>(null);
 
   useEffect(() => {
     if (!recording) return;
@@ -178,9 +204,14 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
     if (recording && seconds >= MAX_SECONDS) recorder.current?.stop();
   }, [recording, seconds]);
 
+  // Going away stops the microphone without handing a late recording to the form.
   useEffect(() => () => {
     const r = recorder.current;
-    if (r && r.state !== "inactive") r.stop();
+    microphone.current?.getTracks().forEach((t) => t.stop());
+    if (!r) return;
+    r.onstop = null;
+    r.ondataavailable = null;
+    if (r.state !== "inactive") r.stop();
   }, []);
 
   async function start() {
@@ -188,6 +219,7 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
     setDone(false);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      microphone.current = stream;
       const r = new MediaRecorder(stream);
       const chunks: Blob[] = [];
       r.ondataavailable = (e) => chunks.push(e.data);
@@ -288,7 +320,7 @@ function Describe({ me, onMade }: { me: Me; onMade: (voice: Voice) => void }) {
             <FieldLabel>{copy.voice.description}</FieldLabel>
             <Textarea value={description} onChange={(e) => ask(() => setDescription(e.currentTarget.value))} />
           </Field>
-          <LanguageField value={lang} onChange={(l) => ask(() => setLang(l))} />
+          <LanguageField value={lang} only={DESIGN_LANGUAGES} onChange={(l) => ask(() => setLang(l))} />
           <button type="button" disabled={!description.trim()} onClick={price}>{copy.voice.checkPrice}</button>
           {estimate ? (
             <>

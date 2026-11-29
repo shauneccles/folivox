@@ -28,6 +28,7 @@ export function VoiceStep({ engine, voice, onEngine, onVoice, bookId }: Props) {
   useEffect(() => {
     let live = true;
     setFailed(false);
+    setVoices(null); // the old reader's answers must not be shown for the new one
     api.voices(engine).then(
       (v) => { if (live) setVoices(v); },
       () => { if (live) setFailed(true); },
@@ -46,13 +47,18 @@ export function VoiceStep({ engine, voice, onEngine, onVoice, bookId }: Props) {
       {voices === null ? (
         failed ? null : <p role="status">{copy.voice.loading}</p>
       ) : (
-        <VoiceList voices={voices} voice={voice} onVoice={onVoice} onChanged={() => setReload((n) => n + 1)} />
+        <VoiceList voices={voices} voice={voice} onVoice={onVoice} />
       )}
       {warnings.map((w) => <p key={w} role="status">{w}</p>)}
       {me ? (
         <MakeVoice
           me={me}
           engine={engine}
+          mine={(voices ?? []).filter((v) => v.mine)}
+          onChanged={(gone) => {
+            if (gone !== null && gone === voice) onVoice("");
+            setReload((n) => n + 1);
+          }}
           onMade={(v, w) => {
             setWarnings(w);
             setReload((n) => n + 1);
@@ -60,12 +66,12 @@ export function VoiceStep({ engine, voice, onEngine, onVoice, bookId }: Props) {
           }}
         />
       ) : null}
-      <Collapsible>
-        <CollapsibleTrigger>{copy.pron.heading}</CollapsibleTrigger>
-        <CollapsiblePanel keepMounted>
-          {bookId ? <Pronunciations bookId={bookId} /> : null}
-        </CollapsiblePanel>
-      </Collapsible>
+      {bookId ? (
+        <Collapsible>
+          <CollapsibleTrigger>{copy.pron.heading}</CollapsibleTrigger>
+          <CollapsiblePanel keepMounted><Pronunciations bookId={bookId} /></CollapsiblePanel>
+        </Collapsible>
+      ) : null}
     </section>
   );
 }

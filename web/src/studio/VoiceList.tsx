@@ -1,17 +1,21 @@
 import { useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { Input } from "@ui-sdk/react/input";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { ApiFailure, useApi } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
 
 /** A sample button. The audio element exists only after a click, so nothing plays or loads by itself. */
-export function Sample({ src, label, stopLabel }: { src: string; label: string; stopLabel?: string }) {
+export function Sample({ src, label, stopLabel, text, disabled }: {
+  src: string; label: string; stopLabel?: string; text?: string; disabled?: boolean;
+}) {
   const [on, setOn] = useState(false);
   return (
     <>
-      <button type="button" aria-label={on ? stopLabel ?? label : label} aria-pressed={on} onClick={() => setOn(!on)}>
-        {on ? "■" : "▶"}
+      <button type="button" aria-label={on ? stopLabel ?? label : label} aria-pressed={on} disabled={disabled} onClick={() => setOn(!on)}>
+        {on ? "■" : "▶"}{text ? ` ${text}` : ""}
       </button>
       {on ? <audio src={src} autoPlay onEnded={() => setOn(false)} /> : null}
     </>
@@ -35,63 +39,71 @@ interface Props {
   voices: Voice[];
   voice: string;
   onVoice: (id: string) => void;
-  /** Called after a voice was renamed or deleted, so the list is fetched again. */
-  onChanged: () => void;
 }
 
-export function VoiceList({ voices, voice, onVoice, onChanged }: Props) {
+/**
+ * The usable voices as radios, and one button to hear the chosen one. The other voices, with a sample each, sit
+ * behind "More voices…".
+ */
+export function VoiceList({ voices, voice, onVoice }: Props) {
   const api = useApi();
-  const [managing, setManaging] = useState(false);
   const usable = voices.filter((v) => v.usable);
   const mine = usable.filter((v) => v.mine);
   const others = usable.filter((v) => !v.mine);
   const unusable = voices.filter((v) => !v.usable);
+  const chosen = voices.find((v) => v.id === voice);
 
-  const row = (v: Voice) => (
+  const row = (v: Voice, withSample: boolean) => (
     <li key={v.id}>
       <label>
         <Radio value={v.id} disabled={!v.usable}><RadioIndicator /></Radio>
         <strong>{v.name}</strong> {[languageName(v.lang), genderName(v.gender)].filter(Boolean).join(", ")}
       </label>
-      {v.usable ? <Sample src={api.voiceSample(v.id)} label={copy.voice.sample(v.name)} stopLabel={copy.voice.stopSample(v.name)} /> : null}
+      {withSample ? <Sample src={api.voiceSample(v.id)} label={copy.voice.sample(v.name)} stopLabel={copy.voice.stopSample(v.name)} /> : null}
       {!v.usable && v.reason ? <span> {v.reason}</span> : null}
-      {managing && v.mine ? (
-        <Manage
-          voice={v}
-          onChanged={(gone) => {
-            if (gone && v.id === voice) onVoice("");
-            onChanged();
-          }}
-        />
-      ) : null}
     </li>
   );
 
   return (
-    <RadioGroup value={voice} onValueChange={(next) => onVoice(String(next))} aria-label={copy.voice.heading}>
-      {usable.length === 0 ? <p>{copy.voice.none}</p> : null}
-      {mine.length > 0 ? (
-        <>
-          <h3>{copy.voice.yours}</h3>
-          <ul>{mine.map(row)}</ul>
-          <button type="button" onClick={() => setManaging(!managing)} aria-pressed={managing}>
-            {managing ? copy.voice.doneManaging : copy.voice.manage}
-          </button>
-        </>
-      ) : null}
-      {others.length > 0 ? (
-        <>
-          {mine.length > 0 ? <h3>{copy.voice.others}</h3> : null}
-          <ul>{others.map(row)}</ul>
-        </>
-      ) : null}
-      {unusable.length > 0 ? (
-        <Collapsible>
-          <CollapsibleTrigger>{copy.voice.more}</CollapsibleTrigger>
-          <CollapsiblePanel><ul>{unusable.map(row)}</ul></CollapsiblePanel>
-        </Collapsible>
-      ) : null}
-    </RadioGroup>
+    <>
+      <RadioGroup value={voice} onValueChange={(next) => onVoice(String(next))} aria-label={copy.voice.heading}>
+        {usable.length === 0 ? <p>{copy.voice.none}</p> : null}
+        {mine.length > 0 ? (
+          <>
+            <h3>{copy.voice.yours}</h3>
+            <ul>{mine.map((v) => row(v, false))}</ul>
+          </>
+        ) : null}
+        {others.length > 0 ? (
+          <>
+            {mine.length > 0 ? <h3>{copy.voice.others}</h3> : null}
+            <ul>{others.map((v) => row(v, false))}</ul>
+          </>
+        ) : null}
+        <Sample
+          src={chosen ? api.voiceSample(chosen.id) : ""}
+          disabled={!chosen}
+          label={chosen ? copy.voice.hear(chosen.name) : copy.voice.sampleNone}
+          stopLabel={chosen ? copy.voice.stopSample(chosen.name) : undefined}
+          text={chosen ? copy.voice.hear(chosen.name) : copy.voice.sampleNone}
+        />
+        {unusable.length > 0 ? (
+          <Collapsible>
+            <CollapsibleTrigger>{copy.voice.more}</CollapsibleTrigger>
+            <CollapsiblePanel><ul>{unusable.map((v) => row(v, true))}</ul></CollapsiblePanel>
+          </Collapsible>
+        ) : null}
+      </RadioGroup>
+    </>
+  );
+}
+
+/** Rename and delete for a person's own voices (the "Your voices" tab of the dialog). */
+export function ManageVoices({ voices, onChanged }: { voices: Voice[]; onChanged: (goneId: string | null) => void }) {
+  return (
+    <ul>
+      {voices.map((v) => <li key={v.id}><Manage voice={v} onChanged={(gone) => onChanged(gone ? v.id : null)} /></li>)}
+    </ul>
   );
 }
 
@@ -111,7 +123,10 @@ function Manage({ voice, onChanged }: { voice: Voice; onChanged: (gone: boolean)
   }
   return (
     <div>
-      <input aria-label={copy.voice.renameField(voice.name)} value={name} onChange={(e) => setName(e.currentTarget.value)} />
+      <Field>
+        <FieldLabel>{copy.voice.renameField(voice.name)}</FieldLabel>
+        <Input value={name} onChange={(e) => setName(e.currentTarget.value)} />
+      </Field>
       <button type="button" disabled={!name.trim() || name.trim() === voice.name} onClick={() => run(() => api.renameVoice(voice.id, name.trim()), false)}>
         {copy.voice.rename}
       </button>
