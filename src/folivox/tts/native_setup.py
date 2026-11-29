@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.request
 import zipfile
@@ -162,6 +163,37 @@ def platform_tag() -> str:
 
 # ---- which build fits this computer ----------------------------------------------------------------------
 
+NVIDIA_TTL = 60.0  # seconds a nvidia-smi answer is kept: under a render the card is busy and one call takes seconds
+
+
+def _ttl_cached(ttl: float):
+    """Keep a function's answer per argument tuple for ``ttl`` seconds, thread-safe, one call per key at a time
+    (concurrent callers wait for the one running instead of each starting nvidia-smi)."""
+    def wrap(fn):
+        lock = threading.Lock()
+        seen: dict[tuple, tuple[float, object]] = {}
+
+        def cached(*args):
+            with lock:
+                hit = seen.get(args)
+                if hit is not None and time.monotonic() - hit[0] < ttl:
+                    return hit[1]
+                value = fn(*args)
+                seen[args] = (time.monotonic(), value)
+                return value
+
+        def cache_clear() -> None:
+            with lock:
+                seen.clear()
+
+        cached.cache_clear = cache_clear
+        cached.__wrapped__ = fn
+        cached.__doc__ = fn.__doc__
+        return cached
+    return wrap
+
+
+@_ttl_cached(NVIDIA_TTL)
 def nvidia_info() -> tuple[int, float] | None:
     """(driver major version, compute capability) of the first NVIDIA GPU, or None."""
     try:
@@ -246,6 +278,7 @@ def server_env(server: Path, base: dict | None = None) -> dict[str, str]:
     return env
 
 
+@_ttl_cached(NVIDIA_TTL)
 def nvidia_memory_gb(index: int | None = None) -> float | None:
     """Total memory of an NVIDIA GPU (the first one, or ``index``) from nvidia-smi, in GiB; None if unknown."""
     try:
