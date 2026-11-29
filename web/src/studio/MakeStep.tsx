@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { Entry, Estimate, Me, PlanBody, Problem } from "../api/types";
 import { copy } from "../copy";
+import { Tick } from "../Tick";
 import { usePoll } from "../shell/usePoll";
 import { Audiobooks } from "./Audiobooks";
 import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
@@ -137,12 +137,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
       <MoreOptions caps={caps} bookId={bookId} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
         onOpen={setMoreOpen} focusCap={focusCap} />
       {caps?.paid && plan !== null ? (
-        <label>
-          <Checkbox checked={confirm} onCheckedChange={(c) => setConfirm(c === true)}>
-            <CheckboxIndicator>✓</CheckboxIndicator>
-          </Checkbox>
-          {copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)}
-        </label>
+        <Tick checked={confirm} onChange={setConfirm} label={copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)} />
       ) : null}
       <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
       {error ? <p role="alert">{error}</p> : null}

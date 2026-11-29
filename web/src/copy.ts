@@ -33,8 +33,8 @@ export const copy = {
   },
   voice: {
     heading: "Voice",
-    reader: (label: string, paid: boolean, local: boolean) =>
-      `Reader: ${label} — ${paid ? "paid" : "free"}, ${local ? "on this computer" : "online"}`,
+    // the server's label already says what it costs and where it runs
+    reader: (label: string) => `Reader: ${label}`,
     change: "Change",
     readerField: "Reader",
     yours: "Your voices",

@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
-import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import type { Chapter } from "../api/types";
 import { copy } from "../copy";
+import { Tick } from "../Tick";
 
 const ROW = 36; // px, fixed so the window can be worked out without measuring
 const VIEW = 320; // px of rows shown at once
@@ -91,15 +91,11 @@ export function ChapterList({ chapters, selected, onChange }: Props) {
   return (
     <section aria-label={copy.book.chapters}>
       <div className="chapter-bar">
-        <label>
-          <Checkbox
-            checked={chosen.size === chapters.length ? true : chosen.size === 0 ? false : "indeterminate"}
-            onCheckedChange={(on) => onChange(on === true ? chapters.map((c) => c.n) : [])}
-          >
-            <CheckboxIndicator>{(state) => (state.indeterminate ? "−" : "✓")}</CheckboxIndicator>
-          </Checkbox>
-          {copy.book.allChapters}
-        </label>
+        <Tick
+          checked={chosen.size === chapters.length ? true : chosen.size === 0 ? false : "indeterminate"}
+          onChange={(on) => onChange(on ? chapters.map((c) => c.n) : [])}
+          label={copy.book.allChapters}
+        />
         <span aria-live="polite">{copy.book.selected(chosen.size, chapters.length)}</span>
       </div>
       <div

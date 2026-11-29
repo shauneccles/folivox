@@ -69,7 +69,7 @@ describe("VoiceStep", () => {
 
   it("shows the reader line, and Change is hidden when only one engine", async () => {
     render(<Harness api={fake()} />);
-    expect(await screen.findByText("Reader: CosyVoice 3 — free, on this computer")).toBeTruthy();
+    expect(await screen.findByText("Reader: CosyVoice 3")).toBeTruthy();
     expect(screen.queryByRole("button", { name: copy.voice.change })).toBeNull();
   });
 

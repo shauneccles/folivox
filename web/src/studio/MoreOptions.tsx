@@ -1,11 +1,11 @@
 import { useEffect, useRef } from "react";
-import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import type { EngineCaps } from "../api/types";
 import { copy } from "../copy";
+import { Tick } from "../Tick";
 import { Pronunciations } from "./Pronunciations";
 
 /** What the person picked under More options; only what the engine takes is ever sent. */
@@ -44,17 +44,6 @@ interface Props {
   onOpen: (open: boolean) => void;
   /** Bumped to open the panel at the spending cap. */
   focusCap: number;
-}
-
-function Tick({ checked, onChange, label }: { checked: boolean; onChange: (on: boolean) => void; label: string }) {
-  return (
-    <label>
-      <Checkbox checked={checked} onCheckedChange={(c) => onChange(c === true)}>
-        <CheckboxIndicator>✓</CheckboxIndicator>
-      </Checkbox>
-      {label}
-    </label>
-  );
 }
 
 function Choice({ label, value, labels, onChange }: {

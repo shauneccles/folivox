@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { useApi } from "../api/client";
 import type { EngineCaps, Template, Voice } from "../api/types";
 import { copy } from "../copy";
+import { Tick } from "../Tick";
 import { failure } from "./Invite";
 
 interface Props {
@@ -97,12 +97,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
       <fieldset>
         <legend>{copy.people.editorEngines}</legend>
         {engines.map((e) => (
-            <label key={e.name}>
-              <Checkbox checked={settings.engines.includes(e.name)} onCheckedChange={(c) => toggle(e.name, c === true)}>
-                <CheckboxIndicator>✓</CheckboxIndicator>
-              </Checkbox>
-              {e.label}
-            </label>
+          <Tick key={e.name} checked={settings.engines.includes(e.name)} onChange={(on) => toggle(e.name, on)} label={e.label} />
         ))}
       </fieldset>
       <Field>
@@ -134,12 +129,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
         </Select>
       </Field>
       {cleared ? <p role="status">{cleared}</p> : null}
-      <label>
-        <Checkbox checked={settings.may_design} onCheckedChange={(c) => change({ may_design: c === true })}>
-          <CheckboxIndicator>✓</CheckboxIndicator>
-        </Checkbox>
-        {copy.people.editorDescribe}
-      </label>
+      <Tick checked={settings.may_design} onChange={(may_design) => change({ may_design })} label={copy.people.editorDescribe} />
       <Field>
         <FieldLabel>{copy.people.editorAllowance}</FieldLabel>
         <Input
@@ -163,12 +153,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
           </SelectContent>
         </Select>
       </Field>
-      <label>
-        <Checkbox checked={settings.deliver_abs} onCheckedChange={(c) => change({ deliver_abs: c === true })}>
-          <CheckboxIndicator>✓</CheckboxIndicator>
-        </Checkbox>
-        {copy.people.editorDeliver}
-      </label>
+      <Tick checked={settings.deliver_abs} onChange={(deliver_abs) => change({ deliver_abs })} label={copy.people.editorDeliver} />
       {error ? <p role="alert">{error}</p> : null}
       {failedFor === engine && engine ? <p role="alert">{copy.people.voicesFailed}</p> : null}
       {saved ? <p role="status">{copy.people.saved}</p> : null}

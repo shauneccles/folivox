@@ -37,7 +37,7 @@ export function EngineChange({ ref, engines, engine, onEngine }: Props) {
   return (
     <div>
       <p>
-        {caps ? copy.voice.reader(caps.label, caps.paid, caps.local) : null}{" "}
+        {caps ? copy.voice.reader(caps.label) : null}{" "}
         {engines.length > 1 ? (
           <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}>{copy.voice.change}</button>
         ) : null}

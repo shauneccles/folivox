@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
@@ -11,6 +10,7 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import { ApiFailure, useApi } from "../api/client";
 import type { DesignEstimate, Entry, Me, Voice } from "../api/types";
 import { copy } from "../copy";
+import { Tick } from "../Tick";
 import { usePoll } from "../shell/usePoll";
 import { ManageVoices, Sample } from "./VoiceList";
 
@@ -138,12 +138,7 @@ export function MakeVoice({ me, engine, mine, onChanged, onMade }: Props) {
             </Field>
             <GenderField value={gender} onChange={setGender} />
             <LanguageField value={lang} onChange={setLang} />
-            <label>
-              <Checkbox checked={consent} onCheckedChange={(c) => setConsent(c === true)}>
-                <CheckboxIndicator>✓</CheckboxIndicator>
-              </Checkbox>
-              {copy.voice.consent}
-            </label>
+            <Tick checked={consent} onChange={setConsent} label={copy.voice.consent} />
             {error ? <p role="alert">{error}</p> : null}
             <DialogClose action={add} disabled={!file || !name.trim() || !consent}>{copy.voice.add}</DialogClose>
           </>
@@ -329,12 +324,7 @@ function Describe({ me, onMade }: { me: Me; onMade: (voice: Voice) => void }) {
                 {left !== null ? ` · ${copy.voice.left(left)}` : ""}
               </p>
               {!free ? (
-                <label>
-                  <Checkbox checked={agreed} onCheckedChange={(c) => setAgreed(c === true)}>
-                    <CheckboxIndicator>✓</CheckboxIndicator>
-                  </Checkbox>
-                  {copy.voice.confirmCost}
-                </label>
+                <Tick checked={agreed} onChange={setAgreed} label={copy.voice.confirmCost} />
               ) : null}
               <button type="button" disabled={!free && !agreed} onClick={make}>{copy.voice.makeVoices}</button>
             </>
