@@ -1,0 +1,159 @@
+import { useEffect, useState } from "react";
+import { Button } from "@ui-sdk/react/button";
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
+import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
+import { Input } from "@ui-sdk/react/input";
+import { Textarea } from "@ui-sdk/react/textarea";
+import { ApiFailure, useApi } from "../api/client";
+import type { Book, Chapter } from "../api/types";
+import { copy } from "../copy";
+import { BookPicker } from "./BookPicker";
+import { ChapterList } from "./ChapterList";
+
+interface Props {
+  book: Book | null;
+  onBook: (book: Book) => void;
+  /** Chapter numbers chosen for the work, reported on every change and once a book's chapters arrive. */
+  onChapters?: (selected: number[]) => void;
+  /** The owner's book list names each book's person. */
+  owner?: boolean;
+}
+
+export function BookStep({ book, onBook, onChapters, owner = false }: Props) {
+  const api = useApi();
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const bookId = book?.book_id ?? null;
+
+  useEffect(() => {
+    setChapters([]);
+    setSelected([]);
+    if (bookId === null) return;
+    let live = true;
+    api.chapters(bookId).then(
+      (c) => {
+        if (!live) return;
+        const all = c.chapters.map((ch) => ch.n);
+        setChapters(c.chapters);
+        setSelected(all);
+        onChapters?.(all);
+      },
+      () => { if (live) setError(copy.somethingWentWrong); },
+    );
+    return () => { live = false; };
+    // onChapters is the parent's callback and is read once per book on purpose
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, bookId]);
+
+  async function bring(work: () => Promise<Book>) {
+    setError(null);
+    setBusy(true);
+    try {
+      onBook(await work());
+    } catch (e) {
+      setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function upload(files: File[]) {
+    const file = files[0];
+    if (file) void bring(() => api.uploadBook(file));
+  }
+
+  function change(next: number[]) {
+    setSelected(next);
+    onChapters?.(next);
+  }
+
+  return (
+    <section aria-labelledby="book-step">
+      <h2 id="book-step">{copy.book.heading}</h2>
+      <FileInput accept=".epub,.fb2,.docx,.pdf,.txt,.zip" value={[]} onValueChange={(f) => upload(f)} onReject={() => setError(copy.book.badType)}>
+        <FileInputDropzone>
+          <p>{copy.book.drop}</p>
+          <FileInputTrigger>{copy.book.choose}</FileInputTrigger>
+        </FileInputDropzone>
+      </FileInput>
+      <PasteDialog onPaste={(title, text) => bring(() => api.pasteText(text, title || undefined))} />
+      {busy ? <p role="status">{copy.book.reading}</p> : null}
+      {error ? <p role="alert">{error}</p> : null}
+      {book ? (
+        <>
+          <p>
+            <strong>{book.title}</strong>
+            {book.author ? ` ${copy.book.by} ${book.author}` : ""}
+          </p>
+          <EditDialog book={book} onBook={onBook} />
+          <ChapterList chapters={chapters} selected={selected} onChange={change} />
+        </>
+      ) : null}
+      <BookPicker current={bookId} onPick={onBook} showPerson={owner} />
+    </section>
+  );
+}
+
+function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => void }) {
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  return (
+    <Dialog>
+      <DialogTrigger>{copy.book.paste}</DialogTrigger>
+      <DialogBackdrop />
+      <DialogContent>
+        <DialogTitle>{copy.book.paste}</DialogTitle>
+        <Field>
+          <FieldLabel>{copy.book.pasteTitle}</FieldLabel>
+          <Input value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
+        </Field>
+        <Field>
+          <FieldLabel>{copy.book.pasteText}</FieldLabel>
+          <Textarea value={text} onChange={(e) => setText(e.currentTarget.value)} />
+        </Field>
+        <DialogClose action={() => onPaste(title.trim(), text)} disabled={!text.trim()}>{copy.book.pasteUse}</DialogClose>
+        <DialogClose>{copy.book.cancel}</DialogClose>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditDialog({ book, onBook }: { book: Book; onBook: (book: Book) => void }) {
+  const api = useApi();
+  const [title, setTitle] = useState(book.title);
+  const [author, setAuthor] = useState(book.author);
+  const [failed, setFailed] = useState(false);
+  async function save() {
+    setFailed(false);
+    try {
+      const { meta } = await api.putBookMeta(book.book_id, { title: title.trim(), author: author.trim() });
+      onBook({ ...book, title: meta.title, author: meta.author });
+    } catch (e) {
+      setFailed(true);
+      throw e; // keeps the dialog open
+    }
+  }
+  return (
+    <Dialog>
+      <DialogTrigger>{copy.book.edit}</DialogTrigger>
+      <DialogBackdrop />
+      <DialogContent>
+        <DialogTitle>{copy.book.editHeading}</DialogTitle>
+        <Field>
+          <FieldLabel>{copy.book.title}</FieldLabel>
+          <Input value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
+        </Field>
+        <Field>
+          <FieldLabel>{copy.book.author}</FieldLabel>
+          <Input value={author} onChange={(e) => setAuthor(e.currentTarget.value)} />
+        </Field>
+        {failed ? <p role="alert">{copy.somethingWentWrong}</p> : null}
+        <DialogClose action={save} disabled={!title.trim()}>{copy.book.save}</DialogClose>
+        <DialogClose>{copy.book.cancel}</DialogClose>
+      </DialogContent>
+    </Dialog>
+  );
+}

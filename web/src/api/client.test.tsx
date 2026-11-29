@@ -55,6 +55,14 @@ describe("httpApi requests", () => {
     expect(await answering(200, { jobs: [{ id: "q" }] }).api.queue()).toEqual([{ id: "q" }]);
   });
 
+  it("saves a book's title and author to its meta route", async () => {
+    const { api, seen } = answering(200, { meta: { title: "T", author: "A" } });
+    await api.putBookMeta("b 1", { title: "T", author: "A" });
+    expect(seen[0]!.url).toBe("/api/v2/books/b%201/meta");
+    expect(seen[0]!.init?.method).toBe("PUT");
+    expect(seen[0]!.init?.body).toBe(JSON.stringify({ title: "T", author: "A" }));
+  });
+
   it("sends the plan as JSON to the preflight route", async () => {
     const { api, seen } = answering(200, { problems: [], estimate: { seconds: 1, usd: null } });
     const out = await api.preflight(PLAN);

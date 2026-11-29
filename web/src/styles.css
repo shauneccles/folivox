@@ -13,3 +13,6 @@ body {
   outline: 3px solid Highlight;
   outline-offset: 2px;
 }
+
+.chapter-bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.chapter-row { display: flex; gap: 0.5rem; align-items: center; box-sizing: border-box; }

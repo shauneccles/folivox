@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import type { Book } from "./api/types";
 import { copy } from "./copy";
+import { BookStep } from "./studio/BookStep";
 import { PEOPLE, QUEUE } from "./routes";
 import { Ended } from "./shell/Ended";
 import { Header } from "./shell/Header";
@@ -13,6 +15,11 @@ function useHash(): string {
     return () => window.removeEventListener("hashchange", on);
   }, []);
   return hash;
+}
+
+function Studio({ owner }: { owner: boolean }) {
+  const [book, setBook] = useState<Book | null>(null);
+  return <BookStep book={book} onBook={setBook} owner={owner} />;
 }
 
 export function App() {
@@ -31,6 +38,7 @@ export function App() {
           <>
             <h1>{copy.title}</h1>
             <p>{copy.tagline}</p>
+            <Studio owner={me.role === "owner"} />
           </>
         ) : me.role === "owner" ? (
           <h1>{ownerPage}</h1>

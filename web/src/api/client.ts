@@ -50,6 +50,8 @@ export interface Api {
   uploadBook(file: File): Promise<Book>;
   pasteText(text: string, title?: string): Promise<Book>;
   deleteBook(bookId: string): Promise<void>;
+  /** Saves the book's title and author; answers the book's details as they now stand. */
+  putBookMeta(bookId: string, changes: { title?: string; author?: string }): Promise<{ meta: { title: string; author: string } }>;
   getPronounce(bookId: string): Promise<Pronounce>;
   putPronounce(bookId: string, text: string): Promise<Pronounce>;
   /** Where the finished audio is played from (an audio element's src, never fetched here). */
@@ -128,6 +130,7 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     deleteBook: async (bid) => {
       await call(`/books/${id(bid)}`, send("DELETE"));
     },
+    putBookMeta: (bid, changes) => call(`/books/${id(bid)}/meta`, send("PUT", changes)),
     getPronounce: (bid) => call(`/books/${id(bid)}/pronounce`),
     putPronounce: (bid, text) => call(`/books/${id(bid)}/pronounce`, send("PUT", { text })),
     bookAudio: (bid) => `${V2}/books/${id(bid)}/audio`,

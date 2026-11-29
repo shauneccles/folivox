@@ -43,9 +43,12 @@ export interface Book {
   person: PersonRef;
 }
 
-/** One chapter of a book, as the classic chapter list sends it. */
+/** One chapter of a book, as the classic chapter list sends it; `n` counts from 1. */
 export interface Chapter {
-  [key: string]: unknown;
+  n: number;
+  title: string;
+  chars: number;
+  seconds: number;
 }
 
 export interface BookChapters {
