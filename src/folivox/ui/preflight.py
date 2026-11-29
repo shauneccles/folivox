@@ -33,6 +33,8 @@ SPEED_OPTIONS = frozenset({"speed"})
 DEVICE_OPTIONS = frozenset({"device"})
 QUALITY_OPTIONS = frozenset({"qa", "qa_level", "takes"})
 PAID_OPTIONS = frozenset({"tts_model", "max_cost"})
+PRICE_UNKNOWN = "The price of this service isn't known, so it can't be used from here. Ask the studio's owner."
+COST_UNKNOWN_UNCONFIRMED = "The cost of this isn't known. Tick to confirm."
 
 _ENV_CLAUSE = re.compile(r",?\s*(?:or\s+)?set\s+[A-Z][A-Z0-9_]*=\S*[^.]*")  # "…, or set FOO=1 to start anyway"
 
@@ -60,7 +62,7 @@ class Plan:
 @dataclass(frozen=True)
 class Estimate:
     seconds: float  # length of the audio
-    usd: float  # 0.0 for local engines
+    usd: float | None  # 0.0 for local engines; None: the provider's price is not known
 
 
 @dataclass(frozen=True)
@@ -154,12 +156,15 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     est = env.estimate(plan.book_id, plan.engine, plan.chapters, plan.kind, options)
     if caps.paid:
         if not plan.confirm_cost:
-            problem("cost_unconfirmed", f"This costs about {_usd(est.usd)}. Tick to confirm.", "confirm_cost")
+            problem("cost_unconfirmed", COST_UNKNOWN_UNCONFIRMED if est.usd is None
+                    else f"This costs about {_usd(est.usd)}. Tick to confirm.", "confirm_cost")
+        if not owner and est.usd is None:  # an allowance cannot be held against a price nobody knows
+            problem("price_unknown", PRICE_UNKNOWN)
         left = env.left(plan.person)
-        if left is not None and est.usd > left + 1e-9:
+        if left is not None and est.usd is not None and est.usd > left + 1e-9:
             problem("over_allowance", f"This would cost about {_usd(est.usd)}, and you have {_usd(left)} left.")
         cap = _cap(options)
-        if owner and cap is not None and cap < est.usd:
+        if owner and cap is not None and est.usd is not None and cap < est.usd:
             problem("cap_below_estimate", f"The spending cap is below the estimate of {_usd(est.usd)}.", "raise_cap")
 
     book_lang, others = env.book_languages(plan.book_id, int(options.get("depth", 2)))
@@ -260,9 +265,10 @@ def studio_env(state) -> Env:
         book = state.book(book_id)["book"]
         preview = int(options.get("preview_chars", PREVIEW_CHARS)) if kind == "preview" else None
         chars = cost.chosen_chars(book, chapters, int(options.get("depth", 2)), preview)
-        usd = 0.0
+        usd: float | None = 0.0
         if is_cloud(engine):
-            usd = float(cost.estimate_with(engine, chars, options, book.lang)["usd"] or 0.0)
+            price = cost.estimate_with(engine, chars, options, book.lang)["usd"]
+            usd = None if price is None else float(price)
         return Estimate(round(chars / CHARS_PER_SECOND, 1), usd)
 
     return Env(caps=engine_caps, voice=voice, voice_reason=lambda e, engine: voice_reason(e, engine, state.owners),

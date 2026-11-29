@@ -138,6 +138,27 @@ def test_cost_unconfirmed(owners):
     assert problems(plan(engine="gemini", voice="Kore", confirm_cost=True), fake_env(owners)) == []
 
 
+def no_price(book_id, engine, chapters, kind, options):
+    return Estimate(3600.0, 0.0 if engine_caps(engine).local else None)
+
+
+def test_price_unknown_blocks_guest(owners):
+    env = fake_env(owners, estimate=no_price, left=lambda who: 100.0)
+    assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == [
+        Problem("price_unknown", "The price of this service isn't known, so it can't be used from here. "
+                "Ask the studio's owner.", True)]
+    assert problems(plan(GUEST, engine="cosyvoice3"), env) == []  # local engines cost nothing
+
+
+def test_price_unknown_owner_must_confirm(owners):
+    env = fake_env(owners, estimate=no_price)
+    p = plan(OWNER, engine="gemini", voice="Kore", options={"max_cost": 1.0})
+    assert problems(p, env) == [
+        Problem("cost_unconfirmed", "The cost of this isn't known. Tick to confirm.", True, "confirm_cost")]
+    assert problems(replace(p, confirm_cost=True), env) == []
+    assert check(p, env)[1].usd is None
+
+
 def test_over_allowance(owners):
     env = fake_env(owners, left=lambda who: 0.5)
     assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == [
@@ -251,6 +272,8 @@ def every_problem(owners) -> list[Problem]:
                                                                  options={"max_cost": 0.5})):
         out += problems(p, broken)
     out += problems(plan(engine="fish-s2"), fake_env(owners, installed=lambda e: True, memory=lambda e: gate))
+    for who in (GUEST, OWNER):  # a provider whose price is not known
+        out += problems(plan(who, engine="gemini", voice="Kore"), fake_env(owners, estimate=no_price))
     return out
 
 
@@ -258,7 +281,8 @@ def test_messages_have_no_cli_or_config(owners):
     got = every_problem(owners)
     assert {x.code for x in got} == {"no_chapters", "engine_not_allowed", "engine_not_installed", "licence_needed",
                                      "no_key", "voice_unusable", "voice_unknown", "cost_unconfirmed",
-                                     "over_allowance", "cap_below_estimate", "language", "memory"}
+                                     "over_allowance", "cap_below_estimate", "language", "memory", "price_unknown"}
+    assert "The cost of this isn't known. Tick to confirm." in {x.message for x in got}
     for x in got:
         assert "folivox " not in x.message and "config" not in x.message and "`" not in x.message, x
         assert not re.search(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b", x.message), x  # no environment variable
