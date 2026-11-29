@@ -57,13 +57,27 @@ def test_join_sets_cookie_once(tmp_path):
     assert first.status_code == 303 and first.headers["location"] == "/"
     cookie = first.headers["set-cookie"]
     assert "folivox_session_8765=" in cookie and f"Max-Age={SESSION_TTL}" in cookie
-    assert "HttpOnly" in cookie and "SameSite=strict" in cookie.replace("samesite", "SameSite")
+    assert "HttpOnly" in cookie and "SameSite=lax" in cookie.replace("samesite", "SameSite")
     me = c.get("/api/v2/me").json()
     assert (me["id"], me["name"], me["role"]) == (person.id, "Ann", "guest")
     second = c.post(f"/join/{code}")
     assert second.status_code == 410 and "folivox_session_8765" not in second.headers.get("set-cookie", "")
     assert USED in second.text and "Enter your access token." in second.text
     assert c.post("/join/not-a-code").text.count(USED) == 1
+
+
+def test_a_guest_following_a_link_from_another_site_stays_signed_in(tmp_path):
+    _, c, _ = guest(tmp_path)  # a link to the studio, opened from a chat or an email: a top-level navigation
+    r = c.get("/", headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"})
+    assert r.status_code == 200 and "Enter your access token." not in r.text
+    assert c.get("/api/v2/me", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403  # never the API
+
+
+def test_login_page_tells_a_guest_to_open_their_invite_again(tmp_path):
+    _, c = make(tmp_path)
+    page = c.get("/").text
+    hint = "Have an invite? Open your invite link again, or ask the studio's owner for a new one."
+    assert hint in page and page.index(hint) > page.index('name="token"')
 
 
 def test_join_from_another_site_is_refused(tmp_path):

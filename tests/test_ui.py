@@ -275,7 +275,7 @@ def test_token_link_sets_a_cookie_and_the_clean_url_works(tmp_path):
     r = c.get(f"/?token={TOKEN}")
     assert r.status_code == 303 and r.headers["location"] == "/"  # the token is not left in the address bar
     sc = r.headers["set-cookie"].lower()
-    assert "httponly" in sc and "samesite=strict" in sc and TOKEN not in r.headers["set-cookie"]
+    assert "httponly" in sc and "samesite=lax" in sc and TOKEN not in r.headers["set-cookie"]
     assert c.get("/api/settings").status_code == 200  # cookie only, no header, no query
     other = TestClient(app, base_url="http://127.0.0.1:8765", cookies={"folivox_session_8765": "guess"})
     assert other.get("/api/settings").status_code == 401

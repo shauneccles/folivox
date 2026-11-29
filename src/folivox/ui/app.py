@@ -256,9 +256,11 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
 
     def start_session(request: Request, value: str = "", max_age: int | None = None) -> RedirectResponse:
         resp = RedirectResponse("/", status_code=303)
-        # behind an HTTPS reverse proxy the browser must never send the cookie over plain http
+        # behind an HTTPS reverse proxy the browser must never send the cookie over plain http. Lax, not strict: a
+        # guest opening the studio from a link in a chat or an email arrives signed in; a POST from another site is
+        # refused by check (Origin, Sec-Fetch-Site) whatever the cookie does
         secure = request.url.scheme == "https" or (network and request.headers.get("x-forwarded-proto") == "https")
-        resp.set_cookie(cookie_name, value or session, httponly=True, samesite="strict", path="/", secure=secure,
+        resp.set_cookie(cookie_name, value or session, httponly=True, samesite="lax", path="/", secure=secure,
                         max_age=max_age or (30 if network else 90) * 86400)
         return resp
 
@@ -2183,7 +2185,8 @@ input,button{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:
 .err{color:#b00020}</style></head>
 <body><h1>Folivox</h1><p>Enter your access token.</p><!--error-->
 <form method="post" action="/login"><input type="password" name="token" autocomplete="current-password" autofocus
-required><button>Open the studio</button></form></body></html>"""
+required><button>Open the studio</button></form>
+<p>Have an invite? Open your invite link again, or ask the studio's owner for a new one.</p></body></html>"""
 
 
 JOIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"

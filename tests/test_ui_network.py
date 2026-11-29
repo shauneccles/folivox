@@ -205,7 +205,7 @@ def test_session_cookie_flags(tmp_path, monkeypatch):
     c = make(tmp_path)
     origin = {"Origin": "http://192.168.1.20:8765"}
     plain = c.post("/login", data={"token": TOKEN}, headers=origin).headers["set-cookie"].lower()
-    assert "httponly" in plain and "samesite=strict" in plain and "secure" not in plain
+    assert "httponly" in plain and "samesite=lax" in plain and "secure" not in plain
     proxied = c.post("/login", data={"token": TOKEN}, headers={**origin, "X-Forwarded-Proto": "https"})
     assert "secure" in proxied.headers["set-cookie"].lower()
 
