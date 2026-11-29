@@ -79,6 +79,7 @@ class RenderOptions:
     accept_cloud: bool = False  # the caller showed the estimate and the user agreed
     keep_voice: bool = False  # keep a voice made in the provider account (and list it for other books)
     tts_voice_name: str = ""  # the name a kept voice is listed under
+    outbox: bool = True  # False: chapters are not written for delivery (see folivox.outbox), whatever the setting
 
     def resolved_work_dir(self) -> Path:
         if self.work_dir:
@@ -953,7 +954,8 @@ def render(book: Book, opts: RenderOptions, events: Events | None = None) -> Pat
         plan(book, opts, journal, voice.id, events, engine, markup, voices)
         from folivox.outbox import Outbox
 
-        outbox = Outbox.open(journal, opts, lambda: (book_meta(book, opts), book_cover(book, opts)), events)  # None: unset
+        # None: no chapters are written for delivery (the setting is unset, a preview, or the outbox is off)
+        outbox = Outbox.open(journal, opts, lambda: (book_meta(book, opts), book_cover(book, opts)), events)
         if not cloud:
             for note in voice_accent_notes(journal, markup, opts):
                 events.warning(note)

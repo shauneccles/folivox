@@ -302,6 +302,12 @@ def test_a_retake_that_cannot_be_written_takes_the_old_chapter_out_of_delivery(t
     assert [c["file"] for c in book_json(folder)["chapters"]] == [FIRST, SECOND]
 
 
+def test_outbox_off_writes_nothing(tmp_path, outbox):
+    out = render(make_book(), options(tmp_path, outbox=False))  # a guest's book, kept for download only
+    assert out.exists()
+    assert not outbox.exists()
+
+
 def test_a_preview_is_not_a_book(tmp_path, outbox):
     render(make_book(), options(tmp_path, preview=200))
     assert not outbox.exists()

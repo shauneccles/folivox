@@ -36,6 +36,7 @@ from folivox.ui.core import StudioCore
 from folivox.ui.jobs import JobManager, chapter_files
 from folivox.ui.ownership import Owners
 from folivox.ui.people import People, Person
+from folivox.ui.queue import JobQueue
 from folivox.ui.sessions import SESSION_TTL, Sessions
 
 STATIC = Path(__file__).parent / "static"
@@ -422,6 +423,10 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             hook(job)
 
     state.manager.on_done = job_done
+    state.queue = JobQueue(state.manager, state.data_dir / "queue.json")  # its worker starts with the server
+    extra_done.append(state.queue.job_done)
+    # money held by a job that died with the server goes back; the restored waiting entries keep theirs
+    state.ledger.reap(keep={e.payload["rid"] for e in state.queue.entries(None) if e.payload.get("rid")})
 
     def audio_record(book_id: str) -> tuple[dict | None, Path | None]:
         rec = library_read().get(Path(book_id).name, {}).get("output")
@@ -2063,6 +2068,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         """Stop everything the server started: render children, markup threads (and their model), generation."""
         app.state.watchdog.stop()
         app.state.batch_sweeper.stop()
+        state.queue.stop()  # before the jobs are cancelled: no waiting entry starts in their place
         cancel_all()
         state.manager.stop_all()
         end = time.time() + 8

@@ -1,0 +1,342 @@
+"""Jobs on /api/v2: checked by the preflight, queued, paid for from the allowance, and delivered per person."""
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import replace
+
+import pytest
+
+pytest.importorskip("starlette")
+pytest.importorskip("multipart")
+from starlette.testclient import TestClient  # noqa: E402
+
+from folivox import config  # noqa: E402
+from folivox import voices as catalog  # noqa: E402
+from folivox.outbox import Outbox  # noqa: E402
+from folivox.tts import builds  # noqa: E402
+from folivox.tts.cloud import generator_class  # noqa: E402
+from folivox.ui import preflight  # noqa: E402
+from folivox.ui.app import create_app  # noqa: E402
+
+TOKEN = "network-token-0123456789"
+BASE = "http://192.168.1.20:8765"
+OWNER = {"X-Folivox-Token": TOKEN}
+BOOK = ("Tale.txt", ("Chapter 1\n\n" + "Once there was a fox in a quiet village. " * 30).encode())
+MAC = builds.Hardware("darwin", "arm64", 64.0, 50.0)
+PAID_USD = 0.5  # what the paid engine's estimate says
+
+
+def until(cond, timeout=5.0):
+    end = time.time() + timeout
+    while not cond():
+        assert time.time() < end, "timed out"
+        time.sleep(0.02)
+
+
+class Opened(Exception):
+    """The outbox asked for the book's details: it would write the chapters for delivery."""
+
+
+def opened():
+    raise Opened
+
+
+class Renders:
+    """The render: notes its options and whether it writes the chapter outbox, reports ``spend`` for an online
+    engine, and waits for ``go``."""
+
+    def __init__(self):
+        self.go, self.seen, self.outboxes, self.spend = threading.Event(), [], [], [0.05, 0.12]
+
+    def __call__(self, book, opts, events):
+        self.seen.append(opts)
+        try:
+            self.outboxes.append(Outbox.open(None, opts, opened, events) is not None)
+        except Opened:
+            self.outboxes.append(True)
+        if opts.tts == "openai":
+            for usd in self.spend:
+                events.spend(100, usd, opts.max_cost)
+        assert self.go.wait(10)
+        return opts.output
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setenv("FOLIVOX_OUTPUT_DIR", str(tmp_path / "audiobooks"))
+    monkeypatch.setenv("FOLIVOX_CHAPTER_OUTBOX", str(tmp_path / "audiobooks" / ".chapters"))
+    monkeypatch.setenv(generator_class("openai").key_env, "sk-test")
+    monkeypatch.delenv("FOLIVOX_RUNTIME", raising=False)
+    monkeypatch.delenv("FOLIVOX_WORK_DIR", raising=False)
+    monkeypatch.setattr(builds, "engines_root", lambda: tmp_path / "engines")
+    monkeypatch.setattr(builds, "detect_hardware", lambda: MAC)
+    real = preflight.studio_env
+
+    def fixed_price(state):
+        env = real(state)
+        def estimate(book_id, engine, chapters, kind, options):
+            est = env.estimate(book_id, engine, chapters, kind, options)
+            return replace(est, usd=PAID_USD) if engine == "openai" else est
+        return replace(env, estimate=estimate)
+
+    monkeypatch.setattr(preflight, "studio_env", fixed_price)
+    config.load.cache_clear()
+    s = Studio(tmp_path)
+    yield s
+    s.close()
+    config.load.cache_clear()
+
+
+class Studio:
+    def __init__(self, tmp_path):
+        self.tmp_path, self.renders, self.apps = tmp_path, Renders(), []
+        self.app, self.owner = self.make()
+
+    def make(self, start=True):
+        app = create_app(token=TOKEN, port=8765, data_dir=self.tmp_path / "ui", network=True, render=self.renders)
+        if start:
+            app.state.ui.queue.start()
+        self.apps.append(app)
+        return app, TestClient(app, base_url=BASE, follow_redirects=False)
+
+    @property
+    def ui(self):
+        return self.app.state.ui
+
+    def close(self):
+        self.renders.go.set()
+        for app in self.apps:
+            app.state.ui.queue.stop()
+
+    def guest(self, name="Ann", **fields):
+        p, code = self.ui.people.invite(name)
+        if fields:
+            self.ui.people.update(p.id, **fields)
+        c = TestClient(self.app, base_url=BASE, follow_redirects=False)
+        assert c.post(f"/join/{code}").status_code == 303
+        return c, self.ui.people.get(p.id)
+
+    def book(self, c, headers=None):
+        r = c.post("/api/v2/books", files={"file": BOOK}, headers=headers or {})
+        assert r.status_code == 200, r.text
+        return r.json()["book_id"]
+
+    def submit(self, c, headers=None, book=None, **over):
+        body = {"book_id": book or self.book(c, headers), "chapters": [1], "engine": "cosyvoice3",
+                "voice": catalog.bundled()[0].id, "kind": "render", "options": {}, "confirm_cost": False, **over}
+        return c.post("/api/v2/jobs", json=body, headers=headers or {})
+
+    def queued(self, c, headers=None, **over):
+        r = self.submit(c, headers, **over)
+        assert r.status_code == 202, r.text
+        return r.json()
+
+    def entry(self, c, eid, headers=None):
+        r = c.get(f"/api/v2/jobs/{eid}", headers=headers or {})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def state_of(self, c, eid, headers=None):
+        return self.entry(c, eid, headers)["state"]
+
+    def busy(self):
+        """A render of the owner's is running (and waits for ``go``)."""
+        e = self.queued(self.owner, OWNER)
+        until(lambda: self.state_of(self.owner, e["id"], OWNER) == "running" and len(self.renders.seen) == 1)
+        return e
+
+
+def paid(**over):
+    return {"engine": "openai", "voice": "alloy", "confirm_cost": True, **over}
+
+
+def test_blocked_plan_is_422_with_problems(studio):
+    ann, _ = studio.guest()
+    r = studio.submit(ann, chapters=[], voice="")
+    assert r.status_code == 422
+    assert [p["code"] for p in r.json()["problems"]] == ["no_chapters", "voice_unknown"]
+    assert all(set(p) == {"code", "message", "blocking", "fix"} for p in r.json()["problems"])
+    assert studio.ui.queue.entries(None) == []
+
+
+def test_a_job_runs_and_is_reported(studio):
+    ann, ann_p = studio.guest()
+    e = studio.queued(ann)
+    assert e["pid"] == ann_p.id and e["kind"] == "render" and e["label"] == "Tale"
+    assert e["person"] == {"id": ann_p.id, "name": "Ann"}
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, e["id"]) == "done")
+    got = studio.entry(ann, e["id"])
+    assert got["job"]["state"] == "done" and got["job"]["id"] == got["job_id"]
+    assert got["position"] is None and got["status"] is None
+    assert studio.ui.owners.owner_of("job", got["job_id"]) == ann_p.id
+    r = ann.get(f"/api/v2/jobs/{e['id']}/events")
+    assert r.status_code == 200 and '"type": "done"' in r.text
+
+
+def test_waits_for_classic_job(studio):
+    owner = studio.owner
+    bid = studio.book(owner, OWNER)
+    r = owner.post("/api/jobs", headers=OWNER, json={"book_id": bid, "kind": "render", "chapters": [1],
+                                                     "voice": catalog.bundled()[0].id})
+    assert r.status_code == 202, r.text
+    ann, _ = studio.guest()
+    bob, _ = studio.guest("Bob")
+    a, b = studio.queued(ann), studio.queued(bob)
+    time.sleep(0.7)  # longer than the worker's re-check
+    first, second = studio.entry(ann, a["id"]), studio.entry(bob, b["id"])
+    assert (first["state"], first["position"], first["status"]) == ("waiting", 1, "Waiting for another job")
+    assert (second["state"], second["position"], second["status"]) == ("waiting", 2, "2nd in line")
+    assert ann.get(f"/api/v2/jobs/{a['id']}/events").status_code == 409  # nothing to follow yet
+    studio.renders.go.set()
+    until(lambda: studio.state_of(bob, b["id"]) == "done")
+    assert studio.state_of(ann, a["id"]) == "done" and len(studio.renders.seen) == 3
+
+
+def test_restart_keeps_waiting_entries(studio):
+    studio.busy()
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    waiting = studio.queued(ann, **paid())
+    held = studio.ui.ledger.open_reservations()
+    assert [(r["pid"], r["usd"]) for r in held] == [(ann_p.id, PAID_USD)]
+    studio.ui.ledger.reserve(ann_p, 1.0, "a job lost in a crash")
+    studio.app.state.ui.queue.stop()  # the server stops, with the owner's render still running
+
+    studio.app, studio.owner = studio.make(start=False)  # and starts again
+    assert [e.id for e in studio.ui.queue.entries(None)] == [waiting["id"]]
+    assert studio.ui.ledger.open_reservations() == held  # the crashed job's money is back, the waiting job's held
+    studio.renders.go.set()
+    studio.ui.queue.start()
+    ann = TestClient(studio.app, base_url=BASE, follow_redirects=False, cookies=ann.cookies)
+    until(lambda: studio.state_of(ann, waiting["id"]) == "done")
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12)
+
+
+def test_guest_sees_own_entries_only(studio):
+    ann, ann_p = studio.guest()
+    bob, _ = studio.guest("Bob")
+    a, b = studio.queued(ann), studio.queued(bob)
+    assert [e["id"] for e in ann.get("/api/v2/jobs").json()["jobs"]] == [a["id"]]
+    assert [e["id"] for e in bob.get("/api/v2/jobs").json()["jobs"]] == [b["id"]]
+    every = studio.owner.get("/api/v2/jobs", headers=OWNER).json()["jobs"]
+    assert [(e["id"], e["person"]["name"]) for e in every] == [(a["id"], "Ann"), (b["id"], "Bob")]
+
+
+def test_cannot_cancel_others(studio):
+    studio.busy()
+    ann, _ = studio.guest()
+    bob, _ = studio.guest("Bob")
+    a = studio.queued(ann)
+    r = bob.post(f"/api/v2/jobs/{a['id']}/cancel")
+    assert r.status_code == 404 and r.json() == {"error": "Not found"}
+    assert studio.state_of(ann, a["id"]) == "waiting"
+    assert ann.post(f"/api/v2/jobs/{a['id']}/cancel").json()["state"] == "cancelled"
+
+
+def test_owner_cancels_anyones_job(studio):
+    studio.busy()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    assert studio.owner.post(f"/api/v2/jobs/{a['id']}/cancel", headers=OWNER).json()["state"] == "cancelled"
+
+
+def test_reservation_settled_with_spend(studio):
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    e = studio.queued(ann, **paid())
+    until(lambda: len(studio.renders.seen) == 1)
+    opts = studio.renders.seen[0]
+    assert (opts.tts, opts.tts_voice, opts.accept_cloud) == ("openai", "alloy", True)
+    assert opts.max_cost == pytest.approx(5.0)  # the guest's cap is what they have left
+    assert [r["usd"] for r in studio.ui.ledger.open_reservations()] == [PAID_USD]
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, e["id"]) == "done")
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12)  # the last spend the render reported
+
+
+def test_guest_cap_is_lowered_to_what_is_left(studio):
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    studio.ui.ledger.settle(studio.ui.ledger.reserve(ann_p, 3.0, "earlier"), 3.0)
+    studio.queued(ann, **paid(options={"max_cost": 4.0}))
+    until(lambda: len(studio.renders.seen) == 1)
+    assert studio.renders.seen[0].max_cost == pytest.approx(2.0)
+
+
+def test_failed_job_settles_what_it_spent(studio):
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    studio.renders.go.set()
+    studio.renders.spend = [0.07]
+    real = studio.renders.__call__
+
+    def failing(book, opts, events):
+        real(book, opts, events)
+        raise RuntimeError("the provider refused the request")
+
+    studio.ui.manager._render = failing
+    e = studio.queued(ann, **paid())
+    until(lambda: studio.state_of(ann, e["id"]) == "error")
+    assert studio.entry(ann, e["id"])["error"] == "the provider refused the request"
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.07)
+
+
+def test_over_allowance_is_refused(studio):
+    ann, _ = studio.guest(engines=["openai"], allowance_usd=0.2)
+    r = studio.submit(ann, **paid())
+    assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["over_allowance"]
+    assert studio.ui.ledger.open_reservations() == []
+
+
+def test_cancel_before_start_releases(studio):
+    studio.busy()
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    e = studio.queued(ann, **paid())
+    assert studio.ui.ledger.left(ann_p) == pytest.approx(5.0 - PAID_USD)
+    assert ann.post(f"/api/v2/jobs/{e['id']}/cancel").json()["state"] == "cancelled"
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.left(ann_p) == pytest.approx(5.0)
+
+
+def test_guest_without_delivery_writes_under_guests_and_no_outbox(studio):
+    ann, ann_p = studio.guest()
+    studio.queued(ann)
+    until(lambda: len(studio.renders.seen) == 1)
+    opts = studio.renders.seen[0]
+    assert opts.output == studio.tmp_path / "audiobooks" / "guests" / ann_p.id / "Tale.m4b"
+    assert studio.renders.outboxes == [False]
+
+
+def test_guest_with_delivery_renders_as_owner(studio):
+    studio.renders.go.set()
+    ann, _ = studio.guest(deliver_abs=True)
+    a = studio.queued(ann)
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    o = studio.queued(studio.owner, OWNER)
+    until(lambda: studio.state_of(studio.owner, o["id"], OWNER) == "done")
+    guest, owner = studio.renders.seen
+    assert guest.output == owner.output == studio.tmp_path / "audiobooks" / "Tale.m4b"
+    assert studio.renders.outboxes == [True, True]
+
+
+JOB_ROUTES = [("GET", ""), ("GET", "/events"), ("POST", "/cancel"), ("GET", "/chapters/1")]
+
+
+@pytest.mark.parametrize("method,suffix", JOB_ROUTES)
+def test_route_matrix_hides_other_peoples_jobs(studio, method, suffix):
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    bob, _ = studio.guest("Bob")
+    theirs, owners = studio.queued(bob)["id"], studio.queued(studio.owner, OWNER)["id"]
+    own = studio.queued(ann)["id"]
+    until(lambda: studio.state_of(ann, own) == "done")
+    for eid in (theirs, owners, "nope"):
+        r = ann.request(method, f"/api/v2/jobs/{eid}{suffix}")
+        assert r.status_code == 404 and r.json() == {"error": "Not found"}, (eid, r.text)
+    r = ann.request(method, f"/api/v2/jobs/{own}{suffix}")
+    if suffix == "/chapters/1":  # the fake render builds no chapters
+        assert r.status_code == 404 and r.json()["error"] == "Chapter is not built yet"
+    else:
+        assert r.status_code == 200, r.text

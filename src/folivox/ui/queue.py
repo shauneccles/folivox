@@ -1,0 +1,218 @@
+"""The studio's queue: everyone's renders and previews, one at a time, first come first served.
+
+Each entry waits until the job manager is free, including of a job started outside the queue (the classic page's
+render), so nothing fails because the GPU is busy. The waiting entries are kept in queue.json, payload and all, so a
+restart runs them afterwards in the same order. An entry that was running when the server stopped is not kept: its job
+died with the server, and its journal lets the next render of that book resume.
+
+How an entry becomes a job depends on its kind: each kind's start function is registered with :meth:`JobQueue.register`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from folivox.ui.jobs import Job, JobManager
+
+EVERY = 0.5  # seconds between the worker's checks that the manager is free
+
+State = Literal["waiting", "running", "done", "error", "cancelled"]
+
+
+@dataclass
+class Entry:
+    id: str
+    pid: str
+    kind: str
+    label: str
+    book_id: str
+    created: float
+    state: State = "waiting"
+    job_id: str | None = None
+    error: str | None = None
+    payload: dict = field(default_factory=dict, repr=False)  # what the kind's start function needs; never shown
+
+    def public(self) -> dict:
+        return {k: v for k, v in asdict(self).items() if k != "payload"}
+
+
+def status(position: int | None) -> str | None:
+    """What a waiting entry's place in line says: the next one waits for the job that is running."""
+    if position is None:
+        return None
+    if position == 1:
+        return "Waiting for another job"
+    suffix = "th" if 10 <= position % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(position % 10, "th")
+    return f"{position}{suffix} in line"
+
+
+class JobQueue:
+    def __init__(self, manager: JobManager, path: Path):
+        self.manager, self.path = manager, Path(path)
+        self._kinds: dict[str, Callable[[Entry], Job]] = {}
+        self.ended: list[Callable[[Entry, Job | None], None]] = []  # run once an entry ends; job None: never started
+        self._lock = threading.Lock()
+        self._entries: list[Entry] = self._load()
+        self._cancel_asked: set[str] = set()  # entries cancelled while their job was being started
+        self._wake, self._stop = threading.Event(), threading.Event()
+        self._worker: threading.Thread | None = None
+
+    # ---- persistence: the waiting entries ----------------------------------------------------------------------
+    def _load(self) -> list[Entry]:
+        try:
+            d = json.loads(self.path.read_bytes().decode("utf-8"))
+            return [Entry(**{**e, "state": "waiting", "job_id": None, "error": None}) for e in d["waiting"]]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return []  # missing or unreadable: nothing waits
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        part = self.path.with_suffix(".json.part")
+        waiting = [asdict(e) for e in self._entries if e.state == "waiting"]
+        part.write_text(json.dumps({"waiting": waiting}, ensure_ascii=False), encoding="utf-8")
+        os.replace(part, self.path)
+
+    # ---- what the routes call ----------------------------------------------------------------------------------
+    def register(self, kind: str, fn: Callable[[Entry], Job]) -> None:
+        self._kinds[kind] = fn
+
+    def submit(self, pid: str, kind: str, label: str, book_id: str, payload: dict) -> Entry:
+        entry = Entry(id=secrets.token_hex(6), pid=pid, kind=kind, label=label, book_id=book_id, created=time.time(),
+                      payload=payload)
+        with self._lock:
+            self._entries.append(entry)
+            self._save()
+        self._wake.set()
+        return entry
+
+    def get(self, entry_id: str) -> Entry | None:
+        with self._lock:
+            return next((e for e in self._entries if e.id == entry_id), None)
+
+    def position(self, entry_id: str) -> int | None:
+        """1 = the next to start; None when the entry is not waiting."""
+        with self._lock:
+            waiting = [e.id for e in self._entries if e.state == "waiting"]
+        return waiting.index(entry_id) + 1 if entry_id in waiting else None
+
+    def entries(self, pid: str | None) -> list[Entry]:
+        """One person's entries, oldest first; None: everyone's."""
+        with self._lock:
+            return [e for e in self._entries if pid is None or e.pid == pid]
+
+    def cancel(self, entry_id: str) -> None:
+        """A waiting entry ends at once; a running one's job is asked to stop and ends when it does."""
+        with self._lock:
+            entry = next((e for e in self._entries if e.id == entry_id), None)
+            if entry is None or entry.state not in ("waiting", "running"):
+                return
+            if entry.state == "running":
+                job = self.manager.jobs.get(entry.job_id) if entry.job_id else None
+                if job is None:
+                    self._cancel_asked.add(entry.id)
+                else:
+                    job.cancel_requested.set()
+                return
+            entry.state = "cancelled"
+            self._save()
+        self._ended(entry, None)
+
+    def drop_person(self, pid: str) -> None:
+        """Cancel everything this person has waiting or running."""
+        for entry in self.entries(pid):
+            self.cancel(entry.id)
+
+    def job_done(self, job: Job) -> None:
+        """The manager's done hook: the entry of a job that finished is done before the job's "done" event, so a page
+        that reads the allowance on that event finds the money settled."""
+        with self._lock:
+            entry = next((e for e in self._entries if e.job_id == job.id and e.state == "running"), None)
+            if entry is None:
+                return  # a job started outside the queue
+            entry.state = "done"
+        self._ended(entry, job)
+
+    # ---- the worker --------------------------------------------------------------------------------------------
+    def start(self) -> None:
+        if self._worker is None:
+            self._stop.clear()
+            self._worker = threading.Thread(target=self._run, daemon=True, name="folivox-queue")
+            self._worker.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._worker is not None:
+            self._worker.join(timeout=5)
+            self._worker = None
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self._step()
+            except Exception:  # noqa: BLE001 — the worker must outlive any one entry
+                from folivox import diag
+
+                diag.event("queue step failed", level=40, exc_info=True)
+            self._wake.wait(EVERY)
+            self._wake.clear()
+
+    def _step(self) -> None:
+        self._collect()
+        if self.manager.busy():
+            return
+        with self._lock:
+            entry = next((e for e in self._entries if e.state == "waiting"), None)
+            if entry is None:
+                return
+            entry.state = "running"
+            self._save()
+        try:
+            fn = self._kinds.get(entry.kind)
+            if fn is None:
+                raise ValueError(f"No way to start a job of kind {entry.kind!r}")
+            job = fn(entry)
+        except Exception as e:  # noqa: BLE001 — the entry says why; the next one runs
+            if isinstance(e, RuntimeError) and self.manager.busy():  # a classic job started first: wait again
+                with self._lock:
+                    entry.state = "waiting"
+                    self._save()
+                return
+            with self._lock:
+                entry.state, entry.error = "error", str(e) or type(e).__name__
+                self._cancel_asked.discard(entry.id)
+            self._ended(entry, None)
+            return
+        with self._lock:
+            entry.job_id = job.id
+            if entry.id in self._cancel_asked:
+                self._cancel_asked.discard(entry.id)
+                job.cancel_requested.set()
+
+    def _collect(self) -> None:
+        """Running entries whose job has ended take its state (a done job's entry ended already, in job_done)."""
+        finished = []
+        with self._lock:
+            for entry in self._entries:
+                job = self.manager.jobs.get(entry.job_id) if entry.state == "running" and entry.job_id else None
+                if job is not None and job.state != "running":
+                    entry.state, entry.error = job.state, job.error
+                    finished.append((entry, job))
+        for entry, job in finished:
+            self._ended(entry, job)
+
+    def _ended(self, entry: Entry, job: Job | None) -> None:
+        for hook in self.ended:
+            try:
+                hook(entry, job)
+            except Exception:  # noqa: BLE001 — bookkeeping must not stop the queue
+                from folivox import diag
+
+                diag.event("queue end hook failed", level=40, exc_info=True, entry=entry.id)

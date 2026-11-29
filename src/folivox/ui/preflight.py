@@ -105,7 +105,8 @@ def applicable_options(engine: str, options: dict) -> dict:
     return _applicable(engine_caps(engine), options)
 
 
-def _cap(options: dict) -> float | None:
+def spending_cap(options: dict) -> float | None:
+    """The options' max_cost in USD; None when there is none."""
     try:
         cap = options.get("max_cost")
         return float(cap) if cap not in (None, "") else None
@@ -163,7 +164,7 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
         left = env.left(plan.person)
         if left is not None and est.usd is not None and est.usd > left + 1e-9:
             problem("over_allowance", f"This would cost about {_usd(est.usd)}, and you have {_usd(left)} left.")
-        cap = _cap(options)
+        cap = spending_cap(options)
         if owner and cap is not None and est.usd is not None and cap < est.usd:
             problem("cap_below_estimate", f"The spending cap is below the estimate of {_usd(est.usd)}.", "raise_cap")
 

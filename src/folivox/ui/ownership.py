@@ -43,16 +43,22 @@ class Owners:
             self._records.setdefault(kind, {})[oid] = {"pid": pid, **meta}
             self._save()
 
+    # Reads take the lock too: job threads record jobs while requests read, and a dict must not change size while
+    # it is iterated.
     def owner_of(self, kind: Kind, oid: str) -> str:
-        rec = self._records.get(kind, {}).get(oid)
-        return rec["pid"] if rec else OWNER_ID
+        with self._lock:
+            rec = self._records.get(kind, {}).get(oid)
+            return rec["pid"] if rec else OWNER_ID
 
     def meta(self, kind: Kind, oid: str) -> dict:
-        rec = self._records.get(kind, {}).get(oid) or {}
-        return {k: v for k, v in rec.items() if k != "pid"}
+        with self._lock:
+            rec = self._records.get(kind, {}).get(oid) or {}
+            return {k: v for k, v in rec.items() if k != "pid"}
 
     def ids_of(self, kind: Kind, pid: str) -> set[str]:
-        return {oid for oid, r in self._records.get(kind, {}).items() if r["pid"] == pid}
+        with self._lock:
+            items = list(self._records.get(kind, {}).items())
+        return {oid for oid, r in items if r["pid"] == pid}
 
     def drop(self, kind: Kind, oid: str) -> None:
         with self._lock:

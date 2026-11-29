@@ -5,7 +5,8 @@ With ``FOLIVOX_CHAPTER_OUTBOX`` set, a render writes each chapter as soon as its
 ``book.json`` beside it: ``{"title", "author", "series", "chapter_count", "chapters": [{"n", "title", "file",
 "duration"}], "done"}``, ``done`` true once the whole book is written. A delivery service uploads chapters as they
 appear. Every file is written under a hidden name in the same folder and renamed, so a reader never sees half of one.
-Unset, or for a preview, nothing is written. Writing to the outbox never stops a render: a chapter that cannot be
+Unset, for a preview, or for a render with ``RenderOptions.outbox`` off (a studio guest's book, kept for
+download only), nothing is written. Writing to the outbox never stops a render: a chapter that cannot be
 written (ffmpeg fails, the disk is full) is a warning, and book.json goes on without it (a delivery service then sees
 fewer chapters than chapter_count once the book is done), while the m4b is still made. A changed chapter that cannot
 be written again takes its earlier file out too, so the old recording is never delivered as the new one.
@@ -61,7 +62,7 @@ class Outbox:
         ``details()`` gives the book's (BookMeta, cover), read only when chapters are written; the render's ``events``
         take its warnings."""
         root = os.environ.get(ENV, "").strip()
-        if not root or opts.preview:
+        if not root or opts.preview or not opts.outbox:
             return None
         return cls(Path(root).expanduser() / opts.output.stem, journal, *details(), opts.bitrate, events)
 
