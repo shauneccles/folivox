@@ -24,6 +24,7 @@ LICENCE_NEEDED = "This engine's licence hasn't been accepted on the server yet. 
 NO_KEY = "The online service isn't connected yet. Ask the studio's owner."
 NO_KEY_OWNER = "Add the key in the classic studio, under Advanced settings, API keys."
 VOICE_UNKNOWN = "Pick a voice."
+OWNERS_CLOUD_VOICE = "This voice is kept for the studio's owner. Pick one of the service's voices."
 
 # Options the new studio may send, by what they need from the engine (see EngineCaps). Anything else is dropped:
 # where files go, the engine itself, fragment sizes and the cloud voice modes are not the guest's to set.
@@ -71,8 +72,10 @@ class Env:
     voice: Callable[[Person, str], VoiceEntry | None]  # a catalog voice this person may use, by id
     voice_reason: Callable[[VoiceEntry, str], str | None]  # (voice, engine): why the engine cannot use it
     installed: Callable[[str], bool]  # a local engine is ready to run
+    weights_ready: Callable[[str], bool]  # a local engine's model is here: starting it downloads nothing
     licence_accepted: Callable[[str], bool]
     key_present: Callable[[str], bool]  # an online engine's key is in the environment or saved
+    saved_voice: Callable[[str, str], bool]  # (engine, voice): one the owner kept in the provider account
     book_languages: Callable[[str, int], tuple[str, list[str]]]  # (book_id, depth) -> (its language, others most first)
     reads: Callable[[str, str], bool]  # (engine, language): the engine reads it here
     language_name: Callable[[str], str]
@@ -154,8 +157,8 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
 
     owner = plan.person.role == "owner"
     installed = True
-    if caps.local:
-        installed = env.installed(plan.engine)
+    if caps.local:  # a guest never downloads a model: the owner's render may, as the classic one does
+        installed = env.installed(plan.engine) and (owner or env.weights_ready(plan.engine))
         if not installed:
             problem("engine_not_installed", ENGINE_NOT_INSTALLED)
         if not env.licence_accepted(plan.engine):
@@ -170,6 +173,8 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
             problem("voice_unusable", reason, "pick_voice")
     elif not plan.voice or caps.local:  # an online engine's own voices are not in the catalog
         problem("voice_unknown", VOICE_UNKNOWN, "pick_voice")
+    elif not owner and env.saved_voice(plan.engine, plan.voice):
+        problem("voice_unusable", OWNERS_CLOUD_VOICE, "pick_voice")
 
     options = _applicable(caps, plan.options)
     est = env.estimate(plan.book_id, plan.engine, plan.chapters, plan.kind, options)
@@ -242,6 +247,19 @@ def studio_env(state) -> Env:
     def installed(engine: str) -> bool:
         return not fish(engine) or (build(engine) is not None and builds.is_installed(build(engine)))
 
+    def weights_ready(engine: str) -> bool:
+        if engine != "cosyvoice3":  # a Fish build is its model ("installed" says it); other engines bring their own
+            return True
+        if tts_runtime.cosyvoice_native(engine):  # the native runtime's own check, as a render makes it
+            try:
+                tts_runtime.require_ready()
+            except ProviderError:
+                return False
+            return True
+        from folivox.tts import weights
+
+        return not weights.needs_download(None, "rl")
+
     def licence_accepted(engine: str) -> bool:
         b = build(engine) if fish(engine) else None
         return b is None or licences.is_accepted(builds.load().licences[b.licence])  # no build: "not set up" says it
@@ -257,6 +275,11 @@ def studio_env(state) -> Env:
     def key_present(engine: str) -> bool:
         ks = key_state(generator_class(engine))
         return bool(ks["key_in_env"] or ks["key_saved"])
+
+    def saved_voice(engine: str, voice: str) -> bool:
+        from folivox.tts import saved
+
+        return saved.find(engine, voice) is not None
 
     def book_languages(book_id: str, depth: int) -> tuple[str, list[str]]:
         lang = state.book(book_id)["book"].lang
@@ -279,6 +302,6 @@ def studio_env(state) -> Env:
         return Estimate(round(chars / CHARS_PER_SECOND, 1), usd)
 
     return Env(caps=engine_caps, voice=voice, voice_reason=lambda e, engine: voice_reason(e, engine, state.owners),
-               installed=installed, licence_accepted=licence_accepted, key_present=key_present,
-               book_languages=book_languages, reads=engine_reads, language_name=language_name, memory=memory,
-               estimate=estimate, left=state.ledger.left)
+               installed=installed, weights_ready=weights_ready, licence_accepted=licence_accepted,
+               key_present=key_present, saved_voice=saved_voice, book_languages=book_languages, reads=engine_reads,
+               language_name=language_name, memory=memory, estimate=estimate, left=state.ledger.left)

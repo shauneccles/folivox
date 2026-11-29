@@ -344,7 +344,7 @@ def routes(ApiError, state) -> list[Route]:
             options["output_dir"] = str(config.output_dir() / "guests" / person.id)
         local = engine_caps(p["engine"]).local
         body = {"book_id": entry.book_id, "chapters": p["chapters"], "voice": p["voice"] if local else "",
-                "options": options, "acknowledged": p["confirm_cost"]}
+                "options": options, "acknowledged": p["confirm_cost"], "kept_voices": person.role == "owner"}
         book_entry = state.book(entry.book_id)
         opts = state.core.build_options(body, book_entry, entry.kind)
         opts.outbox = delivered

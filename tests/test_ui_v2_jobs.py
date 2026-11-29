@@ -15,7 +15,9 @@ from folivox import config  # noqa: E402
 from folivox import voices as catalog  # noqa: E402
 from folivox.outbox import Outbox  # noqa: E402
 from folivox.pipeline import Cancelled  # noqa: E402
-from folivox.tts import builds  # noqa: E402
+from folivox.providers import ProviderError  # noqa: E402
+from folivox.tts import builds, saved, weights  # noqa: E402
+from folivox.tts import runtime as tts_runtime  # noqa: E402
 from folivox.tts.cloud import generator_class  # noqa: E402
 from folivox.ui import plain, preflight  # noqa: E402
 from folivox.ui.app import create_app  # noqa: E402
@@ -73,6 +75,8 @@ def studio(tmp_path, monkeypatch):
     monkeypatch.delenv("FOLIVOX_WORK_DIR", raising=False)
     monkeypatch.setattr(builds, "engines_root", lambda: tmp_path / "engines")
     monkeypatch.setattr(builds, "detect_hardware", lambda: MAC)
+    monkeypatch.setattr(saved, "_path", lambda: tmp_path / "cloud_voices.json")
+    monkeypatch.setattr(weights, "needs_download", lambda *a, **k: False)  # the model is on this computer
     monkeypatch.setattr(Outbox, "__init__", outbox_at)
     real = preflight.studio_env
 
@@ -285,6 +289,49 @@ def test_failed_job_settles_what_it_spent(studio):
     assert studio.entry(studio.owner, e["id"], OWNER)["error"] == "the provider refused the request"
     assert studio.ui.ledger.open_reservations() == []
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.07)
+
+
+def test_guest_cannot_name_the_owners_kept_online_voice(studio):
+    saved.add("openai", "vc-owners-1", "My voice", "design")  # a voice the owner kept from an earlier book
+    ann, _ = studio.guest(engines=["openai"], allowance_usd=5.0)
+    book = studio.book(ann)
+    for voice in ("My voice", "my voice", "vc-owners-1"):
+        body = {"book_id": book, "chapters": [1], "engine": "openai", "voice": voice, "kind": "render",
+                "options": {}, "confirm_cost": True}
+        r = ann.post("/api/v2/preflight", json=body)
+        assert [(p["code"], p["message"]) for p in r.json()["problems"]] == [
+            ("voice_unusable", preflight.OWNERS_CLOUD_VOICE)], voice
+        r = ann.post("/api/v2/jobs", json=body)
+        assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["voice_unusable"]
+    assert studio.ui.queue.entries(None) == [] and studio.ui.ledger.open_reservations() == []
+    assert studio.submit(studio.owner, OWNER, **paid(voice="My voice")).status_code == 202  # the owner's to use
+
+
+def test_a_guests_online_voice_is_only_ever_the_providers(studio):
+    studio.ui.queue.stop()
+    ann, _ = studio.guest(engines=["openai"], allowance_usd=5.0)
+    studio.queued(ann, **paid(voice="Shimmer"))
+    saved.add("openai", "vc-owners-1", "Shimmer", "design")  # kept by the owner while the guest's job waited
+    studio.ui.queue.start()
+    until(lambda: len(studio.renders.seen) == 1)
+    opts = studio.renders.seen[0]
+    assert (opts.tts_voice, opts.tts_mode) == ("Shimmer", "preset")  # never the owner's designed voice
+
+
+@pytest.mark.parametrize("runtime", ["pytorch", "native"])
+def test_guest_never_starts_a_model_download(studio, monkeypatch, runtime):
+    monkeypatch.setenv("FOLIVOX_RUNTIME", runtime)
+    monkeypatch.setattr(weights, "needs_download", lambda *a, **k: True)
+
+    def native_missing():
+        raise ProviderError("The native runtime was requested but it is not installed.")
+
+    monkeypatch.setattr(tts_runtime, "require_ready", native_missing)
+    ann, _ = studio.guest()
+    r = studio.submit(ann)
+    assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["engine_not_installed"]
+    assert studio.ui.queue.entries(None) == []
+    assert studio.submit(studio.owner, OWNER).status_code == 202  # the owner's render downloads it, as it did
 
 
 def test_over_allowance_is_refused(studio):

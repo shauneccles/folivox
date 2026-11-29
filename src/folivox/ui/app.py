@@ -1120,7 +1120,9 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         from folivox.tts import saved
 
         speaker = str(o.get("tts_voice") or "").strip()
-        mine = saved.find(tts, speaker)  # a voice kept from an earlier book: reused as it is
+        # a voice kept from an earlier book: reused as it is. Not for a guest's render (body "kept_voices" False):
+        # the owner's kept voices are the owner's, so a guest's voice is only ever one of the provider's
+        mine = saved.find(tts, speaker) if body.get("kept_voices", True) else None
         mode = mine["mode"] if mine else str(o.get("tts_mode") or "preset")
         if mode not in voice_modes_of(cls):
             raise ApiError(f"{cls.label} cannot use the voice mode {mode!r} for a book")

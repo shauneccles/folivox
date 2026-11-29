@@ -10,6 +10,7 @@ import pytest
 from folivox import config
 from folivox.tts import ENGINES, builds
 from folivox.ui import capabilities as cap
+from folivox.ui import preflight
 from folivox.ui.capabilities import engine_caps, voice_reason
 from folivox.ui.ownership import Owners
 from folivox.ui.people import Person
@@ -62,8 +63,10 @@ def fake_env(owners, **over) -> Env:
         voice=lambda who, vid: VOICES.get(vid),
         voice_reason=lambda entry, engine: voice_reason(entry, engine, owners),
         installed=lambda engine: True,
+        weights_ready=lambda engine: True,
         licence_accepted=lambda engine: True,
         key_present=lambda engine: True,
+        saved_voice=lambda engine, voice: False,
         book_languages=lambda book_id, depth: ("en", []),
         reads=lambda engine, lang: True,
         language_name=lambda code: {"en": "English", "ru": "Russian", "nl": "Dutch"}[code],
@@ -105,6 +108,13 @@ def test_engine_not_installed(owners):
         Problem("engine_not_installed", "This engine isn't set up on the server yet. Ask the studio's owner.", True)]
 
 
+def test_guest_never_starts_a_model_download(owners):
+    env = fake_env(owners, weights_ready=lambda e: e != "cosyvoice3")
+    assert problems(plan(GUEST, engine="cosyvoice3"), env) == [
+        Problem("engine_not_installed", "This engine isn't set up on the server yet. Ask the studio's owner.", True)]
+    assert problems(plan(OWNER, engine="cosyvoice3"), env) == []  # the owner's render may download, as it always did
+
+
 def test_licence_needed(owners):
     assert problems(plan(engine="fish-s2"), fake_env(owners, licence_accepted=lambda e: False)) == [
         Problem("licence_needed", "This engine's licence hasn't been accepted on the server yet. "
@@ -123,6 +133,14 @@ def test_no_key(owners):
 def test_voice_unusable(owners):
     assert problems(plan(engine="fish-s2", voice="bundled"), fake_env(owners)) == [
         Problem("voice_unusable", cap.BUNDLED_ON_FISH, True, "pick_voice")]
+
+
+def test_owners_kept_online_voice_is_not_a_guests(owners):
+    env = fake_env(owners, saved_voice=lambda engine, voice: (engine, voice) == ("gemini", "My voice"))
+    assert problems(plan(GUEST, engine="gemini", voice="My voice", confirm_cost=True), env) == [
+        Problem("voice_unusable", preflight.OWNERS_CLOUD_VOICE, True, "pick_voice")]
+    assert problems(plan(OWNER, engine="gemini", voice="My voice", confirm_cost=True), env) == []
+    assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == []
 
 
 def test_voice_unknown(owners):
@@ -263,15 +281,18 @@ def every_problem(owners) -> list[Problem]:
     gate = builds.memory_gate(b, builds.Hardware("darwin", "arm64", 64.0, 1.0))
     broken = fake_env(owners, installed=lambda e: False, licence_accepted=lambda e: False,
                       key_present=lambda e: False, left=lambda who: 0.1, memory=lambda e: gate,
+                      saved_voice=lambda e, v: v == "My voice",
                       book_languages=lambda b, d: ("en", ["ru"]), reads=lambda e, lang: False)
     out = []
     for p in (plan(person(engines=[]), engine="fish-s2", chapters=()),
               plan(engine="fish-s2", voice="bundled"), plan(engine="fish-s2", voice="famous"),
               plan(engine="cosyvoice3", voice=""),
-              plan(GUEST, engine="gemini", voice="mine"), plan(OWNER, engine="gemini", voice="Kore",
+              plan(GUEST, engine="gemini", voice="mine"), plan(GUEST, engine="gemini", voice="My voice"),
+              plan(OWNER, engine="gemini", voice="Kore",
                                                                  options={"max_cost": 0.5})):
         out += problems(p, broken)
     out += problems(plan(engine="fish-s2"), fake_env(owners, installed=lambda e: True, memory=lambda e: gate))
+    out += problems(plan(GUEST), fake_env(owners, weights_ready=lambda e: False))
     for who in (GUEST, OWNER):  # a provider whose price is not known
         out += problems(plan(who, engine="gemini", voice="Kore"), fake_env(owners, estimate=no_price))
     return out
