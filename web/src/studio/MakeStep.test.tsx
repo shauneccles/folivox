@@ -255,6 +255,52 @@ describe("MakeStep", () => {
     expect(within(list).queryByRole("button", { name: copy.make.cancel("Moby") })).toBeNull();
   });
 
+  it("an ended audiobook can be removed; a live one cannot", async () => {
+    let gone = false;
+    const done = entry({ id: "e1", state: "done", job_id: "j1" });
+    const waiting = entry({ id: "e2", label: "Emma" });
+    const removeJob = vi.fn(async () => { gone = true; });
+    make(fake({ jobs: async () => (gone ? [waiting] : [done, waiting]), removeJob }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    expect(within(list).queryByRole("button", { name: copy.make.remove("Emma") })).toBeNull();
+    fireEvent.click(await within(list).findByRole("button", { name: copy.make.remove("Moby") }));
+    await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e1"));
+    await waitFor(() => expect(within(list).queryByText("Moby")).toBeNull());
+    await pause(POLL * 3);
+    expect(within(list).queryByText("Moby")).toBeNull();
+  });
+
+  it("each audiobook says when it was made", async () => {
+    const at = new Date();
+    at.setHours(20, 41, 0, 0);
+    make(fake({ jobs: async () => [entry({ created: at.getTime() / 1000 })] }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    expect(await within(list).findByText("today 20:41")).toBeTruthy();
+  });
+
+  it("when a job was made reads as today or as a date", () => {
+    const now = new Date(2026, 10, 29, 22, 0).getTime();
+    expect(copy.make.madeAt(new Date(2026, 10, 29, 20, 41).getTime() / 1000, now)).toBe("today 20:41");
+    expect(copy.make.madeAt(new Date(2026, 10, 28, 9, 5).getTime() / 1000, now)).toBe("28 Nov, 09:05");
+    expect(copy.make.madeAt(new Date(2025, 0, 3, 9, 5).getTime() / 1000, now)).toBe("3 Jan 2025, 09:05");
+  });
+
+  it("after Make the new row is scrolled into view and takes the focus; after Preview the player does", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    make(fake());
+    await enabled();
+    fireEvent.click(button(copy.make.render));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    await waitFor(() => expect(document.activeElement?.closest("li")?.textContent).toContain("Moby"));
+    expect(within(list).getByRole("listitem").contains(document.activeElement)).toBe(true);
+    expect(scrolled).toHaveBeenCalled();
+    await enabled();
+    fireEvent.click(button(copy.make.preview));
+    const player = await screen.findByRole("region", { name: copy.make.previewHeading });
+    await waitFor(() => expect(document.activeElement).toBe(player));
+  });
+
   it("a finished audiobook offers its download", async () => {
     make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1" })] }));
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });

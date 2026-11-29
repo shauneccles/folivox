@@ -53,6 +53,8 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<PreviewMade | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
+  /** The audiobook just made here, whose row takes the focus. */
+  const [focusId, setFocusId] = useState<string | null>(null);
 
   const options = caps ? optionsFor(caps, owner, choices) : {};
   // A tick agrees to one cost, once: another book, chapter choice, reader or option asks again, and so does each paid
@@ -74,9 +76,11 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   // it: a list that was on its way before the submit doesn't know it yet.
   const changes = useRef(0);
   const changedAt = useRef(new Map<string, number>());
+  /** Entries removed here: a list that was on its way before the removal still names them. */
+  const removed = useRef(new Set<string>());
   usePoll(async () => {
     const asked = changes.current;
-    const mine = (await api.jobs()).filter((e) => e.pid === me.id);
+    const mine = (await api.jobs()).filter((e) => e.pid === me.id && !removed.current.has(e.id));
     const listed = new Set(mine.map((e) => e.id));
     setEntries((all) => [...mine, ...all.filter((e) => !listed.has(e.id) && (changedAt.current.get(e.id) ?? -1) > asked)]);
   }, pollMs);
@@ -113,6 +117,11 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
     setEntries((all) => [...all.filter((e) => e.id !== entry.id), entry]);
   }
 
+  function forget(entryId: string) {
+    removed.current.add(entryId);
+    setEntries((all) => all.filter((e) => e.id !== entryId));
+  }
+
   async function start(kind: "render" | "preview") {
     if (!plan) return;
     const made = { voiceName: voiceName || voice, engineLabel: caps?.label ?? engine };
@@ -122,6 +131,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
     try {
       const entry = await api.submitJob({ ...plan, kind });
       if (kind === "preview") setPreview({ ...made, entryId: entry.id });
+      else setFocusId(entry.id);
       update(entry);
       if (caps?.paid) setConfirm(false); // the tick paid for this one; the next paid job asks again
     } catch (e) {
@@ -153,7 +163,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
         <button type="button" disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
       </div>
       {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
-      <Audiobooks entries={entries} onEntry={update} />
+      <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusId} />
     </section>
   );
 }

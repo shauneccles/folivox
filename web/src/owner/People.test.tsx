@@ -342,9 +342,26 @@ describe("Queue", () => {
     expect(within(hal).getByText("Emma")).toBeTruthy();
     expect(within(hal).getByText(copy.queue.states.waiting)).toBeTruthy();
     expect(within(screen.getByRole("row", { name: /Gina/ })).getByText(copy.queue.states.running)).toBeTruthy();
-    expect(within(screen.getByRole("row", { name: /Olly/ })).queryByRole("button")).toBeNull();
+    const olly = screen.getByRole("row", { name: /Olly/ }); // done: nothing to cancel, only to remove
+    expect(within(olly).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([copy.queue.remove("Olly: Dracula")]);
     fireEvent.click(screen.getByRole("button", { name: copy.queue.cancel("Hal: Emma") }));
     await waitFor(() => expect(cancelJob).toHaveBeenCalledWith("e2"));
+  });
+
+  it("a failed entry shows why, an ended one can be removed, and every row says when it was made", async () => {
+    let gone = false;
+    const at = new Date();
+    at.setHours(9, 5, 0, 0);
+    const failed = entry({ id: "e4", label: "Emma", state: "error", error: "Out of memory.", person: { id: "g2", name: "Hal" }, created: at.getTime() / 1000 });
+    const done = entry({ id: "e3", label: "Dracula", state: "done", person: { id: "o", name: "Olly" } });
+    const removeJob = vi.fn(async () => { gone = true; });
+    page(fake({ queue: async () => (gone ? [failed] : [failed, done]), removeJob }), <Queue pollMs={20} />);
+    const hal = await screen.findByRole("row", { name: /Hal/ });
+    expect(within(hal).getByText("Out of memory.")).toBeTruthy();
+    expect(within(hal).getByText("today 09:05")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: copy.queue.remove("Olly: Dracula") }));
+    await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));
+    await waitFor(() => expect(screen.queryByRole("row", { name: /Olly/ })).toBeNull());
   });
 
   it("asks the queue again", async () => {

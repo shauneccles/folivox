@@ -14,15 +14,23 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
     setEntries(await api.queue());
   }, pollMs);
 
-  async function cancel(id: string) {
+  async function act(work: () => Promise<void>) {
     setError(null);
     try {
-      const done = await api.cancelJob(id);
-      setEntries((list) => (list ? list.map((e) => (e.id === id ? done : e)) : list));
+      await work();
     } catch {
       setError(copy.somethingWentWrong);
     }
   }
+
+  const cancel = (id: string) => act(async () => {
+    const done = await api.cancelJob(id);
+    setEntries((list) => (list ? list.map((e) => (e.id === id ? done : e)) : list));
+  });
+  const remove = (id: string) => act(async () => {
+    await api.removeJob(id);
+    setEntries((list) => (list ? list.filter((e) => e.id !== id) : list));
+  });
 
   return (
     <>
@@ -39,25 +47,38 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
               <tr>
                 <th scope="col">{copy.queue.person}</th>
                 <th scope="col">{copy.queue.job}</th>
+                <th scope="col">{copy.queue.made}</th>
                 <th scope="col">{copy.queue.state}</th>
                 <th scope="col">{copy.queue.actions}</th>
               </tr>
             </thead>
             <tbody>
-              {entries.map((e) => (
-                <tr key={e.id}>
-                  <th scope="row">{e.person.name}</th>
-                  <td>{e.label}</td>
-                  <td>{copy.queue.states[e.state]}</td>
-                  <td>
-                    {e.state === "waiting" || e.state === "running" ? (
-                      <button type="button" aria-label={copy.queue.cancel(`${e.person.name}: ${e.label}`)} onClick={() => void cancel(e.id)}>
-                        {copy.queue.cancelText}
-                      </button>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
+              {entries.map((e) => {
+                const live = e.state === "waiting" || e.state === "running";
+                const named = `${e.person.name}: ${e.label}`;
+                return (
+                  <tr key={e.id}>
+                    <th scope="row">{e.person.name}</th>
+                    <td>{e.label}</td>
+                    <td>{copy.make.madeAt(e.created)}</td>
+                    <td>
+                      {copy.queue.states[e.state]}
+                      {e.state === "error" && e.error ? <><br /><span>{e.error}</span></> : null}
+                    </td>
+                    <td>
+                      {live ? (
+                        <button type="button" aria-label={copy.queue.cancel(named)} onClick={() => void cancel(e.id)}>
+                          {copy.queue.cancelText}
+                        </button>
+                      ) : (
+                        <button type="button" aria-label={copy.queue.remove(named)} onClick={() => void remove(e.id)}>
+                          {copy.queue.removeText}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

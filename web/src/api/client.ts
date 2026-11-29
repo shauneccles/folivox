@@ -62,6 +62,8 @@ export interface Api {
   submitJob(plan: PlanBody): Promise<Entry>;
   jobs(): Promise<Entry[]>;
   cancelJob(entryId: string): Promise<Entry>;
+  /** Forgets an ended entry (done, failed or stopped); a live one is refused. */
+  removeJob(entryId: string): Promise<void>;
   /** One chapter of a job's audio, as an audio element's src. */
   jobChapter(entryId: string, n: number): string;
   /**
@@ -138,6 +140,9 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     submitJob: (plan) => call("/jobs", send("POST", plan)),
     jobs: async () => (await call<{ jobs: Entry[] }>("/jobs")).jobs,
     cancelJob: (eid) => call(`/jobs/${id(eid)}/cancel`, send("POST")),
+    removeJob: async (eid) => {
+      await call(`/jobs/${id(eid)}`, send("DELETE"));
+    },
     jobChapter: (eid, n) => `${V2}/jobs/${id(eid)}/chapters/${n}`,
     events: (eid, onEvent, onEnd) => {
       const source = new EventSource(`${V2}/jobs/${id(eid)}/events`);

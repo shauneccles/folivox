@@ -191,6 +191,18 @@ export const copy = {
     cancelText: "Cancel",
     download: (label: string) => `Download ${label}`,
     downloadText: "Download",
+    remove: (label: string) => `Remove ${label}`,
+    removeText: "Remove",
+    /** When a job was made (`created`: seconds since 1970): "today 20:41", "28 Nov, 09:05", "3 Jan 2025, 09:05". */
+    madeAt: (created: number, now: number = Date.now()) => {
+      const d = new Date(created * 1000);
+      const today = new Date(now);
+      const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      if (d.toDateString() === today.toDateString()) return `today ${time}`;
+      const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+      const year = d.getFullYear() === today.getFullYear() ? "" : ` ${d.getFullYear()}`;
+      return `${d.getDate()} ${month}${year}, ${time}`;
+    },
   },
   menu: { people: "People", queue: "Queue", classic: "Classic studio" },
   people: {
@@ -263,6 +275,9 @@ export const copy = {
     actions: "Actions",
     cancel: (label: string) => `Cancel ${label}`,
     cancelText: "Cancel",
+    remove: (label: string) => `Remove ${label}`,
+    removeText: "Remove",
+    made: "Made",
     states: {
       waiting: "Waiting",
       running: "Running",

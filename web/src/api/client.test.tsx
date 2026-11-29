@@ -55,6 +55,14 @@ describe("httpApi requests", () => {
     expect(await answering(200, { jobs: [{ id: "q" }] }).api.queue()).toEqual([{ id: "q" }]);
   });
 
+  it("removes an ended job with DELETE on its entry, and a live one is refused in the server's words", async () => {
+    const { api, seen } = answering(200, { ok: true });
+    await expect(api.removeJob("e 1")).resolves.toBeUndefined();
+    expect(seen[0]!.url).toBe("/api/v2/jobs/e%201");
+    expect(seen[0]!.init?.method).toBe("DELETE");
+    await expect(answering(409, { error: "Stop it first." }).api.removeJob("e1")).rejects.toMatchObject({ message: "Stop it first.", status: 409 });
+  });
+
   it("saves a book's title and author to its meta route", async () => {
     const { api, seen } = answering(200, { meta: { title: "T", author: "A" } });
     await api.putBookMeta("b 1", { title: "T", author: "A" });

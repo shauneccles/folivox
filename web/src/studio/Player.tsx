@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useApi } from "../api/client";
 import type { Entry } from "../api/types";
 import { copy } from "../copy";
@@ -20,8 +21,14 @@ const PREVIEW_FILE = 1;
 export function Player({ made, entry }: { made: PreviewMade; entry: Entry | undefined }) {
   const api = useApi();
   const state = entry?.state;
+  const box = useRef<HTMLElement>(null);
+  // a new preview (the parent keys the player by it) is brought into view and takes the focus
+  useEffect(() => {
+    box.current?.scrollIntoView?.({ block: "nearest" });
+    box.current?.focus();
+  }, []);
   return (
-    <section aria-label={copy.make.previewHeading} className="player">
+    <section ref={box} tabIndex={-1} aria-label={copy.make.previewHeading} className="player">
       <p>{copy.make.previewOf(made.voiceName, made.engineLabel)}</p>
       {state === "waiting" ? <p role="status">{entry?.status ?? copy.make.waiting}</p> : null}
       {state === "running" ? <p role="status">{copy.make.previewMaking}</p> : null}
