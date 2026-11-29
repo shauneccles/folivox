@@ -251,6 +251,21 @@ def test_owner_cancels_anyones_job(studio):
     assert studio.owner.post(f"/api/v2/jobs/{a['id']}/cancel", headers=OWNER).json()["state"] == "cancelled"
 
 
+def test_a_short_book_in_a_language_the_reader_lacks_still_makes(studio, monkeypatch):
+    monkeypatch.setattr(preflight, "engine_speaks", lambda engine, lang: False)  # no reader reads this book's language
+    ann, _ = studio.guest()
+    short = studio.book(ann, text="Chapter 1\n\n" + "Once there was a fox in a quiet village. " * 10)
+    r = studio.submit(ann, book=short)
+    assert r.status_code == 202, r.text  # a note: Make stays on
+    body = {"book_id": short, "chapters": [1], "engine": "cosyvoice3", "voice": EN_VOICE, "kind": "render"}
+    got = ann.post("/api/v2/preflight", json=body).json()["problems"]
+    assert [(p["code"], p["blocking"]) for p in got] == [("language_unsupported", False)]
+    long = studio.book(ann, text="Chapter 1\n\n" + "Once there was a fox in a quiet village. " * 60)
+    r = studio.submit(ann, book=long)
+    assert r.status_code == 422 and [(p["code"], p["blocking"]) for p in r.json()["problems"]] == [
+        ("language_unsupported", True)]
+
+
 def test_an_ended_entry_can_be_removed_and_a_live_one_cannot(studio):
     running = studio.busy()
     ann, _ = studio.guest()

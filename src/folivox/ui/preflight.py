@@ -23,7 +23,10 @@ ENGINE_NOT_INSTALLED = "This engine isn't set up on the server yet. Ask the stud
 ENGINE_NOT_INSTALLED_OWNER = "This engine isn't set up yet. Choose it in the classic studio to install it."
 LICENCE_NEEDED = "This engine's licence hasn't been accepted on the server yet. Ask the studio's owner."
 LICENCE_NEEDED_OWNER = "This engine's licence hasn't been accepted yet. Choose it in the classic studio to accept it."
-MEMORY_BUSY = "The studio is busy right now. Try again in a few minutes."  # a guest's memory gate; the owner's has detail
+# Below this many letters of text the detected language may be wrong ("Ann's own tale." read as Czech), so a book in a
+# language the reader cannot read is told as a note there, a block only above it
+LANGUAGE_SURE_LETTERS = 1000
+MEMORY_BUSY = "The studio is busy right now. Try again in a few minutes."  # a guest's memory gate (the owner's: detail)
 NO_KEY = "The online service isn't connected yet. Ask the studio's owner."
 NO_KEY_OWNER = "Add the key in the classic studio, under Advanced settings, API keys."
 VOICE_UNKNOWN = "Pick a voice."
@@ -82,6 +85,7 @@ class Env:
     book_languages: Callable[[str, int], tuple[str, list[str]]]  # (book_id, depth) -> (its language, others most first)
     reads: Callable[[str, str], bool]  # (engine, language): the engine reads it here
     speaks: Callable[[str, str], bool]  # (engine, language): the engine reads a book written in it
+    book_letters: Callable[[str, int], int]  # (book_id, depth): letters of text, what its language was detected from
     language_name: Callable[[str], str]
     memory: Callable[[str], str | None]  # the memory gate's reason not to start a local engine
     estimate: Callable[[str, str, list[int], str, dict], Estimate]  # (book_id, engine, chapters, kind, options)
@@ -193,8 +197,9 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
 
     book_lang, others = env.book_languages(plan.book_id, int(options.get("depth", 2)))
     if not env.speaks(plan.engine, book_lang):
+        sure = env.book_letters(plan.book_id, int(options.get("depth", 2))) >= LANGUAGE_SURE_LETTERS
         problem("language_unsupported", f"This reader can't read {env.language_name(book_lang)}. Pick another reader.",
-                "pick_engine")
+                "pick_engine", blocking=sure)
     if entry is not None and not reason and entry.lang and entry.lang != book_lang:
         problem("voice_language", f"This voice speaks {env.language_name(entry.lang)}; your book is in "
                                   f"{env.language_name(book_lang)}.", "pick_voice", blocking=False)
@@ -303,13 +308,19 @@ def studio_env(state) -> Env:
 
         return saved.find(engine, voice) is not None
 
-    def book_languages(book_id: str, depth: int) -> tuple[str, list[str]]:
-        lang = state.book(book_id)["book"].lang
+    def letters_of(book_id: str, depth: int) -> dict[str, int]:
         letters: dict[str, int] = {}
         for used in state.core.language_use(book_id, depth)["used"].values():
             for code, n in used.items():
                 letters[code] = letters.get(code, 0) + n
-        return lang, [code for code in usage.significant(letters) if code != lang]
+        return letters
+
+    def book_languages(book_id: str, depth: int) -> tuple[str, list[str]]:
+        lang = state.book(book_id)["book"].lang
+        return lang, [code for code in usage.significant(letters_of(book_id, depth)) if code != lang]
+
+    def book_letters(book_id: str, depth: int) -> int:
+        return sum(letters_of(book_id, depth).values())
 
     def estimate(book_id: str, engine: str, chapters: list[int], kind: str, options: dict) -> Estimate:
         if not chapters:
@@ -326,5 +337,5 @@ def studio_env(state) -> Env:
     return Env(caps=engine_caps, voice=voice, voice_reason=lambda e, engine: voice_reason(e, engine, state.owners),
                installed=installed, weights_ready=weights_ready, licence_accepted=licence_accepted,
                key_present=key_present, saved_voice=saved_voice, book_languages=book_languages, reads=engine_reads,
-               speaks=engine_speaks,
+               speaks=engine_speaks, book_letters=book_letters,
                language_name=language_name, memory=memory, estimate=estimate, left=state.ledger.left)
