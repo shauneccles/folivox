@@ -323,9 +323,22 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                                                    'been used or has expired. Ask for a new one.</p>'), status_code=410)
         return start_session(request, state.sessions.create(person.id), SESSION_TTL)
 
+    def access_ended(request: Request) -> bool:
+        """The session cookie is a person's whose access the owner removed."""
+        cookie = request.cookies.get(cookie_name) or ""
+        pid = (state.sessions.person(cookie) or state.sessions.ended(cookie)) if cookie else None
+        person = state.people.get(pid) if pid else None
+        return person is not None and person.revoked
+
+    def login_page(request: Request) -> HTMLResponse:
+        """The token prompt; for a person whose access ended, the words that say so instead."""
+        if access_ended(request):
+            return HTMLResponse(ENDED_PAGE, status_code=403)
+        return HTMLResponse(LOGIN_PAGE.replace("<!--error-->", ""))
+
     def studio_page(request: Request):
         if request.scope.get("folivox.person") is None and network and not open_access:
-            return HTMLResponse(LOGIN_PAGE.replace("<!--error-->", ""))
+            return login_page(request)
         return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"))
 
     async def classic(request: Request):
@@ -344,7 +357,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         built = APP_STATIC / "index.html"
         if built.is_file():  # the new page, for the owner and for guests
             if request.scope.get("folivox.person") is None and network and not open_access:
-                return HTMLResponse(LOGIN_PAGE.replace("<!--error-->", ""))
+                return login_page(request)
             return HTMLResponse(built.read_text(encoding="utf-8"))
         person = request.scope.get("folivox.person")
         if person is not None and person.role == "guest":
@@ -2020,6 +2033,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         if person is not None and person.role == "guest" and (
                 path == "/classic" or (path.startswith("/api/") and path != "/api/ping"
                                        and not path.startswith("/api/v2/"))):
+            if path == "/classic" and "text/html" in request.headers.get("accept", ""):  # a browser, not a script
+                return HTMLResponse(OWNERS_PAGE, status_code=403)
             return JSONResponse({"error": "This part of the studio is for its owner"}, status_code=403)
         return None
 
@@ -2217,6 +2232,19 @@ body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1
 button{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0}</style></head>
 <body><h1>Folivox</h1><p>You've been invited to the narration studio.</p>
 <form method="post" action="{action}"><button>Open the studio</button></form></body></html>"""
+
+
+ENDED_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
+content="width=device-width"><title>Folivox</title><style>
+body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}</style></head>
+<body><h1>Folivox</h1><p>Your access to this studio has ended. Ask the studio's owner for a new link.</p></body></html>"""
+
+
+OWNERS_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
+content="width=device-width"><title>Folivox</title><style>
+body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}</style></head>
+<body><h1>Folivox</h1><p>This part of the studio is for its owner.</p><p><a href="/">Open the studio</a></p>
+</body></html>"""
 
 
 GUEST_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"

@@ -115,6 +115,12 @@ def test_guest_refused_on_classic_api(tmp_path):
 def test_guest_refused_on_classic_page(tmp_path):
     app, c, _ = guest(tmp_path)
     assert c.get("/classic").status_code == 403
+    assert c.get("/classic").json() == {"error": "This part of the studio is for its owner"}  # a script's call
+    page = c.get("/classic", headers={"Accept": "text/html,application/xhtml+xml"})  # a browser's navigation
+    assert page.status_code == 403 and page.headers["content-type"].startswith("text/html")
+    assert "This part of the studio is for its owner." in page.text and 'href="/"' in page.text
+    assert c.get("/api/books", headers={"Accept": "text/html"}).json() == {
+        "error": "This part of the studio is for its owner"}  # the API answers JSON whatever is asked
     owner = TestClient(app, base_url=BASE, follow_redirects=False, headers={"X-Folivox-Token": TOKEN})
     owner.cookies.set("folivox_session_8765", hmac.new(TOKEN.encode(), b"folivox-ui-cookie", "sha256").hexdigest())
     assert "<title>" in owner.get("/classic").text and owner.get("/classic").text == owner.get("/").text
@@ -132,8 +138,26 @@ def test_revoked_guest_cookie_is_401(tmp_path):
     app.state.ui.people.revoke(person.id)
     assert c.get("/api/v2/me").status_code == 401  # revoked at once
     assert app.state.ui.sessions.end_all(person.id) == 1
+    assert app.state.ui.sessions.end_all(person.id) == 0  # ended once
     assert c.get("/api/v2/me").status_code == 401
-    assert "Enter your access token." in c.get("/").text
+
+
+ENDED = "Your access to this studio has ended. Ask the studio's owner for a new link."
+
+
+def test_a_revoked_guest_is_told_their_access_ended_not_asked_for_a_token(tmp_path):
+    app, c, person = guest(tmp_path)
+    owner = TestClient(app, base_url=BASE, follow_redirects=False, headers={"X-Folivox-Token": TOKEN})
+    assert owner.delete(f"/api/v2/people/{person.id}").status_code == 200
+    for path in ("/", "/classic"):
+        page = c.get(path, headers={"Accept": "text/html"})
+        assert ENDED in page.text and 'name="token"' not in page.text, path
+    assert c.get("/api/v2/me").status_code == 401  # the API still says 401
+    stranger = TestClient(app, base_url=BASE, follow_redirects=False)
+    stranger.cookies.set("folivox_session_8765", "never-a-session")
+    assert 'name="token"' in stranger.get("/").text and ENDED not in stranger.get("/").text
+    _, other, _ = guest(tmp_path / "other")  # a guest still in: the studio, never the ended page
+    assert ENDED not in other.get("/").text
 
 
 def test_sessions_expire_and_persist(tmp_path):

@@ -26,7 +26,7 @@ class Sessions:
         self.path = Path(path)
         self.clock = clock
         self._lock = threading.Lock()
-        self._sessions: dict[str, dict] = {}  # sha256(sid) -> {"pid", "expires"}
+        self._sessions: dict[str, dict] = {}  # sha256(sid) -> {"pid", "expires"[, "ended": True]}
         self._load()
 
     def _load(self) -> None:
@@ -55,21 +55,31 @@ class Sessions:
         return sid
 
     def person(self, sid: str) -> str | None:
-        """The person id the cookie value stands for; None when unknown or expired."""
+        """The person id the cookie value stands for; None when unknown, expired or ended."""
         with self._lock:
             s = self._sessions.get(_hash(sid))
-            if s is None or s["expires"] <= self.clock():
+            if s is None or s.get("ended") or s["expires"] <= self.clock():
+                return None
+            return s["pid"]
+
+    def ended(self, sid: str) -> str | None:
+        """The person whose access this cookie value stood for, when it was ended (and has not expired since)."""
+        with self._lock:
+            s = self._sessions.get(_hash(sid))
+            if s is None or not s.get("ended") or s["expires"] <= self.clock():
                 return None
             return s["pid"]
 
     def end_all(self, pid: str) -> int:
+        """End every live session of the person; each is kept as ended until it would have expired, so the browser
+        that holds it can be told its access ended."""
         with self._lock:
-            keep = {h: s for h, s in self._sessions.items() if s["pid"] != pid}
-            ended = len(self._sessions) - len(keep)
-            if ended:
-                self._sessions = keep
+            live = [s for s in self._sessions.values() if s["pid"] == pid and not s.get("ended")]
+            for s in live:
+                s["ended"] = True
+            if live:
                 self._save()
-            return ended
+            return len(live)
 
 
 def person_of(request: Request) -> Person:
