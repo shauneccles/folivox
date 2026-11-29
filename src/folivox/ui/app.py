@@ -16,6 +16,7 @@ import time
 import urllib.parse
 import uuid
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
 
 from platformdirs import user_data_dir
@@ -274,8 +275,13 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         """For container health checks: no token, and nothing but "the server answers"."""
         return JSONResponse({"ok": True})
 
+    async def join_page(request: Request):
+        """What an invitation link opens. It redeems nothing: link previews and scanners fetch links too."""
+        action = "/join/" + urllib.parse.quote(request.path_params["code"], safe="")
+        return HTMLResponse(JOIN_PAGE.replace("{action}", action))
+
     async def join(request: Request):
-        """An invitation link: trade the single-use code for a session cookie of the invited person."""
+        """The invited person's button: trade the single-use code for a session cookie."""
         person = state.people.redeem(request.path_params["code"])
         if person is None:
             return HTMLResponse(LOGIN_PAGE.replace("<!--error-->", '<p class="err">This invitation link has already '
@@ -1961,7 +1967,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     routes = [
         Route("/", index),
         Route("/classic", classic),
-        Route("/join/{code}", join),
+        Route("/join/{code}", join_page),
+        Route("/join/{code}", join, methods=["POST"]),
         Route("/healthz", health),
         Route("/api/v2/me", me),
         Route("/login", login, methods=["POST"]),
@@ -2080,30 +2087,43 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
 
 
 class _Throttle:
-    """Wrong-token counter for the network mode: ``LIMIT`` misses within ``WINDOW`` seconds lock token checks for
-    ``LOCK`` seconds. One counter for everyone (behind a proxy every client has the proxy's address); a request with
-    a valid session cookie does not go through it, so the owner is only held up while someone is guessing."""
+    """Wrong-token counter for the network mode. Per client (see ``_client_key``): ``LIMIT`` misses within
+    ``WINDOW`` seconds lock that client's token checks for ``LOCK`` seconds. A request with a valid session cookie
+    does not go through it. Because the client key comes from a header anyone can set, ``GLOBAL_LIMIT`` misses from
+    all clients within ``WINDOW`` lock token checks for everyone. At most ``KEEP`` clients are remembered; the
+    least recently wrong are forgotten first."""
 
     LIMIT, WINDOW, LOCK = 10, 60.0, 300
-    KEEP = 4096  # clients remembered at once
+    GLOBAL_LIMIT = 50
+    KEEP = 4096
 
     def __init__(self):
-        self.misses: dict[str, list[float]] = {}
+        self.misses: OrderedDict[str, list[float]] = OrderedDict()
         self.until: dict[str, float] = {}
+        self.all_misses: list[float] = []
+        self.all_until = 0.0
 
     def locked(self, key: str) -> bool:
-        return time.monotonic() < self.until.get(key, 0.0)
+        now = time.monotonic()
+        return now < self.all_until or now < self.until.get(key, 0.0)
 
     def fail(self, key: str) -> None:
         now = time.monotonic()
-        if len(self.misses) + len(self.until) > self.KEEP:
-            self.misses = {k: v for k, v in self.misses.items() if now - v[-1] < self.WINDOW}
-            self.until = {k: t for k, t in self.until.items() if t > now}
-        misses = [t for t in self.misses.get(key, []) if now - t < self.WINDOW] + [now]
-        if len(misses) >= self.LIMIT:
+        self.all_misses = [t for t in self.all_misses if now - t < self.WINDOW] + [now]
+        if len(self.all_misses) >= self.GLOBAL_LIMIT:
+            self.all_until, self.all_misses = now + self.LOCK, []
+        mine = [t for t in self.misses.pop(key, []) if now - t < self.WINDOW] + [now]
+        if len(mine) >= self.LIMIT:
+            self.until.pop(key, None)
             self.until[key] = now + self.LOCK
-            misses = []
-        self.misses[key] = misses
+            if len(self.until) > self.KEEP:
+                self.until = {k: t for k, t in self.until.items() if t > now}
+                while len(self.until) > self.KEEP:
+                    del self.until[next(iter(self.until))]
+            return
+        self.misses[key] = mine  # most recent last
+        while len(self.misses) > self.KEEP:
+            self.misses.popitem(last=False)
 
 
 def _client_key(request: Request) -> str:
@@ -2119,6 +2139,14 @@ input,button{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:
 <body><h1>Folivox</h1><p>Enter your access token.</p><!--error-->
 <form method="post" action="/login"><input type="password" name="token" autocomplete="current-password" autofocus
 required><button>Open the studio</button></form></body></html>"""
+
+
+JOIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
+content="width=device-width"><title>Folivox</title><style>
+body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}
+button{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0}</style></head>
+<body><h1>Folivox</h1><p>You've been invited to the narration studio.</p>
+<form method="post" action="{action}"><button>Open the studio</button></form></body></html>"""
 
 
 GUEST_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"

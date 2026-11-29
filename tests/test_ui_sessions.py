@@ -27,7 +27,7 @@ def guest(tmp_path):
     """An app, a client signed in as a freshly invited guest, and the guest."""
     app, c = make(tmp_path)
     person, code = app.state.ui.people.invite("Ann")
-    assert c.get(f"/join/{code}").status_code == 303
+    assert c.post(f"/join/{code}").status_code == 303
     return app, c, person
 
 
@@ -49,16 +49,28 @@ def test_old_hmac_cookie_is_owner(tmp_path):
 def test_join_sets_cookie_once(tmp_path):
     app, c = make(tmp_path)
     person, code = app.state.ui.people.invite("Ann")
-    first = c.get(f"/join/{code}")
+    page = c.get(f"/join/{code}")  # opening the link redeems nothing
+    assert page.status_code == 200 and "You've been invited to the narration studio." in page.text
+    assert f'action="/join/{code}"' in page.text and "Open the studio" in page.text
+    assert "set-cookie" not in page.headers and c.get(f"/join/{code}").status_code == 200
+    first = c.post(f"/join/{code}")
     assert first.status_code == 303 and first.headers["location"] == "/"
     cookie = first.headers["set-cookie"]
     assert "folivox_session_8765=" in cookie and f"Max-Age={SESSION_TTL}" in cookie
     assert "HttpOnly" in cookie and "SameSite=strict" in cookie.replace("samesite", "SameSite")
     assert c.get("/api/v2/me").json() == {"id": person.id, "name": "Ann", "role": "guest"}
-    second = c.get(f"/join/{code}")
-    assert "folivox_session_8765" not in second.headers.get("set-cookie", "")
+    second = c.post(f"/join/{code}")
+    assert second.status_code == 410 and "folivox_session_8765" not in second.headers.get("set-cookie", "")
     assert USED in second.text and "Enter your access token." in second.text
-    assert c.get("/join/not-a-code").text.count(USED) == 1
+    assert c.post("/join/not-a-code").text.count(USED) == 1
+
+
+def test_join_from_another_site_is_refused(tmp_path):
+    app, c = make(tmp_path)
+    _, code = app.state.ui.people.invite("Ann")
+    r = c.post(f"/join/{code}", headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403 and "set-cookie" not in r.headers
+    assert c.post(f"/join/{code}", headers={"Origin": BASE}).status_code == 303  # the code was not spent
 
 
 def _classic_paths(app):
@@ -128,6 +140,32 @@ def test_throttle_keys_on_cf_connecting_ip(tmp_path):
     right = {"X-Folivox-Token": TOKEN}
     assert c.get("/api/v2/me", headers={**right, "CF-Connecting-IP": "1.1.1.1"}).status_code == 429
     assert c.get("/api/v2/me", headers={**right, "CF-Connecting-IP": "2.2.2.2"}).status_code == 200
+
+
+def test_many_clients_together_lock_everyone(tmp_path):
+    _, c = make(tmp_path)
+    for i in range(50):
+        c.get("/api/v2/me", headers={"X-Folivox-Token": "wrong-" + "x" * 20, "CF-Connecting-IP": f"10.9.{i}.1"})
+    assert c.get("/api/v2/me", headers={"X-Folivox-Token": TOKEN, "CF-Connecting-IP": "9.9.9.9"}
+                 ).status_code == 429
+
+
+def test_throttle_table_is_bounded_and_fast():
+    import time
+
+    from folivox.ui.app import _Throttle
+
+    t = _Throttle()
+    for _ in range(_Throttle.LIMIT):
+        t.fail("locked-one")
+    assert t.locked("locked-one")
+    start = time.perf_counter()
+    for i in range(20_000):
+        t.all_misses.clear()  # keep the global ceiling out of this test
+        t.fail(f"k{i}")
+    assert time.perf_counter() - start < 1.0
+    assert len(t.misses) <= _Throttle.KEEP and len(t.until) <= _Throttle.KEEP
+    assert t.locked("locked-one")
 
 
 def test_throttle_without_header_keys_on_the_peer(tmp_path):
