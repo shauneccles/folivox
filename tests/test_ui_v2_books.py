@@ -1,0 +1,124 @@
+"""People's books on /api/v2: the same file is a book per person, and nobody sees another person's."""
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("starlette")
+pytest.importorskip("multipart")
+from starlette.testclient import TestClient  # noqa: E402
+
+from folivox.ui.app import create_app  # noqa: E402
+
+TOKEN = "network-token-0123456789"
+BASE = "http://192.168.1.20:8765"
+OWNER = {"X-Folivox-Token": TOKEN}
+BOOK = ("Tale.txt", ("A short tale.\n\nOnce there was a fox. " * 20).encode())
+
+
+def make(tmp_path):
+    app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True,
+                     render=lambda b, o, e: o.output)
+    return app, TestClient(app, base_url=BASE, follow_redirects=False)
+
+
+def guest_client(app, name):
+    person, code = app.state.ui.people.invite(name)
+    c = TestClient(app, base_url=BASE, follow_redirects=False)
+    assert c.post(f"/join/{code}").status_code == 303
+    return c, person
+
+
+def upload(c, headers=None):
+    r = c.post("/api/v2/books", files={"file": BOOK}, headers=headers or {})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def ids(c, headers=None):
+    return {b["book_id"] for b in c.get("/api/v2/books", headers=headers or {}).json()["books"]}
+
+
+def test_same_file_two_people_two_books(tmp_path):
+    app, owner = make(tmp_path)
+    ann, ann_p = guest_client(app, "Ann")
+    bob, _ = guest_client(app, "Bob")
+    a, b, o = upload(ann), upload(bob), upload(owner, OWNER)
+    assert len({a["book_id"], b["book_id"], o["book_id"]}) == 3
+    assert a["person"] == {"id": ann_p.id, "name": "Ann"} and o["person"]["id"] == "owner"
+    assert app.state.ui.owners.owner_of("book", a["book_id"]) == ann_p.id
+
+
+def test_guest_lists_only_own_books(tmp_path):
+    app, owner = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bob, _ = guest_client(app, "Bob")
+    a, b = upload(ann), upload(bob)
+    upload(owner, OWNER)
+    assert ids(ann) == {a["book_id"]} and ids(bob) == {b["book_id"]}
+
+
+def test_owner_lists_all_with_person(tmp_path):
+    app, owner = make(tmp_path)
+    ann, ann_p = guest_client(app, "Ann")
+    a, o = upload(ann), upload(owner, OWNER)
+    books = {b["book_id"]: b for b in owner.get("/api/v2/books", headers=OWNER).json()["books"]}
+    assert set(books) == {a["book_id"], o["book_id"]}
+    assert books[a["book_id"]]["person"] == {"id": ann_p.id, "name": "Ann"}
+    assert books[o["book_id"]]["person"] == {"id": "owner", "name": "Owner"}
+    assert books[a["book_id"]]["title"]
+
+
+def test_preexisting_books_are_owners(tmp_path):
+    app, owner = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    classic = owner.post("/api/books", files={"file": BOOK}, headers=OWNER).json()["book_id"]
+    assert classic in ids(owner, OWNER)
+    assert classic not in ids(ann)
+    assert upload(ann)["book_id"] != classic  # the guest's copy of the same file is their own
+
+
+def test_pasted_text_belongs_to_the_guest(tmp_path):
+    app, _ = make(tmp_path)
+    ann, ann_p = guest_client(app, "Ann")
+    r = ann.post("/api/v2/books/text", json={"title": "Note", "text": "Hello there. " * 10})
+    assert r.status_code == 200 and r.json()["person"]["id"] == ann_p.id
+    assert ids(ann) == {r.json()["book_id"]}
+    assert ann.post("/api/v2/books/text", json={"text": " "}).status_code == 400
+
+
+ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/meta"), ("PUT", "/meta"), ("GET", "/pronounce"),
+          ("PUT", "/pronounce"), ("GET", "/cover"), ("GET", "/audio"), ("GET", "/chapters")]
+
+
+@pytest.mark.parametrize("method,suffix", ROUTES)
+def test_route_matrix_hides_other_peoples_books(tmp_path, method, suffix):
+    app, owner = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bob, _ = guest_client(app, "Bob")
+    theirs, owners = upload(bob)["book_id"], upload(owner, OWNER)["book_id"]
+    body = {"text": ""} if suffix == "/pronounce" else {}
+    send = {"json": body} if method == "PUT" else {}
+    for bid in (theirs, owners):
+        r = ann.request(method, f"/api/v2/books/{bid}{suffix}", **send)
+        assert r.status_code == 404 and r.json() == {"error": "Not found"}, (bid, r.text)
+    if suffix not in ("/cover", "/audio"):  # these are a 404 of their own for a book with none yet
+        own = upload(ann)["book_id"]
+        r = ann.request(method, f"/api/v2/books/{own}{suffix}", **send)
+        assert r.status_code == 200, r.text
+
+
+def test_owner_reads_a_guests_book(tmp_path):
+    app, owner = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    assert owner.get(f"/api/v2/books/{bid}/chapters", headers=OWNER).status_code == 200
+    assert owner.get(f"/api/v2/books/{bid}", headers=OWNER).json()["person"]["name"] == "Ann"
+
+
+def test_delete_drops_ownership(tmp_path):
+    app, _ = make(tmp_path)
+    ann, ann_p = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    assert ann.delete(f"/api/v2/books/{bid}").status_code == 200
+    assert ids(ann) == set() and app.state.ui.owners.ids_of("book", ann_p.id) == set()
+    assert ann.get(f"/api/v2/books/{bid}").status_code == 404

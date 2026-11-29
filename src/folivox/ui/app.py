@@ -30,11 +30,12 @@ from folivox import voices as catalog
 from folivox.book import BlockKind
 from folivox.pipeline import QA_LEVELS, RenderOptions
 from folivox.text import pronounce as pronunciations
-from folivox.ui import PRIVATE_NETS, fish_routes, lifecycle, markup_routes, outputs, runtime_routes
+from folivox.ui import PRIVATE_NETS, fish_routes, lifecycle, markup_routes, outputs, runtime_routes, v2_routes
 from folivox.ui.core import StudioCore
 from folivox.ui.jobs import JobManager, chapter_files
+from folivox.ui.ownership import Owners
 from folivox.ui.people import People, Person
-from folivox.ui.sessions import SESSION_TTL, Sessions, person_of
+from folivox.ui.sessions import SESSION_TTL, Sessions
 
 STATIC = Path(__file__).parent / "static"
 # Bumped when the page starts using a route that servers started before the update do not have: the page asks
@@ -204,6 +205,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     nets = allowed_nets or [ipaddress.ip_network(n) for n in PRIVATE_NETS]
     state = State(data_dir or Path(user_data_dir("folivox", appauthor=False)) / "ui", render)
     state.people = People(state.data_dir / "people.json")
+    state.owners = Owners(state.data_dir / "owners.json")
     state.sessions = Sessions(state.data_dir / "sessions.json")
     fish_install = fish_routes.Install()
     native_install = fish_routes.Install()
@@ -296,10 +298,6 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     async def classic(request: Request):
         """The upstream page, for the owner only (check refuses guests)."""
         return studio_page(request)
-
-    async def me(request: Request):
-        p = person_of(request)
-        return JSONResponse({"id": p.id, "name": p.name, "role": p.role})
 
     async def index(request: Request):
         given = request.query_params.get("token")
@@ -1970,7 +1968,6 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         Route("/join/{code}", join_page),
         Route("/join/{code}", join, methods=["POST"]),
         Route("/healthz", health),
-        Route("/api/v2/me", me),
         Route("/login", login, methods=["POST"]),
         Route("/i18n/{code}.json", i18n_catalog),
         Route("/api/ping", ping),
@@ -2041,6 +2038,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         *fish_routes.routes(ApiError, fish_install, lambda: state.manager.busy()),
         *runtime_routes.routes(ApiError, native_install, lambda: state.manager.busy()),
         *markup_routes.routes(ApiError, state, services),
+        *v2_routes.routes(ApiError, state),
     ]
     app = Starlette(routes=routes, exception_handlers={ApiError: api_error, ValueError: bad_request,
                                                       TypeError: bad_request, KeyError: bad_request})
