@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ApiProvider, type Api } from "../api/client";
 import type { Voice } from "../api/types";
@@ -9,10 +9,10 @@ const voice = (id: string, name: string, lang: string, gender = "f", over: Parti
   id, name, gender, lang, kind: "bundled", mine: false, usable: true, reason: null, person: null, peaks: [], seconds: 3, ...over,
 });
 
-function show(voices: Voice[], lang?: string, viewerId?: string, chosen = "") {
+function show(voices: Voice[], lang?: string, viewerId?: string, chosen = "", guest = false) {
   render(
     <ApiProvider api={{ voiceSample: (id: string) => "/s/" + id } as unknown as Api}>
-      <VoiceList voices={voices} voice={chosen} onVoice={() => {}} lang={lang} viewerId={viewerId} />
+      <VoiceList voices={voices} voice={chosen} onVoice={() => {}} lang={lang} viewerId={viewerId} guest={guest} />
     </ApiProvider>,
   );
   return screen.getAllByRole("radio").map((r) => r.closest("li")!.textContent);
@@ -31,7 +31,24 @@ describe("VoiceList", () => {
     expect(rows[1]).toBe("Bella English · Female");
   });
 
-  it("shows the person's own voices and the book's language; other languages wait under More voices", () => {
+  it("a guest's list drops the (LibriVox) suffix; the owner's keeps it", () => {
+    const rows = show([voice("a", "Russian female · RussLib (LibriVox)", "ru"), voice("b", "Kalynda (LibriVox)", "en")],
+      undefined, undefined, "", true);
+    expect(rows).toEqual(["RussLib Russian · Female", "Kalynda English · Female"]);
+  });
+
+  it("voices the reader can't use are one line with how many and why, and no names", () => {
+    const why = "Online engines use their own voices.";
+    show([voice("a", "Anna", "en"), voice("x", "Xena", "en", "f", { usable: false, reason: why }),
+      voice("y", "Yuri", "ru", "m", { usable: false, reason: why })], "en");
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.more }));
+    expect(screen.getByText(copy.voice.cantUseCount(2, why))).toBeTruthy();
+    expect(copy.voice.cantUseCount(2, why)).toBe("2 voices can't be used with this reader: Online engines use their own voices.");
+    expect(copy.voice.cantUseCount(1, why)).toBe("1 voice can't be used with this reader: Online engines use their own voices.");
+    expect(screen.queryByText(/Xena|Yuri/)).toBeNull();
+  });
+
+  it("shows the person's own voices and the book's language; other languages wait under More voices", async () => {
     const rows = show([
       voice("a", "Anna", "de"), voice("b", "Ben", "en"), voice("c", "Ivan", "ru"), voice("d", "Cara", "en"),
       voice("m", "Mine", "ru", "f", { mine: true }),
@@ -39,8 +56,13 @@ describe("VoiceList", () => {
     expect(rows.length).toBeGreaterThanOrEqual(3);
     expect(shown()).toEqual(["Mine", "Ben", "Cara"]);
     fireEvent.click(screen.getByRole("button", { name: copy.voice.more }));
-    expect(screen.getByText(copy.voice.otherLanguages)).toBeTruthy();
-    expect(shown()).toEqual(["Mine", "Ben", "Cara", "Anna", "Ivan"]); // still choosable
+    // one other language at a time: the first one present, then whichever is chosen
+    const language = screen.getByRole("combobox", { name: copy.voice.language });
+    expect(language.textContent).toBe("German");
+    expect(shown()).toEqual(["Mine", "Ben", "Cara", "Anna"]); // still choosable
+    fireEvent.click(language);
+    fireEvent.click(await screen.findByRole("option", { name: "Russian", hidden: true }));
+    await waitFor(() => expect(shown()).toEqual(["Mine", "Ben", "Cara", "Ivan"]));
   });
 
   it("a voice picked from another language stays in view once chosen", () => {

@@ -69,6 +69,12 @@ export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onO
   const capInput = useRef<HTMLInputElement>(null);
   const set = (change: Partial<Choices>) => onChoices({ ...choices, ...change });
   const showCap = owner && !!caps?.paid;
+  // what the button names: the reader's own choices and the book's pronunciations, not the options every reader has
+  const shownHere = [
+    ...(caps?.speed ? [copy.make.moreParts.speed] : []),
+    ...(showCap ? [copy.make.moreParts.cap] : []),
+    ...(bookId ? [copy.make.moreParts.pronunciations] : []),
+  ];
 
   useEffect(() => {
     if (focusCap > 0 && open) capInput.current?.focus();
@@ -76,7 +82,7 @@ export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onO
 
   return (
     <Collapsible open={open} onOpenChange={(next) => onOpen(next)}>
-      <CollapsibleTrigger>{copy.make.more}</CollapsibleTrigger>
+      <CollapsibleTrigger>{copy.make.more(shownHere)}</CollapsibleTrigger>
       <CollapsiblePanel keepMounted>
         {caps?.speed ? <Choice label={copy.make.speed} value={choices.speed} labels={copy.make.speeds} onChange={(speed) => set({ speed })} /> : null}
         {caps?.quality_check ? <Tick checked={choices.qa} onChange={(qa) => set({ qa })} label={copy.make.quality} /> : null}

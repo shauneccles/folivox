@@ -9,9 +9,16 @@ export interface EngineChangeHandle {
   open(): void;
 }
 
-/** The readers a person may pick: a paid one is left out once their allowance is spent (`left` 0; null: no limit). */
-export function engineChoices(engines: EngineCaps[], left: number | null): EngineCaps[] {
-  return left === 0 ? engines.filter((e) => !e.paid) : engines;
+/** The readers a person may pick: a paid one is left out once their allowance is spent (`left` 0; null: no limit), and
+ *  a guest's list has only the readers that can run now. The owner sees every one, labelled (see readerLabel). */
+export function engineChoices(engines: EngineCaps[], left: number | null, owner = false): EngineCaps[] {
+  return engines.filter((e) => (left !== 0 || !e.paid) && (owner || e.ready));
+}
+
+/** A reader's name in the owner's choice: one that can't run yet says what it lacks. */
+export function readerLabel(e: EngineCaps, owner: boolean): string {
+  if (!owner || e.ready) return e.label;
+  return e.local ? copy.voice.notSetUp(e.label) : copy.voice.needsKey(e.label);
 }
 
 interface Props {
@@ -19,20 +26,22 @@ interface Props {
   engines: EngineCaps[];
   /** What is left of the person's allowance; null: no limit. */
   left: number | null;
+  /** The owner also sees the readers that can't run yet, labelled with what they lack. */
+  owner?: boolean;
   engine: string;
   onEngine: (engine: string) => void;
 }
 
 /** The readers a person could switch to: the choices other than the one in use (the current reader may be paid and
  *  no longer offered, so a lone free reader still counts). */
-export function otherChoices(engines: EngineCaps[], left: number | null, engine: string): EngineCaps[] {
-  return engineChoices(engines, left).filter((e) => e.name !== engine);
+export function otherChoices(engines: EngineCaps[], left: number | null, engine: string, owner = false): EngineCaps[] {
+  return engineChoices(engines, left, owner).filter((e) => e.name !== engine);
 }
 
 /** The reader line; with another reader to pick it has a Change link that opens the choice. */
-export function EngineChange({ ref, engines: all, left, engine, onEngine }: Props) {
-  const engines = engineChoices(all, left);
-  const another = otherChoices(all, left, engine).length > 0;
+export function EngineChange({ ref, engines: all, left, owner = false, engine, onEngine }: Props) {
+  const engines = engineChoices(all, left, owner);
+  const another = otherChoices(all, left, engine, owner).length > 0;
   const [open, setOpen] = useState(false);
   const [focus, setFocus] = useState(0);
   const choice = useRef<HTMLDivElement>(null);
@@ -52,7 +61,7 @@ export function EngineChange({ ref, engines: all, left, engine, onEngine }: Prop
   return (
     <div>
       <p>
-        {caps ? copy.voice.reader(caps.label) : null}{" "}
+        {caps ? copy.voice.reader(readerLabel(caps, owner)) : null}{" "}
         {another ? (
           <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}>{copy.voice.change}</button>
         ) : null}
@@ -62,7 +71,7 @@ export function EngineChange({ ref, engines: all, left, engine, onEngine }: Prop
           <Field>
             <FieldLabel>{copy.voice.readerField}</FieldLabel>
             <Select
-              items={engines.map((e) => ({ value: e.name, label: e.label }))}
+              items={engines.map((e) => ({ value: e.name, label: readerLabel(e, owner) }))}
               value={engine}
               onValueChange={(next) => {
                 if (next) {
@@ -73,7 +82,7 @@ export function EngineChange({ ref, engines: all, left, engine, onEngine }: Prop
             >
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                {engines.map((e) => <SelectItem key={e.name} value={e.name}>{e.label}</SelectItem>)}
+                {engines.map((e) => <SelectItem key={e.name} value={e.name}>{readerLabel(e, owner)}</SelectItem>)}
               </SelectContent>
             </Select>
           </Field>

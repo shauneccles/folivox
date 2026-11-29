@@ -8,11 +8,11 @@ import { MakeStep } from "./MakeStep";
 
 const COSY: EngineCaps = {
   name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded", "designed", "public"],
-  speed: true, device: true, quality_check: true,
+  speed: true, device: true, quality_check: true, ready: true, why: null,
 };
 const FISH: EngineCaps = { ...COSY, name: "fish-s2", label: "Fish S2 Pro", voice_kinds: ["recorded", "designed"], speed: false, device: false };
 const ONLINE: EngineCaps = {
-  name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [], speed: false, device: false, quality_check: false,
+  name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [], speed: false, device: false, quality_check: false, ready: true, why: null,
 };
 
 const GUEST: Me = {
@@ -38,7 +38,7 @@ function fake(extra: Partial<Api> = {}): Api {
     events: () => () => {},
     cancelJob: async (id: string) => entry({ id, state: "cancelled", error: "Stopped." }),
     jobChapter: (id: string, n: number) => `/api/v2/jobs/${id}/chapters/${n}`,
-    bookAudio: (id: string) => `/api/v2/books/${id}/audio`,
+    jobDownload: (id: string) => `/api/v2/jobs/${id}/download`,
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     ...extra,
   } as unknown as Api;
@@ -57,6 +57,7 @@ function make(api: Api, over: Partial<Props> = {}) {
   return { ...view, again: (more: Partial<Props>) => view.rerender(<ApiProvider api={api}><MakeStep {...props} {...more} /></ApiProvider>) };
 }
 
+const moreButton = () => screen.getByRole("button", { name: /^More options/ });
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const enabled = () => waitFor(() => expect(button(copy.make.render).disabled).toBe(false));
 
@@ -102,10 +103,12 @@ describe("MakeStep", () => {
       fireEvent.click(button(copy.make.fixes[code]));
       expect(onFix).toHaveBeenLastCalledWith(code);
     }
-    // the cost tick is this step's own
+    // the cost tick is the fix for an unconfirmed cost: no second line, no Agree button
     const tick = screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4, 0.4) });
     expect(tick.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(button(copy.make.fixes.confirm_cost));
+    expect(screen.queryByText("This costs about $0.40. Tick to confirm.")).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.make.fixes.confirm_cost })).toBeNull();
+    fireEvent.click(tick);
     expect(tick.getAttribute("aria-checked")).toBe("true");
     await waitFor(() => expect(preflight).toHaveBeenLastCalledWith(expect.objectContaining({ confirm_cost: true })));
     // so is the spending cap, behind More options
@@ -130,7 +133,7 @@ describe("MakeStep", () => {
 
   it("free local summary shows \"free\"; paid shows \"$\" and cost tick problem", async () => {
     const view = make(fake());
-    expect(await screen.findByText("2 chapters · about 34 min · free")).toBeTruthy();
+    expect(await screen.findByText("2 chapters · about 34 min · free · read by Bella")).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: /pay/ })).toBeNull();
     view.unmount();
 
@@ -138,8 +141,8 @@ describe("MakeStep", () => {
     const paid = make(fake({ preflight: async () => ({ problems: [tick], estimate: { seconds: 2040, usd: 0.4 } }) }), {
       me: { ...GUEST, engines: [ONLINE] }, engine: "openai", voice: "alloy", voiceName: "Alloy",
     });
-    expect(await screen.findByText("2 chapters · about 34 min · about $0.40")).toBeTruthy();
-    expect(screen.getByText(tick.message)).toBeTruthy();
+    expect(await screen.findByText("2 chapters · about 34 min · about $0.40 · read by Alloy")).toBeTruthy();
+    expect(screen.queryByText(tick.message)).toBeNull(); // the tick says it
     expect(screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4, 0.4) }).getAttribute("aria-checked")).toBe("false");
     expect(button(copy.make.render).disabled).toBe(true);
     paid.unmount();
@@ -148,14 +151,14 @@ describe("MakeStep", () => {
     make(fake({ preflight: async () => ({ problems: [unknown], estimate: { seconds: 2040, usd: null } }) }), {
       me: { ...GUEST, engines: [ONLINE] }, engine: "openai", voice: "alloy", voiceName: "Alloy",
     });
-    expect(await screen.findByText("2 chapters · about 34 min · price unknown")).toBeTruthy();
+    expect(await screen.findByText("2 chapters · about 34 min · price unknown · read by Alloy")).toBeTruthy();
     expect(screen.queryByText(/\$0\.00/)).toBeNull();
   });
 
   it("More options hides Speed for fish-s2", async () => {
     const me = { ...GUEST, engines: [COSY, FISH] };
     const view = make(fake(), { me });
-    fireEvent.click(await screen.findByRole("button", { name: copy.make.more }));
+    fireEvent.click(moreButton());
     expect(await screen.findByRole("combobox", { name: copy.make.speed })).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: copy.make.quality })).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: copy.make.mp3 })).toBeTruthy();
@@ -169,7 +172,7 @@ describe("MakeStep", () => {
 
   it("the owner gets the spending cap on a paid engine, and no Device choice anywhere", async () => {
     const view = make(fake(), { me: OWNER });
-    fireEvent.click(await screen.findByRole("button", { name: copy.make.more }));
+    fireEvent.click(moreButton());
     expect(await screen.findByRole("combobox", { name: copy.make.speed })).toBeTruthy();
     expect(screen.queryByLabelText(copy.make.cap)).toBeNull();
     expect(screen.queryByLabelText("Device")).toBeNull();
@@ -183,7 +186,7 @@ describe("MakeStep", () => {
     const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
     const submitJob = vi.fn(async (_p: PlanBody) => entry());
     make(fake({ preflight, submitJob }));
-    fireEvent.click(await screen.findByRole("button", { name: copy.make.more }));
+    fireEvent.click(moreButton());
     fireEvent.click(await screen.findByRole("checkbox", { name: copy.make.mp3 }));
     await waitFor(() => expect(preflight).toHaveBeenLastCalledWith(expect.objectContaining({ options: { mp3: true } })));
     await enabled();
@@ -212,13 +215,13 @@ describe("MakeStep", () => {
       ? Promise.resolve({ problems: [], estimate: FREE })
       : new Promise<{ problems: Problem[]; estimate: typeof FREE }>((r) => { releases.push(r); })));
     const view = make(fake({ preflight }), { chapters: [1, 2] });
-    expect(await screen.findByText("2 chapters · about 34 min · free")).toBeTruthy();
+    expect(await screen.findByText("2 chapters · about 34 min · free · read by Bella")).toBeTruthy();
     view.again({ chapters: [1] });
     await waitFor(() => expect(calls).toBeGreaterThan(2));
     expect(screen.queryByText(/^1 chapter ·/)).toBeNull();
-    expect(screen.getByText("2 chapters · about 34 min · free")).toBeTruthy();
+    expect(screen.getByText("2 chapters · about 34 min · free · read by Bella")).toBeTruthy();
     for (const release of releases) release({ problems: [], estimate: { seconds: 1000, usd: 0 } });
-    expect(await screen.findByText("1 chapter · about 17 min · free")).toBeTruthy();
+    expect(await screen.findByText("1 chapter · about 17 min · free · read by Bella")).toBeTruthy();
   });
 
   it("queued entry shows position text", async () => {
@@ -318,8 +321,9 @@ describe("MakeStep", () => {
   it("a finished audiobook offers its download", async () => {
     make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1" })] }));
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });
-    const link = await within(list).findByRole("link", { name: copy.make.download("Moby") });
-    expect(link.getAttribute("href")).toBe("/api/v2/books/b1/audio");
+    const link = await within(list).findByRole("link", { name: copy.make.download("Moby", false) });
+    expect(link.getAttribute("href")).toBe("/api/v2/jobs/e1/download"); // this job's own audio, not the book's newest
+    expect(link.textContent).toBe(copy.make.downloadText);
   });
 
   it("preview player labels the voice it was made with after the voice changed", async () => {
@@ -466,7 +470,7 @@ describe("MakeStep", () => {
     await waitFor(() => expect(button(copy.make.preview).disabled).toBe(false));
     expect(button(copy.make.render).disabled).toBe(true);
     expect(preflight.mock.calls.map(([p]) => p.kind).sort()).toEqual(["preview", "render"]); // one each, after one change
-    expect(screen.getByText("2 chapters · about 34 min · about $3.00")).toBeTruthy(); // the summary is the render's
+    expect(screen.getByText("2 chapters · about 34 min · about $3.00 · read by Alloy")).toBeTruthy(); // the render's
   });
 
   it("a preview's blocking problem is never shown as the render's note", async () => {
@@ -490,50 +494,186 @@ describe("MakeStep", () => {
 
   it("Pronunciations sit under More options, once a book is open", async () => {
     const view = make(fake(), { bookId: null, chapters: [] });
-    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    fireEvent.click(moreButton());
     expect(screen.queryByRole("button", { name: copy.pron.heading })).toBeNull();
     view.again({ bookId: "b1", chapters: [1, 2] });
     expect(await screen.findByRole("button", { name: copy.pron.heading })).toBeTruthy();
   });
 
-  it("pronunciation rows round-trip to word = respelling lines", async () => {
+  it("pronunciation rows round-trip to word = respelling lines, each saved as it loses the focus", async () => {
     const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 2, warnings: [] }));
     const getPronounce = async () => ({ text: "tomato = toh-may-toh\n# my note\n", count: 1, warnings: [] });
     make(fake({ getPronounce, putPronounce }));
-    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    fireEvent.click(moreButton());
     fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
     expect((await screen.findByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("tomato");
     expect((screen.getByLabelText(copy.pron.rowSay(1)) as HTMLInputElement).value).toBe("toh-may-toh");
+    expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull(); // rows save on their own
     fireEvent.click(screen.getByRole("button", { name: copy.pron.add }));
     fireEvent.change(screen.getByLabelText(copy.pron.rowWord(2)), { target: { value: "neigh" } });
+    fireEvent.blur(screen.getByLabelText(copy.pron.rowWord(2)), { relatedTarget: screen.getByLabelText(copy.pron.rowSay(2)) });
+    expect(putPronounce).not.toHaveBeenCalled(); // the focus moved within the row
     fireEvent.change(screen.getByLabelText(copy.pron.rowSay(2)), { target: { value: "nay" } });
-    fireEvent.click(screen.getByRole("button", { name: copy.pron.save }));
+    fireEvent.blur(screen.getByLabelText(copy.pron.rowSay(2)));
     await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh\n# my note\nneigh = nay"));
+    expect(await screen.findByText(copy.pron.saved)).toBeTruthy();
+    fireEvent.blur(screen.getByLabelText(copy.pron.rowSay(2)));
+    await pause(20);
+    expect(putPronounce).toHaveBeenCalledTimes(1); // nothing changed: nothing sent
     // Advanced shows the raw text
     fireEvent.click(screen.getByRole("button", { name: copy.pron.advanced }));
     expect((screen.getByLabelText(copy.pron.raw) as HTMLTextAreaElement).value).toBe("tomato = toh-may-toh\n# my note\nneigh = nay");
   });
 
-  it("Saved. goes with the next edit", async () => {
+  it("a removed row is saved at once, and Saved. goes with the next edit", async () => {
     const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 1, warnings: [] }));
-    make(fake({ getPronounce: async () => ({ text: "tomato = toh-may-toh", count: 1, warnings: [] }), putPronounce }));
-    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    make(fake({ getPronounce: async () => ({ text: "tomato = toh-may-toh\nneigh = nay", count: 2, warnings: [] }), putPronounce }));
+    fireEvent.click(moreButton());
     fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
-    await screen.findByLabelText(copy.pron.rowWord(1));
-    fireEvent.click(screen.getByRole("button", { name: copy.pron.save }));
+    await screen.findByLabelText(copy.pron.rowWord(2));
+    fireEvent.click(screen.getByRole("button", { name: copy.pron.remove(2) }));
+    await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh"));
     expect(await screen.findByText(copy.pron.saved)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(copy.pron.rowSay(1)), { target: { value: "tuh-mah-toh" } });
     expect(screen.queryByText(copy.pron.saved)).toBeNull();
   });
 
+  it("the Advanced text is saved when it loses the focus", async () => {
+    const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 1, warnings: [] }));
+    make(fake({ putPronounce }));
+    fireEvent.click(moreButton());
+    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.pron.advanced }));
+    fireEvent.change(screen.getByLabelText(copy.pron.raw), { target: { value: "tomato = toh-may-toh" } });
+    fireEvent.blur(screen.getByLabelText(copy.pron.raw));
+    await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh"));
+  });
+
   it("a failed pronunciation save says so in the server's words", async () => {
     const putPronounce = vi.fn(async () => { throw new ApiFailure("That word is too long", 400); });
     make(fake({ putPronounce }));
-    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    fireEvent.click(moreButton());
     fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.save }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.pron.add }));
+    fireEvent.change(screen.getByLabelText(copy.pron.rowWord(1)), { target: { value: "x".repeat(300) } });
+    fireEvent.blur(screen.getByLabelText(copy.pron.rowWord(1)));
     const alert = await screen.findAllByRole("alert");
     expect(within(alert.at(-1)!).getByText("That word is too long")).toBeTruthy();
+  });
+
+  it("More options names what this reader offers there", async () => {
+    const view = make(fake(), { me: { ...GUEST, engines: [COSY, FISH] } });
+    expect(moreButton().textContent).toBe("More options: speed, pronunciations");
+    view.again({ engine: "fish-s2" });
+    expect(moreButton().textContent).toBe("More options: pronunciations");
+    view.again({ engine: "cosyvoice3", bookId: null, chapters: [] });
+    expect(moreButton().textContent).toBe("More options: speed");
+  });
+
+  it("the tick names a preview only when it costs something", () => {
+    expect(copy.make.confirmCost(0, 3)).toBe("I agree to pay about $3.00 for the audiobook");
+    expect(copy.make.confirmCost(0.05, 3)).toBe("I agree to pay about $0.05 to preview · about $3.00 for the audiobook");
+    expect(copy.make.confirmCost(null, 3)).toBe("I agree to pay an unknown amount to preview · about $3.00 for the audiobook");
+  });
+
+  it("typing a spending cap leaves the tick alone; a new estimate asks again", async () => {
+    let usd = 0.4;
+    const preflight = vi.fn(async (p: PlanBody) => ({ problems: [], estimate: { seconds: 2040, usd: p.kind === "render" ? usd : 0 } }));
+    const view = make(fake({ preflight }), { me: OWNER, engine: "openai", voice: "alloy", voiceName: "Alloy" });
+    const tick = await screen.findByRole("checkbox", { name: copy.make.confirmCost(0, 0.4) });
+    fireEvent.click(tick);
+    fireEvent.click(moreButton());
+    fireEvent.change(await screen.findByLabelText(copy.make.cap), { target: { value: "2" } });
+    await waitFor(() => expect(preflight).toHaveBeenLastCalledWith(expect.objectContaining({ options: { max_cost: 2 }, confirm_cost: true })));
+    await pause(300);
+    expect(screen.getByRole("checkbox", { name: /I agree to pay/ }).getAttribute("aria-checked")).toBe("true");
+    usd = 0.9; // another chapter choice costs more
+    view.again({ chapters: [1] });
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: copy.make.confirmCost(0, 0.9) }).getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("both checks run again when the window takes the focus", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    make(fake({ preflight }));
+    await waitFor(() => expect(preflight).toHaveBeenCalledTimes(2));
+    fireEvent.focus(window);
+    await waitFor(() => expect(preflight).toHaveBeenCalledTimes(4));
+    expect(preflight.mock.calls.slice(2).map(([p]) => p.kind).sort()).toEqual(["preview", "render"]);
+  });
+
+  it("a check that couldn't run, and a busy studio, offer Check again", async () => {
+    let fail = true;
+    const busy = problem("memory", "The studio is busy right now. Try again in a few minutes.", null);
+    const preflight = vi.fn(async (_p: PlanBody) => {
+      if (fail) throw new Error("down");
+      return { problems: [busy], estimate: FREE };
+    });
+    make(fake({ preflight }));
+    const failed = (await screen.findByText(copy.make.checkFailed)).closest("li")!;
+    fail = false;
+    fireEvent.click(within(failed).getByRole("button", { name: copy.make.fixes.check_again }));
+    const line = (await screen.findByText(busy.message)).closest("li")!;
+    const calls = preflight.mock.calls.length;
+    fireEvent.click(within(line).getByRole("button", { name: copy.make.fixes.check_again }));
+    await waitFor(() => expect(preflight.mock.calls.length).toBe(calls + 2));
+  });
+
+  it("a message the voice area already shows is not repeated here", async () => {
+    const key = problem("no_key", "The online service isn't connected yet. Ask the studio's owner.", null);
+    const other = problem("language", "This engine can't read German.", null, false);
+    const local = problem("voice_unusable", "Online engines use their own voices.", "pick_voice");
+    const view = make(fake({ preflight: async () => ({ problems: [key, local, other], estimate: FREE }) }), {
+      voiceArea: { messages: [key.message], failed: true },
+    });
+    expect(await screen.findByText(other.message)).toBeTruthy();
+    expect(screen.queryByText(key.message)).toBeNull();
+    expect(screen.queryByText(local.message)).toBeNull(); // no voice can be picked until the list loads: one place says why
+    expect(button(copy.make.render).disabled).toBe(true); // still blocking
+    view.again({ voiceArea: { messages: [], failed: false } });
+    expect(await screen.findByText(local.message)).toBeTruthy();
+  });
+
+  it("failed and stopped audiobooks can be tried again", async () => {
+    const failed = entry({ id: "e1", state: "error", error: "Something went wrong making this audio." });
+    const stopped = entry({ id: "e2", label: "Emma", state: "cancelled", error: "Stopped." });
+    const listed: Entry[] = [failed, stopped];
+    const againJob = vi.fn(async (id: string) => { const e = entry({ id: "e3", label: id === "e1" ? "Moby" : "Emma" }); listed.push(e); return e; });
+    make(fake({ jobs: async () => listed, againJob }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    expect(within(list).getByRole("button", { name: copy.make.again("Emma") })).toBeTruthy();
+    fireEvent.click(await within(list).findByRole("button", { name: copy.make.again("Moby") }));
+    await waitFor(() => expect(againJob).toHaveBeenCalledWith("e1"));
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(3));
+    expect(within(list).getAllByRole("button", { name: copy.make.remove("Moby") })).toHaveLength(1); // the new one is live
+  });
+
+  it("a try again the server refuses says why in the row", async () => {
+    const over = problem("over_allowance", "This would cost about $3.00, and you have $1.00 left.", null);
+    const againJob = vi.fn(async () => { throw new Blocked([over]); });
+    make(fake({ jobs: async () => [entry({ state: "error", error: "Failed." })], againJob }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    fireEvent.click(await within(list).findByRole("button", { name: copy.make.again("Moby") }));
+    expect(await within(list).findByText(over.message)).toBeTruthy();
+  });
+
+  it("a finished MP3 audiobook says its download is MP3 files", async () => {
+    make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1", mp3: true })] }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    const link = await within(list).findByRole("link", { name: copy.make.download("Moby", true) });
+    expect(link.textContent).toBe("Download (MP3 files)");
+  });
+
+  it("a job that ends is told, so the allowance can be read again", async () => {
+    let state: Entry = entry({ state: "running", job_id: "j1" });
+    const onJobEnded = vi.fn();
+    make(fake({ jobs: async () => [state] }), { onJobEnded });
+    await screen.findByRole("region", { name: copy.make.audiobooks });
+    await pause(POLL * 3);
+    expect(onJobEnded).not.toHaveBeenCalled();
+    state = { ...state, state: "done" };
+    await waitFor(() => expect(onJobEnded).toHaveBeenCalledTimes(1));
+    await pause(POLL * 3);
+    expect(onJobEnded).toHaveBeenCalledTimes(1);
   });
 
   it("without a book there is nothing to check yet", async () => {
@@ -623,11 +763,73 @@ describe("Studio", () => {
     expect(screen.queryByRole("button", { name: copy.make.fixes.pick_voice })).toBeNull();
   });
 
-  it("no voice is chosen before a book is open", async () => {
+  it("before a book is open the voice card asks for one, and keeps Make your own voice", async () => {
     render(<ApiProvider api={studio(GUEST)}><App /></ApiProvider>);
-    await screen.findByRole("radio", { name: /Bella/ });
+    const card = (await screen.findByRole("heading", { name: copy.voice.heading })).closest("section")!;
+    expect(await within(card).findByText(copy.voice.noBook)).toBeTruthy();
+    expect(within(card).getByRole("button", { name: copy.voice.make })).toBeTruthy();
     await pause(50);
-    expect(screen.getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true")).toEqual([]);
+    expect(within(card).queryAllByRole("radio")).toEqual([]);
+    expect(within(card).queryByRole("button", { name: /^▶/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: copy.voice.more })).toBeNull();
+  });
+
+  it("the summary names the voice as the list shows it", async () => {
+    const api = studio({ ...GUEST, default_voice: "k" });
+    (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [voice("k", "English female · Kalynda (LibriVox)")];
+    render(<ApiProvider api={api}><App /></ApiProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    expect(await screen.findByText("2 chapters · about 34 min · free · read by Kalynda")).toBeTruthy();
+  });
+
+  it("the open book is remembered for this person and opened again on load", async () => {
+    const book = vi.fn(async (_id: string) => BOOK);
+    const api = { ...studio(GUEST), book } as unknown as Api;
+    const first = render(<ApiProvider api={api}><App /></ApiProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    await screen.findByText(copy.book.selected(2, 2));
+    first.unmount();
+    render(<ApiProvider api={api}><App /></ApiProvider>);
+    expect(await screen.findByText(copy.book.selected(2, 2))).toBeTruthy(); // no click: it reopened
+    expect(book).toHaveBeenCalledWith("b1");
+  });
+
+  it("a remembered book that is gone is forgotten", async () => {
+    localStorage.setItem(`folivox.book.${GUEST.id}`, "gone");
+    localStorage.setItem("folivox.book.someone-else", "b1"); // another person's is not this person's
+    const book = vi.fn(async (_id: string) => { throw new ApiFailure("Not found", 404); });
+    render(<ApiProvider api={{ ...studio(GUEST), book } as unknown as Api}><App /></ApiProvider>);
+    await waitFor(() => expect(book).toHaveBeenCalledWith("gone"));
+    await waitFor(() => expect(localStorage.getItem(`folivox.book.${GUEST.id}`)).toBeNull());
+    expect(screen.getByRole("button", { name: "Moby" })).toBeTruthy(); // the choice is still on the page
+    expect(book).toHaveBeenCalledTimes(1);
+  });
+
+  it("the allowance is read again when a job ends", async () => {
+    let state: Entry = entry({ state: "running", job_id: "j1" });
+    const me = vi.fn(async () => GUEST);
+    const api = { ...studio(GUEST), me, jobs: async () => [state] } as unknown as Api;
+    render(<ApiProvider api={api}><App /></ApiProvider>);
+    await screen.findByRole("region", { name: copy.make.audiobooks });
+    const before = me.mock.calls.length;
+    state = { ...state, state: "done" };
+    await waitFor(() => expect(me.mock.calls.length).toBe(before + 1), { timeout: 3000 });
+  });
+
+  it("a key message the voice area shows is not listed again under Make it", async () => {
+    const said = "Add the key in the classic studio, under Advanced settings, API keys.";
+    const api = studio({ ...OWNER, default_engine: "openai" }, async () => ({
+      problems: [problem("no_key", said, "open_classic_keys"), problem("voice_unusable", "Online engines use their own voices.", "pick_voice")],
+      estimate: { seconds: 60, usd: 0.1 },
+    }));
+    (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => { throw new ApiFailure(said, 412); };
+    render(<ApiProvider api={api}><App /></ApiProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    await screen.findByText(copy.book.selected(2, 2));
+    await pause(400);
+    expect(document.body.textContent!.split(said)).toHaveLength(2); // said once
+    expect(screen.queryByText("Online engines use their own voices.")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(said); // in the voice card
   });
 
   it("a guest with nothing left on a paid reader still gets Change and the pick_engine fix", async () => {
@@ -666,14 +868,15 @@ describe("Studio", () => {
     await openStudio(api);
     expect(screen.getByRole("button", { name: copy.voice.more })).toBeTruthy();
     await enabled();
-    const roles = ["button", "checkbox", "radio", "combobox", "textbox", "link"];
+    const roles = ["button", "checkbox", "radio", "combobox", "textbox", "link", "listbox"];
     const named = (el: HTMLElement) => el.getAttribute("aria-label") || el.textContent || el.closest("label")?.textContent || "";
     const controls = roles.flatMap((role) => screen.queryAllByRole(role).map((el) => ({ role, name: named(el) })));
-    // a radio group is one control, one tab stop (the Task 7 ruling), as the chapter listbox is (its rows are options)
+    // a radio group is one control, one tab stop (the Task 7 ruling); the chapter listbox is one, All chapters another
     const counted = [...controls.filter((c) => c.role !== "radio"), ...(controls.some((c) => c.role === "radio") ? [{ role: "radiogroup", name: copy.voice.heading }] : [])];
     const names = counted.map((c) => `${c.role} "${c.name.trim()}"`);
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
-    // Change book, Rename, All chapters, the voices, Hear, More voices…, Make your own voice, More options, Preview, Make
+    // Book, All chapters, the chapters, the voices, Hear, More voices…, Make your own voice, More options, Preview, Make
     expect(names, names.join("\n")).toHaveLength(10);
+    expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull(); // in the Book menu
   });
 });

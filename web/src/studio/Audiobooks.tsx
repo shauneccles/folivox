@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiFailure, useApi, useEnded } from "../api/client";
+import { ApiFailure, Blocked, useApi, useEnded } from "../api/client";
 import type { Entry } from "../api/types";
 import { copy } from "../copy";
 
@@ -12,17 +12,21 @@ interface Props {
   onRemoved: (entryId: string) => void;
   /** The entry just made here: its row is scrolled into view and takes the focus. */
   focus?: string | null;
+  /** A failed or stopped render was tried again: the new entry. */
+  onAgain: (entry: Entry) => void;
 }
 
 /** The person's audiobooks: each render's place in line, its progress, Cancel while it can, Download once made,
- *  Remove once ended, and when it was made. */
-export function Audiobooks({ entries, onEntry, onRemoved, focus = null }: Props) {
+ *  Try again once failed or stopped, Remove once ended, and when it was made. */
+export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain }: Props) {
   const books = entries.filter((e) => e.kind === "render");
   if (books.length === 0) return null;
   return (
     <section aria-labelledby="audiobooks">
       <h2 id="audiobooks">{copy.make.audiobooks}</h2>
-      <ul>{books.map((e) => <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} focus={focus === e.id} />)}</ul>
+      <ul>
+        {books.map((e) => <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} onAgain={onAgain} focus={focus === e.id} />)}
+      </ul>
     </section>
   );
 }
@@ -33,8 +37,9 @@ function share(done: unknown, total: unknown): number | null {
   return Number.isFinite(d) && Number.isFinite(t) && t > 0 ? Math.min(100, Math.round((100 * d) / t)) : null;
 }
 
-function Audiobook({ entry, onEntry, onRemoved, focus }: {
-  entry: Entry; onEntry: (entry: Entry) => void; onRemoved: (entryId: string) => void; focus: boolean;
+function Audiobook({ entry, onEntry, onRemoved, onAgain, focus }: {
+  entry: Entry; onEntry: (entry: Entry) => void; onRemoved: (entryId: string) => void; onAgain: (entry: Entry) => void;
+  focus: boolean;
 }) {
   const api = useApi();
   const ended = useEnded();
@@ -65,7 +70,8 @@ function Audiobook({ entry, onEntry, onRemoved, focus }: {
     try {
       await work();
     } catch (e) {
-      setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      setError(e instanceof Blocked ? e.problems.map((p) => p.message).join(" ")
+        : e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
     }
   }
 
@@ -85,7 +91,14 @@ function Audiobook({ entry, onEntry, onRemoved, focus }: {
         </button>
       ) : null}
       {entry.state === "done" ? (
-        <a href={api.bookAudio(entry.book_id)} download aria-label={copy.make.download(entry.label)}>{copy.make.downloadText}</a>
+        <a href={api.jobDownload(entry.id)} download aria-label={copy.make.download(entry.label, !!entry.mp3)}>
+          {entry.mp3 ? copy.make.downloadMp3Text : copy.make.downloadText}
+        </a>
+      ) : null}{" "}
+      {entry.state === "error" || entry.state === "cancelled" ? (
+        <button type="button" aria-label={copy.make.again(entry.label)} onClick={() => act(async () => onAgain(await api.againJob(entry.id)))}>
+          {copy.make.againText}
+        </button>
       ) : null}{" "}
       {live ? null : (
         <button type="button" aria-label={copy.make.remove(entry.label)} onClick={() => act(async () => { await api.removeJob(entry.id); onRemoved(entry.id); })}>

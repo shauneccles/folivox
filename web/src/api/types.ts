@@ -11,6 +11,10 @@ export interface EngineCaps {
   speed: boolean;
   device: boolean;
   quality_check: boolean;
+  /** The reader can run now for this person: installed, licence accepted, a key, a known price (for a guest). */
+  ready: boolean;
+  /** Why it can't, in the preflight's words; null when it can. */
+  why: string | null;
 }
 
 export interface Me {
@@ -115,7 +119,7 @@ export interface JobSummary {
   kind: string;
   book_id: string;
   state: string;
-  /** Only the owner gets the result; a guest downloads the file through the chapter and audio routes. */
+  /** Only the owner gets the result; a guest downloads the file through the job's download route. */
   result?: string | null;
   error: string | null;
   done_chars: number;
@@ -141,6 +145,8 @@ export interface Entry {
   status: string | null;
   /** For a voice design: the id of the voice kept from it; null until one is. */
   kept: string | null;
+  /** A render made as MP3 per chapter: its download is a zip of them. */
+  mp3?: boolean;
 }
 
 /** One event of a job's stream; the fields depend on `type`. */

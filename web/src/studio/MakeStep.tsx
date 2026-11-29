@@ -10,6 +10,7 @@ import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOp
 import { Player, type PreviewMade } from "./Player";
 import { Problems, type Fix } from "./Problems";
 import { usePreflight } from "./usePreflight";
+import type { VoiceArea } from "./VoiceStep";
 
 type Refused = { render: Problem[] | null; preview: Problem[] | null };
 const NONE_REFUSED: Refused = { render: null, preview: null };
@@ -29,18 +30,32 @@ interface Props {
   onFix: (fix: Fix) => void;
   /** The reader has no voice it can use: picking a voice cannot help, changing the reader can. */
   noVoices?: boolean;
+  /** What the voice step already shows: those messages, and while its list failed the voice problems, aren't repeated. */
+  voiceArea?: VoiceArea;
+  /** One of the person's jobs ended (done, failed or stopped): what they have left may have changed. */
+  onJobEnded?: () => void;
   /** How often the queue is asked; tests shorten it. */
   pollMs?: number;
 }
 
-function summary(chapters: number, estimate: Estimate, paid: boolean): string {
+function summary(chapters: number, estimate: Estimate, paid: boolean, voiceName: string): string {
   if (chapters === 0) return copy.make.noChaptersChosen;
   const price = estimate.usd === null ? copy.make.priceUnknown : paid ? copy.make.cost(estimate.usd) : copy.make.free;
-  return [copy.make.chapters(chapters), copy.make.about(estimate.seconds), price].join(" · ");
+  return [copy.make.chapters(chapters), copy.make.about(estimate.seconds), price, ...(voiceName ? [copy.make.readBy(voiceName)] : [])]
+    .join(" · ");
 }
 
+/** The checks' own words that a new check may change: one that couldn't run, a studio too busy for now. */
+const RECHECK = new Set(["preflight_failed", "memory"]);
+/** Problems about the voice, which the voice step says itself while its list couldn't be loaded. */
+const VOICE_PROBLEMS = new Set(["voice_unusable", "voice_unknown"]);
+const LIVE = new Set(["waiting", "running"]);
+const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
+
 /** Step 3: what the plan costs and what stops it, Preview and Make, the preview's player and the person's audiobooks. */
-export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, pollMs = POLL_MS }: Props) {
+export function MakeStep({
+  me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, pollMs = POLL_MS,
+}: Props) {
   const api = useApi();
   const owner = me.role === "owner";
   const caps = me.engines.find((e) => e.name === engine) ?? null;
@@ -58,10 +73,6 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const [focusId, setFocusId] = useState<string | null>(null);
 
   const options = caps ? optionsFor(caps, owner, choices) : {};
-  // A tick agrees to one cost, once: another book, chapter choice, reader or option asks again, and so does each paid
-  // job it started (see start).
-  const costKey = JSON.stringify([bookId, chapters, engine, options]);
-  useEffect(() => { setConfirm(false); }, [costKey]);
   const plan: Omit<PlanBody, "kind"> | null = bookId
     ? { book_id: bookId, chapters, engine, voice, options, ...(caps?.paid ? { confirm_cost: confirm } : {}) }
     : null;
@@ -72,6 +83,19 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const renderCheck = usePreflight(plan && { ...plan, kind: "render" });
   const previewCheck = usePreflight(plan && { ...plan, kind: "preview" });
   const estimate = renderCheck.estimate;
+  // A tick agrees to one cost, once: another book, chapter choice, reader or option asks again, as does an estimate
+  // that changes from one it named, and each paid job it started (see start). The spending cap changes no cost, so
+  // typing one leaves the tick alone.
+  const costing = Object.fromEntries(Object.entries(options).filter(([k]) => k !== "max_cost"));
+  const costKey = JSON.stringify([bookId, chapters, engine, costing]);
+  useEffect(() => { setConfirm(false); }, [costKey]);
+  const prices = [estimate?.usd, previewCheck.estimate?.usd];
+  const named = useRef(prices);
+  const pricesKey = prices.map((p) => (p === undefined ? "?" : String(p))).join("|");
+  useEffect(() => {
+    if (prices.some((p, i) => p !== undefined && named.current[i] !== undefined && p !== named.current[i])) setConfirm(false);
+    named.current = prices.map((p, i) => (p === undefined ? named.current[i] : p));
+  }, [pricesKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // An entry this page added (a submit, a cancel) is kept until a list asked for after it has had its chance to name
   // it: a list that was on its way before the submit doesn't know it yet.
@@ -79,26 +103,36 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const changedAt = useRef(new Map<string, number>());
   /** Entries removed here: a list that was on its way before the removal still names them. */
   const removed = useRef(new Set<string>());
+  /** Each entry's state when the queue last listed it, to tell when one ends. */
+  const lastState = useRef(new Map<string, string>());
   usePoll(async () => {
     const asked = changes.current;
     const mine = (await api.jobs()).filter((e) => e.pid === me.id && !removed.current.has(e.id));
+    const ended = mine.some((e) => LIVE.has(lastState.current.get(e.id) ?? "") && !LIVE.has(e.state));
+    lastState.current = new Map(mine.map((e) => [e.id, e.state]));
+    if (ended) onJobEnded?.();
     const listed = new Set(mine.map((e) => e.id));
     setEntries((all) => [...mine, ...all.filter((e) => !listed.has(e.id) && (changedAt.current.get(e.id) ?? -1) > asked)]);
   }, pollMs);
 
   const renderProblems = refused.render ?? renderCheck.problems;
   const previewProblems = refused.preview ?? previewCheck.problems;
-  // every problem once: the render's, then what only the preview has (a preview's blocking problem is never a note)
+  const ticked = !!caps?.paid && plan !== null; // the cost tick is on the page: it is the fix for an unconfirmed cost
+  // every problem once: the render's, then what only the preview has (a preview's blocking problem is never a note),
+  // and none the page already says elsewhere (the voice step's words, the cost tick)
   const shown = [...renderProblems,
     ...previewProblems.filter((p) => !renderProblems.some((r) => r.code === p.code && r.blocking === p.blocking))]
-    .map((p) => (noVoices && p.fix === "pick_voice" ? { ...p, fix: "pick_engine" } : p));
+    .filter((p) => !voiceArea.messages.includes(p.message) && !(voiceArea.failed && VOICE_PROBLEMS.has(p.code))
+      && !(ticked && p.code === "cost_unconfirmed"))
+    .map((p) => (noVoices && p.fix === "pick_voice" ? { ...p, fix: "pick_engine" }
+      : RECHECK.has(p.code) && p.fix === null ? { ...p, fix: "check_again" } : p));
   const off = (check: { pending: boolean }, problems: Problem[]) =>
     plan === null || busy || check.pending || problems.some((p) => p.blocking);
   const renderOff = off(renderCheck, renderProblems);
   const previewOff = off(previewCheck, previewProblems);
 
   function can(fix: Fix): boolean {
-    if (fix === "pick_engine") return otherChoices(me.engines, me.allowance.left, engine).length > 0;
+    if (fix === "pick_engine") return otherChoices(me.engines, me.allowance.left, engine, owner).length > 0;
     if (fix === "confirm_cost") return !!caps?.paid;
     if (fix === "raise_cap") return owner && !!caps?.paid;
     if (fix === "open_classic_keys" || fix === "open_classic") return owner;
@@ -106,7 +140,10 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   }
 
   function fix(code: Fix) {
-    if (code === "confirm_cost") setConfirm(true);
+    if (code === "check_again") {
+      renderCheck.recheck();
+      previewCheck.recheck();
+    } else if (code === "confirm_cost") setConfirm(true);
     else if (code === "raise_cap") {
       setMoreOpen(true);
       setFocusCap((n) => n + 1);
@@ -147,7 +184,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
     <section aria-labelledby="make-step">
       <h2 id="make-step">{copy.make.heading}</h2>
       {plan === null ? <p>{copy.make.noBook}</p> : null}
-      {plan !== null && estimate ? <p>{summary(renderCheck.asked?.chapters.length ?? chapters.length, estimate, !!caps?.paid)}</p> : null}
+      {plan !== null && estimate ? <p>{summary(renderCheck.asked?.chapters.length ?? chapters.length, estimate, !!caps?.paid, voiceName)}</p> : null}
       {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
       <MoreOptions caps={caps} bookId={bookId} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
         onOpen={setMoreOpen} focusCap={focusCap} />
@@ -164,7 +201,8 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
         <button type="button" className="primary" disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
       </div>
       {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
-      <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusId} />
+      <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusId}
+        onAgain={(entry) => { setFocusId(entry.id); update(entry); }} />
     </section>
   );
 }

@@ -58,8 +58,6 @@ export interface Api {
   putBookMeta(bookId: string, changes: { title?: string; author?: string }): Promise<{ meta: { title: string; author: string } }>;
   getPronounce(bookId: string): Promise<Pronounce>;
   putPronounce(bookId: string, text: string): Promise<Pronounce>;
-  /** Where the finished audio is played from (an audio element's src, never fetched here). */
-  bookAudio(bookId: string): string;
   // jobs
   preflight(plan: PlanBody): Promise<{ problems: Problem[]; estimate: Estimate }>;
   /** Throws Blocked, with the server's problems, when the server will not start it. */
@@ -68,6 +66,10 @@ export interface Api {
   cancelJob(entryId: string): Promise<Entry>;
   /** Forgets an ended entry (done, failed or stopped); a live one is refused. */
   removeJob(entryId: string): Promise<void>;
+  /** Submits an ended entry's plan again, as a new entry. Throws Blocked, with the server's problems, when refused. */
+  againJob(entryId: string): Promise<Entry>;
+  /** That job's own finished audio, as a link's href: the m4b, or a zip of its mp3s. */
+  jobDownload(entryId: string): string;
   /** One chapter of a job's audio, as an audio element's src. */
   jobChapter(entryId: string, n: number): string;
   /**
@@ -140,7 +142,6 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     putBookMeta: (bid, changes) => call(`/books/${id(bid)}/meta`, send("PUT", changes)),
     getPronounce: (bid) => call(`/books/${id(bid)}/pronounce`),
     putPronounce: (bid, text) => call(`/books/${id(bid)}/pronounce`, send("PUT", { text })),
-    bookAudio: (bid) => `${V2}/books/${id(bid)}/audio`,
     preflight: (plan) => call("/preflight", send("POST", plan)),
     submitJob: (plan) => call("/jobs", send("POST", plan)),
     jobs: async () => (await call<{ jobs: Entry[] }>("/jobs")).jobs,
@@ -148,6 +149,8 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     removeJob: async (eid) => {
       await call(`/jobs/${id(eid)}`, send("DELETE"));
     },
+    againJob: (eid) => call(`/jobs/${id(eid)}/again`, send("POST")),
+    jobDownload: (eid) => `${V2}/jobs/${id(eid)}/download`,
     jobChapter: (eid, n) => `${V2}/jobs/${id(eid)}/chapters/${n}`,
     events: (eid, onEvent, onEnd) => {
       const source = new EventSource(`${V2}/jobs/${id(eid)}/events`);

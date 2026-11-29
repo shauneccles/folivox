@@ -52,8 +52,13 @@ export const copy = {
     yours: "Your voices",
     others: "Voices",
     more: "More voices…",
-    otherLanguages: "Other languages",
-    notForReader: "Not for this reader",
+    noBook: "Choose a book first.",
+    /** The voices a reader can't use, said once: "2 voices can't be used with this reader: <why>". */
+    cantUseCount: (n: number, reason: string | null) =>
+      `${n} ${n === 1 ? "voice" : "voices"} can't be used with this reader${reason ? `: ${reason}` : "."}`,
+    /** The owner's reader picker names a reader that can't run yet. */
+    needsKey: (label: string) => `${label} — needs a key`,
+    notSetUp: (label: string) => `${label} — not set up`,
     changedFor: (name: string) => `Voice changed to ${name} for this reader.`,
     changedForBook: (name: string) => `Voice changed to ${name} for this book.`,
     loadFailed: "The voices couldn't be loaded. Try again later.",
@@ -132,7 +137,6 @@ export const copy = {
     rowSay: (n: number) => `Say word ${n} like`,
     add: "Add a word",
     remove: (n: number) => `Remove word ${n}`,
-    save: "Save pronunciations",
     saved: "Saved.",
     advanced: "Advanced",
     raw: "Pronunciation text",
@@ -150,6 +154,7 @@ export const copy = {
       return `about ${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
     },
     free: "free",
+    readBy: (voice: string) => `read by ${voice}`,
     cost: (usd: number) => `about $${usd.toFixed(2)}`,
     priceUnknown: "price unknown",
     checking: "Checking...",
@@ -160,7 +165,7 @@ export const copy = {
     confirmCost: (preview: number | null | undefined, render: number | null | undefined) => {
       const price = (usd: number | null) => (usd === null ? "an unknown amount" : `about $${usd.toFixed(2)}`);
       const parts = [
-        ...(preview !== undefined ? [`${price(preview)} to preview`] : []),
+        ...(preview !== undefined && preview !== 0 ? [`${price(preview)} to preview`] : []), // a free preview isn't paid
         ...(render !== undefined ? [`${price(render)} for the audiobook`] : []),
       ];
       return parts.length ? `I agree to pay ${parts.join(" · ")}` : "I agree to pay what this costs";
@@ -175,8 +180,11 @@ export const copy = {
       raise_cap: "Raise the spending cap",
       open_classic_keys: "Open the classic studio",
       open_classic: "Open the classic studio",
+      check_again: "Check again",
     },
-    more: "More options",
+    /** The More options button, naming what this reader shows there: "More options: speed, pronunciations". */
+    more: (parts: string[]) => (parts.length ? `More options: ${parts.join(", ")}` : "More options"),
+    moreParts: { speed: "speed", cap: "spending cap", pronunciations: "pronunciations" },
     speed: "Speed",
     speeds: { "0.8": "Slower", "0.9": "A little slower", "1": "Normal", "1.1": "A little faster", "1.2": "Faster" } as Record<string, string>,
     quality: "Check every sentence and redo unclear ones",
@@ -197,8 +205,11 @@ export const copy = {
     stopped: "Stopped.",
     cancel: (label: string) => `Cancel ${label}`,
     cancelText: "Cancel",
-    download: (label: string) => `Download ${label}`,
+    download: (label: string, mp3: boolean) => (mp3 ? `Download (MP3 files): ${label}` : `Download ${label}`),
     downloadText: "Download",
+    downloadMp3Text: "Download (MP3 files)",
+    again: (label: string) => `Try again: ${label}`,
+    againText: "Try again",
     remove: (label: string) => `Remove ${label}`,
     removeText: "Remove",
     /** When a job was made (`created`: seconds since 1970): "today 20:41", "28 Nov, 09:05", "3 Jan 2025, 09:05". */

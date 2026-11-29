@@ -6,7 +6,7 @@ import { EngineChange } from "./EngineChange";
 
 const COSY: EngineCaps = {
   name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled"], speed: true,
-  device: true, quality_check: true,
+  device: true, quality_check: true, ready: true, why: null,
 };
 const ONLINE: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online", local: false, paid: true };
 

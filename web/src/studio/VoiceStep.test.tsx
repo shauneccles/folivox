@@ -4,15 +4,15 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiFailure, ApiProvider, httpApi, type Api } from "../api/client";
 import type { EngineCaps, Me, Voice } from "../api/types";
 import { copy } from "../copy";
-import { VoiceStep } from "./VoiceStep";
+import { VoiceStep, type VoiceArea } from "./VoiceStep";
 
 const COSY: EngineCaps = {
   name: "cosyvoice", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded"], speed: true,
-  device: true, quality_check: true,
+  device: true, quality_check: true, ready: true, why: null,
 };
 const FISH: EngineCaps = { ...COSY, name: "fish-s2", label: "Fish S2", voice_kinds: ["recorded"] };
 const ONLINE: EngineCaps = {
-  name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [], speed: false, device: false, quality_check: false,
+  name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [], speed: false, device: false, quality_check: false, ready: true, why: null,
 };
 
 const ME: Me = {
@@ -37,10 +37,12 @@ function fake(extra: Partial<Api> = {}, me: Me = ME): Api {
   } as unknown as Api;
 }
 
-function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}, lang, onNoVoices }: {
-  api: Api; start?: string; onVoice?: (v: string) => void; onEngine?: (e: string) => void; lang?: string;
-  onNoVoices?: (none: boolean) => void;
+/** `lang`: the open book's language ("en" unless a test says); `book` false: no book is open. */
+function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}, lang: bookLang = "en", book = true, onNoVoices, onVoiceName, onShown }: {
+  api: Api; start?: string; onVoice?: (v: string) => void; onEngine?: (e: string) => void; lang?: string; book?: boolean;
+  onNoVoices?: (none: boolean) => void; onVoiceName?: (name: string) => void; onShown?: (shown: VoiceArea) => void;
 }) {
+  const lang = book ? bookLang : undefined;
   const [engine, setEngine] = useState("cosyvoice");
   const [v, setV] = useState(start);
   return (
@@ -52,6 +54,8 @@ function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}
         onEngine={(e) => { setEngine(e); onEngine(e); }}
         onVoice={(x) => { setV(x); onVoice(x); }}
         onNoVoices={onNoVoices}
+        onVoiceName={onVoiceName}
+        onShown={onShown}
       />
     </ApiProvider>
   );
@@ -72,8 +76,7 @@ describe("VoiceStep", () => {
     });
     render(<Harness api={api} start="g1-me" />);
     fireEvent.click(await screen.findByRole("button", { name: copy.voice.more }));
-    expect(await screen.findByText(copy.voice.notForReader)).toBeTruthy();
-    expect(screen.getAllByText(reason)).toHaveLength(1);
+    expect(await screen.findByText(copy.voice.cantUseCount(2, reason))).toBeTruthy();
     expect(screen.queryByRole("radio", { name: /Bella/, hidden: true })).toBeNull();
     expect(screen.queryByRole("button", { name: copy.voice.sample("Bella"), hidden: true })).toBeNull();
     // the usable voice is listed before the fold, under "Your voices"
@@ -157,16 +160,20 @@ describe("VoiceStep", () => {
     expect(screen.queryByRole("button", { name: copy.voice.hear("Bella") })).toBeNull();
   });
 
-  it("no voice is picked before there is a book; once its language is known one in it is", async () => {
+  it("before a book the card says to choose one, with no voices to pick; once its language is known one in it is", async () => {
     const onVoice = vi.fn();
     const hans = voice({ id: "hans", name: "Hans", lang: "de", gender: "m" });
     const api = fake({ voices: async () => [hans, BELLA] }, { ...ME, default_voice: "" });
-    const view = render(<Harness api={api} start="" onVoice={onVoice} />);
-    await screen.findByRole("radio", { name: /Bella/ });
+    const view = render(<Harness api={api} start="" onVoice={onVoice} book={false} />);
+    expect(await screen.findByText(copy.voice.noBook)).toBeTruthy();
+    expect(await screen.findByRole("button", { name: copy.voice.make })).toBeTruthy();
     await new Promise((r) => setTimeout(r, 20));
     expect(onVoice).not.toHaveBeenCalled();
-    expect(screen.getAllByRole("radio").every((r) => r.getAttribute("aria-checked") !== "true")).toBe(true);
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    expect(screen.queryByRole("button", { name: copy.voice.sampleNone })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.voice.more })).toBeNull();
     view.rerender(<Harness api={api} start="" onVoice={onVoice} lang="en" />);
+    expect(await screen.findByRole("radio", { name: /Bella/ })).toBeTruthy();
     await waitFor(() => expect(onVoice).toHaveBeenCalledWith("bella"));
   });
 
@@ -241,8 +248,37 @@ describe("VoiceStep", () => {
     const api = fake({ voices: async () => [BELLA, voice({ id: "hans", name: "Hans", lang: "de" })] });
     render(<Harness api={api} lang="en" />);
     fireEvent.click(await screen.findByRole("button", { name: copy.voice.more }));
-    expect(await screen.findByText(copy.voice.otherLanguages)).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: copy.voice.language }).textContent).toBe("German");
     expect(await screen.findByRole("button", { name: copy.voice.sample("Hans") })).toBeTruthy();
+  });
+
+  it("a guest's chosen voice is named as the list shows it", async () => {
+    const onVoiceName = vi.fn();
+    render(<Harness api={fake({ voices: async () => [voice({ id: "k", name: "Kalynda (LibriVox)" })] })} start="k" onVoiceName={onVoiceName} />);
+    await waitFor(() => expect(onVoiceName).toHaveBeenLastCalledWith("Kalynda"));
+  });
+
+  it("says which messages it shows, so the make step need not repeat them", async () => {
+    const said = "The online service isn't connected yet. Ask the studio's owner.";
+    const onShown = vi.fn();
+    render(<Harness api={fake({ voices: async () => { throw new ApiFailure(said, 412); } })} onShown={onShown} />);
+    await waitFor(() => expect(onShown).toHaveBeenLastCalledWith({ messages: [said], failed: true }));
+  });
+
+  it("a guest picks from the readers that can run; the owner sees why the others can't", async () => {
+    const broken: EngineCaps = { ...ONLINE, name: "elevenlabs", label: "ElevenLabs online — paid", ready: false, why: "No key." };
+    const unset: EngineCaps = { ...FISH, ready: false, why: "Not set up." };
+    const view = render(<Harness api={fake({}, { ...ME, engines: [COSY, ONLINE, broken, unset] })} />);
+    fireEvent.click(await screen.findByRole("button", { name: copy.voice.change }));
+    fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
+    let options = (await screen.findAllByRole("option", { hidden: true })).map((o) => o.textContent);
+    expect(options).toEqual(["CosyVoice 3", "OpenAI online"]);
+    view.unmount();
+    render(<Harness api={fake({}, { ...ME, id: "owner", role: "owner", engines: [COSY, ONLINE, broken, unset] })} />);
+    fireEvent.click(await screen.findByRole("button", { name: copy.voice.change }));
+    fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
+    options = (await screen.findAllByRole("option", { hidden: true })).map((o) => o.textContent);
+    expect(options).toEqual(["CosyVoice 3", "OpenAI online", "ElevenLabs online — paid — needs a key", "Fish S2 — not set up"]);
   });
 
   it("changing engine clears the old list while the new one loads", async () => {

@@ -3,6 +3,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { ApiFailure, useApi } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
@@ -38,10 +39,12 @@ function genderName(g: string): string {
   return g === "f" ? copy.voice.female : g === "m" ? copy.voice.male : "";
 }
 
-/** The speaker part of a name that starts with its own language and gender ("Russian female · RussLib" -> "RussLib"). */
-function speaker(v: Voice): string {
+/** The speaker part of a name that starts with its own language and gender ("Russian female · RussLib" -> "RussLib");
+ *  for a guest, without the "(LibriVox)" the built-in voices end with. */
+function speaker(v: Voice, guest: boolean): string {
   const lead = `${languageName(v.lang)} ${genderName(v.gender)} · `.toLowerCase();
-  return v.name.toLowerCase().startsWith(lead) ? v.name.slice(lead.length) : v.name;
+  const name = v.name.toLowerCase().startsWith(lead) ? v.name.slice(lead.length) : v.name;
+  return guest ? name.replace(/\s*\(LibriVox\)$/i, "") : name;
 }
 
 /** The book's language first; the server's order otherwise. */
@@ -50,12 +53,13 @@ function languageFirst(voices: Voice[], lang?: string): Voice[] {
 }
 
 /** Each voice's name as listed: a name met again further down the list is numbered " (2)", " (3)". */
-function numbered(order: Voice[]): Map<string, string> {
+function numbered(order: Voice[], guest: boolean): Map<string, string> {
   const seen = new Map<string, number>();
   return new Map(order.map((v) => {
-    const n = (seen.get(v.name) ?? 0) + 1;
-    seen.set(v.name, n);
-    return [v.id, n > 1 ? `${v.name} (${n})` : v.name];
+    const name = speaker(v, guest);
+    const n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    return [v.id, n > 1 ? `${name} (${n})` : name];
   }));
 }
 
@@ -75,10 +79,11 @@ export function voiceGroups(voices: Voice[], lang: string | undefined, chosen: s
   };
 }
 
-/** Each voice's name as the list shows it, numbered, with `chosen` the voice picked. */
-export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: string): Map<string, string> {
+/** Each voice's name as the list shows it (the speaker, numbered; a guest's without "(LibriVox)"), with `chosen` the
+ *  voice picked. */
+export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: string, guest = false): Map<string, string> {
   const { mine, main, other, unusable } = voiceGroups(voices, lang, chosen);
-  return numbered([...mine, ...main, ...other, ...unusable]);
+  return numbered([...mine, ...main, ...other, ...unusable], guest);
 }
 
 interface Props {
@@ -89,22 +94,28 @@ interface Props {
   lang?: string;
   /** The person looking: other people's voices (the owner sees them) say whose they are. */
   viewerId?: string;
+  /** A guest reads the built-in voices' names without "(LibriVox)". */
+  guest?: boolean;
 }
 
 /**
- * The usable voices as radios, and one button to hear the chosen one. Voices in other languages, with a sample each,
- * and the ones the reader cannot use, with why written once, sit behind "More voices…".
+ * The usable voices as radios, and one button to hear the chosen one. Behind "More voices…": a Language choice with
+ * that language's usable voices, a sample each, and one line per reason saying how many voices the reader can't use.
  */
-export function VoiceList({ voices, voice, onVoice, lang, viewerId }: Props) {
+export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = false }: Props) {
   const api = useApi();
   const { mine, main, other, unusable } = voiceGroups(voices, lang, voice);
-  const label = voiceLabels(voices, lang, voice);
+  const label = voiceLabels(voices, lang, voice, guest);
   const chosen = voices.find((v) => v.id === voice && v.usable);
-  const reasons = [...new Set(unusable.map((v) => v.reason).filter((r): r is string => !!r))];
+  const reasons = new Map<string | null, number>(); // why the reader can't use a voice -> how many
+  for (const v of unusable) reasons.set(v.reason, (reasons.get(v.reason) ?? 0) + 1);
+  const languages = [...new Set(other.map((v) => v.lang))];
+  const [picked, setPicked] = useState<string | null>(null);
+  const otherLang = picked !== null && languages.includes(picked) ? picked : languages[0];
 
   const details = (v: Voice) => (
     <span className="voice-name">
-      <strong>{speaker({ ...v, name: label.get(v.id) ?? v.name })}</strong>{" "}
+      <strong>{label.get(v.id) ?? v.name}</strong>{" "}
       <small>{[languageName(v.lang), genderName(v.gender)].filter(Boolean).join(" · ")}</small>
       {v.person_id && v.person && v.person_id !== viewerId ? <> <small>{copy.voice.heldBy(v.person.name)}</small></> : null}
     </span>
@@ -144,19 +155,22 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId }: Props) {
         <Collapsible className="more-voices">
           <CollapsibleTrigger>{copy.voice.more}</CollapsibleTrigger>
           <CollapsiblePanel>
-            {other.length > 0 ? (
+            {otherLang !== undefined ? (
               <>
-                <h3>{copy.voice.otherLanguages}</h3>
-                <ul>{other.map((v) => row(v, true))}</ul>
+                <Field>
+                  <FieldLabel>{copy.voice.language}</FieldLabel>
+                  <Select items={languages.map((l) => ({ value: l, label: languageName(l) }))} value={otherLang}
+                    onValueChange={(next) => { if (next) setPicked(String(next)); }}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {languages.map((l) => <SelectItem key={l} value={l}>{languageName(l)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <ul>{other.filter((v) => v.lang === otherLang).map((v) => row(v, true))}</ul>
               </>
             ) : null}
-            {unusable.length > 0 ? (
-              <>
-                <h3>{copy.voice.notForReader}</h3>
-                {reasons.map((r) => <p key={r}>{r}</p>)}
-                <ul className="voices-off">{unusable.map((v) => <li key={v.id}>{details(v)}</li>)}</ul>
-              </>
-            ) : null}
+            {[...reasons].map(([reason, n]) => <p key={reason ?? ""}>{copy.voice.cantUseCount(n, reason)}</p>)}
           </CollapsiblePanel>
         </Collapsible>
       ) : null}

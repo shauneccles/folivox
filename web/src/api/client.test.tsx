@@ -63,6 +63,16 @@ describe("httpApi requests", () => {
     await expect(answering(409, { error: "Stop it first." }).api.removeJob("e1")).rejects.toMatchObject({ message: "Stop it first.", status: 409 });
   });
 
+  it("tries an ended job again with POST, refused with every reason, and downloads each job's own audio", async () => {
+    const { api, seen } = answering(202, { id: "e2" });
+    expect(await api.againJob("e 1")).toEqual({ id: "e2" });
+    expect(seen[0]!.url).toBe("/api/v2/jobs/e%201/again");
+    expect(seen[0]!.init?.method).toBe("POST");
+    const problems: Problem[] = [{ code: "over_allowance", message: "No money left.", blocking: true, fix: null }];
+    await expect(answering(422, { problems }).api.againJob("e1")).rejects.toBeInstanceOf(Blocked);
+    expect(api.jobDownload("e 1")).toBe("/api/v2/jobs/e%201/download");
+  });
+
   it("saves a book's title and author to its meta route", async () => {
     const { api, seen } = answering(200, { meta: { title: "T", author: "A" } });
     await api.putBookMeta("b 1", { title: "T", author: "A" });
@@ -93,7 +103,6 @@ describe("httpApi requests", () => {
     expect(api.jobChapter("e1", 3)).toBe("/api/v2/jobs/e1/chapters/3");
     expect(api.voiceSample("anna")).toBe("/api/v2/voices/anna/sample");
     expect(api.designTake("e1", 2)).toBe("/api/v2/voices/design/e1/takes/2");
-    expect(api.bookAudio("b1")).toBe("/api/v2/books/b1/audio");
   });
 });
 

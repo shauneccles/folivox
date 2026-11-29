@@ -9,7 +9,7 @@ import { Queue } from "./Queue";
 
 const COSY: EngineCaps = {
   name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded"], speed: true,
-  device: true, quality_check: true,
+  device: true, quality_check: true, ready: true, why: null,
 };
 const FISH: EngineCaps = { ...COSY, name: "fish-s2", label: "Fish S2 Pro", voice_kinds: ["recorded"] };
 

@@ -8,6 +8,12 @@ import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineCha
 import { MakeVoice } from "./MakeVoice";
 import { VoiceList, voiceLabels } from "./VoiceList";
 
+/** What the voice step shows about the plan (see Props.onShown). */
+export interface VoiceArea {
+  messages: string[];
+  failed: boolean;
+}
+
 /** What the make step's fixes ask of this step. */
 export interface VoiceStepHandle {
   /** Opens the choice of reader (when there is one to make). */
@@ -22,8 +28,11 @@ interface Props {
   voice: string;
   onEngine: (engine: string) => void;
   onVoice: (voice: string) => void;
-  /** The chosen voice's name, reported as it becomes known; empty while it isn't. */
+  /** The chosen voice's name as the list shows it, reported as it becomes known; empty while it isn't. */
   onVoiceName?: (name: string) => void;
+  /** What this step shows, so the make step need not say it again: its messages (a voice list that failed, why the
+   *  chosen voice can't be used), and `failed` while the voice list couldn't be loaded (no voice can be picked). */
+  onShown?: (shown: VoiceArea) => void;
   /** Whether the reader has no voice it can use (true), once its list is in. */
   onNoVoices?: (none: boolean) => void;
   /** The open book's language; undefined while no book is open. */
@@ -47,7 +56,7 @@ interface Failure {
   status: number | null;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onNoVoices, lang }: Props) {
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
@@ -65,6 +74,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   /** The book language the page last picked for (undefined: no book). */
   const pickedFor = useRef<string | undefined>(undefined);
   const owner = me?.role === "owner";
+  const guest = !owner;
 
   useEffect(() => {
     let live = true;
@@ -89,7 +99,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
     pickedFor.current = lang;
     const current = voices.find((v) => v.id === voice);
     const next = autoPick(voices, lang, me?.default_voice ?? "");
-    const say = (words: (name: string) => string) => setAnnounced(words(voiceLabels(voices, lang, next!).get(next!)!));
+    const say = (words: (name: string) => string) => setAnnounced(words(voiceLabels(voices, lang, next!, guest).get(next!)!));
     setAnnounced(""); // a line about the last reader or book is stale now
     if (voice && !current?.usable) {
       if (next === null) return; // nothing to change to: the step says no voice is ready
@@ -112,8 +122,12 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   useEffect(() => { if (voices !== null) onNoVoices?.(none); }, [voices, none]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chosen = voices?.find((v) => v.id === voice);
-  const chosenName = chosen?.name ?? "";
+  const chosenName = chosen && voices ? voiceLabels(voices, lang, voice, guest).get(chosen.id) ?? chosen.name : "";
   useEffect(() => { onVoiceName?.(chosenName); }, [chosenName]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cantUse = chosen && !chosen.usable && chosen.reason && !none && lang !== undefined ? chosen.reason : null;
+  const shownKey = JSON.stringify({ messages: [failed?.message ?? null, cantUse].filter((m) => m !== null), failed: !!failed });
+  useEffect(() => { onShown?.(JSON.parse(shownKey) as VoiceArea); }, [shownKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const section = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -128,11 +142,11 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   }));
 
   const caps = me?.engines.find((e) => e.name === engine);
-  const another = me ? otherChoices(me.engines, me.allowance.left, engine).length > 0 : false;
+  const another = me ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : false;
   return (
     <section ref={section} aria-labelledby="voice-step">
       <h2 id="voice-step" ref={heading} tabIndex={-1}>{copy.voice.heading}</h2>
-      {me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} engine={engine} onEngine={onEngine} /> : null}
+      {me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
       <p role="status" aria-live="polite">{announced}</p>
       {failed ? (
         <p role="alert">
@@ -140,17 +154,18 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
           {owner && failed.status === 412 ? <>{" "}<a href={CLASSIC}>{copy.make.fixes.open_classic_keys}</a></> : null}
         </p>
       ) : null}
-      {none ? (
+      {lang === undefined ? <p>{copy.voice.noBook}</p> : null}
+      {none && lang !== undefined ? (
         <p>
           {copy.voice.none}
           {another ? <>{" "}<button type="button" onClick={() => engineChange.current?.open()}>{copy.make.fixes.pick_engine}</button></> : null}
         </p>
       ) : null}
-      {chosen && !chosen.usable && chosen.reason && !none ? <p role="alert">{copy.voice.cantUse(chosen.name, chosen.reason)}</p> : null}
-      {voices === null ? (
+      {cantUse ? <p role="alert">{copy.voice.cantUse(chosenName, cantUse)}</p> : null}
+      {lang === undefined ? null : voices === null ? (
         failed ? null : <p role="status">{copy.voice.loading}</p>
       ) : (
-        <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id}
+        <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id} guest={guest}
           onVoice={(id) => { picked.current = true; setAnnounced(""); onVoice(id); }} />
       )}
       {warnings.map((w) => <p key={w} role="status">{w}</p>)}

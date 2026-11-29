@@ -7,10 +7,10 @@ import { copy } from "./copy";
 
 const COSY: EngineCaps = {
   name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded", "designed"],
-  speed: true, device: true, quality_check: true,
+  speed: true, device: true, quality_check: true, ready: true, why: null,
 };
 const ONLINE: EngineCaps = {
-  name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [], speed: false, device: false, quality_check: false,
+  name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [], speed: false, device: false, quality_check: false, ready: true, why: null,
 };
 const OWNER: Me = {
   id: "o", name: "Olly", role: "owner", engines: [COSY, ONLINE], default_engine: "cosyvoice3", default_voice: "bella",
@@ -104,13 +104,13 @@ async function studio(me: Me) {
 describe("accessibility", () => {
   it("every input in the studio has an accessible name, for a guest and for the owner", async () => {
     await studio(GUEST);
-    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    fireEvent.click(screen.getByRole("button", { name: /^More options/ }));
     everyInputIsNamed();
   });
 
   it("the owner's studio with a paid reader names the cost tick and the cap", async () => {
     await studio(OWNER);
-    fireEvent.click(screen.getByRole("button", { name: copy.make.more }));
+    fireEvent.click(screen.getByRole("button", { name: /^More options/ }));
     everyInputIsNamed();
   });
 
