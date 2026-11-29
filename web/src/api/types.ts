@@ -1,0 +1,182 @@
+// The JSON of /api/v2, as the server sends it (src/folivox/ui/v2_routes.py and its neighbours).
+
+export type VoiceKind = "bundled" | "recorded" | "designed" | "public";
+
+export interface EngineCaps {
+  name: string;
+  label: string;
+  local: boolean;
+  paid: boolean;
+  voice_kinds: VoiceKind[];
+  speed: boolean;
+  device: boolean;
+  quality_check: boolean;
+}
+
+export interface Me {
+  id: string;
+  name: string;
+  role: "owner" | "guest";
+  engines: EngineCaps[];
+  default_engine: string;
+  default_voice: string;
+  may_design: boolean;
+  deliver_abs: boolean;
+  /** `left` is null when there is no limit (the owner). */
+  allowance: { usd: number; period: "once" | "month"; left: number | null };
+}
+
+export interface PersonRef {
+  id: string;
+  name: string;
+}
+
+export interface Book {
+  book_id: string;
+  title: string;
+  author: string;
+  lang: string;
+  chars: number;
+  name: string;
+  used: number;
+  warnings: string[];
+  person: PersonRef;
+}
+
+/** One chapter of a book, as the classic chapter list sends it. */
+export interface Chapter {
+  [key: string]: unknown;
+}
+
+export interface BookChapters {
+  book_id: string;
+  title: string;
+  author: string;
+  lang: string;
+  lang_name: string;
+  chars: number;
+  estimated_seconds: number;
+  chapters: Chapter[];
+  warnings: string[];
+  [key: string]: unknown;
+}
+
+export interface Voice {
+  id: string;
+  name: string;
+  gender: string;
+  lang: string;
+  /** "preset" is an online engine's own voice. */
+  kind: VoiceKind | "preset";
+  mine: boolean;
+  usable: boolean;
+  /** Why the engine cannot use it; null when it can. */
+  reason: string | null;
+  person: PersonRef | null;
+  peaks: number[];
+  seconds: number;
+  preview_url?: string;
+}
+
+export interface Problem {
+  code: string;
+  message: string;
+  blocking: boolean;
+  /** A page action ("pick_voice", "pick_engine", "pick_all_chapters", "raise_cap", "confirm_cost", "open_classic_keys"). */
+  fix: string | null;
+}
+
+/** `usd` is null when the provider publishes no price. */
+export interface Estimate {
+  seconds: number;
+  usd: number | null;
+}
+
+export interface PlanBody {
+  book_id: string;
+  kind?: "render" | "preview";
+  chapters: number[];
+  engine: string;
+  voice: string;
+  options?: Record<string, unknown>;
+  confirm_cost?: boolean;
+}
+
+export interface JobSummary {
+  id: string;
+  kind: string;
+  book_id: string;
+  state: string;
+  /** Only the owner gets the result; a guest downloads the file through the chapter and audio routes. */
+  result?: string | null;
+  error: string | null;
+  done_chars: number;
+  total_chars: number;
+}
+
+export type EntryState = "waiting" | "running" | "done" | "error" | "cancelled";
+
+/** A queue entry with its job. */
+export interface Entry {
+  id: string;
+  pid: string;
+  kind: "render" | "preview" | "voice" | string;
+  label: string;
+  book_id: string;
+  created: number;
+  state: EntryState;
+  job_id: string | null;
+  error: string | null;
+  person: PersonRef;
+  job: JobSummary | null;
+  position: number | null;
+  status: string | null;
+}
+
+/** One event of a job's stream; the fields depend on `type`. */
+export interface JobEvent {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface Template {
+  engines: string[];
+  default_engine: string;
+  default_voice: string;
+  may_design: boolean;
+  allowance_usd: number;
+  allowance_period: "once" | "month";
+  deliver_abs: boolean;
+}
+
+export interface Person extends Template {
+  id: string;
+  name: string;
+  role: "owner" | "guest";
+  created: number;
+  revoked: boolean;
+  spent: number;
+  left: number | null;
+}
+
+export interface Pronounce {
+  text: string;
+  count: number;
+  warnings: string[];
+}
+
+export interface DesignEstimate {
+  usd: number | null;
+  provider: string;
+}
+
+export interface DesignBody {
+  description: string;
+  lang?: string;
+  confirm_cost?: boolean;
+}
+
+export interface Invited {
+  person: Person;
+  link: string;
+}

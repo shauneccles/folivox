@@ -40,6 +40,7 @@ from folivox.ui.queue import JobQueue
 from folivox.ui.sessions import SESSION_TTL, Sessions
 
 STATIC = Path(__file__).parent / "static"
+APP_STATIC = Path(__file__).parent / "app_static"  # the new page's build (web/); absent until it is built
 # Bumped when the page starts using a route that servers started before the update do not have: the page asks
 # /api/ping and, if the server is older, tells the user to restart it.
 API_LEVEL = 6
@@ -327,10 +328,25 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             if not ok:
                 return JSONResponse({"error": "Wrong token"}, status_code=401)
             return start_session(request)
+        built = APP_STATIC / "index.html"
+        if built.is_file():  # the new page, for the owner and for guests
+            if request.scope.get("folivox.person") is None and network and not open_access:
+                return HTMLResponse(LOGIN_PAGE.replace("<!--error-->", ""))
+            return HTMLResponse(built.read_text(encoding="utf-8"))
         person = request.scope.get("folivox.person")
         if person is not None and person.role == "guest":
             return HTMLResponse(GUEST_PAGE)  # until the guest studio ships
         return studio_page(request)
+
+    async def app_asset(request: Request):
+        """A file of the new page's build (its scripts and styles), read from the build folder on each request."""
+        if request.scope.get("folivox.person") is None:  # the login page needs none of it
+            return JSONResponse({"error": "Missing or wrong token"}, status_code=401)
+        root = (APP_STATIC / "assets").resolve()
+        path = (root / request.path_params["path"]).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            return JSONResponse({"error": "Not found"}, status_code=404)
+        return FileResponse(path)
 
     async def ping(request: Request):
         """Who is on this port: lets `folivox ui` tell its own studio from another program, and the page tell an
@@ -2011,6 +2027,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     routes = [
         Route("/", index),
         Route("/classic", classic),
+        Route("/assets/{path:path}", app_asset),
         Route("/join/{code}", join_page),
         Route("/join/{code}", join, methods=["POST"]),
         Route("/healthz", health),

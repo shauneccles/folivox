@@ -1,0 +1,115 @@
+import { act, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { ApiFailure, ApiProvider, Blocked, Unauthorized, httpApi, useApi, useEnded, type Api } from "./client";
+import type { PlanBody, Problem } from "./types";
+
+const PLAN: PlanBody = { book_id: "b1", chapters: [0], engine: "cosyvoice3", voice: "anna" };
+
+/** A fetch that answers every request with one canned JSON response, remembering the requests. */
+function answering(status: number, body: unknown) {
+  const seen: { url: string; init?: RequestInit }[] = [];
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    seen.push({ url, init });
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  }) as unknown as typeof fetch;
+  return { api: httpApi(fetchFn), seen };
+}
+
+describe("httpApi errors", () => {
+  it("submitJob throws Blocked with the server's problems on 422", async () => {
+    const problems: Problem[] = [
+      { code: "no_chapters", message: "Pick at least one chapter.", blocking: true, fix: "pick_all_chapters" },
+    ];
+    const { api } = answering(422, { problems });
+    const error = await api.submitJob(PLAN).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Blocked);
+    expect((error as Blocked).problems).toEqual(problems);
+  });
+
+  it("any call throws Unauthorized on 401", async () => {
+    const { api } = answering(401, { error: "Missing or wrong token" });
+    await expect(api.me()).rejects.toBeInstanceOf(Unauthorized);
+    await expect(api.books()).rejects.toBeInstanceOf(Unauthorized);
+  });
+
+  it("ApiFailure carries the server's error string and status", async () => {
+    const { api } = answering(404, { error: "Unknown book" });
+    const error = await api.book("nope").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiFailure);
+    expect((error as ApiFailure).message).toBe("Unknown book");
+    expect((error as ApiFailure).status).toBe(404);
+  });
+
+  it("a refusal that is not JSON still fails with the status", async () => {
+    const fetchFn = (async () => new Response("<html>bad gateway</html>", { status: 502 })) as unknown as typeof fetch;
+    await expect(httpApi(fetchFn).me()).rejects.toMatchObject({ name: "ApiFailure", status: 502 });
+  });
+});
+
+describe("httpApi requests", () => {
+  it("unwraps the wrapped lists", async () => {
+    const book = { book_id: "b1", title: "T" };
+    expect(await answering(200, { books: [book] }).api.books()).toEqual([book]);
+    expect(await answering(200, { voices: [{ id: "v" }] }).api.voices()).toEqual([{ id: "v" }]);
+    expect(await answering(200, { jobs: [{ id: "j" }] }).api.jobs()).toEqual([{ id: "j" }]);
+    expect(await answering(200, { jobs: [{ id: "q" }] }).api.queue()).toEqual([{ id: "q" }]);
+  });
+
+  it("sends the plan as JSON to the preflight route", async () => {
+    const { api, seen } = answering(200, { problems: [], estimate: { seconds: 1, usd: null } });
+    const out = await api.preflight(PLAN);
+    expect(out.estimate.usd).toBeNull();
+    expect(seen[0]?.url).toBe("/api/v2/preflight");
+    expect(seen[0]?.init?.method).toBe("POST");
+    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual(PLAN);
+    expect(new Headers(seen[0]?.init?.headers).get("Content-Type")).toBe("application/json");
+  });
+
+  it("encodes ids in paths and asks for a voice list of an engine", async () => {
+    const { api, seen } = answering(200, { voices: [] });
+    await api.voices("fish-s2");
+    await api.renameVoice("a b", "Anna");
+    expect(seen.map((s) => s.url)).toEqual(["/api/v2/voices?engine=fish-s2", "/api/v2/voices/a%20b"]);
+  });
+
+  it("gives audio addresses for an audio element", () => {
+    const { api } = answering(200, {});
+    expect(api.jobChapter("e1", 3)).toBe("/api/v2/jobs/e1/chapters/3");
+    expect(api.voiceSample("anna")).toBe("/api/v2/voices/anna/sample");
+    expect(api.designTake("e1", 2)).toBe("/api/v2/voices/design/e1/takes/2");
+    expect(api.bookAudio("b1")).toBe("/api/v2/books/b1/audio");
+  });
+});
+
+describe("ApiProvider", () => {
+  function Probe() {
+    const api = useApi();
+    const ended = useEnded();
+    return (
+      <>
+        <p>{ended ? "ended" : "running"}</p>
+        <button onClick={() => api.me().catch(() => undefined)}>ask</button>
+      </>
+    );
+  }
+
+  it("sets the ended signal when any call is Unauthorized, and not for other failures", async () => {
+    const failing = (error: Error) => ({ me: () => Promise.reject(error) }) as unknown as Api;
+    const other = render(
+      <ApiProvider api={failing(new ApiFailure("busy", 503))}>
+        <Probe />
+      </ApiProvider>,
+    );
+    await act(async () => screen.getByText("ask").click());
+    expect(screen.getByText("running")).toBeTruthy();
+    other.unmount();
+
+    render(
+      <ApiProvider api={failing(new Unauthorized())}>
+        <Probe />
+      </ApiProvider>,
+    );
+    await act(async () => screen.getByText("ask").click());
+    expect(screen.getByText("ended")).toBeTruthy();
+  });
+});

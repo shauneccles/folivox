@@ -27,6 +27,8 @@ build/
 *.docx
 *.mobi
 /work/
+src/folivox/ui/app_static/
+web/node_modules/
 /renders/
 /voices/
 *.folivox/

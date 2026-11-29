@@ -236,7 +236,7 @@ def test_every_route_but_the_login_ones_needs_the_token(tmp_path):
         path = getattr(r, "path", "")
         if path in open_paths or path.startswith("/i18n/"):
             continue
-        assert path.startswith("/api/"), path
+        assert path.startswith(("/api/", "/assets/")), path  # the new page's scripts answer 401 too
         probe = path.split("{")[0] if "{" in path else path
         for method in ("GET", "POST", "DELETE"):
             if method in (getattr(r, "methods", None) or {"GET", "POST", "DELETE"}):

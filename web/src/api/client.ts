@@ -1,0 +1,207 @@
+import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
+import type {
+  Book, BookChapters, DesignBody, DesignEstimate, Entry, Estimate, Invited, JobEvent, Me, Person, PlanBody,
+  Problem, Pronounce, Template, Voice,
+} from "./types";
+
+/** The server ended the session (HTTP 401). */
+export class Unauthorized extends Error {
+  constructor() {
+    super("unauthorized");
+    this.name = "Unauthorized";
+  }
+}
+
+/** The server refused to start the work (HTTP 422) and says every reason. */
+export class Blocked extends Error {
+  readonly problems: Problem[];
+  constructor(problems: Problem[]) {
+    super("blocked");
+    this.name = "Blocked";
+    this.problems = problems;
+  }
+}
+
+/** Any other refusal; `message` is the server's own sentence. */
+export class ApiFailure extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiFailure";
+    this.status = status;
+  }
+}
+
+export interface Api {
+  me(): Promise<Me>;
+  // the owner's
+  people(): Promise<Person[]>;
+  invite(name: string): Promise<Invited>;
+  relink(personId: string): Promise<{ link: string }>;
+  updatePerson(personId: string, changes: Partial<Template> & { name?: string }): Promise<Person>;
+  revoke(personId: string): Promise<Person>;
+  template(): Promise<Template>;
+  putTemplate(changes: Partial<Template>): Promise<Template>;
+  queue(): Promise<Entry[]>;
+  // books
+  books(): Promise<Book[]>;
+  book(bookId: string): Promise<Book>;
+  chapters(bookId: string): Promise<BookChapters>;
+  uploadBook(file: File): Promise<Book>;
+  pasteText(text: string, title?: string): Promise<Book>;
+  deleteBook(bookId: string): Promise<void>;
+  getPronounce(bookId: string): Promise<Pronounce>;
+  putPronounce(bookId: string, text: string): Promise<Pronounce>;
+  /** Where the finished audio is played from (an audio element's src, never fetched here). */
+  bookAudio(bookId: string): string;
+  // jobs
+  preflight(plan: PlanBody): Promise<{ problems: Problem[]; estimate: Estimate }>;
+  /** Throws Blocked, with the server's problems, when the server will not start it. */
+  submitJob(plan: PlanBody): Promise<Entry>;
+  jobs(): Promise<Entry[]>;
+  cancelJob(entryId: string): Promise<Entry>;
+  /** One chapter of a job's audio, as an audio element's src. */
+  jobChapter(entryId: string, n: number): string;
+  /**
+   * The job's events as they arrive; returns the unsubscribe. `onEnd` runs when the stream closes for good: the
+   * entry has not started yet (the server answers 409), or the job is over.
+   */
+  events(entryId: string, onEvent: (event: JobEvent) => void, onEnd?: () => void): () => void;
+  // voices
+  voices(engine?: string): Promise<Voice[]>;
+  createVoice(form: FormData): Promise<Voice & { warnings: string[] }>;
+  renameVoice(voiceId: string, name: string): Promise<Voice>;
+  deleteVoice(voiceId: string): Promise<void>;
+  /** A voice's sample, as an audio element's src. */
+  voiceSample(voiceId: string): string;
+  designEstimate(body: DesignBody): Promise<DesignEstimate>;
+  design(body: DesignBody): Promise<Entry>;
+  /** One candidate of a voice made from a description, as an audio element's src. */
+  designTake(entryId: string, i: number): string;
+  keepDesign(entryId: string, take: number, name: string, gender?: string): Promise<Voice>;
+}
+
+const V2 = "/api/v2";
+
+export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
+  async function call<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
+    const { json, ...rest } = init ?? {};
+    const headers = new Headers(rest.headers);
+    if (json !== undefined) {
+      headers.set("Content-Type", "application/json");
+      rest.body = JSON.stringify(json);
+    }
+    const res = await fetchFn(V2 + path, { ...rest, headers });
+    if (res.ok) return (await res.json()) as T;
+    let body: { error?: string; problems?: Problem[] } = {};
+    try {
+      body = await res.json();
+    } catch {
+      /* not JSON: the status says enough */
+    }
+    if (res.status === 401) throw new Unauthorized();
+    if (res.status === 422 && Array.isArray(body.problems)) throw new Blocked(body.problems);
+    throw new ApiFailure(body.error ?? `HTTP ${res.status}`, res.status);
+  }
+  const send = (method: string, json?: unknown) => ({ method, json });
+  const id = encodeURIComponent;
+
+  return {
+    me: () => call("/me"),
+    people: () => call("/people"),
+    invite: (name) => call("/people", send("POST", { name })),
+    relink: (pid) => call(`/people/${id(pid)}/link`, send("POST")),
+    updatePerson: (pid, changes) => call(`/people/${id(pid)}`, send("PATCH", changes)),
+    revoke: (pid) => call(`/people/${id(pid)}`, send("DELETE")),
+    template: () => call("/people/template"),
+    putTemplate: (changes) => call("/people/template", send("PUT", changes)),
+    queue: async () => (await call<{ jobs: Entry[] }>("/queue")).jobs,
+    books: async () => (await call<{ books: Book[] }>("/books")).books,
+    book: (bid) => call(`/books/${id(bid)}`),
+    chapters: (bid) => call(`/books/${id(bid)}/chapters`),
+    uploadBook: (file) => {
+      const form = new FormData();
+      form.append("file", file);
+      return call("/books", { method: "POST", body: form });
+    },
+    pasteText: (text, title) => call("/books/text", send("POST", title ? { text, title } : { text })),
+    deleteBook: async (bid) => {
+      await call(`/books/${id(bid)}`, send("DELETE"));
+    },
+    getPronounce: (bid) => call(`/books/${id(bid)}/pronounce`),
+    putPronounce: (bid, text) => call(`/books/${id(bid)}/pronounce`, send("PUT", { text })),
+    bookAudio: (bid) => `${V2}/books/${id(bid)}/audio`,
+    preflight: (plan) => call("/preflight", send("POST", plan)),
+    submitJob: (plan) => call("/jobs", send("POST", plan)),
+    jobs: async () => (await call<{ jobs: Entry[] }>("/jobs")).jobs,
+    cancelJob: (eid) => call(`/jobs/${id(eid)}/cancel`, send("POST")),
+    jobChapter: (eid, n) => `${V2}/jobs/${id(eid)}/chapters/${n}`,
+    events: (eid, onEvent, onEnd) => {
+      const source = new EventSource(`${V2}/jobs/${id(eid)}/events`);
+      source.onmessage = (m) => onEvent(JSON.parse(m.data) as JobEvent);
+      source.onerror = () => {
+        if (source.readyState === EventSource.CLOSED) onEnd?.(); // a refusal (409) or the end: never retried
+      };
+      return () => source.close();
+    },
+    voices: async (engine) =>
+      (await call<{ voices: Voice[] }>(engine ? `/voices?engine=${id(engine)}` : "/voices")).voices,
+    createVoice: (form) => call("/voices", { method: "POST", body: form }),
+    renameVoice: (vid, name) => call(`/voices/${id(vid)}`, send("PATCH", { name })),
+    deleteVoice: async (vid) => {
+      await call(`/voices/${id(vid)}`, send("DELETE"));
+    },
+    voiceSample: (vid) => `${V2}/voices/${id(vid)}/sample`,
+    designEstimate: (body) => call("/voices/design/estimate", send("POST", body)),
+    design: (body) => call("/voices/design", send("POST", body)),
+    designTake: (eid, i) => `${V2}/voices/design/${id(eid)}/takes/${i}`,
+    keepDesign: (eid, take, name, gender) =>
+      call(`/voices/design/${id(eid)}/keep`, send("POST", gender ? { take, name, gender } : { take, name })),
+  };
+}
+
+interface ApiValue {
+  api: Api;
+  /** True once any call has found the session over; a page shows one notice and stops asking. */
+  ended: boolean;
+}
+
+export const ApiContext = createContext<ApiValue | null>(null);
+
+function context(): ApiValue {
+  const value = useContext(ApiContext);
+  if (!value) throw new Error("ApiProvider is missing");
+  return value;
+}
+
+export function useApi(): Api {
+  return context().api;
+}
+
+export function useEnded(): boolean {
+  return context().ended;
+}
+
+export function ApiProvider({ api, children }: { api: Api; children: ReactNode }) {
+  const [ended, setEnded] = useState(false);
+  const value = useMemo<ApiValue>(() => {
+    const watched = new Proxy(api, {
+      get(target, key, receiver) {
+        const member = Reflect.get(target, key, receiver);
+        if (typeof member !== "function") return member;
+        return (...args: unknown[]) => {
+          const out = member.apply(target, args);
+          if (out instanceof Promise) {
+            return out.catch((e: unknown) => {
+              if (e instanceof Unauthorized) setEnded(true);
+              throw e;
+            });
+          }
+          return out;
+        };
+      },
+    });
+    return { api: watched, ended };
+  }, [api, ended]);
+  return createElement(ApiContext.Provider, { value }, children);
+}
