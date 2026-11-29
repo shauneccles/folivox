@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { ApiFailure, Blocked, useApi, useEnded } from "../api/client";
 import type { Entry } from "../api/types";
 import { copy } from "../copy";
@@ -14,18 +15,20 @@ interface Props {
   focus?: string | null;
   /** A failed or stopped render was tried again: the new entry. */
   onAgain: (entry: Entry) => void;
+  /** Whether a reader costs money: trying a paid render again asks first. */
+  paid: (engine: string) => boolean;
 }
 
 /** The person's audiobooks: each render's place in line, its progress, Cancel while it can, Download once made,
  *  Try again once failed or stopped, Remove once ended, and when it was made. */
-export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain }: Props) {
+export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain, paid }: Props) {
   const books = entries.filter((e) => e.kind === "render");
   if (books.length === 0) return null;
   return (
     <section aria-labelledby="audiobooks">
       <h2 id="audiobooks">{copy.make.audiobooks}</h2>
       <ul>
-        {books.map((e) => <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} onAgain={onAgain} focus={focus === e.id} />)}
+        {books.map((e) => <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} onAgain={onAgain} paid={paid} focus={focus === e.id} />)}
       </ul>
     </section>
   );
@@ -37,14 +40,16 @@ function share(done: unknown, total: unknown): number | null {
   return Number.isFinite(d) && Number.isFinite(t) && t > 0 ? Math.min(100, Math.round((100 * d) / t)) : null;
 }
 
-function Audiobook({ entry, onEntry, onRemoved, onAgain, focus }: {
+function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
   entry: Entry; onEntry: (entry: Entry) => void; onRemoved: (entryId: string) => void; onAgain: (entry: Entry) => void;
-  focus: boolean;
+  paid: (engine: string) => boolean; focus: boolean;
 }) {
   const api = useApi();
   const ended = useEnded();
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** A paid render waits for this answer before it is made again: what it costs now (null: no price published). */
+  const [asking, setAsking] = useState<{ usd: number | null } | null>(null);
   const row = useRef<HTMLLIElement>(null);
   const running = entry.state === "running";
   const live = entry.state === "waiting" || running;
@@ -75,6 +80,20 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, focus }: {
     }
   }
 
+  /** Consent to spend is per action: a paid render's cost is checked now and agreed to again; a free one just goes. */
+  async function again() {
+    const plan = entry.plan;
+    if (!plan || !paid(plan.engine)) {
+      onAgain(await api.againJob(entry.id, false));
+      return;
+    }
+    const kind = entry.kind === "preview" ? "preview" : "render";
+    const checked = await api.preflight({ book_id: entry.book_id, kind, ...plan, confirm_cost: true });
+    const stops = checked.problems.filter((p) => p.blocking);
+    if (stops.length) throw new Blocked(stops);
+    setAsking({ usd: checked.estimate.usd });
+  }
+
   const status =
     entry.state === "waiting" ? entry.status ?? copy.make.waiting
     : entry.state === "running" ? copy.make.making(progress ?? share(entry.job?.done_chars, entry.job?.total_chars))
@@ -96,10 +115,18 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, focus }: {
         </a>
       ) : null}{" "}
       {entry.state === "error" || entry.state === "cancelled" ? (
-        <button type="button" aria-label={copy.make.again(entry.label)} onClick={() => act(async () => onAgain(await api.againJob(entry.id)))}>
+        <button type="button" aria-label={copy.make.again(entry.label)} onClick={() => act(again)}>
           {copy.make.againText}
         </button>
       ) : null}{" "}
+      <Dialog open={asking !== null} onOpenChange={(open) => { if (!open) setAsking(null); }}>
+        <DialogBackdrop />
+        <DialogContent>
+          <DialogTitle>{asking ? copy.make.againAsk(asking.usd) : ""}</DialogTitle>
+          <DialogClose action={() => act(async () => onAgain(await api.againJob(entry.id, true)))}>{copy.make.againYes}</DialogClose>
+          <DialogClose>{copy.make.againNo}</DialogClose>
+        </DialogContent>
+      </Dialog>
       {live ? null : (
         <button type="button" aria-label={copy.make.remove(entry.label)} onClick={() => act(async () => { await api.removeJob(entry.id); onRemoved(entry.id); })}>
           {copy.make.removeText}

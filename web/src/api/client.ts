@@ -66,8 +66,9 @@ export interface Api {
   cancelJob(entryId: string): Promise<Entry>;
   /** Forgets an ended entry (done, failed or stopped); a live one is refused. */
   removeJob(entryId: string): Promise<void>;
-  /** Submits an ended entry's plan again, as a new entry. Throws Blocked, with the server's problems, when refused. */
-  againJob(entryId: string): Promise<Entry>;
+  /** Submits an ended entry's plan again, as a new entry; a paid one needs `confirmCost`, the person's consent to this
+   *  spend. Throws Blocked, with the server's problems, when refused. */
+  againJob(entryId: string, confirmCost?: boolean): Promise<Entry>;
   /** That job's own finished audio, as a link's href: the m4b, or a zip of its mp3s. */
   jobDownload(entryId: string): string;
   /** One chapter of a job's audio, as an audio element's src. */
@@ -149,7 +150,7 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     removeJob: async (eid) => {
       await call(`/jobs/${id(eid)}`, send("DELETE"));
     },
-    againJob: (eid) => call(`/jobs/${id(eid)}/again`, send("POST")),
+    againJob: (eid, confirmCost) => call(`/jobs/${id(eid)}/again`, send("POST", confirmCost ? { confirm_cost: true } : undefined)),
     jobDownload: (eid) => `${V2}/jobs/${id(eid)}/download`,
     jobChapter: (eid, n) => `${V2}/jobs/${id(eid)}/chapters/${n}`,
     events: (eid, onEvent, onEnd) => {

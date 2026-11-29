@@ -202,7 +202,8 @@ export function MakeStep({
       </div>
       {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
       <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusId}
-        onAgain={(entry) => { setFocusId(entry.id); update(entry); }} />
+        onAgain={(entry) => { setFocusId(entry.id); update(entry); }}
+        paid={(name) => !!me.engines.find((e) => e.name === name)?.paid} />
     </section>
   );
 }

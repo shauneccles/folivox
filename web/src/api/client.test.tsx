@@ -68,6 +68,9 @@ describe("httpApi requests", () => {
     expect(await api.againJob("e 1")).toEqual({ id: "e2" });
     expect(seen[0]!.url).toBe("/api/v2/jobs/e%201/again");
     expect(seen[0]!.init?.method).toBe("POST");
+    expect(seen[0]!.init?.body).toBeUndefined(); // nothing agreed to
+    await api.againJob("e1", true);
+    expect(seen[1]!.init?.body).toBe(JSON.stringify({ confirm_cost: true }));
     const problems: Problem[] = [{ code: "over_allowance", message: "No money left.", blocking: true, fix: null }];
     await expect(answering(422, { problems }).api.againJob("e1")).rejects.toBeInstanceOf(Blocked);
     expect(api.jobDownload("e 1")).toBe("/api/v2/jobs/e%201/download");

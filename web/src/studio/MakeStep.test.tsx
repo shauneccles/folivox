@@ -642,9 +642,43 @@ describe("MakeStep", () => {
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });
     expect(within(list).getByRole("button", { name: copy.make.again("Emma") })).toBeTruthy();
     fireEvent.click(await within(list).findByRole("button", { name: copy.make.again("Moby") }));
-    await waitFor(() => expect(againJob).toHaveBeenCalledWith("e1"));
+    await waitFor(() => expect(againJob).toHaveBeenCalledWith("e1", false));
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(3));
     expect(within(list).getAllByRole("button", { name: copy.make.remove("Moby") })).toHaveLength(1); // the new one is live
+  });
+
+  it("Try again on a paid audiobook asks first, with the cost checked now; a free one does not", async () => {
+    const plan = { chapters: [1, 2], engine: "openai", voice: "alloy", options: {} };
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: { seconds: 60, usd: 0.5 } }));
+    const againJob = vi.fn(async (_id: string, _ok?: boolean) => entry({ id: "e3" }));
+    make(fake({ jobs: async () => [entry({ state: "error", error: "Failed.", plan })], againJob, preflight }), {
+      me: { ...GUEST, engines: [COSY, ONLINE] },
+    });
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    fireEvent.click(await within(list).findByRole("button", { name: copy.make.again("Moby") }));
+    const ask = await screen.findByText(copy.make.againAsk(0.5));
+    expect(ask.textContent).toBe("This costs about $0.50. Make it again?");
+    expect(preflight).toHaveBeenCalledWith({ book_id: "b1", kind: "render", ...plan, confirm_cost: true });
+    expect(againJob).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: copy.make.againNo, hidden: true }));
+    await waitFor(() => expect(screen.queryByText(copy.make.againAsk(0.5))).toBeNull());
+    expect(againJob).not.toHaveBeenCalled();
+    fireEvent.click(within(list).getByRole("button", { name: copy.make.again("Moby") }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.make.againYes, hidden: true }));
+    await waitFor(() => expect(againJob).toHaveBeenCalledWith("e1", true));
+  });
+
+  it("a free audiobook is tried again at once, with no cost agreed", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    const againJob = vi.fn(async (_id: string, _ok?: boolean) => entry({ id: "e3" }));
+    const plan = { chapters: [1], engine: "cosyvoice3", voice: "bella", options: {} };
+    make(fake({ jobs: async () => [entry({ state: "cancelled", error: "Stopped.", plan })], againJob, preflight }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    const before = preflight.mock.calls.length;
+    fireEvent.click(await within(list).findByRole("button", { name: copy.make.again("Moby") }));
+    await waitFor(() => expect(againJob).toHaveBeenCalledWith("e1", false));
+    expect(screen.queryByText(/Make it again\?/)).toBeNull();
+    expect(preflight.mock.calls.slice(before).some(([p]) => p.engine === "cosyvoice3" && p.confirm_cost)).toBe(false);
   });
 
   it("a try again the server refuses says why in the row", async () => {

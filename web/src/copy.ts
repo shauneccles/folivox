@@ -210,6 +210,11 @@ export const copy = {
     downloadMp3Text: "Download (MP3 files)",
     again: (label: string) => `Try again: ${label}`,
     againText: "Try again",
+    /** A paid audiobook asks before it is made again; null: no price published. */
+    againAsk: (usd: number | null) =>
+      usd === null ? "The cost of this isn't known. Make it again?" : `This costs about $${usd.toFixed(2)}. Make it again?`,
+    againYes: "Make it again",
+    againNo: "Cancel",
     remove: (label: string) => `Remove ${label}`,
     removeText: "Remove",
     /** When a job was made (`created`: seconds since 1970): "today 20:41", "28 Nov, 09:05", "3 Jan 2025, 09:05". */
