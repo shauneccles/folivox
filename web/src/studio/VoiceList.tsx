@@ -12,12 +12,15 @@ export function Sample({ src, label, stopLabel, text, disabled }: {
   src: string; label: string; stopLabel?: string; text?: string; disabled?: boolean;
 }) {
   const [on, setOn] = useState(false);
+  const [failed, setFailed] = useState(false);
   return (
     <>
-      <button type="button" aria-label={on ? stopLabel ?? label : label} aria-pressed={on} disabled={disabled} onClick={() => setOn(!on)}>
+      <button type="button" aria-label={on ? stopLabel ?? label : label} aria-pressed={on} disabled={disabled}
+        onClick={() => { setFailed(false); setOn(!on); }}>
         {on ? "■" : "▶"}{text ? ` ${text}` : ""}
       </button>
-      {on ? <audio src={src} autoPlay onEnded={() => setOn(false)} /> : null}
+      {on ? <audio src={src} autoPlay onEnded={() => setOn(false)} onError={() => { setOn(false); setFailed(true); }} /> : null}
+      {failed ? <span role="alert">{copy.make.clipFailed}</span> : null}
     </>
   );
 }
@@ -52,13 +55,15 @@ interface Props {
   onVoice: (id: string) => void;
   /** The open book's language: voices in it are listed first. */
   lang?: string;
+  /** The person looking: other people's voices (the owner sees them) say whose they are. */
+  viewerId?: string;
 }
 
 /**
  * The usable voices as radios, and one button to hear the chosen one. The other voices, with a sample each, sit
  * behind "More voices…".
  */
-export function VoiceList({ voices, voice, onVoice, lang }: Props) {
+export function VoiceList({ voices, voice, onVoice, lang, viewerId }: Props) {
   const api = useApi();
   const usable = voices.filter((v) => v.usable);
   const mine = languageFirst(usable.filter((v) => v.mine), lang);
@@ -72,6 +77,7 @@ export function VoiceList({ voices, voice, onVoice, lang }: Props) {
         <Radio value={v.id} disabled={!v.usable}><RadioIndicator /></Radio>
         <span className="voice-name">
           <strong>{speaker(v)}</strong> <small>{[languageName(v.lang), genderName(v.gender)].filter(Boolean).join(" · ")}</small>
+          {v.person_id && v.person && v.person_id !== viewerId ? <> <small>{copy.voice.heldBy(v.person.name)}</small></> : null}
         </span>
       </label>
       {withSample ? <Sample src={api.voiceSample(v.id)} label={copy.voice.sample(v.name)} stopLabel={copy.voice.stopSample(v.name)} /> : null}

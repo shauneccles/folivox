@@ -9,19 +9,27 @@ export interface EngineChangeHandle {
   open(): void;
 }
 
+/** The readers a person may pick: a paid one is left out once their allowance is spent (`left` 0; null: no limit). */
+export function engineChoices(engines: EngineCaps[], left: number | null): EngineCaps[] {
+  return left === 0 ? engines.filter((e) => !e.paid) : engines;
+}
+
 interface Props {
   ref?: Ref<EngineChangeHandle>;
   engines: EngineCaps[];
+  /** What is left of the person's allowance; null: no limit. */
+  left: number | null;
   engine: string;
   onEngine: (engine: string) => void;
 }
 
 /** The reader line; with more than one reader to pick from it has a Change link that opens the choice. */
-export function EngineChange({ ref, engines, engine, onEngine }: Props) {
+export function EngineChange({ ref, engines: all, left, engine, onEngine }: Props) {
+  const engines = engineChoices(all, left);
   const [open, setOpen] = useState(false);
   const [focus, setFocus] = useState(0);
   const choice = useRef<HTMLDivElement>(null);
-  const caps = engines.find((e) => e.name === engine);
+  const caps = all.find((e) => e.name === engine);
 
   useImperativeHandle(ref, () => ({
     open: () => {

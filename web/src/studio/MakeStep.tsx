@@ -5,6 +5,7 @@ import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { usePoll } from "../shell/usePoll";
 import { Audiobooks } from "./Audiobooks";
+import { engineChoices } from "./EngineChange";
 import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
 import { Player, type PreviewMade } from "./Player";
 import { Problems, type Fix } from "./Problems";
@@ -89,7 +90,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
   const previewOff = off(previewCheck, previewProblems);
 
   function can(fix: Fix): boolean {
-    if (fix === "pick_engine") return me.engines.length > 1;
+    if (fix === "pick_engine") return engineChoices(me.engines, me.allowance.left).length > 1;
     if (fix === "confirm_cost") return !!caps?.paid;
     if (fix === "raise_cap") return owner && !!caps?.paid;
     if (fix === "open_classic_keys") return owner;
@@ -111,7 +112,7 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
 
   async function start(kind: "render" | "preview") {
     if (!plan) return;
-    const made = { voiceName: voiceName || voice, engineLabel: caps?.label ?? engine, chapter: plan.chapters[0] ?? 1 };
+    const made = { voiceName: voiceName || voice, engineLabel: caps?.label ?? engine };
     setBusy(true);
     setError(null);
     setRefused((r) => ({ ...r, [kind]: null }));
@@ -132,12 +133,15 @@ export function MakeStep({ me, bookId, chapters, engine, voice, voiceName, onFix
     <section aria-labelledby="make-step">
       <h2 id="make-step">{copy.make.heading}</h2>
       {plan === null ? <p>{copy.make.noBook}</p> : null}
-      {plan !== null && estimate ? <p>{summary(chapters.length, estimate, !!caps?.paid)}</p> : null}
+      {plan !== null && estimate ? <p>{summary(renderCheck.asked?.chapters.length ?? chapters.length, estimate, !!caps?.paid)}</p> : null}
       {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
       <MoreOptions caps={caps} bookId={bookId} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
         onOpen={setMoreOpen} focusCap={focusCap} />
       {caps?.paid && plan !== null ? (
-        <Tick checked={confirm} onChange={setConfirm} label={copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)} />
+        <>
+          <Tick checked={confirm} onChange={setConfirm} label={copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)} />
+          {!owner && me.allowance.left !== null ? <p>{copy.voice.left(me.allowance.left)}</p> : null}
+        </>
       ) : null}
       <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
       {error ? <p role="alert">{error}</p> : null}

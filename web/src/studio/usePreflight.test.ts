@@ -73,7 +73,7 @@ describe("usePreflight", () => {
     const view = hook(api, null);
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(calls).toHaveLength(0);
-    expect(view.result.current).toEqual({ problems: [], estimate: null, pending: false });
+    expect(view.result.current).toEqual({ problems: [], estimate: null, asked: null, pending: false });
   });
 
   it("a failed check is a blocking problem, so nothing starts unchecked", async () => {

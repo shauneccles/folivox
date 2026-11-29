@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiProvider, type Api } from "../api/client";
+import { useState } from "react";
+import { ApiProvider, Blocked, type Api } from "../api/client";
 import type { Entry, Me, Voice } from "../api/types";
 import { copy } from "../copy";
 import { MakeVoice } from "./MakeVoice";
@@ -17,10 +18,19 @@ const entry = (state: Entry["state"]): Entry => ({
   person: { id: "g1", name: "Gina" }, job: null, position: null, status: null,
 });
 
-function open(api: Partial<Api>, me: Me = ME, onMade: (v: Voice, w: string[]) => void = () => {}, mine: Voice[] = [], onChanged: (g: string | null) => void = () => {}) {
+/** VoiceStep's part: it holds the design entry above the dialog. */
+function Holder({ me, mine, onChanged, onMade, start }: {
+  me: Me; mine: Voice[]; onChanged: (g: string | null) => void; onMade: (v: Voice, w: string[]) => void;
+  start: string | null;
+}) {
+  const [design, setDesign] = useState<string | null>(start);
+  return <MakeVoice me={me} engine="cosyvoice" mine={mine} onChanged={onChanged} onMade={onMade} design={design} onDesign={setDesign} />;
+}
+
+function open(api: Partial<Api>, me: Me = ME, onMade: (v: Voice, w: string[]) => void = () => {}, mine: Voice[] = [], onChanged: (g: string | null) => void = () => {}, start: string | null = null) {
   render(
     <ApiProvider api={api as Api}>
-      <MakeVoice me={me} engine="cosyvoice" mine={mine} onChanged={onChanged} onMade={onMade} />
+      <Holder me={me} mine={mine} onChanged={onChanged} onMade={onMade} start={start} />
     </ApiProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
@@ -136,10 +146,11 @@ describe("MakeVoice", () => {
   it("a finished design lets the person hear the takes and keep one with a name", async () => {
     const keepDesign = vi.fn(async () => MADE);
     const onMade = vi.fn();
+    let made = false;
     const dialog = await open({
       designEstimate: async () => ({ usd: 0.4, provider: "p" }),
-      design: async () => entry("waiting"),
-      jobs: async () => [entry("done")],
+      design: async () => { made = true; return entry("waiting"); },
+      jobs: async () => (made ? [entry("done")] : []),
       designTake: (id: string, i: number) => `/api/v2/voices/design/${id}/takes/${i}`,
       keepDesign,
     }, { ...ME, may_design: true }, onMade);
@@ -242,5 +253,143 @@ describe("MakeVoice", () => {
   it("without own voices there is no Your voices tab", async () => {
     await open({});
     expect(screen.queryByRole("tab", { name: copy.voice.yourVoicesTab, hidden: true })).toBeNull();
+  });
+
+  it("a refused design shows the server's reasons, not a generic failure", async () => {
+    const design = vi.fn(async () => { throw new Blocked([
+      { code: "over_allowance", message: "This would cost about $0.40, and you have $0.10 left.", blocking: true, fix: null },
+    ]); });
+    const dialog = await open(await priced(0.4, { design }), { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: copy.voice.confirmCost, hidden: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.makeVoices, hidden: true }));
+    expect(await within(dialog).findByText("This would cost about $0.40, and you have $0.10 left.")).toBeTruthy();
+    expect(within(dialog).queryByText(copy.somethingWentWrong)).toBeNull();
+  });
+
+  it("an estimate above what is left disables Make the voices before the click, with the reason beside it", async () => {
+    const dialog = await open(await priced(3), { ...ME, may_design: true }); // left is 2.5
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: copy.voice.confirmCost, hidden: true }));
+    const make = within(dialog).getByRole("button", { name: copy.voice.makeVoices, hidden: true }) as HTMLButtonElement;
+    expect(make.disabled).toBe(true);
+    expect(within(dialog).getByText(copy.voice.overAllowance(2.5))).toBeTruthy();
+  });
+
+  it("Make the voices is off while its request runs, so one click makes one design", async () => {
+    let finish: (e: Entry) => void = () => {};
+    const design = vi.fn(() => new Promise<Entry>((r) => { finish = r; }));
+    const dialog = await open(await priced(0, { design }), { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    const make = await within(dialog).findByRole("button", { name: copy.voice.makeVoices, hidden: true }) as HTMLButtonElement;
+    fireEvent.click(make);
+    await waitFor(() => expect(make.disabled).toBe(true));
+    fireEvent.click(make);
+    expect(design).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(entry("waiting")); });
+  });
+
+  it("closing the dialog keeps the paid takes: reopening lands on them", async () => {
+    let made = false;
+    const dialog = await open({
+      ...(await priced(0.4)), design: async () => { made = true; return entry("done"); }, jobs: async () => (made ? [entry("done")] : []),
+      designTake: (id: string, i: number) => `/t/${id}/${i}`,
+    }, { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: copy.voice.confirmCost, hidden: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.makeVoices, hidden: true }));
+    await within(dialog).findByRole("radio", { name: copy.voice.take(1), hidden: true });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.cancel, hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
+    const again = await screen.findByRole("dialog", { hidden: true });
+    expect(await within(again).findByRole("radio", { name: copy.voice.take(1), hidden: true })).toBeTruthy();
+    expect(within(again).queryByRole("button", { name: copy.voice.makeVoices, hidden: true })).toBeNull();
+  });
+
+  it("a design that is waiting to be kept is found when the dialog opens", async () => {
+    const dialog = await open({
+      jobs: async () => [entry("done")], designTake: (id: string, i: number) => `/t/${id}/${i}`,
+    }, { ...ME, may_design: true });
+    expect(await within(dialog).findByRole("radio", { name: copy.voice.take(2), hidden: true })).toBeTruthy();
+  });
+
+  it("a design whose voice was kept is not offered again", async () => {
+    let made = false;
+    const dialog = await open({
+      ...(await priced(0)), design: async () => { made = true; return entry("done"); }, jobs: async () => (made ? [entry("done")] : []),
+      designTake: (id: string, i: number) => `/t/${id}/${i}`, keepDesign: async () => MADE,
+    }, { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: copy.voice.makeVoices, hidden: true }));
+    await within(dialog).findByRole("radio", { name: copy.voice.take(1), hidden: true });
+    fireEvent.change(field(dialog, copy.voice.keepName), { target: { value: "Calm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.keep, hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
+    const again = await screen.findByRole("dialog", { hidden: true });
+    fireEvent.click(tab(copy.voice.describe));
+    await within(again).findByRole("button", { name: copy.voice.checkPrice, hidden: true });
+    expect(within(again).queryByRole("radio", { name: copy.voice.take(1), hidden: true })).toBeNull();
+  });
+
+  it("another person's or an unfinished or kept design is not offered", async () => {
+    const kept = vi.fn(async () => MADE);
+    const dialog = await open({
+      jobs: async () => [{ ...entry("done"), id: "other", pid: "g2" }, { ...entry("running"), id: "busy" }],
+      designTake: (id: string, i: number) => `/t/${id}/${i}`, keepDesign: kept,
+    }, { ...ME, may_design: true });
+    fireEvent.click(tab(copy.voice.describe));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true })).toBeTruthy());
+    expect(within(dialog).queryByRole("radio", { name: copy.voice.take(1), hidden: true })).toBeNull();
+  });
+
+  it("Add this voice shows it is working and cannot be pressed twice", async () => {
+    let finish: (v: typeof MADE) => void = () => {};
+    const createVoice = vi.fn(() => new Promise<typeof MADE>((r) => { finish = r; }));
+    const dialog = await open({ createVoice });
+    fireEvent.click(tab(copy.voice.upload));
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [new File(["x"], "me.wav")] } });
+    fireEvent.change(field(dialog, copy.voice.name), { target: { value: "Me" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
+    const add = within(dialog).getByRole("button", { name: copy.voice.add, hidden: true }) as HTMLButtonElement;
+    await waitFor(() => expect(add.disabled).toBe(false));
+    fireEvent.click(add);
+    const busy = await within(dialog).findByRole("button", { name: copy.voice.adding, hidden: true }) as HTMLButtonElement;
+    expect(busy.disabled).toBe(true);
+    fireEvent.click(busy);
+    expect(createVoice).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(MADE); });
+  });
+
+  it("deleting the last own voice moves the dialog from Your voices to Record", async () => {
+    const own = { ...MADE, name: "My voice" } as Voice;
+    const deleteVoice = vi.fn(async () => {});
+    function Gone() {
+      const [mine, setMine] = useState<Voice[]>([own]);
+      return (
+        <ApiProvider api={{ deleteVoice, jobs: async () => [] } as unknown as Api}>
+          <MakeVoice me={ME} engine="cosyvoice" mine={mine} onChanged={() => setMine([])} onMade={() => {}} design={null} onDesign={() => {}} />
+        </ApiProvider>
+      );
+    }
+    render(<Gone />);
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    fireEvent.click(tab(copy.voice.yourVoicesTab));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.remove, hidden: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.removeSure, hidden: true }));
+    await waitFor(() => expect(tab(copy.voice.record).getAttribute("aria-selected")).toBe("true"));
+    expect(within(dialog).getByText(copy.voice.noRecording)).toBeTruthy();
   });
 });

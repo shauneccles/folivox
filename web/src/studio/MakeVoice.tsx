@@ -7,7 +7,7 @@ import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { ApiFailure, useApi } from "../api/client";
+import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { DesignEstimate, Entry, Me, Voice } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
@@ -24,7 +24,11 @@ type Tab = "record" | "upload" | "describe" | "yours";
 /** The languages a description can be made in: the ones a voice-design provider accepts. */
 const DESIGN_LANGUAGES = ["en", "ru", "de", "fr", "es", "it", "zh", "ja", "ko"];
 
-const failure = (e: unknown) => (e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+/** The server's own words: one sentence for a refusal, every reason for a blocked request. */
+const failure = (e: unknown) =>
+  e instanceof Blocked ? e.problems.map((p) => p.message).join(" ")
+  : e instanceof ApiFailure ? e.message
+  : copy.somethingWentWrong;
 
 function canRecord(): boolean {
   return typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
@@ -33,6 +37,9 @@ function canRecord(): boolean {
 interface Props {
   me: Me;
   engine: string;
+  /** The design (a queue entry's id) whose takes wait to be kept; held by the caller, so closing the dialog keeps it. */
+  design: string | null;
+  onDesign: (entryId: string | null) => void;
   /** The person's own voices, for the "Your voices" tab. */
   mine: Voice[];
   /** A voice was renamed (null) or deleted (its id). */
@@ -41,8 +48,15 @@ interface Props {
   onMade: (voice: Voice, warnings: string[]) => void;
 }
 
-export function MakeVoice({ me, engine, mine, onChanged, onMade }: Props) {
+export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMade }: Props) {
   const api = useApi();
+  const left = me.allowance.left;
+  /** A person with nothing left to spend is offered nothing paid. */
+  const canDesign = me.may_design && (left === null || left > 0);
+  const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  /** Designs whose voice was kept: the queue still lists them, and nothing on the entry says so. */
+  const kept = useRef(new Set<string>());
   const [tab, setTab] = useState<Tab>("record");
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
@@ -53,7 +67,30 @@ export function MakeVoice({ me, engine, mine, onChanged, onMade }: Props) {
   /** Bumped on every open and close, so the parts that keep their own state start empty each time. */
   const [session, setSession] = useState(0);
 
-  function reset() {
+  // The last Your voices voice went, or a person has nothing left to design with: the tab is gone, so leave it.
+  useEffect(() => {
+    if ((tab === "yours" && mine.length === 0) || (tab === "describe" && !canDesign)) setTab("record");
+  }, [tab, mine.length, canDesign]);
+
+  // Paid takes are not lost with the dialog: a design held, or finished and not yet kept, is where it opens.
+  useEffect(() => {
+    if (open && design) setTab("describe");
+  }, [open, design]);
+
+  async function findWaitingDesign() {
+    if (!canDesign || design) return;
+    try {
+      const waiting = (await api.jobs()).filter((e) => e.kind === "voice" && e.pid === me.id && e.state === "done" && !kept.current.has(e.id));
+      const latest = waiting.at(-1);
+      if (latest) onDesign(latest.id);
+    } catch {
+      // the Describe tab still works; the takes are found the next time the dialog opens
+    }
+  }
+
+  function reset(next: boolean) {
+    setOpen(next);
+    if (next) void findWaitingDesign();
     setTab("record");
     setFile(null);
     setName("");
@@ -74,6 +111,7 @@ export function MakeVoice({ me, engine, mine, onChanged, onMade }: Props) {
     form.append("lang", lang);
     form.append("engine", engine);
     form.append("consent", "true");
+    setAdding(true);
     try {
       const voice = await api.createVoice(form);
       setFile(null);
@@ -83,11 +121,13 @@ export function MakeVoice({ me, engine, mine, onChanged, onMade }: Props) {
     } catch (e) {
       setError(failure(e));
       throw e; // keeps the dialog open
+    } finally {
+      setAdding(false);
     }
   }
 
   return (
-    <Dialog onOpenChange={reset}>
+    <Dialog onOpenChange={(next) => reset(next)}>
       <DialogTrigger>{copy.voice.make}</DialogTrigger>
       <DialogBackdrop />
       <DialogContent>
@@ -104,7 +144,7 @@ export function MakeVoice({ me, engine, mine, onChanged, onMade }: Props) {
           <TabsList aria-label={copy.voice.makeHeading}>
             <TabsTab value="record">{copy.voice.record}</TabsTab>
             <TabsTab value="upload">{copy.voice.upload}</TabsTab>
-            {me.may_design ? <TabsTab value="describe">{copy.voice.describe}</TabsTab> : null}
+            {canDesign ? <TabsTab value="describe">{copy.voice.describe}</TabsTab> : null}
             {mine.length > 0 ? <TabsTab value="yours">{copy.voice.yourVoicesTab}</TabsTab> : null}
           </TabsList>
           <TabsPanel value="record"><Recorder key={session} onFile={setFile} /></TabsPanel>
@@ -121,9 +161,10 @@ export function MakeVoice({ me, engine, mine, onChanged, onMade }: Props) {
               </FileInputDropzone>
             </FileInput>
           </TabsPanel>
-          {me.may_design ? (
+          {canDesign ? (
             <TabsPanel value="describe">
-              <Describe key={session} me={me} onMade={(v) => onMade(v, [])} />
+              <Describe key={session} me={me} design={design} onDesign={onDesign}
+                onKept={(v, entryId) => { kept.current.add(entryId); onDesign(null); onMade(v, []); }} />
             </TabsPanel>
           ) : null}
           {mine.length > 0 ? (
@@ -140,7 +181,7 @@ export function MakeVoice({ me, engine, mine, onChanged, onMade }: Props) {
             <LanguageField value={lang} onChange={setLang} />
             <Tick checked={consent} onChange={setConsent} label={copy.voice.consent} />
             {error ? <p role="alert">{error}</p> : null}
-            <DialogClose action={add} disabled={!file || !name.trim() || !consent}>{copy.voice.add}</DialogClose>
+            <DialogClose action={add} disabled={!file || !name.trim() || !consent || adding}>{adding ? copy.voice.adding : copy.voice.add}</DialogClose>
           </>
         ) : null}
         <DialogClose>{copy.voice.cancel}</DialogClose>
@@ -256,7 +297,9 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
   );
 }
 
-function Describe({ me, onMade }: { me: Me; onMade: (voice: Voice) => void }) {
+function Describe({ me, design, onDesign, onKept }: {
+  me: Me; design: string | null; onDesign: (entryId: string | null) => void; onKept: (voice: Voice, entryId: string) => void;
+}) {
   const api = useApi();
   const [description, setDescription] = useState("");
   const [lang, setLang] = useState("en");
@@ -267,9 +310,33 @@ function Describe({ me, onMade }: { me: Me; onMade: (voice: Voice) => void }) {
   const [name, setName] = useState("");
   const [gender, setGender] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** The design request is on its way. */
+  const [making, setMaking] = useState(false);
+
+  // A design held from before the dialog was closed: its entry is read from the queue again.
+  useEffect(() => {
+    if (!design || entry) return;
+    let live = true;
+    api.jobs().then(
+      (all) => {
+        if (!live) return;
+        const found = all.find((e) => e.id === design);
+        if (found) setEntry(found);
+        else onDesign(null); // the studio no longer has it
+      },
+      () => { if (live) setError(copy.somethingWentWrong); },
+    );
+    return () => { live = false; };
+  }, [api, design, entry]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A design that ended without takes is not held.
+  useEffect(() => {
+    if (entry && (entry.state === "error" || entry.state === "cancelled")) onDesign(null);
+  }, [entry?.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const free = estimate?.usd === 0;
   const left = me.allowance.left;
+  const over = estimate?.usd != null && left !== null && estimate.usd > left;
   const watching = entry !== null && (entry.state === "waiting" || entry.state === "running");
 
   function ask(change: () => void) {
@@ -289,10 +356,15 @@ function Describe({ me, onMade }: { me: Me; onMade: (voice: Voice) => void }) {
 
   async function make() {
     setError(null);
+    setMaking(true);
     try {
-      setEntry(await api.design({ description: description.trim(), lang, confirm_cost: true }));
+      const made = await api.design({ description: description.trim(), lang, confirm_cost: true });
+      setEntry(made);
+      onDesign(made.id);
     } catch (e) {
       setError(failure(e));
+    } finally {
+      setMaking(false);
     }
   }
 
@@ -300,7 +372,7 @@ function Describe({ me, onMade }: { me: Me; onMade: (voice: Voice) => void }) {
     if (!entry) return;
     setError(null);
     try {
-      onMade(await api.keepDesign(entry.id, Number(take), name.trim(), gender || undefined));
+      onKept(await api.keepDesign(entry.id, Number(take), name.trim(), gender || undefined), entry.id);
     } catch (e) {
       setError(failure(e));
       throw e; // keeps the dialog open
@@ -309,7 +381,7 @@ function Describe({ me, onMade }: { me: Me; onMade: (voice: Voice) => void }) {
 
   return (
     <div>
-      {entry === null ? (
+      {entry === null && !design ? (
         <>
           <Field>
             <FieldLabel>{copy.voice.description}</FieldLabel>
@@ -326,7 +398,8 @@ function Describe({ me, onMade }: { me: Me; onMade: (voice: Voice) => void }) {
               {!free ? (
                 <Tick checked={agreed} onChange={setAgreed} label={copy.voice.confirmCost} />
               ) : null}
-              <button type="button" disabled={!free && !agreed} onClick={make}>{copy.voice.makeVoices}</button>
+              <button type="button" disabled={(!free && !agreed) || over || making} onClick={make}>{copy.voice.makeVoices}</button>
+              {over && left !== null ? <span role="status">{copy.voice.overAllowance(left)}</span> : null}
             </>
           ) : null}
         </>

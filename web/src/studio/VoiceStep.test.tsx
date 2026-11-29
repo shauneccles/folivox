@@ -105,7 +105,7 @@ describe("VoiceStep", () => {
   });
 
   it("Hear plays the chosen voice only when pressed, and is disabled with none chosen", async () => {
-    const { unmount } = render(<Harness api={fake()} start="" />);
+    const { unmount } = render(<Harness api={fake({ voices: async () => [] })} start="" />);
     expect((await screen.findByRole("button", { name: copy.voice.sampleNone }) as HTMLButtonElement).disabled).toBe(true);
     unmount();
     render(<Harness api={fake()} />);

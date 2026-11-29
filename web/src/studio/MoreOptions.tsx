@@ -15,10 +15,9 @@ export interface Choices {
   mp3: boolean;
   /** The owner's spending cap in dollars, as typed; empty: none. */
   cap: string;
-  device: string;
 }
 
-export const DEFAULT_CHOICES: Choices = { speed: "1", qa: true, mp3: false, cap: "", device: "auto" };
+export const DEFAULT_CHOICES: Choices = { speed: "1", qa: true, mp3: false, cap: "" };
 
 /** The render options for these choices: only the ones the engine allows and the person may set, and only changes. */
 export function optionsFor(caps: EngineCaps, owner: boolean, c: Choices): Record<string, unknown> {
@@ -28,7 +27,6 @@ export function optionsFor(caps: EngineCaps, owner: boolean, c: Choices): Record
   if (c.mp3) out.mp3 = true;
   const cap = Number.parseFloat(c.cap);
   if (owner && caps.paid && c.cap.trim() && Number.isFinite(cap)) out.max_cost = cap;
-  if (owner && caps.device && c.device !== DEFAULT_CHOICES.device) out.device = c.device;
   return out;
 }
 
@@ -64,7 +62,7 @@ function Choice({ label, value, labels, onChange }: {
 }
 
 /**
- * The options the engine allows: Speed, Quality check, MP3 per chapter; for the owner also Spending cap and Device.
+ * The options the engine allows: Speed, Quality check, MP3 per chapter; for the owner also Spending cap.
  * The book's pronunciations are here too. The panel stays mounted, so unsaved pronunciation rows survive closing it.
  */
 export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onOpen, focusCap }: Props) {
@@ -89,9 +87,6 @@ export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onO
             <Input ref={capInput} type="number" min="0" step="0.5" inputMode="decimal" value={choices.cap}
               onChange={(e) => set({ cap: e.currentTarget.value })} />
           </Field>
-        ) : null}
-        {owner && caps?.device ? (
-          <Choice label={copy.make.device} value={choices.device} labels={copy.make.devices} onChange={(device) => set({ device })} />
         ) : null}
         {bookId ? (
           <Collapsible>

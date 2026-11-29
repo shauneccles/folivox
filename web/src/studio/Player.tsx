@@ -8,9 +8,10 @@ export interface PreviewMade {
   entryId: string;
   voiceName: string;
   engineLabel: string;
-  /** The chapter it reads: the first one chosen. */
-  chapter: number;
 }
+
+/** A preview renders only its first chosen chapter, and the server numbers a job's chapter files from 1. */
+const PREVIEW_FILE = 1;
 
 /**
  * The preview's state from the queue, and once it is made, a button that plays it (nothing plays before the click).
@@ -26,7 +27,7 @@ export function Player({ made, entry }: { made: PreviewMade; entry: Entry | unde
       {state === "running" ? <p role="status">{copy.make.previewMaking}</p> : null}
       {state === "done" ? (
         <Sample
-          src={api.jobChapter(made.entryId, made.chapter)}
+          src={api.jobChapter(made.entryId, PREVIEW_FILE)}
           label={copy.make.playPreview(made.voiceName)}
           stopLabel={copy.make.stopPreview(made.voiceName)}
           text={copy.make.play}
