@@ -7,15 +7,17 @@ import os
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Literal
+
+from folivox.tts import ENGINES
 
 INVITE_TTL = 7 * 86400
 DEFAULT_TEMPLATE = {"engines": ["cosyvoice3"], "default_engine": "cosyvoice3", "default_voice": "",
                     "may_design": False, "allowance_usd": 0.0, "allowance_period": "month", "deliver_abs": False}
 OWNER_ID = "owner"
-OWNER_ENGINES = ["cosyvoice3", "fish-drama3", "fish-s2", "gemini", "cartesia", "fish", "elevenlabs", "openai"]
 
 
 @dataclass
@@ -49,7 +51,7 @@ class People:
         self._guests: dict[str, Person] = {}
         self._template: dict = dict(DEFAULT_TEMPLATE)
         self._codes: dict[str, dict] = {}  # sha256(code) -> {"pid", "expires"}
-        self._owner = Person(OWNER_ID, "Owner", "owner", list(OWNER_ENGINES), "cosyvoice3", "", True, 0.0,
+        self._owner = Person(OWNER_ID, "Owner", "owner", [], "cosyvoice3", "", True, 0.0,
                              "month", True, self.clock())
         self._load()
 
@@ -96,15 +98,16 @@ class People:
         os.replace(part, self.path)
 
     def owner(self) -> Person:
+        self._owner.engines = ENGINES.names()  # the owner has every engine there is, plugins included
         return self._owner
 
     def get(self, pid: str) -> Person | None:
         if pid == OWNER_ID:
-            return self._owner
+            return self.owner()
         return self._guests.get(pid)
 
     def list(self) -> list[Person]:
-        return [self._owner, *sorted(self._guests.values(), key=lambda g: g.created)]
+        return [self.owner(), *sorted(self._guests.values(), key=lambda g: g.created)]
 
     def template(self) -> dict:
         return {**self._template, "engines": list(self._template["engines"])}

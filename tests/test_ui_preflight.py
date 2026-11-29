@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 
 from folivox import config
-from folivox.tts import builds
+from folivox.tts import ENGINES, builds
 from folivox.ui import capabilities as cap
 from folivox.ui.capabilities import engine_caps, voice_reason
 from folivox.ui.ownership import Owners
-from folivox.ui.people import OWNER_ENGINES, Person
+from folivox.ui.people import Person
 from folivox.ui.preflight import Env, Estimate, Plan, Problem, applicable_options, check, engine_reads
 from folivox.voices import PACKAGE_DIR, VoiceEntry
 
@@ -46,7 +46,7 @@ VOICES = {
 
 def person(role="guest", engines=None, allowance=5.0):
     return Person(id="owner" if role == "owner" else "g-ann", name="Ann", role=role,
-                  engines=list(engines if engines is not None else OWNER_ENGINES), default_engine="cosyvoice3",
+                  engines=list(engines if engines is not None else ENGINES.names()), default_engine="cosyvoice3",
                   default_voice="", may_design=False, allowance_usd=allowance, allowance_period="month",
                   deliver_abs=False, created=0.0)
 

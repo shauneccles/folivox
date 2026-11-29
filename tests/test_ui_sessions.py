@@ -34,7 +34,7 @@ def guest(tmp_path):
 def test_owner_token_header_is_owner(tmp_path):
     _, c = make(tmp_path)
     me = c.get("/api/v2/me", headers={"X-Folivox-Token": TOKEN})
-    assert me.json() == {"id": "owner", "name": "Owner", "role": "owner"}
+    assert (me.json()["id"], me.json()["name"], me.json()["role"]) == ("owner", "Owner", "owner")
     assert c.get("/api/v2/me").status_code == 401
 
 
@@ -58,7 +58,8 @@ def test_join_sets_cookie_once(tmp_path):
     cookie = first.headers["set-cookie"]
     assert "folivox_session_8765=" in cookie and f"Max-Age={SESSION_TTL}" in cookie
     assert "HttpOnly" in cookie and "SameSite=strict" in cookie.replace("samesite", "SameSite")
-    assert c.get("/api/v2/me").json() == {"id": person.id, "name": "Ann", "role": "guest"}
+    me = c.get("/api/v2/me").json()
+    assert (me["id"], me["name"], me["role"]) == (person.id, "Ann", "guest")
     second = c.post(f"/join/{code}")
     assert second.status_code == 410 and "folivox_session_8765" not in second.headers.get("set-cookie", "")
     assert USED in second.text and "Enter your access token." in second.text

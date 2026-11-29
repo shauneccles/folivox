@@ -10,6 +10,7 @@ import re
 import threading
 import unicodedata
 from dataclasses import asdict
+from math import isfinite
 from pathlib import Path
 
 from starlette.requests import Request
@@ -20,13 +21,14 @@ from folivox import config
 from folivox import voices as catalog
 from folivox.audio.assemble import safe_name
 from folivox.providers import ProviderError
+from folivox.tts import ENGINES
 from folivox.tts.consent import is_public
 from folivox.ui import preflight
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_visible
 from folivox.ui.jobs import Job
 from folivox.ui.ownership import require, visible
-from folivox.ui.people import OWNER_ID, Person
+from folivox.ui.people import DEFAULT_TEMPLATE, OWNER_ID, Person
 from folivox.ui.queue import Entry, new_id, status
 from folivox.ui.sessions import person_of
 from folivox.voices import VoiceEntry
@@ -41,6 +43,8 @@ DESIGN_OFF = "Making voices from a description isn't turned on for you."
 NAME_TAKEN = "That name is taken"
 BUSY = "The online service is busy. Try again later."
 FAILED = "The online service couldn't make this voice. Try again later."
+OWNERS_ONLY = "Only the studio's owner can do this."
+PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
 # The classic page's transliteration for voice ids (its slug()), so the owner's voices get the ids they always had
 CYRILLIC = dict(zip("абвгдеёжзийклмнопрстуфхцчшщыэюя",
@@ -86,7 +90,122 @@ def routes(ApiError, state) -> list[Route]:
 
     async def me(request: Request):
         p = person_of(request)
-        return JSONResponse({"id": p.id, "name": p.name, "role": p.role})
+        engines = []
+        for name in ENGINES.names():
+            if p.id == OWNER_ID or name in p.engines:
+                try:
+                    caps = asdict(engine_caps(name))
+                except ProviderError:  # a guest's engine that is no longer installed
+                    continue
+                engines.append({**caps, "voice_kinds": sorted(caps["voice_kinds"])})
+        return JSONResponse({"id": p.id, "name": p.name, "role": p.role, "engines": engines,
+                             "default_engine": p.default_engine, "default_voice": p.default_voice,
+                             "may_design": p.may_design, "deliver_abs": p.deliver_abs,
+                             "allowance": {"usd": p.allowance_usd, "period": p.allowance_period,
+                                           "left": state.ledger.left(p)}})
+
+    # ---- the owner's: people, their template, the queue ----------------------------------------------------------
+    def owners(fn):
+        async def handler(request: Request):
+            if person_of(request).id != OWNER_ID:
+                raise ApiError(OWNERS_ONLY, 403)
+            return await fn(request)
+        return handler
+
+    def person_row(p: Person) -> dict:
+        return {**asdict(p), "spent": state.ledger.spent(p), "left": state.ledger.left(p)}
+
+    def link_to(request: Request, code: str) -> str:
+        https = request.url.scheme == "https" or (state.network and request.headers.get("x-forwarded-proto") == "https")
+        return f"{'https' if https else 'http'}://{request.url.netloc}/join/{code}"
+
+    async def json_object(request: Request) -> dict:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            raise ApiError("The request body must be a JSON object")
+        return body
+
+    def settings(body: dict, allowed: tuple[str, ...], current: dict) -> dict:
+        """The fields of a person or the template that a body changes, checked; nothing is changed here."""
+        bad = sorted(set(body) - set(allowed))
+        if bad:
+            raise ApiError(f"Can't change: {', '.join(bad)}")
+        known = ENGINES.names()
+        out = {}
+        for k, v in body.items():
+            if k == "engines":
+                if not isinstance(v, list) or not all(isinstance(n, str) and n in known for n in v) or not v:
+                    raise ApiError("engines must be a list of engine names this studio has")
+                v = list(dict.fromkeys(v))
+            elif k == "default_engine":
+                if not isinstance(v, str) or v not in known:
+                    raise ApiError("default_engine must be an engine this studio has")
+            elif k in ("name", "default_voice"):
+                if not isinstance(v, str) or (k == "name" and not v.strip()):
+                    raise ApiError(f"{k} must be text" + (", and not empty" if k == "name" else ""))
+                v = " ".join(v.split())[:60] if k == "name" else v
+            elif k in ("may_design", "deliver_abs"):
+                if not isinstance(v, bool):
+                    raise ApiError(f"{k} must be true or false")
+            elif k == "allowance_usd":
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not isfinite(v) or v < 0:
+                    raise ApiError("allowance_usd must be a number, zero or more")
+                v = float(v)
+            elif k == "allowance_period" and v not in ("once", "month"):
+                raise ApiError("allowance_period must be once or month")
+            out[k] = v
+        merged = {**current, **out}
+        if merged["default_engine"] not in merged["engines"]:
+            raise ApiError("default_engine must be one of engines")
+        return out
+
+    async def list_people(request: Request):
+        return JSONResponse([person_row(p) for p in state.people.list()])
+
+    async def invite(request: Request):
+        name = " ".join(str((await json_object(request)).get("name") or "").split())[:60]
+        if not name:
+            raise ApiError("Give the person a name")
+        person, code = state.people.invite(name)
+        return JSONResponse({"person": person_row(person), "link": link_to(request, code)})
+
+    def guest_of(request: Request) -> Person:
+        pid = request.path_params["person_id"]
+        if pid == OWNER_ID:
+            raise ApiError("The owner can't be changed here")
+        person = state.people.get(pid)
+        if person is None:
+            raise ApiError("Not found", 404)
+        return person
+
+    async def reissue(request: Request):
+        person = guest_of(request)
+        return JSONResponse({"link": link_to(request, state.people.reissue(person.id))})
+
+    async def change_person(request: Request):
+        person = guest_of(request)
+        changes = settings(await json_object(request), PERSON_FIELDS, asdict(person))
+        return JSONResponse(person_row(state.people.update(person.id, **changes)))
+
+    async def revoke_person(request: Request):
+        person = guest_of(request)
+        state.people.revoke(person.id)
+        state.sessions.end_all(person.id)
+        state.queue.drop_person(person.id)
+        return JSONResponse(person_row(person))
+
+    async def get_template(request: Request):
+        return JSONResponse(state.people.template())
+
+    async def put_template(request: Request):
+        changes = settings(await json_object(request), tuple(DEFAULT_TEMPLATE), state.people.template())
+        return JSONResponse(state.people.set_template(**changes))
+
+    async def whole_queue(request: Request):
+        return JSONResponse({"jobs": [job_item(e) for e in state.queue.entries(None)]})
 
     async def list_books(request: Request):
         lib = state.core.library_read()
@@ -561,6 +680,14 @@ def routes(ApiError, state) -> list[Route]:
         return handler
 
     out = [Route("/api/v2/me", me),
+           Route("/api/v2/people", owners(list_people)),
+           Route("/api/v2/people", owners(invite), methods=["POST"]),
+           Route("/api/v2/people/template", owners(get_template)),
+           Route("/api/v2/people/template", owners(put_template), methods=["PUT"]),
+           Route("/api/v2/people/{person_id}/link", owners(reissue), methods=["POST"]),
+           Route("/api/v2/people/{person_id}", owners(change_person), methods=["PATCH"]),
+           Route("/api/v2/people/{person_id}", owners(revoke_person), methods=["DELETE"]),
+           Route("/api/v2/queue", owners(whole_queue)),
            Route("/api/v2/books", list_books),
            Route("/api/v2/books", upload_book, methods=["POST"]),
            Route("/api/v2/books/text", paste_text, methods=["POST"]),

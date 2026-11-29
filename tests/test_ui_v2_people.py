@@ -1,0 +1,211 @@
+"""The owner's routes on /api/v2: people, their template, the queue; and /me for everyone."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+pytest.importorskip("starlette")
+from starlette.testclient import TestClient  # noqa: E402
+
+from folivox.tts import ENGINES  # noqa: E402
+from folivox.ui.app import create_app  # noqa: E402
+
+TOKEN = "network-token-0123456789"
+BASE = "http://192.168.1.20:8765"
+OWNER = {"X-Folivox-Token": TOKEN}
+
+
+@pytest.fixture
+def studio(tmp_path):
+    app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True,
+                     render=lambda b, o, e: o.output)
+    yield app
+    app.state.ui.queue.stop()
+
+
+@pytest.fixture
+def owner(studio):
+    return TestClient(studio, base_url=BASE, follow_redirects=False, headers=OWNER)
+
+
+def join(studio, link: str) -> TestClient:
+    c = TestClient(studio, base_url=BASE, follow_redirects=False)
+    assert c.post(link.removeprefix(BASE)).status_code == 303
+    return c
+
+
+def invite(studio, owner, name="Ann", **fields):
+    made = owner.post("/api/v2/people", json={"name": name}).json()
+    pid = made["person"]["id"]
+    if fields:
+        assert owner.patch(f"/api/v2/people/{pid}", json=fields).status_code == 200, fields
+    return pid, join(studio, made["link"])
+
+
+def test_invite_link_works_once(studio, owner):
+    r = owner.post("/api/v2/people", json={"name": "Ann"})
+    assert r.status_code == 200
+    made = r.json()
+    assert made["person"]["name"] == "Ann" and made["person"]["role"] == "guest"
+    assert made["link"].startswith(BASE + "/join/")
+    guest = join(studio, made["link"])
+    assert guest.get("/api/v2/me").json()["name"] == "Ann"
+    assert TestClient(studio, base_url=BASE).post(made["link"].removeprefix(BASE)).status_code == 410
+
+
+def test_link_is_https_behind_a_proxy(studio, owner):
+    r = owner.post("/api/v2/people", json={"name": "Ann"}, headers={"X-Forwarded-Proto": "https"})
+    assert r.json()["link"].startswith("https://192.168.1.20:8765/join/")
+
+
+def test_reissue_replaces_the_old_link(studio, owner):
+    made = owner.post("/api/v2/people", json={"name": "Ann"}).json()
+    again = owner.post(f"/api/v2/people/{made['person']['id']}/link")
+    assert again.status_code == 200 and again.json()["link"] != made["link"]
+    assert TestClient(studio, base_url=BASE).post(made["link"].removeprefix(BASE)).status_code == 410
+    join(studio, again.json()["link"])
+    assert owner.post("/api/v2/people/nobody/link").status_code == 404
+
+
+def test_name_is_required(owner):
+    assert owner.post("/api/v2/people", json={"name": "  "}).status_code == 400
+    assert owner.post("/api/v2/people", json={}).status_code == 400
+    assert owner.post("/api/v2/people", json=["Ann"]).status_code == 400
+
+
+def test_guest_cannot_manage_people(studio, owner):
+    pid, guest = invite(studio, owner)
+    for method, url, body in [("get", "/api/v2/people", None), ("post", "/api/v2/people", {"name": "Bob"}),
+                              ("post", f"/api/v2/people/{pid}/link", None),
+                              ("patch", f"/api/v2/people/{pid}", {"name": "X"}),
+                              ("delete", f"/api/v2/people/{pid}", None), ("get", "/api/v2/people/template", None),
+                              ("put", "/api/v2/people/template", {"may_design": True}),
+                              ("get", "/api/v2/queue", None)]:
+        r = guest.request(method, url, json=body)
+        assert r.status_code == 403, (method, url, r.text)
+    assert len(owner.get("/api/v2/people").json()) == 2  # nothing changed
+
+
+def test_people_lists_spending(studio, owner):
+    pid, _ = invite(studio, owner, allowance_usd=5.0)
+    ui = studio.state.ui
+    rid = ui.ledger.reserve(ui.people.get(pid), 1.25, "x")
+    ui.ledger.settle(rid, 1.25)
+    rows = {p["id"]: p for p in owner.get("/api/v2/people").json()}
+    assert rows["owner"]["role"] == "owner" and rows["owner"]["left"] is None
+    assert rows[pid]["spent"] == 1.25 and rows[pid]["left"] == 3.75 and rows[pid]["allowance_usd"] == 5.0
+
+
+def test_patch_changes_a_guest(studio, owner):
+    pid, _ = invite(studio, owner)
+    r = owner.patch(f"/api/v2/people/{pid}", json={"engines": ["cosyvoice3", "gemini"], "default_engine": "gemini",
+                                                  "may_design": True, "allowance_usd": 7.5,
+                                                  "allowance_period": "once", "deliver_abs": True,
+                                                  "default_voice": "v", "name": "Annie"})
+    assert r.status_code == 200
+    p = studio.state.ui.people.get(pid)
+    assert (p.engines, p.default_engine, p.may_design, p.allowance_usd, p.allowance_period, p.deliver_abs,
+            p.default_voice, p.name) == (["cosyvoice3", "gemini"], "gemini", True, 7.5, "once", True, "v", "Annie")
+    assert r.json()["name"] == "Annie"
+
+
+def test_patch_rejects_unknown_engine(studio, owner):
+    pid, _ = invite(studio, owner)
+    before = studio.state.ui.people.get(pid).engines
+    assert owner.patch(f"/api/v2/people/{pid}", json={"engines": ["cosyvoice3", "nope"]}).status_code == 400
+    assert owner.patch(f"/api/v2/people/{pid}", json={"engines": "gemini"}).status_code == 400
+    assert owner.patch(f"/api/v2/people/{pid}", json={"default_engine": "nope"}).status_code == 400
+    assert owner.patch(f"/api/v2/people/{pid}", json={"engines": ["gemini"]}).status_code == 400  # default left out
+    assert studio.state.ui.people.get(pid).engines == before
+
+
+@pytest.mark.parametrize("body", [{"role": "owner"}, {"id": "x"}, {"revoked": True}, {"created": 1}, {"bogus": 1},
+                                  {"allowance_usd": -1}, {"allowance_usd": True}, {"allowance_usd": "5"},
+                                  {"allowance_period": "week"}, {"may_design": "yes"}, {"name": ""},
+                                  {"deliver_abs": 1}, {"default_voice": 3}])
+def test_patch_rejects_bad_fields(studio, owner, body):
+    pid, _ = invite(studio, owner)
+    before = json.dumps(owner.get("/api/v2/people").json())
+    assert owner.patch(f"/api/v2/people/{pid}", json=body).status_code == 400
+    assert json.dumps(owner.get("/api/v2/people").json()) == before
+
+
+def test_patch_and_delete_refuse_the_owner_and_strangers(owner):
+    assert owner.patch("/api/v2/people/owner", json={"name": "X"}).status_code == 400
+    assert owner.delete("/api/v2/people/owner").status_code == 400
+    assert owner.patch("/api/v2/people/g-nobody", json={"name": "X"}).status_code == 404
+    assert owner.delete("/api/v2/people/g-nobody").status_code == 404
+
+
+def test_template_applies_to_new_guests(studio, owner):
+    assert owner.get("/api/v2/people/template").json()["engines"] == ["cosyvoice3"]
+    r = owner.put("/api/v2/people/template", json={"engines": ["cosyvoice3", "openai"], "allowance_usd": 2.0})
+    assert r.status_code == 200 and r.json()["allowance_usd"] == 2.0
+    assert owner.get("/api/v2/people/template").json()["engines"] == ["cosyvoice3", "openai"]
+    made = owner.post("/api/v2/people", json={"name": "Bob"}).json()["person"]
+    assert made["engines"] == ["cosyvoice3", "openai"] and made["allowance_usd"] == 2.0
+    for bad in ({"engines": ["nope"]}, {"bogus": 1}, {"name": "x"}, {"allowance_usd": -2},
+                {"default_engine": "gemini"}):
+        assert owner.put("/api/v2/people/template", json=bad).status_code == 400, bad
+    assert owner.get("/api/v2/people/template").json()["allowance_usd"] == 2.0
+
+
+def test_revoke_ends_sessions_and_drops_jobs(studio, owner):
+    pid, guest = invite(studio, owner)
+    ui = studio.state.ui
+    waiting = ui.queue.submit(pid, "render", "Book", "b1", {})
+    other_pid, other = invite(studio, owner, "Bob")
+    kept = ui.queue.submit(other_pid, "render", "Book", "b2", {})
+    assert guest.get("/api/v2/me").status_code == 200
+    r = owner.delete(f"/api/v2/people/{pid}")
+    assert r.status_code == 200
+    assert guest.get("/api/v2/me").status_code == 401  # the session is gone, not just refused
+    assert ui.sessions.end_all(pid) == 0
+    assert ui.queue.get(waiting.id).state == "cancelled"
+    assert ui.queue.get(kept.id).state == "waiting" and other.get("/api/v2/me").status_code == 200
+    rows = {p["id"]: p for p in owner.get("/api/v2/people").json()}
+    assert rows[pid]["revoked"] is True
+
+
+def test_queue_lists_everyones_entries(studio, owner):
+    pid, guest = invite(studio, owner, "Ann")
+    studio.state.ui.queue.submit(pid, "render", "Her book", "b1", {"rid": "secret-rid"})
+    studio.state.ui.queue.submit("owner", "render", "My book", "b2", {})
+    rows = owner.get("/api/v2/queue").json()["jobs"]
+    assert {r["label"] for r in rows} == {"Her book", "My book"}
+    assert {r["person"]["name"] for r in rows} == {"Ann", "Owner"}
+    assert "payload" not in rows[0] and "secret-rid" not in json.dumps(rows)
+    assert len(guest.get("/api/v2/jobs").json()["jobs"]) == 1  # a guest's own list stays theirs
+
+
+def test_me_for_the_owner(owner):
+    me = owner.get("/api/v2/me").json()
+    assert (me["id"], me["role"], me["may_design"], me["deliver_abs"]) == ("owner", "owner", True, True)
+    assert [e["name"] for e in me["engines"]] == ENGINES.names()  # one engine list: the live registry
+    assert me["default_engine"] == "cosyvoice3" and me["allowance"]["left"] is None
+    cosy = next(e for e in me["engines"] if e["name"] == "cosyvoice3")
+    assert cosy["local"] is True and cosy["paid"] is False and "bundled" in cosy["voice_kinds"] and cosy["label"]
+    assert next(e for e in me["engines"] if e["name"] == "gemini")["paid"] is True
+
+
+def test_me_filters_engines(studio, owner):
+    _, guest = invite(studio, owner, "Ann", engines=["cosyvoice3", "gemini"], default_engine="gemini",
+                      default_voice="warm", allowance_usd=5.0, allowance_period="once", may_design=True)
+    me = guest.get("/api/v2/me").json()
+    assert [e["name"] for e in me["engines"]] == ["cosyvoice3", "gemini"]
+    assert (me["role"], me["default_engine"], me["default_voice"], me["may_design"], me["deliver_abs"]) == (
+        "guest", "gemini", "warm", True, False)
+    assert me["allowance"] == {"usd": 5.0, "period": "once", "left": 5.0}
+
+
+def test_me_has_no_secrets(studio, owner):
+    made = owner.post("/api/v2/people", json={"name": "Ann"}).json()
+    code = made["link"].rsplit("/", 1)[1]
+    guest = join(studio, made["link"])
+    sid = guest.cookies.get("folivox_session_8765")
+    seen = [owner.get("/api/v2/me").text, guest.get("/api/v2/me").text, owner.get("/api/v2/people").text,
+            owner.get("/api/v2/people/template").text, owner.get("/api/v2/queue").text]
+    for text in seen:
+        for secret in (TOKEN, code, sid):
+            assert secret and secret not in text

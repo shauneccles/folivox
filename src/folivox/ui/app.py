@@ -219,6 +219,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         raise ValueError("network mode needs an access token")
     nets = allowed_nets or [ipaddress.ip_network(n) for n in PRIVATE_NETS]
     state = State(data_dir or Path(user_data_dir("folivox", appauthor=False)) / "ui", render)
+    state.network = network  # invitation links and cookies follow the proxy only in network mode
     state.people = People(state.data_dir / "people.json")
     state.owners = Owners(state.data_dir / "owners.json")
     state.sessions = Sessions(state.data_dir / "sessions.json")
