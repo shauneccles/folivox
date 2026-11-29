@@ -104,3 +104,51 @@ def test_persists_and_corrupt_file_set_aside(tmp_path):
     p.write_text("{nope")
     assert Ledger(p).spent(g) == 0
     assert (tmp_path / "spend.json.bad").read_text() == "{nope"
+
+
+def test_failed_save_leaves_no_phantom_reservation(tmp_path, monkeypatch):
+    _, g = _guest(tmp_path)
+    led = Ledger(tmp_path / "spend.json")
+    real = led._save
+    boom = [True]
+
+    def flaky(entries):
+        if boom[0]:
+            boom[0] = False
+            raise OSError("disk full")
+        real(entries)
+
+    monkeypatch.setattr(led, "_save", flaky)
+    with pytest.raises(OSError):
+        led.reserve(g, 0.5, "job")
+    assert led.left(g) == pytest.approx(1.0)
+    assert led.open_reservations() == []
+    rid = led.reserve(g, 0.5, "job")
+    boom[0] = True
+    with pytest.raises(OSError):
+        led.settle(rid, 0.1)
+    assert led.left(g) == pytest.approx(0.5)
+    assert len(led.open_reservations()) == 1
+    boom[0] = True
+    with pytest.raises(OSError):
+        led.release(rid)
+    assert led.left(g) == pytest.approx(0.5)
+
+
+def test_reap_releases_only_unlisted_open(tmp_path):
+    _, g = _guest(tmp_path, usd=10.0)
+    p = tmp_path / "spend.json"
+    led = Ledger(p)
+    done = led.reserve(g, 1.0, "done")
+    led.settle(done, 1.0)
+    kept = led.reserve(g, 2.0, "kept")
+    orphan = led.reserve(g, 3.0, "orphan")
+    led = Ledger(p)  # restart: both open entries reload
+    assert {o["rid"] for o in led.open_reservations()} == {kept, orphan}
+    assert led.left(g) == pytest.approx(4.0)
+    assert led.reap({kept}) == 1
+    assert [o["rid"] for o in led.open_reservations()] == [kept]
+    assert led.left(g) == pytest.approx(7.0)
+    assert led.spent(g) == pytest.approx(1.0)
+    assert Ledger(p).left(g) == pytest.approx(7.0)
+    assert led.reap({kept}) == 0

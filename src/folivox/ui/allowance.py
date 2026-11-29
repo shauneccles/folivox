@@ -60,11 +60,16 @@ class Ledger:
         except OSError:
             pass
 
-    def _save(self) -> None:
+    def _save(self, entries: dict[str, dict]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         part = self.path.with_suffix(".json.part")
-        part.write_text(json.dumps({"entries": self._entries}, ensure_ascii=False), encoding="utf-8")
+        part.write_text(json.dumps({"entries": entries}, ensure_ascii=False), encoding="utf-8")
         os.replace(part, self.path)
+
+    def _commit(self, entries: dict[str, dict]) -> None:
+        """Save the new state, and only then make it the live one: a failed save changes nothing."""
+        self._save(entries)
+        self._entries = entries
 
     def _in_period(self, person: Person, ts: float) -> bool:
         if person.allowance_period == "once":
@@ -99,9 +104,8 @@ class Ledger:
                 if usd > left + 1e-9:
                     raise OverAllowance(left)
             rid = secrets.token_hex(8)
-            self._entries[rid] = {"pid": person.id, "usd": float(usd), "what": what, "ts": self.clock(),
-                                  "open": True}
-            self._save()
+            self._commit({**self._entries, rid: {"pid": person.id, "usd": float(usd), "what": what,
+                                                 "ts": self.clock(), "open": True}})
             return rid
 
     def settle(self, rid: str, usd: float) -> None:
@@ -109,12 +113,24 @@ class Ledger:
             e = self._entries.get(rid)
             if e is None or not e["open"]:
                 return
-            e.update(usd=float(usd), ts=self.clock(), open=False)
-            self._save()
+            self._commit({**self._entries, rid: {**e, "usd": float(usd), "ts": self.clock(), "open": False}})
 
     def release(self, rid: str) -> None:
         with self._lock:
             e = self._entries.get(rid)
             if e is not None and e["open"]:
-                del self._entries[rid]
-                self._save()
+                self._commit({k: v for k, v in self._entries.items() if k != rid})
+
+    def open_reservations(self) -> list[dict]:
+        with self._lock:
+            return [{"rid": rid, "pid": e["pid"], "usd": e["usd"], "what": e["what"], "created": e["ts"]}
+                    for rid, e in self._entries.items() if e["open"]]
+
+    def reap(self, keep: set[str]) -> int:
+        """Release every open reservation whose id is not in keep (left behind by a crash); returns the count."""
+        with self._lock:
+            kept = {k: v for k, v in self._entries.items() if not v["open"] or k in keep}
+            n = len(self._entries) - len(kept)
+            if n:
+                self._commit(kept)
+            return n
