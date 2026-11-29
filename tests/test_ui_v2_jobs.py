@@ -14,6 +14,7 @@ from starlette.testclient import TestClient  # noqa: E402
 from folivox import config  # noqa: E402
 from folivox import voices as catalog  # noqa: E402
 from folivox.outbox import Outbox  # noqa: E402
+from folivox.pipeline import Cancelled  # noqa: E402
 from folivox.tts import builds  # noqa: E402
 from folivox.tts.cloud import generator_class  # noqa: E402
 from folivox.ui import preflight  # noqa: E402
@@ -34,32 +35,32 @@ def until(cond, timeout=5.0):
         time.sleep(0.02)
 
 
-class Opened(Exception):
-    """The outbox asked for the book's details: it would write the chapters for delivery."""
-
-
-def opened():
-    raise Opened
-
-
 class Renders:
-    """The render: notes its options and whether it writes the chapter outbox, reports ``spend`` for an online
-    engine, and waits for ``go``."""
+    """The render: notes its options and the chapter outbox folder it would write (None: none), reports ``spend``
+    for an online engine, waits for ``go`` (or a cancel), then writes its book's text as chapter 1's audio."""
 
     def __init__(self):
         self.go, self.seen, self.outboxes, self.spend = threading.Event(), [], [], [0.05, 0.12]
 
     def __call__(self, book, opts, events):
         self.seen.append(opts)
-        try:
-            self.outboxes.append(Outbox.open(None, opts, opened, events) is not None)
-        except Opened:
-            self.outboxes.append(True)
+        box = Outbox.open(None, opts, lambda: (None, None), events)
+        self.outboxes.append(box.folder if box is not None else None)
         if opts.tts == "openai":
             for usd in self.spend:
                 events.spend(100, usd, opts.max_cost)
-        assert self.go.wait(10)
+        while not self.go.wait(0.02):
+            if events.cancelled():
+                raise Cancelled()
+        chapters = opts.resolved_work_dir() / "chapters"
+        chapters.mkdir(parents=True, exist_ok=True)
+        (chapters / "1.flac").write_text(" ".join(b.text for c in book.chapters(2) for b in c.blocks))
         return opts.output
+
+
+def outbox_at(self, folder, *rest):
+    """Outbox.__init__ without the render's journal: only where it would write."""
+    self.folder = folder
 
 
 @pytest.fixture
@@ -72,6 +73,7 @@ def studio(tmp_path, monkeypatch):
     monkeypatch.delenv("FOLIVOX_WORK_DIR", raising=False)
     monkeypatch.setattr(builds, "engines_root", lambda: tmp_path / "engines")
     monkeypatch.setattr(builds, "detect_hardware", lambda: MAC)
+    monkeypatch.setattr(Outbox, "__init__", outbox_at)
     real = preflight.studio_env
 
     def fixed_price(state):
@@ -118,8 +120,9 @@ class Studio:
         assert c.post(f"/join/{code}").status_code == 303
         return c, self.ui.people.get(p.id)
 
-    def book(self, c, headers=None):
-        r = c.post("/api/v2/books", files={"file": BOOK}, headers=headers or {})
+    def book(self, c, headers=None, text=None):
+        file = (BOOK[0], text.encode()) if text else BOOK
+        r = c.post("/api/v2/books", files={"file": file}, headers=headers or {})
         assert r.status_code == 200, r.text
         return r.json()["book_id"]
 
@@ -306,7 +309,7 @@ def test_guest_without_delivery_writes_under_guests_and_no_outbox(studio):
     until(lambda: len(studio.renders.seen) == 1)
     opts = studio.renders.seen[0]
     assert opts.output == studio.tmp_path / "audiobooks" / "guests" / ann_p.id / "Tale.m4b"
-    assert studio.renders.outboxes == [False]
+    assert studio.renders.outboxes == [None]
 
 
 def test_guest_with_delivery_renders_as_owner(studio):
@@ -317,8 +320,40 @@ def test_guest_with_delivery_renders_as_owner(studio):
     o = studio.queued(studio.owner, OWNER)
     until(lambda: studio.state_of(studio.owner, o["id"], OWNER) == "done")
     guest, owner = studio.renders.seen
-    assert guest.output == owner.output == studio.tmp_path / "audiobooks" / "Tale.m4b"
-    assert studio.renders.outboxes == [True, True]
+    books = studio.tmp_path / "audiobooks"
+    assert owner.output == books / "Tale.m4b"  # the owner's naming is today's
+    assert guest.output == books / "Tale (Ann).m4b"  # beside it, never in its place
+    assert studio.renders.outboxes == [books / ".chapters" / "Tale (Ann)", books / ".chapters" / "Tale"]
+
+
+@pytest.mark.parametrize("deliver", [False, True])
+def test_people_never_share_a_work_dir(studio, monkeypatch, deliver):
+    work = studio.tmp_path / "work"
+    monkeypatch.setenv("FOLIVOX_WORK_DIR", str(work))  # as in the image
+    studio.renders.go.set()
+    ann, ann_p = studio.guest(deliver_abs=deliver)
+    o = studio.queued(studio.owner, OWNER, book=studio.book(studio.owner, OWNER, "The owner's tale."))
+    until(lambda: studio.state_of(studio.owner, o["id"], OWNER) == "done")
+    a = studio.queued(ann, book=studio.book(ann, text="Ann's own tale."))  # another book, the same file name
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    owner, guest = studio.renders.seen
+    assert owner.resolved_work_dir() == work / "Tale.folivox"
+    assert guest.resolved_work_dir().parent == work / "guests" / ann_p.id
+    assert ann.get(f"/api/v2/jobs/{a['id']}/chapters/1").text == "Ann's own tale."
+    job = studio.entry(studio.owner, o["id"], OWNER)["job_id"]
+    assert studio.owner.get(f"/api/jobs/{job}/chapters/1", headers=OWNER).text == "The owner's tale."
+
+
+def test_shutdown_settles_a_running_job(studio):
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    studio.queued(ann, **paid())
+    until(lambda: len(studio.renders.seen) == 1)
+    until(lambda: studio.ui.manager.current.events and studio.ui.manager.current.events[-1]["type"] == "spend")
+    studio.app.state.shutdown()
+    assert studio.ui.ledger.open_reservations() == []
+    studio.app, studio.owner = studio.make(start=False)  # the next start reaps nothing that was spent
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12)
 
 
 JOB_ROUTES = [("GET", ""), ("GET", "/events"), ("POST", "/cancel"), ("GET", "/chapters/1")]
@@ -336,7 +371,4 @@ def test_route_matrix_hides_other_peoples_jobs(studio, method, suffix):
         r = ann.request(method, f"/api/v2/jobs/{eid}{suffix}")
         assert r.status_code == 404 and r.json() == {"error": "Not found"}, (eid, r.text)
     r = ann.request(method, f"/api/v2/jobs/{own}{suffix}")
-    if suffix == "/chapters/1":  # the fake render builds no chapters
-        assert r.status_code == 404 and r.json()["error"] == "Chapter is not built yet"
-    else:
-        assert r.status_code == 200, r.text
+    assert r.status_code == 200, r.text

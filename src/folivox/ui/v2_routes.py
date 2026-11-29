@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import threading
 from dataclasses import asdict
+from pathlib import Path
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from folivox import config
+from folivox.audio.assemble import safe_name
 from folivox.ui import preflight
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps
@@ -161,7 +164,10 @@ def routes(ApiError, state) -> list[Route]:
 
     def start_render(entry: Entry) -> Job:
         """A queued render or preview, started as the classic page starts one. A guest whose books are not delivered
-        renders under <output>/guests/<person>/, beside nothing the delivery service scans, and writes no outbox."""
+        renders under <output>/guests/<person>/, beside nothing the delivery service scans, and writes no outbox; one
+        whose books are delivered renders "<book> (<name>)", so neither the m4b nor the outbox folder is anyone else's.
+        Every guest's journal is under <work>/guests/<person>/: two people's books of one file name never share
+        takes or chapters."""
         person = state.people.get(entry.pid)
         if person is None or person.revoked:
             raise ValueError("This person can no longer render")
@@ -180,6 +186,15 @@ def routes(ApiError, state) -> list[Route]:
         book_entry = state.book(entry.book_id)
         opts = state.core.build_options(body, book_entry, entry.kind)
         opts.outbox = delivered
+        if person.role != "owner":
+            if delivered:
+                out = opts.output
+                stem, suffix = (out.name, "") if opts.mp3 else (out.stem, out.suffix)  # mp3: a folder
+                opts.output = out.with_name(f"{stem} ({safe_name(person.name) or person.id}){suffix}")
+            if opts.work_dir is None:  # a preview has a fresh one of its own
+                work = os.environ.get("FOLIVOX_WORK_DIR")
+                root = Path(work).expanduser() if work else config.output_dir()
+                opts.work_dir = root / "guests" / person.id / f"{opts.output.stem}.folivox"
         opts.output.parent.mkdir(parents=True, exist_ok=True)
         job = state.manager.start(entry.kind, entry.book_id, book_entry["book"], opts)
         state.owners.set("job", job.id, entry.pid)

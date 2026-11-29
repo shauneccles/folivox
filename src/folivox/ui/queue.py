@@ -129,6 +129,10 @@ class JobQueue:
         for entry in self.entries(pid):
             self.cancel(entry.id)
 
+    def drain(self) -> None:
+        """End the entries whose jobs have ended, now (at shutdown, once the jobs are stopped: the worker is gone)."""
+        self._collect()
+
     def job_done(self, job: Job) -> None:
         """The manager's done hook: the entry of a job that finished is done before the job's "done" event, so a page
         that reads the allowance on that event finds the money settled."""

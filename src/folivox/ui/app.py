@@ -2071,6 +2071,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         state.queue.stop()  # before the jobs are cancelled: no waiting entry starts in their place
         cancel_all()
         state.manager.stop_all()
+        state.queue.drain()  # the stopped jobs' money settles at what they spent, not reaped back at the next start
         end = time.time() + 8
         for t in getattr(state, "markup_tasks", {}).values():
             while t.state == "running" and time.time() < end:
