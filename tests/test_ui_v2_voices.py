@@ -203,6 +203,10 @@ def test_guest_sees_builtins_and_own_only(studio):
     assert set(every) == BUILT_IN | {a["id"], b["id"], o["id"]}
     assert every[a["id"]]["person"] == {"id": ann_p.id, "name": "Ann"} and every[a["id"]]["mine"] is False
     assert every[o["id"]]["person"] == {"id": "owner", "name": "Owner"} and every[o["id"]]["mine"] is True
+    # the holder's id is there for the owner's pickers; a guest only ever meets their own
+    assert every[a["id"]]["person_id"] == ann_p.id and every[o["id"]]["person_id"] == "owner"
+    assert all(every[v]["person_id"] is None for v in BUILT_IN)
+    assert listed(ann)[a["id"]]["person_id"] == ann_p.id and {listed(ann)[v]["person_id"] for v in BUILT_IN} == {None}
     assert ann.get(f"/api/v2/voices/{b['id']}/sample").status_code == 404
     assert ann.get(f"/api/v2/voices/{next(iter(BUILT_IN))}/sample").status_code == 200
 

@@ -501,7 +501,7 @@ def routes(ApiError, state) -> list[Route]:
         holder = None if v.bundled else state.owners.owner_of("voice", v.id)
         return {**_wave(v.path), "id": v.id, "name": v.name, "gender": v.gender, "lang": v.lang,
                 "kind": voice_kind(v, state.owners), "mine": holder == pid, "usable": reason is None,
-                "reason": reason, "person": named(holder) if holder else None}
+                "reason": reason, "person": named(holder) if holder else None, "person_id": holder}
 
     async def list_voices(request: Request):
         person = person_of(request)
@@ -520,7 +520,8 @@ def routes(ApiError, state) -> list[Route]:
                         for r in rows if not r.get("own")]  # nor a sample played through the classic page
             return JSONResponse({"voices": [
                 {"peaks": [], "seconds": 0, **{k: v for k, v in r.items() if k != "own"}, "kind": "preset",
-                 "mine": bool(r.get("own")), "usable": True, "reason": None, "person": None} for r in rows]})
+                 "mine": bool(r.get("own")), "usable": True, "reason": None, "person": None,
+                 "person_id": None} for r in rows]})
 
         def items():
             return [voice_item(v, engine, person.id) for v in catalog.all_voices()

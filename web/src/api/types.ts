@@ -76,6 +76,8 @@ export interface Voice {
   /** Why the engine cannot use it; null when it can. */
   reason: string | null;
   person: PersonRef | null;
+  /** Who holds the voice (null for a built-in one). */
+  person_id?: string | null;
   peaks: number[];
   seconds: number;
   preview_url?: string;

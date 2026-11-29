@@ -12,15 +12,21 @@ interface Props {
   /** Every reader the studio has. */
   engines: EngineCaps[];
   value: Template;
+  /** Whose settings these are; null for the template, which offers built-in voices only. */
+  personId: string | null;
   /** Saves the settings; a refusal throws and its message is shown. */
   onSave: (settings: Template) => Promise<void>;
 }
 
 /** The settings of one guest, or of the template new guests start from. */
-export function PersonEditor({ engines, value, onSave }: Props) {
+export function PersonEditor({ engines, value, personId, onSave }: Props) {
   const api = useApi();
   const [settings, setSettings] = useState<Template>(value);
   const [voices, setVoices] = useState<Voice[] | null>(null);
+  /** The reader whose voice list `voices` is; Save waits until it is the chosen one. */
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+  const [allowance, setAllowance] = useState(String(value.allowance_usd));
   const [cleared, setCleared] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -29,30 +35,38 @@ export function PersonEditor({ engines, value, onSave }: Props) {
     setSaved(false);
   };
 
-  // Only voices the chosen reader can use are offered; one chosen earlier that it cannot use is cleared, with why.
+  // Offered: built-in voices and this person's own that the chosen reader can use. A chosen voice that is not
+  // among them is cleared, with why when the reader said.
   const engine = settings.default_engine;
   useEffect(() => {
     setVoices(null);
+    setFailedFor(null);
     if (!engine) return;
     let current = true;
     api.voices(engine).then(
       (list) => {
         if (!current) return;
-        setVoices(list.filter((v) => v.usable));
-        const chosen = list.find((v) => v.id === settings.default_voice);
-        if (chosen && !chosen.usable) {
+        const mine = (v: Voice) => !v.person_id || v.person_id === personId;
+        const offered = list.filter((v) => v.usable && mine(v));
+        setVoices(offered);
+        setLoadedFor(engine);
+        setFailedFor(null);
+        const chosen = settings.default_voice;
+        if (chosen && !offered.some((v) => v.id === chosen)) {
+          const found = list.find((v) => v.id === chosen && mine(v));
           setSettings((s) => ({ ...s, default_voice: "" }));
-          setCleared(copy.people.voiceCleared(chosen.name, chosen.reason ?? ""));
+          setCleared(found && !found.usable && found.reason ? copy.people.voiceCleared(found.name, found.reason) : copy.people.voiceUnknownCleared);
         } else {
           setCleared(null);
         }
       },
-      () => { if (current) setError(copy.somethingWentWrong); },
+      () => { if (current) setFailedFor(engine); },
     );
     return () => { current = false; };
     // the voice is judged against each new list only; picking a voice must not refetch
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, engine]);
+  }, [api, engine, personId]);
+  const voicesReady = !engine || loadedFor === engine;
 
   function toggle(name: string, on: boolean) {
     const engines = on ? [...settings.engines, name] : settings.engines.filter((e) => e !== name);
@@ -64,8 +78,13 @@ export function PersonEditor({ engines, value, onSave }: Props) {
 
   async function save() {
     setError(null);
+    const usd = Number(allowance);
+    if (allowance.trim() === "" || !Number.isFinite(usd) || usd < 0) {
+      setError(copy.people.allowanceBad);
+      return;
+    }
     try {
-      await onSave(settings);
+      await onSave({ ...settings, allowance_usd: usd });
       setSaved(true);
     } catch (e) {
       setError(failure(e));
@@ -74,7 +93,7 @@ export function PersonEditor({ engines, value, onSave }: Props) {
 
   const chosenEngines = engines.filter((e) => settings.engines.includes(e.name));
   return (
-    <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <fieldset>
         <legend>{copy.people.editorEngines}</legend>
         {engines.map((e) => (
@@ -127,11 +146,8 @@ export function PersonEditor({ engines, value, onSave }: Props) {
           type="number"
           min={0}
           step="0.01"
-          value={String(settings.allowance_usd)}
-          onChange={(e) => {
-            const usd = Number(e.currentTarget.value);
-            if (Number.isFinite(usd) && usd >= 0) change({ allowance_usd: usd });
-          }}
+          value={allowance}
+          onChange={(e) => { setAllowance(e.currentTarget.value); setSaved(false); }}
         />
       </Field>
       <Field>
@@ -154,8 +170,9 @@ export function PersonEditor({ engines, value, onSave }: Props) {
         {copy.people.editorDeliver}
       </label>
       {error ? <p role="alert">{error}</p> : null}
+      {failedFor === engine && engine ? <p role="alert">{copy.people.voicesFailed}</p> : null}
       {saved ? <p role="status">{copy.people.saved}</p> : null}
-      <button type="submit">{copy.people.save}</button>
+      <button type="submit" disabled={!voicesReady}>{copy.people.save}</button>
     </form>
   );
 }

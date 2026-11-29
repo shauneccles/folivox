@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { useApi } from "../api/client";
 import type { Person, Template } from "../api/types";
@@ -38,12 +38,16 @@ export function People() {
     api.template().then(setTemplate, () => setError(copy.somethingWentWrong));
   }, [api, load]);
 
+  /** Bumped by each request and each close, so only the latest link is shown and none after its dialog closed. */
+  const linkRequest = useRef(0);
   async function relink(p: Person) {
     setError(null);
+    const mine = ++linkRequest.current;
     try {
-      setLink({ name: p.name, link: (await api.relink(p.id)).link });
+      const made = await api.relink(p.id);
+      if (linkRequest.current === mine) setLink({ name: p.name, link: made.link });
     } catch (e) {
-      setError(failure(e));
+      if (linkRequest.current === mine) setError(failure(e));
     }
   }
 
@@ -112,7 +116,7 @@ export function People() {
         <h2 id="template-heading">{copy.people.templateHeading}</h2>
         <p>{copy.people.templateNote}</p>
         {template ? (
-          <PersonEditor engines={engines} value={template} onSave={async (s) => { setTemplate(await api.putTemplate(s)); }} />
+          <PersonEditor engines={engines} personId={null} value={template} onSave={async (s) => { setTemplate(await api.putTemplate(s)); }} />
         ) : null}
       </section>
 
@@ -124,6 +128,7 @@ export function People() {
             <PersonEditor
               key={editing.id}
               engines={engines}
+              personId={editing.id}
               value={settingsOf(editing)}
               onSave={async (s) => {
                 await api.updatePerson(editing.id, s);
@@ -146,7 +151,7 @@ export function People() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={link !== null} onOpenChange={(open) => { if (!open) setLink(null); }}>
+      <Dialog open={link !== null} onOpenChange={(open) => { if (!open) { linkRequest.current += 1; setLink(null); } }}>
         <DialogBackdrop />
         <DialogContent>
           <DialogTitle>{link ? copy.people.linkHeading(link.name) : ""}</DialogTitle>

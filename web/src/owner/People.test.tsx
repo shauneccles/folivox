@@ -153,7 +153,9 @@ describe("People", () => {
     fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
     const dialog = await titled(copy.people.editHeading("Gina"));
     fireEvent.click(within(dialog).getByRole("button", { name: copy.people.save, hidden: true }));
-    expect((await within(dialog).findByRole("alert", { hidden: true })).textContent).toBe("default_engine must be one of the person's engines");
+    const alert = await within(dialog).findByRole("alert", { hidden: true });
+    expect(alert.textContent).toBe(copy.people.refuseEngine);
+    expect(alert.textContent).not.toContain("default_engine");
   });
 
   it("revoke asks first, then calls revoke", async () => {
@@ -184,7 +186,7 @@ describe("People", () => {
     page(fake({ putTemplate }));
     const heading = await screen.findByRole("heading", { name: copy.people.templateHeading });
     const section = heading.closest("section")!;
-    await waitFor(() => expect(within(section).getByRole("button", { name: copy.people.save })).toBeTruthy());
+    await waitFor(() => expect((within(section).getByRole("button", { name: copy.people.save }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(section).getByRole("checkbox", { name: copy.people.editorDeliver }));
     fireEvent.change(within(section).getByLabelText(copy.people.editorAllowance), { target: { value: "8" } });
     fireEvent.click(within(section).getByRole("button", { name: copy.people.save }));
@@ -192,6 +194,115 @@ describe("People", () => {
       deliver_abs: true, allowance_usd: 8, engines: ["cosyvoice3"], default_engine: "cosyvoice3", default_voice: "bella",
     })));
     expect((await within(section).findByRole("status")).textContent).toBe(copy.people.saved);
+  });
+});
+
+describe("editor safety", () => {
+  const openGina = async (api: Api) => {
+    page(api);
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
+    return titled(copy.people.editHeading("Gina"));
+  };
+  const saveButton = (dialog: HTMLElement) => within(dialog).getByRole("button", { name: copy.people.save, hidden: true }) as HTMLButtonElement;
+
+  it("a default voice the reader does not list is cleared, and saves empty", async () => {
+    const updatePerson = vi.fn(async (_id: string, c: Partial<Template>) => ({ ...GINA, ...c }));
+    const dialog = await openGina(fake({
+      people: async () => [OWNER_ROW, person({ default_voice: "ghost" })],
+      voices: async () => [BELLA], updatePerson,
+    }));
+    expect((await within(dialog).findByRole("status", { hidden: true })).textContent).toBe(copy.people.voiceUnknownCleared);
+    await waitFor(() => expect(saveButton(dialog).disabled).toBe(false));
+    fireEvent.click(saveButton(dialog));
+    await waitFor(() => expect(updatePerson).toHaveBeenCalledWith("g1", expect.objectContaining({ default_voice: "" })));
+  });
+
+  it("Save waits for the voices of the chosen reader, and stays off when they fail", async () => {
+    let release: (v: Voice[]) => void = () => {};
+    const slow = new Promise<Voice[]>((r) => { release = r; });
+    const dialog = await openGina(fake({ voices: () => slow }));
+    expect(saveButton(dialog).disabled).toBe(true);
+    release([BELLA]);
+    await waitFor(() => expect(saveButton(dialog).disabled).toBe(false));
+  });
+
+  it("Save stays off when the voices could not be loaded", async () => {
+    const dialog = await openGina(fake({ voices: async () => { throw new Error("down"); } }));
+    expect((await within(dialog).findByText(copy.people.voicesFailed))).toBeTruthy();
+    expect(saveButton(dialog).disabled).toBe(true);
+  });
+
+  it("offers a person's default voice only from built-in voices and their own", async () => {
+    const list = [
+      BELLA,
+      voice({ id: "g1-mine", name: "Gina's voice", kind: "recorded", person_id: "g1" }),
+      voice({ id: "g2-mine", name: "Hal's voice", kind: "recorded", person_id: "g2" }),
+      voice({ id: "narrator", name: "Narrator", kind: "recorded", person_id: "o" }),
+    ];
+    const dialog = await openGina(fake({ voices: async () => list }));
+    await waitFor(() => expect(saveButton(dialog).disabled).toBe(false));
+    fireEvent.click(within(dialog).getByRole("combobox", { name: copy.people.editorVoice, hidden: true }));
+    const names = (await screen.findAllByRole("option", { hidden: true })).map((o) => o.textContent);
+    expect(names).toEqual(["Bella", "Gina's voice"]);
+  });
+
+  it("the template offers built-in voices only", async () => {
+    const list = [BELLA, voice({ id: "g1-mine", name: "Gina's voice", person_id: "g1" })];
+    page(fake({ voices: async () => list }));
+    const section = (await screen.findByRole("heading", { name: copy.people.templateHeading })).closest("section")!;
+    await waitFor(() => expect((within(section).getByRole("button", { name: copy.people.save }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(section).getByRole("combobox", { name: copy.people.editorVoice }));
+    const names = (await screen.findAllByRole("option", { hidden: true })).map((o) => o.textContent);
+    expect(names).toEqual(["Bella"]);
+  });
+
+  it("the allowance is read when saved, and a bad amount is not sent", async () => {
+    const updatePerson = vi.fn(async (_id: string, c: Partial<Template>) => ({ ...GINA, ...c }));
+    const dialog = await openGina(fake({ updatePerson }));
+    await waitFor(() => expect(saveButton(dialog).disabled).toBe(false));
+    const box = within(dialog).getByLabelText(copy.people.editorAllowance) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "-1" } });
+    expect(box.value).toBe("-1");
+    fireEvent.click(saveButton(dialog));
+    expect((await within(dialog).findByRole("alert", { hidden: true })).textContent).toBe(copy.people.allowanceBad);
+    expect(updatePerson).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: "2.5" } });
+    fireEvent.click(saveButton(dialog));
+    await waitFor(() => expect(updatePerson).toHaveBeenCalledWith("g1", expect.objectContaining({ allowance_usd: 2.5 })));
+  });
+});
+
+describe("links are not kept", () => {
+  it("a relink link is gone after its dialog closes", async () => {
+    page(fake({ relink: async () => ({ link: "https://studio/in/once" }) }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.newLinkFor("Gina") }));
+    const dialog = await titled(copy.people.linkHeading("Gina"));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.done, hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    expect(screen.queryByDisplayValue("https://studio/in/once")).toBeNull();
+    expect(document.body.textContent).not.toContain("studio/in/once");
+  });
+
+  it("an invite answered after its dialog closed shows nothing, and Create runs once", async () => {
+    let release: (v: { person: Person; link: string }) => void = () => {};
+    const invite = vi.fn(() => new Promise<{ person: Person; link: string }>((r) => { release = r; }));
+    const people = vi.fn(async () => [OWNER_ROW, GINA]);
+    page(fake({ invite, people }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.invite }));
+    const dialog = await titled(copy.people.inviteHeading);
+    fireEvent.change(within(dialog).getByLabelText(copy.people.inviteName), { target: { value: "Hal" } });
+    fireEvent.submit(within(dialog).getByLabelText(copy.people.inviteName).closest("form")!);
+    expect((within(dialog).getByRole("button", { name: copy.people.inviteCreate, hidden: true }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.submit(within(dialog).getByLabelText(copy.people.inviteName).closest("form")!);
+    expect(invite).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.cancel, hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    release({ person: person({ id: "g2", name: "Hal" }), link: "https://studio/in/late" });
+    await waitFor(() => expect(people).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: copy.people.invite }));
+    const again = await titled(copy.people.inviteHeading);
+    expect(within(again).queryByLabelText(copy.people.link)).toBeNull();
+    expect(document.body.textContent).not.toContain("studio/in/late");
   });
 });
 
