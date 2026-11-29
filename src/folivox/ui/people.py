@@ -1,0 +1,154 @@
+"""People of the studio: the owner and the guests invited by single-use codes, kept in people.json."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import threading
+import time
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+from typing import Callable, Literal
+
+INVITE_TTL = 7 * 86400
+DEFAULT_TEMPLATE = {"engines": ["cosyvoice3"], "default_engine": "cosyvoice3", "default_voice": "",
+                    "may_design": False, "allowance_usd": 0.0, "allowance_period": "month", "deliver_abs": False}
+OWNER_ID = "owner"
+OWNER_ENGINES = ["cosyvoice3", "fish-drama3", "fish-s2", "gemini", "cartesia", "fish", "elevenlabs", "openai"]
+
+
+@dataclass
+class Person:
+    id: str
+    name: str
+    role: Literal["owner", "guest"]
+    engines: list[str]
+    default_engine: str
+    default_voice: str
+    may_design: bool
+    allowance_usd: float
+    allowance_period: Literal["once", "month"]
+    deliver_abs: bool
+    created: float
+    revoked: bool = False
+
+
+_PERSON_FIELDS = {f.name for f in fields(Person)}
+
+
+def _hash(code: str) -> str:
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+class People:
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time):
+        self.path = Path(path)
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._guests: dict[str, Person] = {}
+        self._template: dict = dict(DEFAULT_TEMPLATE)
+        self._codes: dict[str, dict] = {}  # sha256(code) -> {"pid", "expires"}
+        self._owner = Person(OWNER_ID, "Owner", "owner", list(OWNER_ENGINES), "cosyvoice3", "", True, 0.0,
+                             "month", True, self.clock())
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(d, dict):
+                return
+            guests = {g["id"]: Person(**g) for g in d.get("guests", [])}
+        except (OSError, ValueError, TypeError, KeyError):
+            return  # missing or unreadable: start fresh
+        self._guests = guests
+        self._template = {**DEFAULT_TEMPLATE, **d.get("template", {})}
+        self._codes = dict(d.get("codes", {}))
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        part = self.path.with_suffix(".json.part")
+        data = {"template": self._template, "guests": [asdict(g) for g in self._guests.values()],
+                "codes": self._codes}
+        part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(part, self.path)
+
+    def owner(self) -> Person:
+        return self._owner
+
+    def get(self, pid: str) -> Person | None:
+        if pid == OWNER_ID:
+            return self._owner
+        return self._guests.get(pid)
+
+    def list(self) -> list[Person]:
+        return [self._owner, *sorted(self._guests.values(), key=lambda g: g.created)]
+
+    def template(self) -> dict:
+        return {**self._template, "engines": list(self._template["engines"])}
+
+    def set_template(self, **fields_: object) -> dict:
+        bad = set(fields_) - set(DEFAULT_TEMPLATE)
+        if bad:
+            raise ValueError(f"not a template field: {', '.join(sorted(bad))}")
+        with self._lock:
+            self._template.update(fields_)
+            self._save()
+        return self.template()
+
+    def _new_code(self, pid: str) -> str:
+        code = secrets.token_urlsafe(24)
+        self._codes = {h: c for h, c in self._codes.items() if c["pid"] != pid}  # older codes stop working
+        self._codes[_hash(code)] = {"pid": pid, "expires": self.clock() + INVITE_TTL}
+        return code
+
+    def invite(self, name: str) -> tuple[Person, str]:
+        with self._lock:
+            pid = "g-" + secrets.token_hex(4)
+            while pid in self._guests:
+                pid = "g-" + secrets.token_hex(4)
+            p = Person(id=pid, name=name, role="guest", created=self.clock(), **self.template())
+            self._guests[pid] = p
+            code = self._new_code(pid)
+            self._save()
+            return p, code
+
+    def redeem(self, code: str) -> Person | None:
+        with self._lock:
+            entry = self._codes.pop(_hash(code), None)
+            if entry is None:
+                return None
+            self._save()
+            p = self._guests.get(entry["pid"])
+            if p is None or p.revoked or self.clock() > entry["expires"]:
+                return None
+            return p
+
+    def reissue(self, pid: str) -> str:
+        with self._lock:
+            if pid not in self._guests:
+                raise ValueError(f"unknown person: {pid}")
+            code = self._new_code(pid)
+            self._save()
+            return code
+
+    def update(self, pid: str, **fields_: object) -> Person:
+        bad = set(fields_) - _PERSON_FIELDS
+        if bad:
+            raise ValueError(f"unknown field: {', '.join(sorted(bad))}")
+        if {"id", "role"} & set(fields_):
+            raise ValueError("id and role cannot change")
+        with self._lock:
+            p = self.get(pid)
+            if p is None:
+                raise ValueError(f"unknown person: {pid}")
+            for k, v in fields_.items():
+                setattr(p, k, v)
+            if p.role == "guest":
+                self._save()
+            return p
+
+    def revoke(self, pid: str) -> Person:
+        if pid == OWNER_ID:
+            raise ValueError("the owner cannot be revoked")
+        return self.update(pid, revoked=True)
