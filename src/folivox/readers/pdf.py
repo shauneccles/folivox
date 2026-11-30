@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+import statistics
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,8 +45,8 @@ def _norm_running(s: str) -> str:
     return re.sub(r"\d+", "#", s.strip().lower())
 
 
-def _lines(page) -> list[tuple[float, float, float, str, int]]:
-    """(y0, y1, font size, text, block number) for every text line."""
+def _lines(page) -> list[tuple[float, float, float, str, int, float, float]]:
+    """(y0, y1, font size, text, block number, x0, x1) for every text line."""
     out = []
     d = page.get_text("dict", flags=0)
     for bi, b in enumerate(d.get("blocks", [])):
@@ -57,7 +58,38 @@ def _lines(page) -> list[tuple[float, float, float, str, int]]:
                 continue
             text = "".join(s["text"] for s in ln["spans"])
             size = max(s["size"] for s in spans)
-            out.append((ln["bbox"][1], ln["bbox"][3], size, text, bi))
+            out.append((ln["bbox"][1], ln["bbox"][3], size, text, bi, ln["bbox"][0], ln["bbox"][2]))
+    return out
+
+
+GAP_FACTOR = 1.3  # a gap this many times the page's usual line pitch ends a paragraph
+SHORT_LINE = 0.75  # a sentence-final line shorter than this share of the text width ends a paragraph
+MIN_LINES = 8  # fewer lines than this on a page: too little to measure a pitch or a width from
+
+
+def _page_metrics(groups: list[list]) -> tuple[float, float, float]:
+    """(median line pitch inside blocks, left edge, typical right edge) of a page; 0 pitch = unknown."""
+    gaps = [b[0] - a[0] for g in groups for a, b in zip(g, g[1:]) if b[0] > a[0]]
+    lines = [ln for g in groups for ln in g]
+    if len(lines) < MIN_LINES or not gaps:
+        return 0.0, 0.0, 0.0
+    rights = sorted(ln[5] for ln in lines)
+    return statistics.median(gaps), min(ln[4] for ln in lines), rights[int(len(rights) * 0.9)]
+
+
+def _split_block(g: list, pitch: float, left: float, right: float) -> list[list]:
+    """Split one block's lines into paragraphs: at a gap clearly above the page's line pitch, and after a
+    short line ending a sentence (Google Docs pages mark paragraphs only by that short last line)."""
+    if not pitch or len(g) < 2:
+        return [g]
+    out: list[list] = [[g[0]]]
+    for prev, cur in zip(g, g[1:]):
+        gap = cur[0] - prev[0]
+        short = (prev[5] - left < SHORT_LINE * (right - left) and cur[4] - left < 0.05 * (right - left) + 1
+                 and _SENTENCE_END.search(_INVISIBLE.sub("", prev[2]).strip()))
+        if gap > GAP_FACTOR * pitch or short:
+            out.append([])
+        out[-1].append(cur)
     return out
 
 
@@ -106,7 +138,7 @@ def _read(doc) -> Book:
     counts: Counter[str] = Counter()
     for pi, lines in enumerate(pages):
         h = heights[pi]
-        seen = {_norm_running(t) for y0, y1, _, t, _ in lines if y1 < h * MARGIN or y0 > h * (1 - MARGIN)}
+        seen = {_norm_running(t) for y0, y1, _, t, *_ in lines if y1 < h * MARGIN or y0 > h * (1 - MARGIN)}
         counts.update(seen)
     repeat_min = max(3, int(len(pages) * 0.3))
     running = {k for k, v in counts.items() if v >= repeat_min}
@@ -116,24 +148,25 @@ def _read(doc) -> Book:
     for pi, lines in enumerate(pages):
         h = heights[pi]
         kept = []
-        for y0, y1, size, text, bi in lines:
+        for y0, y1, size, text, bi, x0, x1 in lines:
             in_margin = y1 < h * MARGIN or y0 > h * (1 - MARGIN)
             if in_margin and (_norm_running(text) in running or _PAGE_NUM.match(text)):
                 continue
             if _PAGE_NUM.match(text) and len(text.strip()) <= 4:
                 continue
-            kept.append((y0, size, text, bi))
+            kept.append((y0, size, text, bi, x0, x1))
             sizes[round(size, 1)] += len(text)
-        # group by PyMuPDF block, but also split a block at indented / large gaps is overkill;
-        # blocks are a good paragraph approximation for book PDFs.
+        # a PyMuPDF block is a paragraph approximation; some producers (Chrome / Skia) put a whole page in one
+        # block, so a block is split again where the page itself marks a paragraph (see _split_block)
         groups: dict[int, list] = {}
         for item in kept:
             groups.setdefault(item[3], []).append(item)
+        pitch, left, right = _page_metrics(list(groups.values()))
         for bi in sorted(groups, key=lambda b: groups[b][0][0]):
-            g = groups[bi]
-            text = _join_lines([t for _, _, t, _ in g])
-            if text:
-                paras.append(_Para(pi, text, max(s for _, s, _, _ in g), g[0][0]))
+            for g in _split_block(groups[bi], pitch, left, right):
+                text = _join_lines([t for _, _, t, *_ in g])
+                if text:
+                    paras.append(_Para(pi, text, max(s for _, s, *_ in g), g[0][0]))
 
     # merge paragraphs split by a page break
     merged: list[_Para] = []

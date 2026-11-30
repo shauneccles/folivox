@@ -181,3 +181,57 @@ def test_page_break_after_heading_does_not_join(tmp_path):
     out = chunks(read_book(make_pdf(tmp_path / "d.pdf", pages)))
     assert "lowercase text after it." in out
     assert not any("heading lowercase" in t for t in out)
+
+
+# --- paragraphs inside one block (Chrome puts a whole page in a single block) -------------------
+FULL = "word " * 14  # about a full line at 11 pt on a 420 pt page
+
+
+def make_page_pdf(path, pages, pitch=16.5):
+    """pages: lists of (text, extra space above in points). One text line per entry, 11 pt, a fixed pitch."""
+    doc = pymupdf.open()
+    for lines in pages:
+        page = doc.new_page(width=420, height=595)
+        y = 70.0
+        for text, extra in lines:
+            y += extra
+            page.insert_text((40, y), text, fontname="helv", fontsize=11)
+            y += pitch
+    doc.set_metadata({"title": "T"})
+    doc.save(str(path))
+    return path
+
+
+def _full(n, tag):
+    return [(f"{tag}{i} " + FULL.strip(), 0) for i in range(n)]
+
+
+def test_extra_vertical_space_splits_paragraphs(tmp_path):
+    lines = _full(4, "a") + [("b0 " + FULL.strip(), 7)] + _full(4, "b")[1:] + [("c0 " + FULL.strip(), 7)] + _full(3, "c")[1:]
+    out = chunks(read_book(make_page_pdf(tmp_path / "g.pdf", [lines])))
+    assert [t.split()[0] for t in out] == ["a0", "b0", "c0"]
+    assert out[0].count("a") == 4  # all four lines stay in the first paragraph
+
+
+def test_uniform_spacing_stays_one_paragraph(tmp_path):
+    out = chunks(read_book(make_page_pdf(tmp_path / "u.pdf", [_full(12, "a")])))
+    assert len(out) == 1
+
+
+def test_short_sentence_final_line_ends_a_paragraph(tmp_path):
+    lines = _full(4, "a") + [("The end of it.", 0)] + _full(4, "b")
+    out = chunks(read_book(make_page_pdf(tmp_path / "s.pdf", [lines])))
+    assert len(out) == 2 and out[0].endswith("The end of it.") and out[1].startswith("b0")
+
+
+def test_short_line_without_sentence_end_does_not_split(tmp_path):
+    lines = _full(4, "a") + [("a short line,", 0)] + _full(4, "b")
+    assert len(chunks(read_book(make_page_pdf(tmp_path / "r.pdf", [lines])))) == 1
+
+
+def test_paragraph_crossing_a_page_still_joins_after_the_split(tmp_path):
+    p1 = _full(3, "a") + [("The end of it.", 0)] + [("b0 " + FULL.strip(), 0)] * 3 + [("and it goes on and", 0)]
+    p2 = [("on to the next page.", 0), ("Fresh start here.", 0)] + _full(6, "c")
+    out = chunks(read_book(make_page_pdf(tmp_path / "x.pdf", [p1, p2])))
+    assert any(t.endswith("and it goes on and on to the next page.") for t in out)
+    assert "Fresh start here." in " ".join(out)
