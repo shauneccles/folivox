@@ -227,7 +227,7 @@ def routes(ApiError, state) -> list[Route]:
         return JSONResponse(state.people.set_template(**changes))
 
     async def whole_queue(request: Request):
-        return JSONResponse({"jobs": [job_item(e, False) for e in state.queue.entries(None)]})
+        return JSONResponse({"jobs": await job_items(state.queue.entries(None), False)})
 
     async def list_books(request: Request):
         lib = state.core.library_read()
@@ -513,6 +513,10 @@ def routes(ApiError, state) -> list[Route]:
             item["job"] = plain.job(summary) if summary else None
         return item
 
+    async def job_items(entries: list[Entry], for_guest: bool) -> list[dict]:
+        """:func:`job_item` of each entry, off the event loop: a done render's file check reads the disk."""
+        return await asyncio.to_thread(lambda: [job_item(e, for_guest) for e in entries])
+
     def entry_of(request: Request) -> Entry:
         eid = request.path_params["entry_id"]
         require(request, "job", eid)
@@ -524,15 +528,15 @@ def routes(ApiError, state) -> list[Route]:
     async def list_jobs(request: Request):
         person = person_of(request)
         entries = state.queue.entries(None if person.id == OWNER_ID else person.id)
-        return JSONResponse({"jobs": [job_item(e, for_guest(request)) for e in entries]})
+        return JSONResponse({"jobs": await job_items(entries, for_guest(request))})
 
     async def get_job(request: Request):
-        return JSONResponse(job_item(entry_of(request), for_guest(request)))
+        return JSONResponse((await job_items([entry_of(request)], for_guest(request)))[0])
 
     async def cancel_job(request: Request):
         entry = entry_of(request)
         state.queue.cancel(entry.id)
-        return JSONResponse(job_item(entry, for_guest(request)))
+        return JSONResponse((await job_items([entry], for_guest(request)))[0])
 
     def rendered(request: Request) -> Entry:
         """A render's or preview's entry of the person asking (or of anyone, for the owner)."""

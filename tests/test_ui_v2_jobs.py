@@ -775,3 +775,29 @@ def test_a_finished_renders_output_record_is_written_under_the_queue_lock(studio
     studio.renders.go.set()
     until(lambda: "output" in entry.payload)
     assert ("output", True) in seen and ("output", False) not in seen
+
+
+def test_the_file_check_runs_off_the_event_loop(studio, monkeypatch):
+    import asyncio
+
+    loops, real = [], outputs.locate
+
+    def locate(rec, moved=()):
+        try:
+            asyncio.get_running_loop()
+            loops.append("event loop")
+        except RuntimeError:
+            loops.append("worker")
+        return real(rec, moved)
+
+    monkeypatch.setattr(outputs, "locate", locate)
+    monkeypatch.setattr(v2_routes, "MISSING_TTL", 0.0)
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    until(lambda: "output" in studio.ui.queue.get(a["id"]).payload)
+    loops.clear()
+    ann.get("/api/v2/jobs")
+    ann.get(f"/api/v2/jobs/{a['id']}")
+    studio.owner.get("/api/v2/queue", headers=OWNER)
+    assert loops and set(loops) == {"worker"}
