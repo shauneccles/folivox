@@ -31,7 +31,17 @@ from folivox import voices as catalog
 from folivox.book import BlockKind
 from folivox.pipeline import QA_LEVELS, RenderOptions
 from folivox.text import pronounce as pronunciations
-from folivox.ui import PRIVATE_NETS, fish_routes, lifecycle, markup_routes, outputs, runtime_routes, v2_routes
+from folivox.ui import (
+    PRIVATE_NETS,
+    fish_routes,
+    lifecycle,
+    markup_routes,
+    outputs,
+    runtime_routes,
+    v2_routes,
+    words,
+    words_routes,
+)
 from folivox.ui.allowance import Ledger
 from folivox.ui.core import StudioCore
 from folivox.ui.jobs import JobManager, chapter_files
@@ -572,7 +582,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         had = markup_state(bid)
         shutil.rmtree(folder, ignore_errors=True)
         for sub, pattern in (("markup", f"{bid}.json"), ("characters", f"{bid}.json"), ("meta", f"{bid}.json"),
-                             ("pronounce", f"{bid}.txt"), ("llm-cache", f"{bid}.sqlite*"), ("covers", f"{bid}.*")):
+                             ("pronounce", f"{bid}.txt"), ("pronounce", f"{bid}.words.json"),
+                             ("llm-cache", f"{bid}.sqlite*"), ("covers", f"{bid}.*")):
             d = state.data_dir / sub
             for f in (d.glob(pattern) if d.is_dir() else []):
                 f.unlink(missing_ok=True)
@@ -717,7 +728,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         return JSONResponse({"meta": book_meta(bid, book), "defaults": meta_defaults(book)})
 
     # ---- pronunciations: the lexicon of this book (see folivox.text.pronounce) ---------------------------
-    PRONOUNCE_LIMIT = 100_000
+    PRONOUNCE_LIMIT = words.PRONOUNCE_LIMIT
     SAMPLE_LIMIT = 600
     SAMPLE_RANGE_LIMIT = 1500
 
@@ -831,7 +842,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         return JSONResponse(mk.tag_database())
 
     def pronounce_file(book_id: str) -> Path:
-        return state.data_dir / "pronounce" / f"{Path(book_id).name}.txt"
+        return words.book_file(state.data_dir, book_id)
 
     def pronounce_state(book_id: str, text: str | None = None) -> dict:
         f = pronounce_file(book_id)
@@ -1311,7 +1322,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         tts_build = str(o.get("tts_build") or "auto")
         if not cloud and fish_builds.is_fish_engine(tts):
             check_fish(tts, tts_build, v)
-        lexicon = pronounce_file(str(body.get("book_id", "")))
+        lexicon = words.lexicon_files(state.data_dir, state.owners.owner_of("book", str(body.get("book_id", ""))),
+                                      str(body.get("book_id", "")))
         markup = markup_file(str(body.get("book_id", "")))
         common = dict(voice_wav=v.path if v else None,
                       voice_text=body.get("voice_text") or (v.transcript if v else None), lang=book.lang, **cloud_opts,
@@ -1320,7 +1332,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                       qa_threshold=QA_LEVELS.get(str(o.get("qa_level")), QA_LEVELS["standard"]),
                       max_takes=int(o.get("takes") or (2 if cloud else 3)),
                       tts=tts, tts_build=tts_build, asr=asr, device=str(o.get("device", "auto")),
-                      pronounce=(lexicon,) if lexicon.is_file() else (),
+                      pronounce=lexicon,
                       markup=markup if markup.is_file() and o.get("use_markup", True)
                       else language_markup(str(body.get("book_id", ""))),
                       expression_tags=bool(o.get("expression_tags", True)),
@@ -2169,6 +2181,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         *runtime_routes.routes(ApiError, native_install, lambda: state.manager.busy()),
         *markup_routes.routes(ApiError, state, services),
         *v2_routes.routes(ApiError, state),
+        *words_routes.routes(ApiError, state),
     ]
     app = Starlette(routes=routes, exception_handlers={ApiError: api_error, ValueError: bad_request,
                                                       TypeError: bad_request, KeyError: bad_request})

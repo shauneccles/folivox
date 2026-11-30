@@ -97,7 +97,8 @@ def test_pasted_text_belongs_to_the_guest(tmp_path):
 
 
 ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/meta"), ("PUT", "/meta"), ("GET", "/pronounce"),
-          ("PUT", "/pronounce"), ("GET", "/cover"), ("GET", "/audio"), ("GET", "/chapters")]
+          ("PUT", "/pronounce"), ("GET", "/cover"), ("GET", "/audio"), ("GET", "/chapters"), ("GET", "/words"),
+          ("PUT", "/words/Ahriman")]
 
 
 @pytest.mark.parametrize("method,suffix", ROUTES)
@@ -106,7 +107,7 @@ def test_route_matrix_hides_other_peoples_books(tmp_path, method, suffix):
     ann, _ = guest_client(app, "Ann")
     bob, _ = guest_client(app, "Bob")
     theirs, owners = upload(bob)["book_id"], upload(owner, OWNER)["book_id"]
-    body = {"text": ""} if suffix == "/pronounce" else {}
+    body = {"text": ""} if suffix == "/pronounce" else {"say": "", "scope": "yours"} if "/words" in suffix else {}
     send = {"json": body} if method == "PUT" else {}
     for bid in (theirs, owners):
         r = ann.request(method, f"/api/v2/books/{bid}{suffix}", **send)
