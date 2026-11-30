@@ -2,7 +2,9 @@
 
 Serves ``/health``, ``/v1/models`` and ``/v1/audio/speech`` (a sine tone, 0.05 s per character). Behaviour through
 environment variables: FAKE_LOG (file that gets one JSON line per request), FAKE_MODE = ok | crash_once | hang | error,
-FAKE_MARK (a file that remembers that the crash already happened).
+FAKE_MARK (a file that remembers that the crash already happened), FAKE_SECONDS (seconds slept per request before
+answering) and FAKE_SERVE = serial (default: one request at a time, the next waits in the socket) | busy (answers 503
+{"error":"busy"} while another request is in progress).
 """
 
 import io
@@ -11,8 +13,12 @@ import math
 import os
 import struct
 import sys
+import threading
+import time
 import wave
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+
+IN_PROGRESS = threading.Lock()
 
 
 def tone(seconds: float, sr: int = 24000) -> bytes:
@@ -49,13 +55,22 @@ class H(BaseHTTPRequestHandler):
             with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
                 f.write(json.dumps({"pid": os.getpid(), **body}) + "\n")
         mode, mark = os.environ.get("FAKE_MODE", "ok"), os.environ.get("FAKE_MARK", "")
+        if os.environ.get("FAKE_SERVE") == "busy":
+            if not IN_PROGRESS.acquire(blocking=False):
+                return self._send(503, b'{"error":"busy"}')
+            try:
+                return self._answer(body, mode, mark)
+            finally:
+                IN_PROGRESS.release()
+        self._answer(body, mode, mark)
+
+    def _answer(self, body, mode, mark):
         if mode == "crash_once" and mark and not os.path.exists(mark):
             open(mark, "w").close()
             os._exit(3)
         if mode == "hang":
-            import time
-
             time.sleep(60)
+        time.sleep(float(os.environ.get("FAKE_SECONDS", "0")))
         if mode == "error":
             return self._send(400, b'{"error":"bad reference"}')
         self._send(200, tone(len(body["input"]) * 0.05), "audio/wav")
@@ -63,4 +78,5 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     cfg = json.load(open(sys.argv[sys.argv.index("--config") + 1], encoding="utf-8"))
-    HTTPServer((cfg["host"], cfg["port"]), H).serve_forever()
+    serve = ThreadingHTTPServer if os.environ.get("FAKE_SERVE") == "busy" else HTTPServer
+    serve((cfg["host"], cfg["port"]), H).serve_forever()

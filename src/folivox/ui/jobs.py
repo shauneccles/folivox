@@ -6,6 +6,7 @@ and the server reports it to the browser instead of dying with it. Its models ar
 
 from __future__ import annotations
 
+import contextlib
 import multiprocessing as mp
 import os
 import sys
@@ -13,6 +14,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from folivox.pipeline import Cancelled, CostCapReached, Events, RenderOptions
@@ -128,6 +130,9 @@ class JobManager:
         # Called with a job that finished done, before its "done" event, so a page that reads the book on that event
         # finds what the hook recorded. Its failures are logged and never fail the job.
         self.on_done: Callable[[Job], None] | None = None
+        # Held while a job is being started, until it counts as busy: the studio frees the GPU there (a clip's idle
+        # server must be gone before a render's child loads its own).
+        self.before_start: Callable[[], AbstractContextManager[None]] = contextlib.nullcontext
 
     def _done(self, job: Job) -> None:
         if self.on_done is None:
@@ -145,7 +150,7 @@ class JobManager:
     def start(self, kind: str, book_id: str, book, opts: RenderOptions, job_id: str | None = None) -> Job:
         """Start a render; in a child process unless a test injected its own ``render``. ``job_id``: one from
         :func:`new_job_id`, for records written before the job can run."""
-        with self._lock:
+        with self.before_start(), self._lock:
             if self.busy():
                 raise RuntimeError("Another job is running")
             job = Job(kind, book_id, opts, job_id)
@@ -285,9 +290,10 @@ class JobManager:
                 proc.terminate()
                 proc.join(timeout=5)
 
-    def start_task(self, job: Job, fn: Callable[[Job], str | None]) -> Job:
-        """Run ``fn(job)`` in a worker thread as the current voice-generation job (events and cancel as a render)."""
-        with self._lock:
+    def start_task(self, job: Job, fn: Callable[[Job], str | None], local: bool = False) -> Job:
+        """Run ``fn(job)`` in a worker thread as the current voice-generation job (events and cancel as a render).
+        ``local``: it uses this computer's GPU, so it starts inside the same hand-over as a render."""
+        with (self.before_start() if local else contextlib.nullcontext()), self._lock:
             if self.busy():
                 raise RuntimeError("Another job is running")
             self.jobs[job.id] = job

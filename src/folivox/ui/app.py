@@ -1411,7 +1411,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             book = sample_from_range(body, entry, kind, opts)
         opts.output.parent.mkdir(parents=True, exist_ok=True)
         try:
-            job = state.manager.start(kind, body["book_id"], book, opts)
+            # a thread: the start may wait for the GPU to be handed over
+            job = await asyncio.to_thread(state.manager.start, kind, body["book_id"], book, opts)
         except RuntimeError:  # another request won the race between the busy() check and start()
             raise ApiError("Another job is running; cancel it or wait", 409) from None
         return JSONResponse(job.summary(), status_code=202)
@@ -1960,7 +1961,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 diag.event("voice generation failed", level=30, job=j.id, error=str(e))
                 raise RuntimeError(plain(e)) from e
 
-        state.manager.start_task(job, task)
+        state.manager.start_task(job, task, local=bool(getattr(gen, "local", False)))
         state.gen_jobs[job.id] = job
         return job
 
@@ -1972,7 +1973,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         if state.manager.busy():
             raise ApiError("Another job is running; cancel it or wait", 409)
         try:
-            job = gen_launch(prm, str(body.get("book_id") or ""))
+            job = await asyncio.to_thread(gen_launch, prm, str(body.get("book_id") or ""))  # may wait for the GPU
         except RuntimeError as e:
             raise ApiError(str(e), 409) from None
         return JSONResponse(job.summary(), status_code=202)

@@ -9,6 +9,7 @@ The server listens on 127.0.0.1 only; any program on this computer can reach tha
 from __future__ import annotations
 
 import atexit
+import hashlib
 import io
 import json
 import os
@@ -40,6 +41,14 @@ class ServerGone(NativeError):
     """The server process is not reachable (crashed or killed)."""
 
 
+class Refused(NativeError):
+    """The server answered with an HTTP error (``status``)."""
+
+    def __init__(self, status: int, detail: str):
+        super().__init__(f"The native engine refused the request ({status}): {detail}")
+        self.status = status
+
+
 @dataclass(frozen=True)
 class Spec:
     server: Path
@@ -50,6 +59,60 @@ class Spec:
     family: str = "cosyvoice3"  # audio.cpp model family: cosyvoice3 | fish_audio | fish_drama3
     device: int | None = None  # GPU number inside the backend (see native_setup.choose_device); None = engine default
     options: tuple[tuple[str, object], ...] = ()  # extra session options, e.g. fish_drama3.cpu_expert_layers
+
+
+def spec_key(spec: Spec) -> str:
+    """A name for what a server runs, the same in every process (a studio and its render children)."""
+    parts = [str(spec.server), str(spec.model), spec.backend, spec.weight_type, spec.threads, spec.family,
+             spec.device, [list(o) for o in spec.options]]
+    return hashlib.sha256(json.dumps(parts, default=str).encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class Registered:
+    key: str
+    port: int
+    pid: int  # the server process
+
+
+def registry_dir() -> Path:
+    return native_setup.root() / "servers"
+
+
+def lookup(key: str, probe: float = 2.0) -> Registered | None:
+    """The running server registered under ``key``, or None; an entry whose process is gone, that does not answer or
+    that cannot be read is deleted."""
+    path = registry_dir() / f"{key}.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        entry = Registered(str(raw["key"]), int(raw["port"]), int(raw["pid"]))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        path.unlink(missing_ok=True)
+        return None
+    if _alive(entry.pid) and _answers(entry.port, probe):
+        return entry
+    path.unlink(missing_ok=True)
+    return None
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def _answers(port: int, probe: float) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=probe) as r:  # noqa: S310
+            return r.status == 200
+    except (OSError, ValueError):
+        return False
 
 
 THREADS_ENV = "FOLIVOX_NATIVE_THREADS"  # a local patch of the homelab repository (0004), not upstream Folivox
@@ -84,6 +147,7 @@ class Server:
         self.port = 0
         self._tmp: Path | None = None
         self.users = 0
+        self._registered_pid: int | None = None
         self.timer: threading.Timer | None = None
         self.lock = threading.Lock()  # one request at a time: the server serialises them anyway
 
@@ -129,6 +193,38 @@ class Server:
         except BaseException:
             self.stop()  # reap a crashed or half-loaded server and remove its temporary folder
             raise
+        self._register()
+
+    def _entry_path(self) -> Path:
+        return registry_dir() / f"{spec_key(self.spec)}.json"
+
+    def _register(self) -> None:
+        """Tell other processes (a clip played while a render child holds the engine) where this server listens.
+        A failure is logged: renders work without the registry."""
+        try:
+            path = self._entry_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_name(path.name + ".part")
+            part.write_text(json.dumps({"key": spec_key(self.spec), "port": self.port, "pid": self.proc.pid}),
+                            encoding="utf-8")
+            os.replace(part, path)
+            self._registered_pid = self.proc.pid
+        except OSError as e:
+            from folivox import diag
+
+            diag.event("native server not registered", level=30, error=str(e))
+
+    def _unregister(self) -> None:
+        """Remove the entry this server wrote, unless a newer server of the same spec has replaced it."""
+        pid, self._registered_pid = self._registered_pid, None
+        if pid is None:
+            return
+        try:
+            path = self._entry_path()
+            if json.loads(path.read_text(encoding="utf-8")).get("pid") == pid:
+                path.unlink(missing_ok=True)
+        except (OSError, ValueError, AttributeError):
+            pass
 
     def _wait_ready(self) -> None:
         deadline = time.time() + LOAD_TIMEOUT
@@ -159,6 +255,7 @@ class Server:
 
     def stop(self) -> None:
         p, self.proc = self.proc, None
+        self._unregister()
         if p is not None and p.poll() is None:
             p.terminate()
             try:
@@ -183,22 +280,11 @@ class Server:
 
     # -- requests
     def speech(self, text: str, ref_wav: Path, ref_text: str, seed: int, timeout: float) -> tuple[np.ndarray, int]:
-        body = {"model": self.spec.family, "input": text, "voice_ref": str(ref_wav), "reference_text": ref_text,
-                "seed": int(seed), "response_format": "wav"}
-        if self.spec.family == "cosyvoice3":
-            body["options"] = {"template_name": "zero_shot"}
-        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/audio/speech",
-                                     json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                                     {"Content-Type": "application/json"})
         with self.lock:
             if not self.alive():
                 raise ServerGone("the native engine is not running")
             try:
-                with urllib.request.urlopen(req, timeout=timeout or None) as r:  # noqa: S310 (loopback)
-                    data, ctype = r.read(), r.headers.get("Content-Type", "")
-            except urllib.error.HTTPError as e:
-                raise NativeError(f"The native engine refused the request ({e.code}): "
-                                  f"{e.read()[:400].decode('utf-8', 'replace')}") from None
+                return speech_request(self.port, self.spec.family, text, ref_wav, ref_text, seed, timeout)
             except TimeoutError:
                 self.stop()  # a stuck generation: the next call starts a fresh server
                 raise SynthTimeout(f"The native engine did not answer in {timeout:.0f} s and was stopped. Progress "
@@ -207,9 +293,40 @@ class Server:
                 if not self.alive() or self._exited_soon():
                     raise ServerGone(f"the native engine stopped ({e}). {self.log_tail()}") from None
                 raise NativeError(f"The native engine did not answer: {e}") from None
-        if "audio" not in ctype and not data.startswith(b"RIFF"):
-            raise NativeError(f"The native engine returned no audio: {data[:300].decode('utf-8', 'replace')}")
-        return decode_wav(data)
+
+
+def speech_request(port: int, family: str, text: str, ref_wav: Path, ref_text: str, seed: int,
+                   timeout: float) -> tuple[np.ndarray, int]:
+    """One speech request to the server on ``port``, the same body for a render and for a clip. A refusal raises
+    :class:`Refused`; a timeout or a failed connection raises what urllib does."""
+    body = {"model": family, "input": text, "voice_ref": str(ref_wav), "reference_text": ref_text,
+            "seed": int(seed), "response_format": "wav"}
+    if family == "cosyvoice3":
+        body["options"] = {"template_name": "zero_shot"}
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/audio/speech",
+                                 json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                                 {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout or None) as r:  # noqa: S310 (loopback)
+            data, ctype = r.read(), r.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        raise Refused(e.code, e.read()[:400].decode("utf-8", "replace")) from None
+    if "audio" not in ctype and not data.startswith(b"RIFF"):
+        raise NativeError(f"The native engine returned no audio: {data[:300].decode('utf-8', 'replace')}")
+    return decode_wav(data)
+
+
+class Remote:
+    """A server another part of this machine started (see :func:`lookup`): requests only, it never starts or stops."""
+
+    def __init__(self, entry: Registered, family: str):
+        self.entry, self.family = entry, family
+
+    def speech(self, text: str, ref_wav: Path, ref_text: str, seed: int, timeout: float) -> tuple[np.ndarray, int]:
+        try:
+            return speech_request(self.entry.port, self.family, text, ref_wav, ref_text, seed, timeout)
+        except (urllib.error.URLError, ConnectionError) as e:
+            raise ServerGone(f"the native engine is not reachable ({e})") from None
 
 
 def decode_wav(data: bytes) -> tuple[np.ndarray, int]:
@@ -288,6 +405,20 @@ def shutdown_all() -> None:
         _servers.clear()
 
 
+def drop_idle() -> int:
+    """Stop every server of this process that nobody uses (their idle timers would stop them later), to free the GPU
+    for a render; returns how many."""
+    with _lock:
+        idle = [s for s in _servers.values() if s.users == 0]
+        for s in idle:
+            if s.timer:
+                s.timer.cancel()
+                s.timer = None
+            _servers.pop(s.spec, None)
+            s.stop()
+        return len(idle)
+
+
 atexit.register(shutdown_all)
 
 
@@ -329,6 +460,22 @@ def change_speed(audio: np.ndarray, sr: int, speed: float) -> np.ndarray:
     return np.frombuffer(r.stdout, "<f4").astype(np.float32)
 
 
+def cosyvoice_spec(backend: str = "auto", weights: str = "q8_0", weight_type: str = "f16",
+                   threads: int | None = None, device: str | int = "auto", **_unused) -> Spec:
+    """What the CosyVoice 3 engine starts; raises :class:`NativeError` when the runtime is not ready."""
+    wt = WEIGHT_TYPES.get(str(weight_type).lower())
+    if wt is None:
+        raise NativeError(f"weight_type must be one of {', '.join(WEIGHT_TYPES)} (got {weight_type!r})")
+    server = native_setup.server_path(backend)
+    model = native_setup.model_path(weights)
+    if server is None or model is None:
+        raise NativeError(f"The native runtime is not ready: {native_setup.status(weights).problem}. "
+                          "Install it with `folivox runtime install` (or use `--runtime pytorch`).")
+    be = native_setup.server_backend(backend)
+    native_setup.require_gpu(server, be)
+    return Spec(server, model, be, wt, threads, device=native_setup.choose_device(server, be, device))
+
+
 class NativeCosyVoiceEngine(TTSEngine):
     name = "cosyvoice3"
     languages = ("ru", "en", "zh", "ja", "ko", "de", "es", "fr", "it")
@@ -336,18 +483,8 @@ class NativeCosyVoiceEngine(TTSEngine):
 
     def __init__(self, backend: str = "auto", weights: str = "q8_0", weight_type: str = "f16",
                  threads: int | None = None, device: str | int = "auto", **_unused):
-        wt = WEIGHT_TYPES.get(str(weight_type).lower())
-        if wt is None:
-            raise NativeError(f"weight_type must be one of {', '.join(WEIGHT_TYPES)} (got {weight_type!r})")
-        server = native_setup.server_path(backend)
-        model = native_setup.model_path(weights)
-        if server is None or model is None:
-            raise NativeError(f"The native runtime is not ready: {native_setup.status(weights).problem}. "
-                              "Install it with `folivox runtime install` (or use `--runtime pytorch`).")
-        be = native_setup.server_backend(backend)
-        self.device = f"native:{be}"
-        native_setup.require_gpu(server, be)
-        self.spec = Spec(server, model, be, wt, threads, device=native_setup.choose_device(server, be, device))
+        self.spec = cosyvoice_spec(backend, weights, weight_type, threads, device)
+        self.device = f"native:{self.spec.backend}"
         t0 = time.time()
         self._server = acquire(self.spec)
         self.load_seconds = time.time() - t0

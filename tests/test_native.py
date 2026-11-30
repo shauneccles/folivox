@@ -1,11 +1,15 @@
 """The optional native runtime (audio.cpp): catalog, build choice, safe install, runtime choice, the server engine."""
 
+import dataclasses
 import hashlib
 import io
 import json
+import os
 import shutil
 import sys
 import tarfile
+import threading
+import time
 import types
 import wave
 import zipfile
@@ -652,3 +656,126 @@ def test_runtime_advice_needs_a_pytorch_baseline():
     # linux-x64 has a native-only measurement (no PyTorch run to compare with): no advice, and no crash
     assert runtime.advice("linux-x64")["level"] == "unmeasured"
     assert runtime.advice("darwin-arm64")["level"] in ("try", "unmeasured")
+
+
+# -- the registry, the shared specs and the clip request ---------------------------------------------------------------
+
+@pytest.fixture
+def registry(tmp_path, monkeypatch):
+    monkeypatch.setattr(native, "registry_dir", lambda: tmp_path / "servers")
+    return tmp_path / "servers"
+
+
+def test_a_started_server_is_registered_until_it_stops(fake_engine, registry):
+    eng = native.NativeCosyVoiceEngine(backend="auto", weights="q8_0", weight_type="f16")
+    key = native.spec_key(eng.spec)
+    assert native.lookup(key) == native.Registered(key, eng._server.port, eng._server.proc.pid)
+    eng.close()
+    native.release(eng._server, idle=0)
+    assert not (registry / f"{key}.json").exists()
+    assert native.lookup(key) is None
+
+
+def test_a_stale_entry_is_ignored_and_deleted(registry):
+    registry.mkdir()
+    dead = native.Registered("dead", native.free_port(), 2**22 + 12345)
+    silent = native.Registered("silent", native.free_port(), os.getpid())
+    for e in (dead, silent):
+        (registry / f"{e.key}.json").write_text(json.dumps(dataclasses.asdict(e)), encoding="utf-8")
+    (registry / "junk.json").write_text("{not json", encoding="utf-8")
+    assert native.lookup("dead", probe=0.5) is None
+    assert native.lookup("silent", probe=0.5) is None
+    assert native.lookup("junk", probe=0.5) is None
+    assert list(registry.iterdir()) == []
+
+
+def test_a_clip_through_the_registry_sends_what_the_render_sends(fake_engine, registry):
+    voice, requests = fake_engine
+    eng = native.NativeCosyVoiceEngine()
+    try:
+        entry = native.lookup(native.spec_key(eng.spec))
+        audio, sr = native.Remote(entry, "cosyvoice3").speech("Ahriman.", voice.wav, voice.transcript, 5, 30)
+        assert len(audio) > 0 and sr == 24000
+        eng._server.speech("Ahriman.", voice.wav, voice.transcript, 5, 30)
+        via_registry, via_render = [{k: v for k, v in r.items() if k != "pid"} for r in requests()]
+        assert via_registry == via_render
+    finally:
+        eng.close()
+
+
+def test_a_refusal_says_its_status(fake_engine, monkeypatch):
+    voice, _ = fake_engine
+    monkeypatch.setenv("FAKE_MODE", "error")
+    eng = native.NativeCosyVoiceEngine()
+    try:
+        with pytest.raises(native.Refused, match=r"^The native engine refused the request \(400\)") as e:
+            native.speech_request(eng._server.port, "cosyvoice3", "x", voice.wav, "t", 1, 30)
+        assert e.value.status == 400
+    finally:
+        eng.close()
+
+
+def test_the_spec_functions_are_what_the_engines_start(fake_engine, tmp_path, monkeypatch):
+    from folivox.tts import builds, fish, fish_setup, licences
+
+    voice, _ = fake_engine
+    eng = native.NativeCosyVoiceEngine()
+    try:
+        assert native.cosyvoice_spec(**config.native_options()) == eng.spec
+    finally:
+        eng.close()
+    monkeypatch.setattr(builds, "detect_hardware", lambda: builds.Hardware("darwin", "arm64", 64.0, 50.0))
+    monkeypatch.setattr(fish_setup, "is_ready", lambda b: True)
+    monkeypatch.setattr(licences, "require", lambda b: None)
+    monkeypatch.setattr(fish, "to_reference_wav", lambda src, dst: Path(src))
+    monkeypatch.setattr(builds, "weights_dir", lambda b: tmp_path / "w")
+    acquired, real = [], native.acquire
+    monkeypatch.setattr(native, "acquire", lambda spec: (acquired.append(spec), real(spec))[1])
+    engine = fish.FishS2Engine(build="auto", runtime="native")
+    try:
+        engine.synthesize("Это Fish.", voice, seed=3)
+        assert fish.native_spec(engine.build) == acquired[0]
+    finally:
+        engine.close()
+
+
+def test_drop_idle_stops_only_unused_servers(fake_engine, registry):
+    a = native.NativeCosyVoiceEngine()
+    other = dataclasses.replace(a.spec, threads=3)
+    busy = native.acquire(other)
+    try:
+        a.close()  # idle for the default few minutes
+        assert native.drop_idle() == 1
+        assert not a._server.alive() and busy.alive()
+        assert native.lookup(native.spec_key(other)) is not None
+    finally:
+        native.release(busy, idle=0)
+
+
+@pytest.mark.parametrize("serve,second", [("serial", None), ("busy", 503)])
+def test_a_busy_fake_refuses_and_a_serial_one_queues(fake_engine, monkeypatch, serve, second):
+    voice, _ = fake_engine
+    monkeypatch.setenv("FAKE_SECONDS", "0.5")
+    monkeypatch.setenv("FAKE_SERVE", serve)
+    eng = native.NativeCosyVoiceEngine()
+    port, results, t0 = eng._server.port, [], time.time()
+
+    def post(i):
+        try:
+            native.speech_request(port, "cosyvoice3", "x", voice.wav, "t", i, 30)
+            results.append(("ok", time.time() - t0))
+        except native.Refused as e:
+            results.append((e.status, time.time() - t0))
+    try:
+        threads = [threading.Thread(target=post, args=(i,)) for i in (1, 2)]
+        for t in threads:
+            t.start()
+            time.sleep(0.1)
+        for t in threads:
+            t.join()
+        if second is None:
+            assert [r[0] for r in results] == ["ok", "ok"] and max(r[1] for r in results) >= 0.95
+        else:
+            assert sorted(map(str, (r[0] for r in results))) == ["503", "ok"]
+    finally:
+        eng.close()

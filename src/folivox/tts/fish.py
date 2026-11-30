@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -26,12 +26,36 @@ from folivox.tts.base import SynthTimeout, TTSEngine, synth_timeout
 from folivox.tts.voice import Voice
 from folivox.voicegen.cloud_apis import FishAudio
 
+if TYPE_CHECKING:
+    from folivox.tts import native
+
 WORKER = Path(__file__).with_name("fish_worker.py")
 LOAD_TIMEOUT = 900.0  # reading 20+ GB of weights and the kernel warm-up
 
 
 class FishError(RuntimeError):
     pass
+
+
+def native_spec(build) -> native.Spec:
+    """What the audio.cpp server for a native Fish build runs; raises :class:`FishError` when it cannot."""
+    from folivox import config
+    from folivox.tts import native, native_setup
+
+    family = "fish_drama3" if build.kind == "drama3" else "fish_audio"
+    server = native_setup.own_server_for(family) or native_setup.server_path()
+    if server is None:
+        raise FishError("The native engine is not installed: run  folivox runtime install  "
+                        f"(or folivox engines install {build.id})")
+    backend = native_setup.server_backend()
+    gguf = builds.weights_dir(build) / build.files[0]["path"]
+    try:
+        device = native_setup.choose_device(server, backend, config.native_options().get("device"))
+        opts = native_setup.drama3_options(gguf, backend, device, config.native_options().get(
+            "drama3_cpu_expert_layers")) if family == "fish_drama3" else ()
+    except native_setup.NativeError as e:
+        raise FishError(str(e)) from e
+    return native.Spec(server, gguf, backend, family=family, device=device, options=opts)
 
 
 def to_reference_wav(src: Path, dst: Path) -> Path:
@@ -181,24 +205,13 @@ class FishEngine(TTSEngine):
         """The audio.cpp server loads the GGUF and stays up for the whole render (and a few idle minutes after)."""
         if self._server is not None:
             return
-        from folivox import config
         from folivox.tts import native, native_setup
 
-        family = "fish_drama3" if self.build.kind == "drama3" else "fish_audio"
-        server = native_setup.own_server_for(family) or native_setup.server_path()
-        if server is None:
-            raise FishError("The native engine is not installed: run  folivox runtime install  "
-                            f"(or folivox engines install {self.build.id})")
-        backend = native_setup.server_backend()
-        self.device = f"native:{backend}"
-        gguf = builds.weights_dir(self.build) / self.build.files[0]["path"]
+        spec = native_spec(self.build)
+        self.device = f"native:{spec.backend}"
         t0 = time.time()
         try:
-            device = native_setup.choose_device(server, backend, config.native_options().get("device"))
-            opts = native_setup.drama3_options(gguf, backend, device, config.native_options().get(
-                "drama3_cpu_expert_layers")) if family == "fish_drama3" else ()
-            self._server = native.acquire(native.Spec(server, gguf, backend, family=family, device=device,
-                                                      options=opts))
+            self._server = native.acquire(spec)
         except native_setup.NativeError as e:
             raise FishError(str(e)) from e
         self.load_seconds = time.time() - t0

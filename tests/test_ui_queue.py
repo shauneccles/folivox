@@ -2,6 +2,7 @@
 surviving a restart."""
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
@@ -271,3 +272,19 @@ def test_a_queue_file_from_before_ended_entries_loads(tmp_path):
     until(lambda: s.queue.get("w1").state == "done")
     s.queue.stop()
     assert [(e.id, e.state) for e in Studio(tmp_path).queue.entries(None)] == [("w1", "done")]
+
+
+def test_a_job_starts_only_inside_the_hand_over(studio):
+    seen = []
+
+    @contextlib.contextmanager
+    def handoff():
+        seen.append(("enter", studio.manager.busy()))
+        yield
+        seen.append(("exit", studio.manager.busy()))
+
+    studio.manager.before_start = handoff
+    a = studio.submit("a")
+    studio.queue.start()
+    until(lambda: a.state == "running" and len(seen) == 2)
+    assert seen == [("enter", False), ("exit", True)]

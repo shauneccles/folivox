@@ -12,13 +12,12 @@ import subprocess
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from folivox import config
 from folivox import voices as catalog
-from folivox.tts import builds, native, native_setup
+from folivox.tts import builds, fish, native, native_setup
+from folivox.tts.voice import Voice
 
 CLIP = "Ahriman."
 FRAGMENT = ("In the lecture he spoke of Ahriman and Lucifer, of the Mystery of Golgotha, and of the way the "
@@ -36,51 +35,22 @@ def gpu_mib() -> int:
 
 
 def spec_for(engine: str) -> native.Spec:
-    # TODO(Task 3): switch to the shared spec_for and post in the lane module once it exists (ruling F2).
-    """What NativeCosyVoiceEngine.__init__ (native.py:337-350) and FishEngine._start_native (fish.py:180-201) start."""
-    o = config.native_options()
+    """The Spec the studio starts for this engine."""
     if engine == "cosyvoice3":
-        server, be = native_setup.server_path(o["backend"]), native_setup.server_backend(o["backend"])
-        return native.Spec(server, native_setup.model_path(o["weights"]), be,
-                           native.WEIGHT_TYPES[str(o["weight_type"]).lower()],
-                           device=native_setup.choose_device(server, be, o["device"]))
-    b = builds.build_for(engine, BUILDS[engine], runtime="native")
-    family = "fish_drama3" if b.kind == "drama3" else "fish_audio"
-    server = native_setup.own_server_for(family) or native_setup.server_path()
-    be = native_setup.server_backend()
-    gguf = builds.weights_dir(b) / b.files[0]["path"]
-    dev = native_setup.choose_device(server, be, o.get("device"))
-    extra = (native_setup.drama3_options(gguf, be, dev, o.get("drama3_cpu_expert_layers"))
-             if family == "fish_drama3" else ())
-    return native.Spec(server, gguf, be, family=family, device=dev, options=extra)
+        return native.cosyvoice_spec(**config.native_options())
+    return fish.native_spec(builds.build_for(engine, BUILDS[engine], runtime="native"))
 
 
 def post(port: int, family: str, text: str, ref: Path, ref_text: str, seed: int = 1) -> dict:
-    """One request as Server.speech sends it (native.py:185-192), without its per-process lock."""
-    body = {"model": family, "input": text, "voice_ref": str(ref), "reference_text": ref_text, "seed": seed,
-            "response_format": "wav"}
-    if family == "cosyvoice3":
-        body["options"] = {"template_name": "zero_shot"}
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/audio/speech",
-                                 json.dumps(body, ensure_ascii=False).encode(), {"Content-Type": "application/json"})
+    """One request as the studio sends it (native.speech_request), with its timing and outcome."""
     t0 = time.time()
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            data, status = r.read(), r.status
-    except urllib.error.HTTPError as e:
-        data, status = e.read(), e.code
+        audio, sr = native.speech_request(port, family, text, ref, ref_text, seed, TIMEOUT)
+    except native.Refused as e:
+        return {"status": e.status, "error": str(e)[:200], "start": t0, "end": time.time()}
     except Exception as e:  # noqa: BLE001 — a reset, a timeout: the verdict reads it
         return {"status": None, "error": f"{type(e).__name__}: {e}", "start": t0, "end": time.time()}
-    out = {"status": status, "start": t0, "end": time.time()}
-    if status != 200:
-        out["error"] = data[:200].decode("utf-8", "replace")
-        return out
-    try:
-        audio, sr = native.decode_wav(data)
-        out["audio_s"] = round(len(audio) / sr, 2)
-    except Exception as e:  # noqa: BLE001
-        out["error"] = f"unreadable audio: {e}"
-    return out
+    return {"status": 200, "audio_s": round(len(audio) / sr, 2), "start": t0, "end": time.time()}
 
 
 def good(r: dict) -> bool:
@@ -90,8 +60,9 @@ def good(r: dict) -> bool:
 def verdict(runs: list[dict], alive: bool, peak: int) -> str:
     if alive and peak <= LIMIT_MIB and all(good(r["clip"]) and good(r["fragment"]) for r in runs):
         return "queue"
-    if alive and peak <= LIMIT_MIB and all(good(r["fragment"]) and (good(r["clip"]) or r["clip"]["status"] in (409, 429, 503))
-                                           for r in runs):
+    refused = (409, 429, 503)
+    if alive and peak <= LIMIT_MIB and all(
+            good(r["fragment"]) and (good(r["clip"]) or r["clip"]["status"] in refused) for r in runs):
         return "retry"
     return "never"
 
@@ -116,7 +87,8 @@ def measure(engine: str, ref: Path, ref_text: str) -> dict:
         runs = []
         for i in range(3):
             got = {}
-            a = threading.Thread(target=lambda: got.update(fragment=post(p, fam, FRAGMENT, ref, ref_text, 10 + i)))
+            a = threading.Thread(target=lambda got=got, i=i: got.update(
+                fragment=post(p, fam, FRAGMENT, ref, ref_text, 10 + i)))
             a.start()
             time.sleep(0.5)
             got["clip"] = post(p, fam, CLIP, ref, ref_text, 20 + i)
@@ -124,8 +96,8 @@ def measure(engine: str, ref: Path, ref_text: str) -> dict:
             runs.append(got)
         fair: dict = {}
         jobs = [("a", FRAGMENT, 0.0), ("clip", CLIP, 0.5), ("b", FRAGMENT, 1.0)]
-        threads = [threading.Thread(target=lambda k=k, t=t, d=d: (time.sleep(d), fair.update({k: post(p, fam, t, ref, ref_text)})))
-                   for k, t, d in jobs]
+        threads = [threading.Thread(target=lambda k=k, t=t, d=d: (
+            time.sleep(d), fair.update({k: post(p, fam, t, ref, ref_text)}))) for k, t, d in jobs]
         for t in threads:
             t.start()
         for t in threads:
@@ -138,7 +110,8 @@ def measure(engine: str, ref: Path, ref_text: str) -> dict:
     return {"engine": engine, "family": fam, "load_s": round(load_s, 1), "clip_s": clip_s and round(clip_s, 2),
             "fragment_s": round(frag["end"] - frag["start"], 1) if good(frag) else None,
             "runs": [{"fragment": r["fragment"].get("status"), "clip": r["clip"].get("status"),
-                      "clip_error": r["clip"].get("error"), "clip_wait_s": round(r["clip"]["end"] - r["clip"]["start"], 1),
+                      "clip_error": r["clip"].get("error"),
+                      "clip_wait_s": round(r["clip"]["end"] - r["clip"]["start"], 1),
                       "clip_after_fragment": r["clip"]["end"] >= r["fragment"]["end"] - 0.05} for r in runs],
             "fifo": bool(fair.get("clip") and fair.get("b") and fair["clip"]["end"] <= fair["b"]["end"]),
             "peak_mib": max(peak), "alive": alive, "verdict": verdict(runs, alive, max(peak))}
@@ -163,10 +136,12 @@ def main() -> None:
     v = catalog.find(a.voice or "")
     if v is None:
         raise SystemExit("Name a voice with --voice (see --list-voices).")
-    ref = Path(tempfile.mkdtemp()) / "ref.wav"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(v.path), "-ac", "1", "-ar", "24000",
-                    "-c:a", "pcm_s16le", str(ref)], check=True)
-    results = [measure(e, ref, v.transcript) for e in a.engines.split(",")]
+    tmp = Path(tempfile.mkdtemp())
+    voice = Voice(v.path, v.transcript, 0.0)
+    refs = {"cosyvoice3": native.reference_wav(voice),  # 24 kHz, as the render sends it
+            "fish": fish.to_reference_wav(v.path, tmp / "ref-fish.wav")}  # 44.1 kHz, as the Fish render sends it
+    results = [measure(e, refs["cosyvoice3" if e == "cosyvoice3" else "fish"], v.transcript)
+               for e in a.engines.split(",")]
     for r in results:
         print(f"\n{r['engine']} ({r['family']}): load {r['load_s']} s · clip {r['clip_s']} s (warm, median of 3) · "
               f"fragment {r['fragment_s']} s")
