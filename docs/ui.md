@@ -113,7 +113,7 @@ Export and import take `?person=` for the owner only.
 - **The cache** is `<data>/clips`: one FLAC per reader, voice, speed and text, kept up to 500 MB and 30 days, least
   recently used first. A clip heard again is free and quick.
 - **Guest limits.** A guest's clips on any reader count to 30 per 10 minutes (paid readers too; the answer is 429 with
-  Retry-After and "That's a lot of clips"), and a guest has one clip in flight at a time; the owner is exempt from both. A guest hears only the readers they may use, with voices they
+  Retry-After and "That's a lot of clips"), and every person, the owner included, has one clip in flight at a time; the owner is exempt only from the 30 per 10 minutes limit and the $0.25 cap. A guest hears only the readers they may use, with voices they
   may use. A clip belongs to the person who asked: another guest gets 404.
 - **Paid clips** reserve their price from the allowance and settle at what the provider charged, like a job. A guest
   may spend up to $0.25 a calendar month on clips; at the cap the answer is 422 with a problem in the preflight's
