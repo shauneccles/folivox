@@ -45,6 +45,8 @@
   --ui-input: light-dark(oklch(0.64 0.015 70), oklch(0.56 0.012 60));
   --ui-primary: light-dark(oklch(0.5 0.09 195), oklch(0.72 0.1 190));
   --ui-primary-foreground: light-dark(oklch(0.99 0.005 85), oklch(0.2 0.02 200));
+  /* a disabled button's icon: faded by --disabled-opacity, it keeps 3:1 in dark only from paper white */
+  --ui-disabled-foreground: light-dark(var(--ui-foreground), oklch(0.99 0.005 85));
   --ui-destructive: light-dark(oklch(0.53 0.19 27), oklch(0.71 0.16 25));
   --ui-ring: light-dark(oklch(0.86 0.05 195), oklch(0.4 0.06 190));
   --ui-ring-border: light-dark(oklch(0.5 0.09 195), oklch(0.72 0.1 190));
