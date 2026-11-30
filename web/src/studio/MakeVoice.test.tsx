@@ -166,6 +166,92 @@ describe("MakeVoice", () => {
     }
   });
 
+  describe("the level meter", () => {
+    class FakeRecorder {
+      mimeType = "audio/webm";
+      state = "inactive";
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["voice"]) });
+        this.onstop?.();
+      }
+    }
+    const contexts: { close: ReturnType<typeof vi.fn> }[] = [];
+    class FakeAudioContext {
+      close = vi.fn(async () => {});
+      constructor() { contexts.push(this); }
+      createAnalyser() {
+        return { fftSize: 32, getFloatTimeDomainData: (a: Float32Array) => a.fill(0.1) };
+      }
+      createMediaStreamSource() { return { connect() {} }; }
+    }
+    const microphone = (allowed = true) => {
+      vi.stubGlobal("MediaRecorder", FakeRecorder);
+      vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => {
+        if (!allowed) throw new Error("denied");
+        return { getTracks: () => [{ stop() {} }] };
+      } } });
+    };
+    const record = async (dialog: HTMLElement) => {
+      fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.startRecording, hidden: true }));
+      return within(dialog).findByRole("button", { name: copy.voice.stopRecording, hidden: true });
+    };
+    afterEach(() => { contexts.length = 0; vi.useRealTimers(); });
+
+    it("the level meter closes when recording stops", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.stubGlobal("AudioContext", FakeAudioContext);
+      microphone();
+      const dialog = await open({});
+      const stop = await record(dialog);
+      expect(contexts).toHaveLength(1);
+      expect(contexts[0]!.close).not.toHaveBeenCalled();
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      fireEvent.click(stop);
+      await waitFor(() => expect(contexts[0]!.close).toHaveBeenCalledTimes(1));
+    });
+
+    it("the level meter closes when the dialog closes", async () => {
+      vi.stubGlobal("AudioContext", FakeAudioContext);
+      microphone();
+      const dialog = await open({});
+      await record(dialog);
+      expect(contexts).toHaveLength(1);
+      fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.cancel, hidden: true }));
+      await waitFor(() => expect(contexts[0]!.close).toHaveBeenCalledTimes(1));
+    });
+
+    it("no microphone access shows the existing message and makes no AudioContext", async () => {
+      vi.stubGlobal("AudioContext", FakeAudioContext);
+      microphone(false);
+      const dialog = await open({});
+      fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.startRecording, hidden: true }));
+      expect(await within(dialog).findByText(copy.voice.noRecording)).toBeTruthy();
+      expect(contexts).toHaveLength(0);
+    });
+
+    it("no Web Audio still records", async () => {
+      vi.stubGlobal("AudioContext", undefined);
+      microphone();
+      const dialog = await open({});
+      const stop = await record(dialog);
+      expect(within(dialog).getByText(copy.voice.recording(0))).toBeTruthy();
+      expect(stop).toBeTruthy();
+    });
+
+    it("shows the ring to 30 seconds with a tick at 10", async () => {
+      vi.stubGlobal("AudioContext", FakeAudioContext);
+      microphone();
+      const dialog = await open({});
+      await record(dialog);
+      expect(dialog.querySelector('[data-slot="record-ring"]')).toBeTruthy();
+      expect(dialog.querySelector('[data-slot="record-ring-tick"]')).toBeTruthy();
+    });
+  });
+
   it("consent unticked keeps Add disabled", async () => {
     const createVoice = vi.fn(async (_f: FormData) => MADE);
     const dialog = await open({ createVoice });
