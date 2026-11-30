@@ -214,6 +214,15 @@ describe("the steps unfold in turn", () => {
     expect(screen.getByRole("button", { name: copy.make.playPreview("Bella"), hidden: true })).toBeTruthy(); // the player is still there, folded
   });
 
+  it("your audiobooks stay in view below the steps while Make it is folded", async () => {
+    localStorage.setItem(`folivox.book.${READER.id}`, "b1");
+    open(studio({ jobs: async () => [job({})], jobDownload: (id: string) => `/api/v2/jobs/${id}/download` } as unknown as Partial<Api>));
+    await screen.findByRole("button", { name: "Your book: Moby · 2 chapters · English. Change" });
+    expect(await screen.findByRole("button", { name: /^Make it: / })).toBeTruthy(); // folded
+    const download = await screen.findByRole("link", { name: copy.make.download("Moby", false) });
+    expect(download.closest("[inert]")).toBeNull();
+    expect(screen.getByRole("heading", { name: copy.make.audiobooks })).toBeTruthy();
+  });
 });
 
 describe("usePoll", () => {

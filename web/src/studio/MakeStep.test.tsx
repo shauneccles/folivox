@@ -276,6 +276,15 @@ describe("MakeStep", () => {
     expect(bar.hasAttribute("aria-valuenow")).toBe(false);
   });
 
+  it("a waiting entry shows its pill and Cancel, with no progress bar", async () => {
+    make(fake({ jobs: async () => [entry({ id: "e1", label: "Moby", status: "2nd in line" }), entry({ id: "e2", label: "Emma", state: "running", job_id: "j2" })] }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    const waiting = (await within(list).findByText("2nd in line")).closest("li")!;
+    expect(within(waiting).queryByRole("progressbar")).toBeNull();
+    expect(within(waiting).getByRole("button", { name: copy.make.cancel("Moby") })).toBeTruthy();
+    expect(within(within(list).getByText("Emma").closest("li")!).getByRole("progressbar")).toBeTruthy();
+  });
+
   it("the bar and the pill share one value, from the job's counts when no event came", async () => {
     const job = { done_chars: 30, total_chars: 120 } as Entry["job"];
     make(fake({ jobs: async () => [entry({ state: "running", job_id: "j1", job })] }));
@@ -1022,7 +1031,7 @@ describe("Studio", () => {
 
   it("a guest with a book open, in the default view, has at most 10 controls", async () => {
     await guestStudio();
-    // the theme, Book's summary, the voices, Hear, More voices…, Make your own voice, Make it's summary
+    // the theme, Book's summary, the voices with their samples, More voices…, Make your own voice, Make it's summary
     const names = reachable();
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
     expect(names, names.join("\n")).toContain(`button "${copy.make.heading}: 2 chapters · about 34 min · free · read by Bella. Change"`);

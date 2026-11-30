@@ -55,7 +55,8 @@ const VOICE_PROBLEMS = new Set(["voice_unusable", "voice_unknown"]);
 const LIVE = new Set(["waiting", "running"]);
 const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 
-/** Step 3: what the plan costs and what stops it, Preview and Make, the preview's player and the person's audiobooks. */
+/** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
+ *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
   me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, pollMs = POLL_MS,
   card = OPEN_STEP,
@@ -185,28 +186,30 @@ export function MakeStep({
 
   const line = plan !== null && estimate ? summary(renderCheck.asked?.chapters.length ?? chapters.length, estimate, !!caps?.paid, voiceName) : null;
   return (
-    <StepCard id="make" n={3} title={copy.make.heading} {...card} state={plan === null ? "waiting" : card.state}
-      summary={plan === null ? copy.make.noBook : line ?? (renderCheck.pending ? copy.make.checking : copy.make.checkFailed)}>
-      {line !== null ? <p>{line}</p> : null}
-      {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
-      <MoreOptions caps={caps} bookId={bookId} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
-        onOpen={setMoreOpen} focusCap={focusCap} />
-      {caps?.paid && plan !== null ? (
-        <>
-          <Tick checked={confirm} onChange={setConfirm} label={copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)} />
-          {!owner && me.allowance.left !== null ? <p>{copy.voice.left(me.allowance.left)}</p> : null}
-        </>
-      ) : null}
-      <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
-      {error ? <p role="alert" className="text-destructive">{error}</p> : null}
-      <div className="mt-3.5 flex flex-wrap gap-2.5">
-        <button type="button" className={`${button.secondary} flex-1 basis-48`} disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
-        <button type="button" className={`${button.primary} flex-1 basis-48`} disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
-      </div>
-      {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
+    <>
+      <StepCard id="make" n={3} title={copy.make.heading} {...card} state={plan === null ? "waiting" : card.state}
+        summary={plan === null ? copy.make.noBook : line ?? (renderCheck.pending ? copy.make.checking : copy.make.checkFailed)}>
+        {line !== null ? <p>{line}</p> : null}
+        {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
+        <MoreOptions caps={caps} bookId={bookId} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
+          onOpen={setMoreOpen} focusCap={focusCap} />
+        {caps?.paid && plan !== null ? (
+          <>
+            <Tick checked={confirm} onChange={setConfirm} label={copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)} />
+            {!owner && me.allowance.left !== null ? <p>{copy.voice.left(me.allowance.left)}</p> : null}
+          </>
+        ) : null}
+        <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
+        {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+        <div className="mt-3.5 flex flex-wrap gap-2.5">
+          <button type="button" className={`${button.secondary} flex-1 basis-48`} disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
+          <button type="button" className={`${button.primary} flex-1 basis-48`} disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
+        </div>
+        {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
+      </StepCard>
       <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusId}
         onAgain={(entry) => { setFocusId(entry.id); update(entry); }}
         paid={(name) => !!me.engines.find((e) => e.name === name)?.paid} />
-    </StepCard>
+    </>
   );
 }

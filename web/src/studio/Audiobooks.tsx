@@ -28,8 +28,8 @@ export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain,
   const books = entries.filter((e) => e.kind === "render");
   if (books.length === 0) return null;
   return (
-    <section aria-labelledby="audiobooks" className="mt-6 border-t border-border pt-4">
-      <h2 id="audiobooks" className="mb-2.5 mt-0 text-[1.0625rem] font-medium">{copy.make.audiobooks}</h2>
+    <section aria-labelledby="audiobooks" className="mt-5">
+      <h2 id="audiobooks" className="mb-3 mt-0 px-1 font-serif text-[1.3125rem] font-medium leading-tight">{copy.make.audiobooks}</h2>
       <ul className="m-0 grid list-none gap-2.5 p-0">
         {books.map((e) => <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} onAgain={onAgain} paid={paid} focus={focus === e.id} />)}
       </ul>
@@ -95,10 +95,12 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
         </span>
       </div>
       {live ? (
-        <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-          <div className="min-w-40 flex-1">
-            <Progress label={copy.make.making(null)} value={made ?? undefined} />
-          </div>
+        <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2.5">
+          {running ? (
+            <div className="min-w-40 flex-1">
+              <Progress label={copy.make.making(null)} value={made ?? undefined} />
+            </div>
+          ) : null}
           <button type="button" aria-label={copy.make.cancel(entry.label)} className={button.secondarySmall}
             onClick={() => act(async () => onEntry(await api.cancelJob(entry.id)))}>
             {copy.make.cancelText}
