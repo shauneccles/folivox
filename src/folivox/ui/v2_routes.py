@@ -26,7 +26,7 @@ from folivox.tts import ENGINES
 from folivox.tts.consent import is_public
 from folivox.ui import outputs, plain, preflight
 from folivox.ui.allowance import OverAllowance
-from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_visible
+from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_shared, voice_visible
 from folivox.ui.jobs import Job, new_job_id
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import DEFAULT_TEMPLATE, OWNER_ID, Person
@@ -614,12 +614,26 @@ def routes(ApiError, state) -> list[Route]:
 
         reason = voice_reason(v, engine, state.owners)
         holder = None if v.bundled else state.owners.owner_of("voice", v.id)
+        if pid != OWNER_ID and holder == OWNER_ID:
+            holder = None  # the studio's voice, whoever recorded it: a guest is never told it is the owner's
         return {**_wave(v.path), "id": v.id, "name": v.name, "gender": v.gender, "lang": v.lang,
-                "kind": voice_kind(v, state.owners), "mine": holder == pid, "usable": reason is None,
+                "kind": voice_kind(v, state.owners), "mine": holder == pid, "shared": voice_shared(v, state.owners),
+                "usable": reason is None,
                 "reason": reason, "person": named(holder) if holder else None, "person_id": holder}
+
+    def own_list(request: Request) -> list[dict]:
+        """The owner's own voices, recorded or designed: the ones that can be shared. Whether a reader can use
+        them does not matter here, so the list is made for the studio's local reader."""
+        return [voice_item(v, "cosyvoice3", OWNER_ID) for v in catalog.user()
+                if state.owners.owner_of("voice", v.id) == OWNER_ID and voice_kind(v, state.owners) != "public"
+                and voice_kind(v, state.owners) != "bundled"]
 
     async def list_voices(request: Request):
         person = person_of(request)
+        if request.query_params.get("own"):
+            if person.id != OWNER_ID:
+                raise ApiError(OWNERS_ONLY, 403)
+            return JSONResponse({"voices": await asyncio.to_thread(own_list, request)})
         engine = engine_for(person, request.query_params.get("engine", ""))
         if not engine_caps(engine).local:  # an online engine reads with its provider's voices, as the classic lists
             request.scope["path_params"] = {**request.path_params, "provider": engine}
@@ -701,9 +715,26 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError("Not found", 404)
         return v
 
+    async def share_voice(request: Request, body: dict):
+        if person_of(request).id != OWNER_ID:
+            raise ApiError(OWNERS_ONLY, 403)
+        if not isinstance(body["shared"], bool):
+            raise ApiError("Say whether the voice is shared")
+        v = catalog.find(request.path_params["voice_id"])
+        if v is None:
+            raise ApiError("Not found", 404)
+        if state.owners.owner_of("voice", v.id) != OWNER_ID or v.bundled:
+            raise ApiError("Only your own voices can be shared")
+        if voice_kind(v, state.owners) in ("public", "bundled"):
+            raise ApiError("Only your own voices can be shared")
+        state.owners.set_meta("voice", v.id, shared=body["shared"])
+        return JSONResponse(voice_item(v, "cosyvoice3", OWNER_ID))
+
     async def rename_voice(request: Request):
-        v = own_voice(request)
         body = await request.json()
+        if isinstance(body, dict) and "shared" in body:
+            return await share_voice(request, body)
+        v = own_voice(request)
         name = voice_name(body.get("name") if isinstance(body, dict) else "")
         check_name(state.owners.owner_of("voice", v.id), name)
         v = await asyncio.to_thread(catalog.rename, v.id, name)

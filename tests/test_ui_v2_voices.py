@@ -604,3 +604,79 @@ def test_guest_gets_no_sample_link_to_the_classic_page(studio, monkeypatch):
     ann, _ = studio.guest(engines=["cartesia"], default_engine="cartesia")
     assert "preview_url" not in listed(ann, "cartesia")["Kore"]
     assert listed(studio.owner, "cartesia")["Kore"]["preview_url"] == "/api/tts/cartesia/sample/Kore"
+
+
+def share(c, vid, value=True):
+    return c.patch(f"/api/v2/voices/{vid}", json={"shared": value})
+
+
+def test_a_shared_owner_voice_is_every_guests_studio_voice(studio):
+    ann, _ = studio.guest()
+    bob, _ = studio.guest("Bob", engines=["cosyvoice3", "fish-s2"])
+    o = recorded(studio.owner, "Narrator")["id"]
+    assert o not in listed(ann) and listed(studio.owner)[o]["shared"] is False
+    r = share(studio.owner, o)
+    assert r.status_code == 200 and r.json()["shared"] is True, r.text
+    for c, engine in ((ann, "cosyvoice3"), (bob, "fish-s2")):
+        v = listed(c, engine)[o]
+        assert (v["mine"], v["shared"], v["person"], v["person_id"]) == (False, True, None, None)
+        assert v["usable"] is True and v["reason"] is None
+    assert listed(ann)[next(iter(BUILT_IN))]["shared"] is False
+    assert ann.get(f"/api/v2/voices/{o}/sample").status_code == 200
+    assert listed(studio.owner)[o]["person_id"] == "owner"
+    assert share(studio.owner, o, False).status_code == 200
+    assert o not in listed(ann) and ann.get(f"/api/v2/voices/{o}/sample").status_code == 404
+    assert listed(studio.owner)[o]["shared"] is False
+
+
+def test_a_guest_cannot_change_a_shared_voice(studio):
+    ann, _ = studio.guest()
+    o = recorded(studio.owner, "Narrator")["id"]
+    share(studio.owner, o)
+    for r in (ann.patch(f"/api/v2/voices/{o}", json={"name": "Mine"}), ann.delete(f"/api/v2/voices/{o}")):
+        assert r.status_code == 404, r.text
+    assert listed(studio.owner)[o]["name"] == "Narrator"
+
+
+def test_only_the_owner_shares_and_only_their_own_voices(studio):
+    ann, _ = studio.guest()
+    a = recorded(ann)["id"]
+    o = recorded(studio.owner, "Narrator")["id"]
+    r = share(ann, a)
+    assert r.status_code == 403 and r.json() == {"error": v2_routes.OWNERS_ONLY}
+    assert share(ann, o).status_code == 403
+    assert share(studio.owner, a).status_code == 400  # a guest's voice is theirs
+    assert share(studio.owner, next(iter(BUILT_IN))).status_code == 400
+    assert share(studio.owner, "nope").status_code == 404
+    for bad in ("yes", 1, None, [True]):
+        assert share(studio.owner, o, bad).status_code == 400, bad
+    assert studio.owner.patch(f"/api/v2/voices/{o}", json=[True]).status_code == 400
+    assert o not in listed(ann)
+
+
+def test_a_public_voice_is_not_shared(studio):
+    from folivox.tts import consent
+
+    name = "Some Figure (public)"
+    assert consent.is_public(name)
+    o = recorded(studio.owner, name)["id"]
+    assert share(studio.owner, o).status_code == 400
+
+
+def test_the_owners_own_voices_can_be_listed_alone(studio):
+    ann, _ = studio.guest()
+    recorded(ann)
+    o = recorded(studio.owner, "Narrator")["id"]
+    r = studio.owner.get("/api/v2/voices?engine=cosyvoice3&own=1")
+    assert [v["id"] for v in r.json()["voices"]] == [o]
+    assert ann.get("/api/v2/voices?own=1").status_code == 403
+
+
+def test_the_flag_survives_a_reload(studio, tmp_path):
+    o = recorded(studio.owner, "Narrator")["id"]
+    share(studio.owner, o)
+    from folivox.ui.ownership import Owners
+
+    again = Owners(tmp_path / "ui" / "owners.json")
+    assert again.meta("voice", o).get("shared") is True and again.owner_of("voice", o) == "owner"
+    assert again.meta("voice", o).get("origin") == "recorded"

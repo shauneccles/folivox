@@ -605,3 +605,32 @@ def test_route_matrix_hides_other_peoples_jobs(studio, method, suffix):
         assert r.status_code == 404 and r.json() == {"error": "Not found"}, (eid, r.text)
     r = ann.request(method, f"/api/v2/jobs/{own}{suffix}")
     assert r.status_code == (202 if suffix == "/again" else 200), r.text
+
+
+def test_a_guest_uses_a_shared_owner_voice_until_it_is_unshared(studio, monkeypatch, tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    monkeypatch.setattr("folivox.voices.user_voices_dir", lambda: tmp_path / "voices")
+    wav = tmp_path / "v.wav"
+    sf.write(str(wav), (0.3 * np.sin(np.arange(24000 * 5) / 9)).astype("float32"), 24000)
+    v = catalog.add("narrator", wav, "Once there was a fox.", name="Narrator", gender="f", lang="en")
+    studio.ui.owners.set("voice", v.id, "owner", origin="recorded")
+    studio.busy()
+    ann, _ = studio.guest()
+    r = studio.submit(ann, voice=v.id)
+    assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["voice_unknown"]
+    assert studio.owner.patch(f"/api/v2/voices/{v.id}", json={"shared": True}, headers=OWNER).status_code == 200
+    book = studio.book(ann)
+    first = studio.queued(ann, book=book, voice=v.id)
+    p = ann.post("/api/v2/preflight", json={"book_id": book, "chapters": [1], "engine": "cosyvoice3", "voice": v.id,
+                                            "kind": "preview", "options": {}})
+    assert p.status_code == 200 and not [x for x in p.json()["problems"] if x["blocking"]], p.text
+    waiting = studio.queued(ann, book=book, voice=v.id, kind="preview")
+    assert ann.post(f"/api/v2/jobs/{first['id']}/cancel").json()["state"] == "cancelled"
+    assert studio.owner.patch(f"/api/v2/voices/{v.id}", json={"shared": False}, headers=OWNER).status_code == 200
+    r = ann.post(f"/api/v2/jobs/{first['id']}/again")
+    assert r.status_code == 422 and [x["code"] for x in r.json()["problems"]] == ["voice_unknown"]
+    r = studio.submit(ann, book=book, voice=v.id)
+    assert r.status_code == 422 and [x["code"] for x in r.json()["problems"]] == ["voice_unknown"]
+    assert studio.state_of(ann, waiting["id"]) in ("waiting", "running", "done")  # what was queued carries on

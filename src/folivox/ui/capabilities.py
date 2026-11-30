@@ -78,12 +78,21 @@ def voice_kind(entry: VoiceEntry, owners: Owners) -> VoiceKind:
     return "bundled" if entry.bundled or is_bundled_voice(entry.path or None) else "recorded"
 
 
+def voice_shared(entry: VoiceEntry, owners: Owners) -> bool:
+    """An owner's own voice (recorded or designed) that the owner has switched on for every guest."""
+    from folivox.tts.consent import is_public
+    from folivox.tts.fish_check import is_bundled_voice
+
+    return (owners.meta("voice", entry.id).get("shared") is True and owners.owner_of("voice", entry.id) == OWNER_ID
+            and not (entry.bundled or is_bundled_voice(entry.path or None) or is_public(entry.name)))
+
+
 def voice_visible(entry: VoiceEntry, pid: str, owners: Owners) -> bool:
-    """Guests see the built-in voices and their own; the owner, every voice."""
+    """Guests see the built-in voices, the owner's shared ones and their own; the owner, every voice."""
     from folivox.tts.fish_check import is_bundled_voice
 
     return (pid == OWNER_ID or entry.bundled or is_bundled_voice(entry.path or None)
-            or owners.owner_of("voice", entry.id) == pid)
+            or owners.owner_of("voice", entry.id) == pid or voice_shared(entry, owners))
 
 
 def voice_reason(entry: VoiceEntry, engine: str, owners: Owners) -> str | None:

@@ -43,6 +43,14 @@ class Owners:
             self._records.setdefault(kind, {})[oid] = {"pid": pid, **meta}
             self._save()
 
+    def set_meta(self, kind: Kind, oid: str, owner_pid: str = OWNER_ID, **meta) -> None:
+        """Change a record's meta in place, keeping whoever holds it; a thing with no record yet (the owner's, made
+        before people existed) gets one for `owner_pid`."""
+        with self._lock:
+            rec = self._records.setdefault(kind, {}).setdefault(oid, {"pid": owner_pid})
+            rec.update(meta)
+            self._save()
+
     # Reads take the lock too: job threads record jobs while requests read, and a dict must not change size while
     # it is iterated.
     def owner_of(self, kind: Kind, oid: str) -> str:
