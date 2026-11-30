@@ -118,12 +118,11 @@ export function MakeStep({
   const renderProblems = refused.render ?? renderCheck.problems;
   const previewProblems = refused.preview ?? previewCheck.problems;
   const ticked = !!caps?.paid && plan !== null; // the cost tick is on the page: it is the fix for an unconfirmed cost
-  // every problem once: the render's, then what only the preview has (a preview's blocking problem is never a note),
-  // and none the page already says elsewhere (the voice step's words, the cost tick)
+  // every problem once: the render's, then what only the preview has (a preview's blocking problem is never a note).
+  // Every blocker is listed, even one the voice step or the cost tick also says; only a note shown there is left out.
   const shown = [...renderProblems,
     ...previewProblems.filter((p) => !renderProblems.some((r) => r.code === p.code && r.blocking === p.blocking))]
-    .filter((p) => !voiceArea.messages.includes(p.message) && !(voiceArea.failed && VOICE_PROBLEMS.has(p.code))
-      && !(ticked && p.code === "cost_unconfirmed"))
+    .filter((p) => p.blocking || (!voiceArea.messages.includes(p.message) && !(voiceArea.failed && VOICE_PROBLEMS.has(p.code))))
     .map((p) => (noVoices && p.fix === "pick_voice" ? { ...p, fix: "pick_engine" }
       : RECHECK.has(p.code) && p.fix === null ? { ...p, fix: "check_again" } : p));
   const off = (check: { pending: boolean }, problems: Problem[]) =>
@@ -133,7 +132,7 @@ export function MakeStep({
 
   function can(fix: Fix): boolean {
     if (fix === "pick_engine") return otherChoices(me.engines, me.allowance.left, engine, owner).length > 0;
-    if (fix === "confirm_cost") return !!caps?.paid;
+    if (fix === "confirm_cost") return !!caps?.paid && !ticked; // the tick, when shown, is the fix
     if (fix === "raise_cap") return owner && !!caps?.paid;
     if (fix === "open_classic_keys" || fix === "open_classic") return owner;
     return true;

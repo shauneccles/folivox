@@ -107,8 +107,8 @@ describe("MakeStep", () => {
     // the cost tick is the fix for an unconfirmed cost: no second line, no Agree button
     const tick = screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4, 0.4) });
     expect(tick.getAttribute("aria-checked")).toBe("false");
-    expect(screen.queryByText("This costs about $0.40. Tick to confirm.")).toBeNull();
-    expect(screen.queryByRole("button", { name: copy.make.fixes.confirm_cost })).toBeNull();
+    expect(screen.getByText("This costs about $0.40. Tick to confirm.")).toBeTruthy(); // every blocker is listed
+    expect(screen.queryByRole("button", { name: copy.make.fixes.confirm_cost })).toBeNull(); // the tick is its fix
     fireEvent.click(tick);
     expect(tick.getAttribute("aria-checked")).toBe("true");
     await waitFor(() => expect(preflight).toHaveBeenLastCalledWith(expect.objectContaining({ confirm_cost: true })));
@@ -143,7 +143,7 @@ describe("MakeStep", () => {
       me: { ...GUEST, engines: [ONLINE] }, engine: "openai", voice: "alloy", voiceName: "Alloy",
     });
     expect(await screen.findByText("2 chapters · about 34 min · about $0.40 · read by Alloy")).toBeTruthy();
-    expect(screen.queryByText(tick.message)).toBeNull(); // the tick says it
+    expect(screen.getByText(tick.message)).toBeTruthy(); // a blocker, listed with the rest
     expect(screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4, 0.4) }).getAttribute("aria-checked")).toBe("false");
     expect(button(copy.make.render).disabled).toBe(true);
     paid.unmount();
@@ -639,19 +639,20 @@ describe("MakeStep", () => {
     await waitFor(() => expect(preflight.mock.calls.length).toBe(calls + 2));
   });
 
-  it("a message the voice area already shows is not repeated here", async () => {
+  it("every blocker is listed even when the voice card says it too; only a note it shows is left out", async () => {
     const key = problem("no_key", "The online service isn't connected yet. Ask the studio's owner.", null);
-    const other = problem("language", "This engine can't read German.", null, false);
     const local = problem("voice_unusable", "Online engines use their own voices.", "pick_voice");
-    const view = make(fake({ preflight: async () => ({ problems: [key, local, other], estimate: FREE }) }), {
-      voiceArea: { messages: [key.message], failed: true },
+    const note = problem("voice_language", "This voice speaks German; your book is in English.", "pick_voice", false);
+    const other = problem("language", "This engine can't read Dutch.", null, false);
+    make(fake({ preflight: async () => ({ problems: [key, local, note, other], estimate: FREE }) }), {
+      voiceArea: { messages: [key.message, note.message], failed: true },
     });
-    expect(await screen.findByText(other.message)).toBeTruthy();
-    expect(screen.queryByText(key.message)).toBeNull();
-    expect(screen.queryByText(local.message)).toBeNull(); // no voice can be picked until the list loads: one place says why
-    expect(button(copy.make.render).disabled).toBe(true); // still blocking
-    view.again({ voiceArea: { messages: [], failed: false } });
-    expect(await screen.findByText(local.message)).toBeTruthy();
+    const list = await screen.findByRole("list", { name: copy.make.problems });
+    expect(await within(list).findByText(key.message)).toBeTruthy();
+    expect(within(list).getByText(local.message)).toBeTruthy();
+    expect(within(list).getByText(other.message)).toBeTruthy();
+    expect(within(list).queryByText(note.message)).toBeNull();
+    expect(button(copy.make.render).disabled).toBe(true);
   });
 
   it("failed and stopped audiobooks can be tried again", async () => {
@@ -891,20 +892,20 @@ describe("Studio", () => {
     await waitFor(() => expect(me.mock.calls.length).toBe(before + 1), { timeout: 3000 });
   });
 
-  it("a key message the voice area shows is not listed again under Make it", async () => {
+  it("an owner on a keyless paid reader with a cap below the estimate sees both blockers in the list", async () => {
     const said = "Add the key in the classic studio, under Advanced settings, API keys.";
+    const cap = "The spending cap is below the estimate of $0.10.";
     const api = studio({ ...OWNER, default_engine: "openai" }, async () => ({
-      problems: [problem("no_key", said, "open_classic_keys"), problem("voice_unusable", "Online engines use their own voices.", "pick_voice")],
+      problems: [problem("no_key", said, "open_classic_keys"), problem("cap_below_estimate", cap, "raise_cap")],
       estimate: { seconds: 60, usd: 0.1 },
     }));
     (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => { throw new ApiFailure(said, 412); };
     render(<ApiProvider api={api}><App /></ApiProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
-    await screen.findByText(copy.book.selected(2, 2));
-    await pause(400);
-    expect(document.body.textContent!.split(said)).toHaveLength(2); // said once
-    expect(screen.queryByText("Online engines use their own voices.")).toBeNull();
-    expect(screen.getByRole("alert").textContent).toContain(said); // in the voice card
+    const list = await screen.findByRole("list", { name: copy.make.problems });
+    expect(await within(list).findByText(said)).toBeTruthy();
+    expect(within(list).getByText(cap)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain(said); // and in the voice card
   });
 
   it("a guest with nothing left on a paid reader still gets Change and the pick_engine fix", async () => {
