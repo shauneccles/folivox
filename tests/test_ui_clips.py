@@ -155,6 +155,18 @@ def test_thirty_clips_in_ten_minutes_then_429(clips, monkeypatch):
         assert post(clips.owner, owner_bid, w, headers=OWNER).status_code == 200
 
 
+def test_paid_clips_count_towards_the_thirty_too(clips):
+    ann, _ = paid_guest(clips)
+    bid = clips.book(ann)
+    names = letters(31)
+    for n in names[:30]:
+        assert post(ann, bid, n, engine="openai", voice="alloy").status_code == 200
+    r = post(ann, bid, names[30], engine="openai", voice="alloy")
+    assert r.status_code == 429 and r.json() == {"error": words_routes.TOO_MANY}
+    assert clips.ui.ledger.open_reservations() == []  # nothing was held for the refused clip
+    assert post(ann, bid, names[0], engine="openai", voice="alloy").json()["cached"] is True
+
+
 def test_a_cached_clip_settles_nothing_and_counts_for_nothing(clips):
     ann, ann_p = paid_guest(clips)
     bid = clips.book(ann)
@@ -169,8 +181,8 @@ def test_a_cached_clip_settles_nothing_and_counts_for_nothing(clips):
     assert post(ann, bid).json()["cached"] is False
     for _ in range(35):
         assert post(ann, bid).json()["cached"] is True
-    for w in letters(29):
-        assert post(ann, bid, w).status_code == 200  # 30 made in all: the cached repeats were not counted
+    for w in letters(28):
+        assert post(ann, bid, w).status_code == 200  # 30 made in all, paid ones too; cached repeats are not counted
     assert post(ann, bid, "Zedzzz").status_code == 429
 
 

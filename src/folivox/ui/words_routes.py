@@ -208,16 +208,16 @@ def routes(ApiError, state) -> list[Route]:
         guest = person.id != OWNER_ID
         rid, limited = None, False
         if prep.cached is None:
-            if caps.local:
-                limited = guest
-                retry = wait_of(person.id) if guest else None
-                if retry is not None:
-                    return JSONResponse({"error": TOO_MANY}, status_code=429, headers={"Retry-After": str(retry)})
-            else:
+            limited = guest  # a guest's clips on any reader count to the 30; the owner has no limit
+            retry = wait_of(person.id) if guest else None
+            if retry is not None:
+                return JSONResponse({"error": TOO_MANY}, status_code=429, headers={"Retry-After": str(retry)})
+            if not caps.local:
                 from folivox.tts import cost
 
                 usd = cost.estimate_with(engine, len(prep.text.text), {"takes": 1, "qa": False}).get("usd")
                 usd = max(MIN_CLIP_USD, math.ceil(usd * 10_000 - 1e-6) / 10_000) if usd is not None else 0.0
+                # the cap check and the reserve are not atomic: a burst can pass the cap by at most one clip
                 if guest and state.ledger.month_spend(person, CLIP_PREFIX) + usd > CLIP_CAP_USD + 1e-9:
                     problem = preflight.Problem("clip_cap", CLIP_CAP_REACHED, True, None)
                     return JSONResponse({"problems": [asdict(problem)]}, status_code=422)
