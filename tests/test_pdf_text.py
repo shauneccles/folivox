@@ -143,6 +143,27 @@ def test_page_break_sentence_end_rule(tmp_path, tail, joins):
     assert (len(out) == 1) is joins
 
 
+def test_paragraph_running_over_three_pages_joins_each_break(tmp_path):
+    pages = [[(["First part of a long paragraph that runs on and"], 11)],
+             [(["on over the second page of the book and then"], 11)],
+             [(["on again until it ends on the third."], 11)]]
+    assert chunks(read_book(make_pdf(tmp_path / "t.pdf", pages))) == [
+        "First part of a long paragraph that runs on and on over the second page of the book and then "
+        "on again until it ends on the third."]
+
+
+@pytest.mark.parametrize("opener", ["\u00ab", "(", "\"", "[", "\u00ab\""])
+def test_page_break_joins_before_a_lowercase_word_after_an_opening_quote(tmp_path, opener):
+    pages = [[(["only what is regarded as"], 11)], [([opener + "useful. This is it."], 11)]]
+    assert chunks(read_book(make_pdf(tmp_path / "o.pdf", pages))) == [
+        "only what is regarded as " + opener + "useful. This is it."]
+
+
+def test_page_break_opening_quote_then_capital_does_not_join(tmp_path):
+    pages = [[(["he walked away and"], 11)], [(["\u00abSo it goes."], 11)]]
+    assert len(chunks(read_book(make_pdf(tmp_path / "u.pdf", pages)))) == 2
+
+
 def test_page_break_after_full_stop_does_not_join(tmp_path):
     pages = [[(["The sentence is over."], 11)], [(["and this one starts lowercase."], 11)]]
     assert chunks(read_book(make_pdf(tmp_path / "b.pdf", pages))) == [

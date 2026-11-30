@@ -24,6 +24,14 @@ _PAGE_NUM = re.compile(r"^[\s\-–—]*(?:стр\.?|page|с\.)?\s*\d{1,4}(?:\s*(
 _SENTENCE_END = re.compile(r"[.!?…:;][»\"”’')\]]*$")
 
 
+_OPENERS = "\"'“”‘’„«‹([{“"
+
+
+def _starts_lower(text: str) -> bool:
+    """The first letter is lowercase, ignoring opening quotes and brackets before it."""
+    return text.lstrip(_OPENERS)[:1].islower()
+
+
 @dataclass
 class _Para:
     page: int
@@ -131,10 +139,11 @@ def _read(doc) -> Book:
     merged: list[_Para] = []
     for p in paras:
         if merged and merged[-1].page == p.page - 1 and not _SENTENCE_END.search(merged[-1].text) \
-                and p.text[:1].islower() and abs(merged[-1].size - p.size) < 0.6:
+                and _starts_lower(p.text) and abs(merged[-1].size - p.size) < 0.6:
             prev = merged[-1]
             joiner = "" if prev.text.endswith("-") and prev.text[-2:-1].isalpha() else " "
             prev.text = (prev.text[:-1] if joiner == "" else prev.text) + joiner + p.text
+            prev.page = p.page  # a paragraph can run over several pages: the next page joins to where it now ends
         else:
             merged.append(p)
 
