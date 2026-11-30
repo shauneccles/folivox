@@ -291,6 +291,7 @@ export const copy = {
     done: "Done",
     yourVoices: "Your voices",
     yourVoicesNote: "Guests can use the voices you share, on any reader that can read them. They can't change them.",
+    kinds: { recorded: "Recorded", designed: "Designed" } as Record<string, string>,
     sharedWithGuests: "Shared with guests",
     sharedFor: (name: string) => `Shared with guests: ${name}`,
     noVoices: "You haven't made any voices yet.",

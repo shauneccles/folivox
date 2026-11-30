@@ -320,6 +320,21 @@ describe("Your voices", () => {
     await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
   });
 
+  it("names each kind in the page's words", async () => {
+    page(fake({ ownVoices: async () => [NARR, DESIGNED, { ...NARR, id: "odd", name: "Odd", kind: "preset" }] }));
+    const rows = await within(await section()).findAllByRole("listitem");
+    expect(within(rows[0]!).getByText(/Recorded/)).toBeTruthy();
+    expect(within(rows[1]!).getByText(/Designed/)).toBeTruthy();
+    expect(within(rows[2]!).getByText(/preset/)).toBeTruthy();
+  });
+
+  it("does not say there are no voices when they could not be loaded", async () => {
+    page(fake({ ownVoices: async () => { throw new ApiFailure("down", 500); } }));
+    const s = await section();
+    expect(await within(s).findByRole("alert")).toBeTruthy();
+    expect(within(s).queryByText(copy.people.noVoices)).toBeNull();
+  });
+
   it("says so when the owner has made no voices", async () => {
     page(fake());
     const s = await section();

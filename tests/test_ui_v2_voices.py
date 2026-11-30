@@ -672,6 +672,13 @@ def test_the_owners_own_voices_can_be_listed_alone(studio):
     assert ann.get("/api/v2/voices?own=1").status_code == 403
 
 
+def test_only_own_equal_to_one_lists_the_owners_voices(studio):
+    recorded(studio.owner, "Narrator")
+    r = studio.owner.get("/api/v2/voices?engine=cosyvoice3&own=0")
+    assert {v["id"] for v in r.json()["voices"]} == set(listed(studio.owner))
+    assert len(r.json()["voices"]) > 1
+
+
 def test_the_flag_survives_a_reload(studio, tmp_path):
     o = recorded(studio.owner, "Narrator")["id"]
     share(studio.owner, o)

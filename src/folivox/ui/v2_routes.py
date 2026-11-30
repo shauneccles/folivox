@@ -630,7 +630,7 @@ def routes(ApiError, state) -> list[Route]:
 
     async def list_voices(request: Request):
         person = person_of(request)
-        if request.query_params.get("own"):
+        if request.query_params.get("own") == "1":
             if person.id != OWNER_ID:
                 raise ApiError(OWNERS_ONLY, 403)
             return JSONResponse({"voices": await asyncio.to_thread(own_list, request)})

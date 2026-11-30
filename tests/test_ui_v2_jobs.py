@@ -633,4 +633,8 @@ def test_a_guest_uses_a_shared_owner_voice_until_it_is_unshared(studio, monkeypa
     assert r.status_code == 422 and [x["code"] for x in r.json()["problems"]] == ["voice_unknown"]
     r = studio.submit(ann, book=book, voice=v.id)
     assert r.status_code == 422 and [x["code"] for x in r.json()["problems"]] == ["voice_unknown"]
-    assert studio.state_of(ann, waiting["id"]) in ("waiting", "running", "done")  # what was queued carries on
+    r = ann.post("/api/v2/preflight", json={"book_id": book, "chapters": [1], "engine": "cosyvoice3", "voice": v.id,
+                                            "kind": "render", "options": {}})
+    assert [x["code"] for x in r.json()["problems"]] == ["voice_unknown"]
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, waiting["id"]) == "done")  # what was queued finishes

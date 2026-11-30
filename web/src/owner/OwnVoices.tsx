@@ -12,9 +12,10 @@ export function OwnVoices() {
   const api = useApi();
   const [voices, setVoices] = useState<Voice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
-    api.ownVoices().then(setVoices, () => { setVoices([]); setError(copy.somethingWentWrong); });
+    api.ownVoices().then(setVoices, () => { setLoadFailed(true); setError(copy.somethingWentWrong); });
   }, [api]);
 
   const mark = (id: string, shared: boolean) =>
@@ -36,7 +37,7 @@ export function OwnVoices() {
       <h2 id="own-voices-heading" className="m-0 font-serif text-lg font-medium text-muted-foreground">{copy.people.yourVoices}</h2>
       <p className="mb-4 mt-1 text-sm text-muted-foreground">{copy.people.yourVoicesNote}</p>
       {error ? <p role="alert" className="text-destructive">{error}</p> : null}
-      {voices === null ? (
+      {loadFailed ? null : voices === null ? (
         <p>{copy.loading}</p>
       ) : voices.length === 0 ? (
         <p>{copy.people.noVoices}</p>
@@ -46,13 +47,13 @@ export function OwnVoices() {
             <li key={v.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-card-elevated p-3">
               <span className="min-w-0">
                 <strong className="block truncate font-medium">{v.name}</strong>
-                <small className="text-muted-foreground">{[languageName(v.lang), v.kind].join(" · ")}</small>
+                <small className="text-muted-foreground">{[languageName(v.lang), copy.people.kinds[v.kind] ?? v.kind].join(" · ")}</small>
               </span>
               <Field>
                 <FieldLabel>
                   <span aria-hidden="true">{copy.people.sharedWithGuests}</span>
                   <span className="sr-only">{copy.people.sharedFor(v.name)}</span>
-                  <Switch checked={v.shared} onCheckedChange={(on) => void share(v, on)}>
+                  <Switch checked={v.shared === true} onCheckedChange={(on) => void share(v, on)}>
                     <SwitchThumb />
                   </Switch>
                 </FieldLabel>
