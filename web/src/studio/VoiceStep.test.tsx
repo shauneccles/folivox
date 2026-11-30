@@ -7,6 +7,9 @@ import { copy } from "../copy";
 import type { StepView } from "./StepCard";
 import { VoiceStep, type VoiceArea } from "./VoiceStep";
 
+/** Matches any voice's sample button, built from the copy. */
+const sampleAny = new RegExp("^" + copy.voice.sample("\u0000").split("\u0000").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+") + "$");
+
 const COSY: EngineCaps = {
   name: "cosyvoice", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded"], speed: true,
   device: true, quality_check: true, ready: true, why: null,
@@ -172,7 +175,7 @@ describe("VoiceStep", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(onVoice).not.toHaveBeenCalled();
     expect(screen.queryAllByRole("radio")).toEqual([]);
-    expect(screen.queryAllByRole("button", { name: /^Hear a sample of / })).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: sampleAny })).toEqual([]);
     expect(screen.queryByRole("button", { name: copy.voice.more })).toBeNull();
     view.rerender(<Harness api={api} start="" onVoice={onVoice} lang="en" />);
     expect(await screen.findByRole("radio", { name: /Bella/ })).toBeTruthy();

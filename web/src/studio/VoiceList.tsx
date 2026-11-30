@@ -24,12 +24,13 @@ export function Sample({ id, src, label, stopLabel, text, disabled }: {
   const [length, setLength] = useState<number | null>(null);
   useEffect(() => () => nowPlaying.stop(id), [id]);
   useEffect(() => { if (!on) { setAt(0); setLength(null); } }, [on]);
-  const share = length ? Math.min(100, Math.round((at / length) * 100)) : 0;
+  const known = length !== null && Number.isFinite(length) && length > 0;
+  const share = known ? Math.min(100, Math.round((at / length) * 100)) : 0;
   return (
     <>
       <button type="button" aria-label={on ? stopLabel ?? label : label} aria-pressed={on} disabled={disabled}
         onClick={() => { setFailed(false); if (on) nowPlaying.stop(id); else nowPlaying.play(id); }}
-        className={`flex size-10 flex-none cursor-pointer items-center justify-center gap-1.5 border border-border font-sans text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${text ? "h-10 w-auto rounded-full px-4" : "rounded-full"} ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-primary"}`}>
+        className={`flex h-10 flex-none cursor-pointer items-center justify-center gap-1.5 border border-border font-sans text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 rounded-full ${text ? "px-4" : "w-10"} ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-primary"}`}>
         <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor">
           {on ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 5.5v13l11-6.5z" />}
         </svg>
@@ -48,7 +49,7 @@ export function Sample({ id, src, label, stopLabel, text, disabled }: {
             className="h-1 flex-1 overflow-hidden rounded-full bg-border">
             <div className="h-full bg-primary" style={{ width: `${share}%` }} />
           </div>
-          {length ? <span className="font-sans text-xs tabular-nums text-muted-foreground">{clock(at)} / {clock(length)}</span> : null}
+          {known ? <span className="font-sans text-xs tabular-nums text-muted-foreground">{clock(at)} / {clock(length)}</span> : null}
         </div>
       ) : null}
       {failed ? <span role="alert" className="order-last basis-full text-sm text-destructive">{copy.make.clipFailed}</span> : null}
@@ -142,7 +143,6 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
   const api = useApi();
   const { mine, main, other, unusable } = voiceGroups(voices, lang, voice);
   const label = voiceLabels(voices, lang, voice, guest);
-  const chosen = voices.find((v) => v.id === voice && v.usable);
   const reasons = new Map<string | null, number>(); // why the reader can't use a voice -> how many
   for (const v of unusable) reasons.set(v.reason, (reasons.get(v.reason) ?? 0) + 1);
   // the other languages, the chosen voice's among them, so the choice stays put when a voice in it is picked

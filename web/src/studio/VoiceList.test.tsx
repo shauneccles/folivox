@@ -7,6 +7,9 @@ import { copy } from "../copy";
 import { VoiceList } from "./VoiceList";
 import { nowPlaying } from "./nowPlaying";
 
+/** Matches any voice's sample button, built from the copy. */
+const sampleAny = new RegExp("^" + copy.voice.sample("\u0000").split("\u0000").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+") + "$");
+
 const voice = (id: string, name: string, lang: string, gender = "f", over: Partial<Voice> = {}): Voice => ({
   id, name, gender, lang, kind: "bundled", mine: false, usable: true, reason: null, person: null, peaks: [], seconds: 3, ...over,
 });
@@ -62,6 +65,16 @@ describe("VoiceList samples", () => {
     fireEvent.timeUpdate(audio);
     expect(screen.getByText("0:05 / 0:11")).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
+  });
+
+  it("a clip of unknown length (Infinity) shows no time", () => {
+    show(crowd, "en");
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Ben") }));
+    const audio = document.querySelector("audio")!;
+    Object.defineProperty(audio, "duration", { value: Infinity, configurable: true });
+    fireEvent.loadedMetadata(audio);
+    expect(screen.queryByText(/NaN|\//)).toBeNull();
+    nowPlaying.stop();
   });
 
   it("one sample at a time", () => {
@@ -144,7 +157,7 @@ describe("VoiceList", () => {
   it("never offers to hear a voice the reader can't use", () => {
     show([voice("a", "Anna", "en"), voice("x", "Old", "en", "f", { usable: false, reason: "No." })], "en", undefined, "x");
     expect(screen.queryByRole("button", { name: copy.voice.sample("Old") })).toBeNull();
-    expect(screen.getAllByRole("button", { name: /^Hear a sample of / })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: sampleAny })).toHaveLength(1);
   });
 
   it("puts the language first within Your voices as well", () => {
