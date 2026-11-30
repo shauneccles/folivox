@@ -73,12 +73,61 @@ def test_join_sets_cookie_once(tmp_path):
 def test_a_reused_link_in_a_signed_in_browser_opens_the_studio(tmp_path):
     app, c, ann = guest(tmp_path)
     _, code = app.state.ui.people.invite("Bob")
-    r = c.get(f"/join/{code}")
-    assert r.status_code == 303 and r.headers["location"] == "/"
-    assert app.state.ui.people.valid(code)  # opening it spent nothing
     assert fresh(app).post(f"/join/{code}").status_code == 303  # Bob uses it elsewhere
-    r = c.post(f"/join/{code}")  # Ann's browser presses a spent link's button
-    assert r.status_code == 303 and r.headers["location"] == "/" and "set-cookie" not in r.headers
+    for r in (c.get(f"/join/{code}"), c.post(f"/join/{code}")):  # Ann's browser opens the spent link, presses it
+        assert r.status_code == 303 and r.headers["location"] == "/" and "set-cookie" not in r.headers
+    assert c.get("/api/v2/me").json()["id"] == ann.id
+
+
+def test_a_fresh_link_in_a_browser_signed_in_as_someone_else_offers_a_choice(tmp_path):
+    app, c, ann = guest(tmp_path)
+    _, code = app.state.ui.people.invite("Bob")
+    r = c.get(f"/join/{code}")
+    assert r.status_code == 200 and "set-cookie" not in r.headers
+    assert "You're signed in as Ann. Continue as Ann, or join as Bob?" in r.text
+    assert '<a href="/">Continue as Ann</a>' in r.text
+    assert f'action="/join/{code}"' in r.text and "<button>Join as Bob</button>" in r.text
+    assert '<meta name="color-scheme" content="light dark">' in r.text.split("<body")[0]
+    assert app.state.ui.people.valid(code)  # opening it spent nothing
+    assert c.get("/api/v2/me").json()["id"] == ann.id
+
+
+def test_the_choice_page_escapes_names_and_shows_the_owner_by_name(tmp_path):
+    app, c = make(tmp_path)
+    assert c.get(f"/?token={TOKEN}").status_code == 303
+    _, code = app.state.ui.people.invite('<b>Bob & "Co"</b>')
+    r = c.get(f"/join/{code}")
+    assert r.status_code == 200 and "<b>Bob" not in r.text
+    assert "You're signed in as Owner. Continue as Owner, or join as &lt;b&gt;Bob &amp; &quot;Co&quot;&lt;/b&gt;?" in r.text
+    assert TOKEN not in r.text
+
+
+def test_a_persons_own_fresh_link_in_their_signed_in_browser_opens_the_studio(tmp_path):
+    app, c, ann = guest(tmp_path)
+    code = app.state.ui.people.reissue(ann.id)
+    for r in (c.get(f"/join/{code}"), c.post(f"/join/{code}")):
+        assert r.status_code == 303 and r.headers["location"] == "/" and "set-cookie" not in r.headers
+    assert app.state.ui.people.valid(code)  # still theirs to use in another browser
+
+
+def test_joining_as_the_invited_person_switches_this_browser_only(tmp_path):
+    app, c, ann = guest(tmp_path)
+    bob, code = app.state.ui.people.invite("Bob")
+    anns = c.cookies.get("folivox_session_8765")
+    r = c.post(f"/join/{code}")
+    assert r.status_code == 303 and r.headers["location"] == "/" and "folivox_session_8765=" in r.headers["set-cookie"]
+    assert c.get("/api/v2/me").json()["id"] == bob.id
+    assert not app.state.ui.people.valid(code)
+    other = fresh(app)
+    other.cookies.set("folivox_session_8765", anns)  # Ann's session was replaced here, not ended
+    assert other.get("/api/v2/me").json()["id"] == ann.id
+
+
+def test_the_owner_joining_as_a_guest_switches_this_browser(tmp_path):
+    app, c = make(tmp_path)
+    assert c.get(f"/?token={TOKEN}").status_code == 303
+    ann, code = app.state.ui.people.invite("Ann")
+    assert c.post(f"/join/{code}").status_code == 303
     assert c.get("/api/v2/me").json()["id"] == ann.id
 
 
@@ -95,7 +144,8 @@ def test_the_owner_opening_a_guests_link_keeps_it_unspent(tmp_path):
     assert c.get(f"/?token={TOKEN}").status_code == 303  # the owner's own browser
     _, code = app.state.ui.people.invite("Ann")
     r = c.get(f"/join/{code}")
-    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert r.status_code == 200 and "Continue as Owner" in r.text
+    assert c.get("/api/v2/me").json()["role"] == "owner"
     assert fresh(app).post(f"/join/{code}").status_code == 303  # the guest can still use it
 
 

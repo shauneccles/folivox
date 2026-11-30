@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import html
 import ipaddress
 import json
 import os
@@ -323,17 +324,32 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         """Token mode, and this browser already holds a session (the owner's included)."""
         return bool(token) and request.scope.get("folivox.person") is not None
 
+    def someone_else_invited(request: Request, code: str):
+        """The person a valid code is for, when this browser is signed in as somebody else; None otherwise."""
+        invited = state.people.invited(code)
+        me = request.scope.get("folivox.person")
+        return invited if invited is not None and me is not None and invited.id != me.id else None
+
     async def join_page(request: Request):
-        """What an invitation link opens. It redeems nothing: link previews and scanners fetch links too."""
+        """What an invitation link opens. It redeems nothing: link previews and scanners fetch links too. A browser
+        signed in as somebody else is asked which of the two it goes on as."""
         code = request.path_params["code"]
-        if signed_in(request):  # a link opened again in a browser that is already in
-            return RedirectResponse("/", status_code=303)
+        action = "/join/" + urllib.parse.quote(code, safe="")
+        if signed_in(request):
+            invited = someone_else_invited(request, code)
+            if invited is None:  # spent, expired, or this person's own: they are already in
+                return RedirectResponse("/", status_code=303)
+            me = request.scope["folivox.person"]
+            return HTMLResponse(fill(SWITCH_PAGE, current=me.name or "Owner", invited=invited.name, action=action))
         if not state.people.valid(code):
             return HTMLResponse(USED_PAGE, status_code=410)
-        return HTMLResponse(JOIN_PAGE.replace("{action}", "/join/" + urllib.parse.quote(code, safe="")))
+        return HTMLResponse(JOIN_PAGE.replace("{action}", action))
 
     async def join(request: Request):
-        """The invited person's button: trade the single-use code for a session cookie."""
+        """The invited person's button: trade the single-use code for a session cookie. From a browser signed in as
+        somebody else it is the choice page's "Join as", and this browser's session becomes the invited person's."""
+        if signed_in(request) and someone_else_invited(request, request.path_params["code"]) is None:
+            return RedirectResponse("/", status_code=303)  # spent, or this person's own: nothing is spent
         person = state.people.redeem(request.path_params["code"])
         if person is None:
             if signed_in(request):  # pressed again after the link was spent: they are already in
@@ -2272,6 +2288,19 @@ JOIN_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1><p>You've been invited to the n
 
 USED_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1><p>This invitation link has already been used, or it has expired.</p>
 <p>Ask the studio's owner for a new link.</p></body></html>"""
+
+
+# A valid invitation opened in a browser signed in as somebody else; {current} and {invited} are names
+SWITCH_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1>
+<p>You're signed in as {current}. Continue as {current}, or join as {invited}?</p>
+<p><a href="/">Continue as {current}</a></p>
+<form method="post" action="{action}"><button>Join as {invited}</button></form></body></html>"""
+
+
+def fill(page: str, **values: str) -> str:
+    """A small page with its {placeholders} replaced in one pass, each value HTML-escaped."""
+    return re.sub(r"\{(\w+)\}", lambda m: html.escape(values[m.group(1)]) if m.group(1) in values else m.group(0),
+                  page)
 
 
 ENDED_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1>
