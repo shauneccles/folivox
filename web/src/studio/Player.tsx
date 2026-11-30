@@ -47,7 +47,7 @@ export function Player({ made, entry }: { made: PreviewMade; entry: Entry | unde
           failedText={copy.make.clipFailed}
         />
       ) : null}
-      {state === "cancelled" ? <p role="status" className="m-0">{copy.make.stopped}</p> : null}
+      {state === "cancelled" ? <p role="status" className="m-0">{copy.make.stoppedLine}</p> : null}
       {state === "error" ? <p role="alert" className="m-0 text-destructive">{entry?.error ?? copy.somethingWentWrong}</p> : null}
       {state === undefined ? <p role="status" className="m-0">{copy.make.previewGone}</p> : null}
     </section>

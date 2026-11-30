@@ -270,7 +270,9 @@ describe("MakeStep", () => {
     expect(await within(list).findByText(copy.make.making(42))).toBeTruthy();
     fireEvent.click(within(list).getByRole("button", { name: copy.make.cancel("Moby") }));
     await waitFor(() => expect(cancelJob).toHaveBeenCalledWith("e1"));
-    expect(await within(list).findByText("Stopped.")).toBeTruthy();
+    expect(await within(list).findByText(copy.make.stopped)).toBeTruthy();
+    expect(copy.make.stopped.endsWith(".")).toBe(false); // a pill has no full stop
+    expect(within(list).queryByText("Stopped.")).toBeNull();
     expect(stop).toHaveBeenCalled();
     expect(within(list).queryByRole("button", { name: copy.make.cancel("Moby") })).toBeNull();
   });
@@ -451,7 +453,7 @@ describe("MakeStep", () => {
     await enabled();
     fireEvent.click(button(copy.make.preview));
     const player = await screen.findByRole("region", { name: copy.make.previewHeading });
-    expect(await within(player).findByText(copy.make.stopped)).toBeTruthy();
+    expect(await within(player).findByText(copy.make.stoppedLine)).toBeTruthy();
     expect(within(player).queryByText(copy.somethingWentWrong)).toBeNull();
   });
 

@@ -21,6 +21,8 @@ export const copy = {
     outOfMemory: "The graphics card ran out of memory. Try again when nothing else is running.",
     noKey: "The online service turned down its key. Check the key in the classic studio.",
     busy: "The online service is busy or out of credit. Try again later.",
+    /** What a guest reads when the cause is known: the owner's words name the graphics card, a guest's do not. */
+    guestOom: "The studio's computer ran out of memory. Try again later, or with fewer chapters.",
     unknown: "Something went wrong while making this.",
   },
   /** What a disabled button waits for: needs(["add a name", "tick the consent box"]) is "Add a name and tick the consent box to continue." */
@@ -241,7 +243,10 @@ export const copy = {
     making: (percent: number | null) => (percent === null ? "Making..." : `Making: ${percent}%`),
     ready: "Ready",
     failed: "Failed",
-    stopped: "Stopped.",
+    /** The pill of a stopped row, no full stop. */
+    stopped: "Stopped",
+    /** The player's own line when a preview was stopped: a sentence. */
+    stoppedLine: "Stopped.",
     cancel: (label: string) => `Cancel ${label}`,
     cancelText: "Cancel",
     download: (label: string, mp3: boolean) => (mp3 ? `Download (MP3 files): ${label}` : `Download ${label}`),
