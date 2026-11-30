@@ -93,9 +93,43 @@ describe("WordsToCheck", () => {
     }
   });
 
-  it("the placeholder gives a mixed-case example, never capitals", () => {
-    expect(copy.words.sayPlaceholder).toContain("Ahrimun");
-    expect(copy.words.sayPlaceholder).not.toMatch(/[A-Z]{2}/);
+  it("the Say box shows a mixed-case example as its placeholder, never capitals", async () => {
+    await open(fake());
+    const shown = box("Ahriman").placeholder;
+    expect(shown).toContain("Ahrimun");
+    expect(shown).not.toMatch(/[A-Z]{2}/);
+  });
+
+  it("a book switch shows the new book's respelling, and its blur saves against the new book", async () => {
+    const api = fake({
+      words: vi.fn(async (b: string) => ({
+        words: [word({ word: "Ahriman", count: 2, say: b === "b1" ? "Ah-ree-mahn" : "Ahrimun", from: "yours" })], more: 0, lang: "en", clip_usd: 0,
+      })),
+    });
+    const view = await open(api, {}, 1);
+    await waitFor(() => expect(box("Ahriman").value).toBe("Ah-ree-mahn"));
+    type("Ahriman", "draft for book one");
+    view.rerender(ui(api, { bookId: "b2" }));
+    await waitFor(() => expect(box("Ahriman").value).toBe("Ahrimun"));
+    type("Ahriman", "Ahrimin");
+    fireEvent.blur(box("Ahriman"));
+    await waitFor(() => expect(api.putWord).toHaveBeenCalledWith("b2", "Ahriman", "Ahrimin", "yours"));
+    expect(api.putWord).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces the same message again", async () => {
+    const api = fake();
+    await open(api);
+    const spoken: string[] = [];
+    const watch = new MutationObserver(() => spoken.push(live().textContent ?? ""));
+    watch.observe(live(), { childList: true, characterData: true, subtree: true });
+    for (const say of ["Aa", "Bb"]) {
+      type("Golgotha", say);
+      fireEvent.blur(box("Golgotha"));
+      await waitFor(() => expect(api.putWord).toHaveBeenCalledTimes(say === "Aa" ? 1 : 2));
+      await waitFor(() => expect(spoken.filter((s) => s === copy.words.saved)).toHaveLength(say === "Aa" ? 1 : 2));
+    }
+    watch.disconnect();
   });
 
   it("nothing plays before a click, and ▶ plays the word as written", async () => {
@@ -331,10 +365,10 @@ describe("WordsToCheck", () => {
   });
 
   it("no cost line for a free reader, or when clip_usd is null", async () => {
-    render(ui(fake()));
+    const view = render(ui(fake()));
     await screen.findByRole("button", { name: copy.words.headingCount(3) });
     expect(screen.queryByText(/costs/)).toBeNull();
-    cleanupAll();
+    view.unmount();
     render(ui(fake({ words: async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: null }) }), { engine: "openai" }));
     await screen.findByRole("button", { name: copy.words.headingCount(3) });
     expect(screen.queryByText(/costs/)).toBeNull();
@@ -383,7 +417,3 @@ describe("WordsToCheck", () => {
     });
   });
 });
-
-function cleanupAll() {
-  document.body.innerHTML = "";
-}

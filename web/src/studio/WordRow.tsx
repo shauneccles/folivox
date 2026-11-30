@@ -31,7 +31,7 @@ export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }
       <button type="button" aria-label={on ? stopLabel : label} aria-pressed={on} aria-busy={busy || undefined}
         aria-disabled={disabled || undefined} aria-describedby={disabled ? hint : undefined} title={disabled ? reason : undefined}
         onClick={() => { if (disabled) return; if (on || busy) clip.stop(); else onStart(); }}
-        className={`flex size-11 flex-none cursor-pointer items-center justify-center rounded-full border border-border font-sans text-sm font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-(--disabled-opacity) sm:size-10 ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-primary"}`}>
+        className={`flex size-11 flex-none cursor-pointer items-center justify-center rounded-full border border-border font-sans text-sm font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-(--disabled-opacity) ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-primary"}`}>
         {busy ? (
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none motion-safe:animate-spin" fill="none" stroke="currentColor" strokeWidth="3">
             <circle cx="12" cy="12" r="9" opacity="0.25" />

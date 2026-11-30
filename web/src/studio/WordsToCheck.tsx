@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
@@ -29,8 +29,16 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   const [announced, setAnnounced] = useState("");
   const [focusWord, setFocusWord] = useState<string | null>(null);
   const rows = useRef<HTMLUListElement>(null);
+  const speak = useRef<number | undefined>(undefined);
+  // cleared first, so a message said twice in a row is announced twice
+  const announce = useCallback((text: string) => {
+    clearTimeout(speak.current);
+    setAnnounced("");
+    speak.current = window.setTimeout(() => setAnnounced(text), 50);
+  }, []);
+  useEffect(() => () => clearTimeout(speak.current), []);
 
-  useEffect(() => { setAll(false); setAdded([]); }, [bookId]);
+  useEffect(() => { setList(null); setAll(false); setAdded([]); }, [bookId]);
   useEffect(() => {
     let live = true;
     setFailed(false);
@@ -72,7 +80,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   const cost = caps?.paid && list?.clip_usd != null ? copy.words.paidNote(shortReader(caps.label), list.clip_usd) : null;
   return (
     <Collapsible className="mt-4">
-      <CollapsibleTrigger className="flex min-h-9 cursor-pointer items-center border-0 bg-transparent px-0 font-sans text-sm font-medium text-foreground">
+      <CollapsibleTrigger className="flex min-h-11 cursor-pointer items-center border-0 bg-transparent px-0 font-sans text-sm font-medium text-foreground">
         {n > 0 ? copy.words.headingCount(n) : copy.words.heading}
       </CollapsibleTrigger>
       <CollapsiblePanel keepMounted>
@@ -82,12 +90,12 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
         {list && shown.length === 0 ? <p className="my-2 text-sm">{copy.words.none}</p> : null}
         <ul data-words="" ref={rows} className="m-0 list-none p-0">
           {shown.map((w) => (
-            <WordRow key={w.word} item={w} bookId={bookId} engine={engine} voice={voice} pollMs={pollMs}
-              onSaved={saved} announce={setAnnounced} />
+            <WordRow key={`${bookId}:${w.word}`} item={w} bookId={bookId} engine={engine} voice={voice} pollMs={pollMs}
+              onSaved={saved} announce={announce} />
           ))}
         </ul>
         {list && list.more > 0 ? (
-          <button type="button" className={`${button.secondarySmall} mt-2`} onClick={() => setAll(true)}>{copy.words.showAll(n)}</button>
+          <button type="button" className={`${button.secondary} mt-2`} onClick={() => setAll(true)}>{copy.words.showAll(n)}</button>
         ) : null}
         <div className="mt-3 flex items-end gap-2">
           <Field className="min-w-0 flex-1">
