@@ -103,7 +103,7 @@ export function ChapterList({ chapters, selected, onChange, allRef }: Props) {
       </div>
       <div
         ref={scroller}
-        className="overflow-y-auto focus-visible:outline-offset-[-2px]"
+        className="group overflow-y-auto focus-visible:outline-offset-[-2px]"
         role="listbox"
         aria-label={copy.book.chapters}
         aria-multiselectable="true"
@@ -123,7 +123,7 @@ export function ChapterList({ chapters, selected, onChange, allRef }: Props) {
                 id={rowId(index)}
                 role="option"
                 aria-selected={on}
-                className="flex cursor-pointer items-center gap-2.5 border-t border-border px-3 text-[0.9375rem] hover:bg-muted data-[current]:bg-muted aria-selected:bg-accent-soft"
+                className="flex cursor-pointer items-center gap-2.5 border-t border-border px-3 text-[0.9375rem] hover:bg-muted data-[current]:bg-muted aria-selected:bg-accent-soft group-focus:data-[current]:outline-2 group-focus:data-[current]:-outline-offset-2 group-focus:data-[current]:outline-(--ui-ring-border)"
                 data-current={index === current ? "" : undefined}
                 style={{ position: "absolute", top: index * ROW, height: ROW, left: 0, right: 0 }}
                 onClick={(e) => { setCursor(index); select(index, !on, e.shiftKey); }}
