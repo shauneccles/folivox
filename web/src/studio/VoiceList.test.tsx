@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiProvider, type Api } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
@@ -224,15 +224,61 @@ describe("VoiceList", () => {
     expect(rows.find((r) => r!.startsWith("Bella"))).not.toContain("held");
   });
 
-  it("a sample that cannot be played says so", () => {
+  it("a sample that cannot be played says so politely beside its card, and its button works again", () => {
     render(
       <ApiProvider api={{ voiceSample: (id: string) => "/s/" + id } as unknown as Api}>
-        <VoiceList voices={[voice("a", "Anna", "en")]} voice="a" onVoice={() => {}} />
+        <VoiceList voices={[voice("a", "Anna", "en"), voice("b", "Ben", "en", "m")]} voice="a" onVoice={() => {}} />
       </ApiProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Anna") }));
+    const play = screen.getByRole("button", { name: copy.voice.sample("Anna") });
+    fireEvent.click(play);
     fireEvent.error(document.querySelector("audio")!);
-    expect(screen.getByText(copy.make.clipFailed)).toBeTruthy();
+    const said = screen.getByRole("status");
+    expect(said.textContent).toBe(copy.voice.sampleFailed);
+    expect(copy.voice.sampleFailed).toBe("Couldn't play this sample.");
+    expect(said.className).not.toContain("text-destructive");
+    expect(said.closest("li")).toBe(play.closest("li"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelector("audio")).toBeNull();
+    expect(play.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(play); // trying again clears the line
+    expect(screen.queryByRole("status")).toBeNull();
+    nowPlaying.stop();
+  });
+
+  it("a sample the browser refuses to play says so too", async () => {
+    const refused = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.reject(new DOMException("No.", "NotAllowedError")));
+    try {
+      render(
+        <ApiProvider api={{ voiceSample: (id: string) => "/s/" + id } as unknown as Api}>
+          <VoiceList voices={[voice("a", "Anna", "en")]} voice="a" onVoice={() => {}} />
+        </ApiProvider>,
+      );
+      const play = screen.getByRole("button", { name: copy.voice.sample("Anna") });
+      fireEvent.click(play);
+      expect((await screen.findByRole("status")).textContent).toBe(copy.voice.sampleFailed);
+      expect(refused).toHaveBeenCalled();
+      expect(play.getAttribute("aria-pressed")).toBe("false");
+      expect(document.querySelector("audio")).toBeNull();
+    } finally {
+      refused.mockRestore();
+    }
+  });
+
+  it("a sample stopped before it starts says nothing went wrong", async () => {
+    let refuse: (e: unknown) => void = () => {};
+    const pending = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => new Promise((_, no) => { refuse = no; }));
+    try {
+      show([voice("a", "Anna", "en")], "en");
+      const play = screen.getByRole("button", { name: copy.voice.sample("Anna") });
+      fireEvent.click(play);
+      fireEvent.click(screen.getByRole("button", { name: copy.voice.stopSample("Anna") }));
+      refuse(new DOMException("Interrupted.", "AbortError"));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      pending.mockRestore();
+    }
   });
 });
 

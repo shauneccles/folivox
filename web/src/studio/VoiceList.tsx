@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
@@ -17,15 +17,27 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60))
  * A round play button. The audio element exists only while this id is the one playing, so nothing loads by itself and
  * only one sample sounds at a time. The progress bar and the time appear with it; the time waits for the clip's length.
  */
-export function Sample({ id, src, label, stopLabel, text, disabled }: {
+export function Sample({ id, src, label, stopLabel, text, disabled, failedText = copy.voice.sampleFailed }: {
   id: string; src: string; label: string; stopLabel?: string; text?: string; disabled?: boolean;
+  /** Said, politely, when the clip doesn't play. */
+  failedText?: string;
 }) {
   const on = usePlaying() === id;
   const [failed, setFailed] = useState(false);
   const [at, setAt] = useState(0);
   const [length, setLength] = useState<number | null>(null);
+  const audio = useRef<HTMLAudioElement>(null);
+  const fail = () => { nowPlaying.stop(id); setFailed(true); };
   useEffect(() => () => nowPlaying.stop(id), [id]);
   useEffect(() => { if (!on) { setAt(0); setLength(null); } }, [on]);
+  // started here rather than by autoplay, so a browser that refuses to play is heard of; a stop before it starts
+  // rejects too, and is no failure
+  useEffect(() => {
+    if (!on) return;
+    let current = true;
+    audio.current?.play()?.catch(() => { if (current) fail(); });
+    return () => { current = false; };
+  }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
   const known = length !== null && Number.isFinite(length) && length > 0;
   const share = known ? Math.min(100, Math.round((at / length) * 100)) : 0;
   return (
@@ -39,11 +51,11 @@ export function Sample({ id, src, label, stopLabel, text, disabled }: {
         {text}
       </button>
       {on ? (
-        <audio src={src} autoPlay
+        <audio ref={audio} src={src}
           onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)}
           onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
           onEnded={() => nowPlaying.stop(id)}
-          onError={() => { nowPlaying.stop(id); setFailed(true); }} />
+          onError={fail} />
       ) : null}
       {on ? (
         <div className="order-last flex basis-full items-center gap-3">
@@ -54,7 +66,7 @@ export function Sample({ id, src, label, stopLabel, text, disabled }: {
           {known ? <span className="font-sans text-[0.8125rem] tabular-nums text-muted-foreground">{clock(at)} / {clock(length)}</span> : null}
         </div>
       ) : null}
-      {failed ? <span role="alert" className="order-last basis-full text-sm text-destructive">{copy.make.clipFailed}</span> : null}
+      {failed ? <span role="status" className="order-last basis-full text-sm text-muted-foreground">{failedText}</span> : null}
     </>
   );
 }

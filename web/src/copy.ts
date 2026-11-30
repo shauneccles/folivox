@@ -96,6 +96,8 @@ export const copy = {
     male: "Male",
     sample: (name: string) => `Hear a sample of ${name}`,
     stopSample: (name: string) => `Stop the sample of ${name}`,
+    /** Beside a voice card whose sample didn't play. */
+    sampleFailed: "Couldn't play this sample.",
     cantUse: (name: string, reason: string) => `${name}: ${reason}`,
     yourVoicesTab: "Your voices",
     renameField: (name: string) => `New name for ${name}`,

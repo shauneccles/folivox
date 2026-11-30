@@ -15,3 +15,5 @@ HTMLElement.prototype.focus = function (this: HTMLElement, options?: FocusOption
 };
 // ...and scrolls the highlighted item into view.
 if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {};
+// jsdom can't play media (it logs "not implemented"); in a test nothing ever sounds.
+HTMLMediaElement.prototype.play = () => Promise.resolve();

@@ -44,6 +44,7 @@ export function Player({ made, entry }: { made: PreviewMade; entry: Entry | unde
           src={api.jobChapter(made.entryId, PREVIEW_FILE)}
           label={copy.make.playPreview(made.voiceName)}
           stopLabel={copy.make.stopPreview(made.voiceName)}
+          failedText={copy.make.clipFailed}
         />
       ) : null}
       {state === "cancelled" ? <p role="status" className="m-0">{copy.make.stopped}</p> : null}
