@@ -101,6 +101,7 @@ class Entry:
     plain: str | None  # the respelling for the other engines and quality control; None → phonemes only
     phonemes: bool
     line: int
+    raw: str = ""  # the value as written right of the separator, for the rows to show
     order: int = 0  # position in the file (the entries are matched longest first, but listed in file order)
 
 
@@ -170,7 +171,7 @@ class Lexicon:
         body = (r"(?:" + ACUTE + r")?").join(re.escape(c) for c in stem if c != ACUTE)
         pattern = re.compile(rf"(?<![{_WORD}])({body})" + (rf"([{_WORD}]*)" if wildcard else rf"(?![{_WORD}])"),
                              re.IGNORECASE)
-        return Entry(word, pattern, wildcard, rich, plain, phonemes, line)
+        return Entry(word, pattern, wildcard, rich, plain, phonemes, line, raw=value)
 
     # ---------------------------------------------------------------- applying
 
@@ -228,6 +229,15 @@ class Lexicon:
                 missing.append(e.word.rstrip("*"))
                 picked.append(f"{e.word.rstrip('*')}.")
         return " ".join(picked), missing
+
+    def with_entry(self, word: str, say: str | None) -> Lexicon:
+        """A copy without the entry for `word`, and with `say` in its place when given (a respelling or
+        phonemes, as in the file; raises PronounceError when the file would refuse it)."""
+        key = word.lower()
+        kept = [e for e in self.entries if e.word.lower() != key]
+        if say:
+            kept.append(Lexicon._entry(word, say, 0))
+        return Lexicon(sorted(kept, key=lambda e: -len(e.word)), list(self.warnings))
 
     def unusable_here(self, local: bool) -> list[str]:
         """Entries that cannot be used with this engine (phonemes only, an online engine)."""

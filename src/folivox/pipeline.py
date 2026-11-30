@@ -14,7 +14,7 @@ import numpy as np
 
 from folivox.audio import postprocess, save
 from folivox.audio.assemble import BookMeta, ChapterAudio, build_chapter, write_m4b, write_mp3s
-from folivox.book import Book, Chapter
+from folivox.book import Block, BlockKind, Book, Chapter
 from folivox.journal import Journal, PlannedChunk, Take
 from folivox.text.chunk import ChunkOptions, MarkupContext, finalize, plan_chapter
 from folivox.text.pronounce import Lexicon
@@ -217,42 +217,28 @@ def engine_languages(name: str, engine=None) -> frozenset[str] | None:
     return frozenset(langs) or None
 
 
-def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, events: Events, engine=None,
-         markup=None, voices: dict | None = None) -> list[str]:
-    chapters = book.chapters(opts.depth)
-    selected = parse_selection(opts.chapters, len(chapters))
-    events.stage("plan", "Preparing the preview text" if opts.preview else
-                 f"Preparing text: {len(selected)} of {len(chapters)} chapters")
+def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOptions:
+    """How the text is cut and read for this engine. `engine` is None for a local reader. Emits nothing."""
     cloud = engine is not None and not engine.local
-    stress = opts.stress
-    if cloud and stress == "all":  # stress marks are CosyVoice markup; a cloud voice would read them aloud
-        events.warning("Stress marks are not used with cloud engines; restoring ё only")
-        stress = "yo"
+    stress = "yo" if cloud and opts.stress == "all" else opts.stress  # a cloud voice would read stress marks aloud
     if cloud:  # never above the provider's request limit
         max_chars = min(opts.max_chars or engine.fragment_chars, engine.max_chars)
     else:
         max_chars = opts.max_chars or 300
     copts = ChunkOptions(max_chars=max_chars, min_chars=min(opts.chunk.min_chars, max_chars), stress=stress,
-                         lang=opts.lang or book.lang or "ru", pauses=opts.chunk.pauses,
-                         speak_headings=opts.chunk.speak_headings, local_engine=not cloud, mixed=opts.chunk.mixed,
+                         lang=opts.lang or book_lang or "ru", pauses=opts.chunk.pauses,
+                         speak_headings=opts.chunk.speak_headings,
+                         local_engine=not cloud and not is_fish(opts.tts), mixed=opts.chunk.mixed,
                          join_paragraphs=cloud and max_chars > 300,
                          speaks=engine_languages(opts.tts, engine))
     if opts.pronounce:
         copts.lexicon = Lexicon.load(opts.pronounce)
-        for w in copts.lexicon.warnings:
-            events.warning(f"Pronunciations: {w}")
-        for w in copts.lexicon.unusable_here(not cloud):
-            events.warning(f"Pronunciations: «{w}» is given as phonemes only; an online engine reads it as written")
-    tags_ok = markup is not None and takes_tags(opts.tts) and opts.expression_tags
-    if markup is not None and opts.expression_tags and not takes_tags(opts.tts) and any(
-            c.marks or any(s.tags for s in c.spans) for c in markup.chapters.values()):
-        events.warning("Expression tags are written only for Fish engines; this engine reads the text without them")
+    return copts
 
-    def ctx(i: int):
-        return MarkupContext(markup, i, tags_ok) if markup is not None else None
 
-    planned = [(chapters[i].title, _plan_preview(chapters[i], copts, opts.preview, ctx(i), opts.sample_exact))
-               for i in selected]
+def take_settings(opts: RenderOptions, engine) -> str:
+    """What a take's cache key depends on besides the text."""
+    cloud = engine is not None and not engine.local
     settings = f"{SYNTH_VERSION}|llm={opts.llm}|speed={opts.speed}"
     from folivox.tts import runtime
 
@@ -267,6 +253,38 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
 
             b = builds.build_for(opts.tts, opts.tts_build, runtime=runtime.resolve(opts.tts, opts.runtime or None))
             settings = f"{opts.tts}|{FISH_SYNTH_VERSION}|{b.id}@{b.revision[:12]}"
+    return settings
+
+
+def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, events: Events, engine=None,
+         markup=None, voices: dict | None = None) -> list[str]:
+    chapters = book.chapters(opts.depth)
+    selected = parse_selection(opts.chapters, len(chapters))
+    events.stage("plan", "Preparing the preview text" if opts.preview else
+                 f"Preparing text: {len(selected)} of {len(chapters)} chapters")
+    cloud = engine is not None and not engine.local
+    if cloud and opts.stress == "all":  # stress marks are CosyVoice markup; a cloud voice would read them aloud
+        events.warning("Stress marks are not used with cloud engines; restoring ё only")
+    copts = chunk_options(opts, engine, book.lang)
+    if copts.lexicon:
+        for w in copts.lexicon.warnings:
+            events.warning(f"Pronunciations: {w}")
+        for w in copts.lexicon.unusable_here(copts.local_engine):
+            if is_fish(opts.tts):
+                events.warning(f"Pronunciations: «{w}» is given as phonemes only; Fish engines read it as written")
+            else:
+                events.warning(f"Pronunciations: «{w}» is given as phonemes only; an online engine reads it as written")
+    tags_ok = markup is not None and takes_tags(opts.tts) and opts.expression_tags
+    if markup is not None and opts.expression_tags and not takes_tags(opts.tts) and any(
+            c.marks or any(s.tags for s in c.spans) for c in markup.chapters.values()):
+        events.warning("Expression tags are written only for Fish engines; this engine reads the text without them")
+
+    def ctx(i: int):
+        return MarkupContext(markup, i, tags_ok) if markup is not None else None
+
+    planned = [(chapters[i].title, _plan_preview(chapters[i], copts, opts.preview, ctx(i), opts.sample_exact))
+               for i in selected]
+    settings = take_settings(opts, engine)
     for code, n in sorted(copts.fallbacks.items(), key=lambda kv: -kv[1]):
         events.warning(f"{n} fragment(s) in {_language_name(code)} will be read in {_language_name(copts.lang)}: "
                        f"{opts.tts} cannot read {_language_name(code)} here")
@@ -274,6 +292,23 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
     journal.set_meta(book_title=book.title, chapters_selected=[i + 1 for i in selected], settings=settings,
                      lang=copts.lang, qa_threshold=opts.qa_threshold if opts.qa else None)
     return [t for t, _ in planned]
+
+
+@dataclass(frozen=True)
+class ClipText:
+    text: str
+    source: str
+    lang: str
+
+
+def clip_text(word: str, say: str | None, opts: RenderOptions, engine, book_lang: str) -> ClipText:
+    """What the engine is given to say `word`: the render's own text path, with the word's lexicon entry
+    replaced by `say` (None: removed, so the word is read as written)."""
+    copts = chunk_options(opts, engine, book_lang)
+    copts.lexicon = (copts.lexicon or Lexicon()).with_entry(word, say)
+    chunks = plan_chapter(Chapter("", [Block(BlockKind.PARAGRAPH, word.rstrip(".") + ".")]), copts)
+    return ClipText(" ".join(c.text for c in chunks), " ".join(c.source for c in chunks),
+                    chunks[0].lang if chunks else "")
 
 
 LOOKAHEAD = 2  # fragments whose LLM tokens are generated ahead of time

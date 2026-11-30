@@ -243,3 +243,75 @@ def test_flagged_uses_recorded_qa_level_and_short_line_slack(tmp_path):
     assert [c.key for c, _ in j.flagged()] == [a.key]
     j.set_meta(qa_threshold=0.25)
     assert list(j.flagged()) == []
+
+
+def _lexicon_opts(tmp_path, text, **kw):
+    from folivox.pipeline import RenderOptions
+
+    lex = tmp_path / "book.pronounce.txt"
+    lex.write_text(text, encoding="utf-8")
+    return RenderOptions(output=tmp_path / "b.m4b", pronounce=(lex,), **kw)
+
+
+def test_fish_reads_respellings_not_cosyvoice_markup(tmp_path):
+    from folivox.pipeline import chunk_options
+    from folivox.text.chunk import finalize
+
+    text = "Kvothe = /K W OW1 TH/ | Quothe\nMirandel = Mir+andel\n"
+    fish = _lexicon_opts(tmp_path, text, tts="fish-s2")
+    cosy = _lexicon_opts(tmp_path, text, tts="cosyvoice3")
+    assert finalize("Kvothe met Mirandel.", chunk_options(fish, None, "en"))[0] == "Quothe met Mirandel."
+    assert finalize("Kvothe met Mirandel.", chunk_options(cosy, None, "en"))[0] == "[K][W][OW1][TH] met Mira'ndel."
+
+
+def test_a_russian_respelling_on_fish_carries_no_stress_mark(tmp_path):
+    from folivox.pipeline import chunk_options
+    from folivox.text.chunk import finalize
+
+    fish = _lexicon_opts(tmp_path, "Фолиокс = Фол+иокс\n", tts="fish-s2", stress="none")
+    cosy = _lexicon_opts(tmp_path, "Фолиокс = Фол+иокс\n", tts="cosyvoice3", stress="none")
+    tts, source = finalize("Фолиокс читает.", chunk_options(fish, None, "ru"))
+    assert "\u0301" not in tts and tts == "Фолиокс читает."
+    assert "Фоли\u0301окс" in finalize("Фолиокс читает.", chunk_options(cosy, None, "ru"))[0]
+
+
+def test_a_phoneme_only_entry_on_fish_is_reported(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from folivox.tts import builds
+
+    # no Fish build is installed here
+    monkeypatch.setattr(builds, "build_for", lambda *a, **k: SimpleNamespace(id="b", revision="r" * 12))
+    from folivox.book import Block, BlockKind, Book, Section
+    from folivox.pipeline import Events, plan
+
+    class Rec(Events):
+        def __init__(self):
+            self.warnings = []
+
+        def warning(self, message):
+            self.warnings.append(message)
+
+    opts = _lexicon_opts(tmp_path, "Kvothe = /K W OW1 TH/\n", tts="fish-s2")
+    book = Book(title="T", lang="en", sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Kvothe.")])])
+    ev, j = Rec(), Journal(tmp_path / "j")
+    plan(book, opts, j, "v", ev)
+    j.close()
+    assert "Pronunciations: «Kvothe» is given as phonemes only; Fish engines read it as written" in ev.warnings
+
+
+def test_a_clip_reads_the_word_as_the_render_does(tmp_path):
+    from folivox.book import Block, BlockKind, Book, Section
+    from folivox.pipeline import Events, clip_text, plan
+
+    opts = _lexicon_opts(tmp_path, "Ahriman = Ah-ree-mahn\nGolgotha = Gol-go-tha\n", tts="cosyvoice3", stress="none")
+    assert clip_text("Ahriman", None, opts, None, "en").text == "Ahriman."
+    assert clip_text("Ahriman", "Ar-i-man", opts, None, "en").text == "Ar-i-man."
+    assert clip_text("Golgotha", None, opts, None, "en").text == "Golgotha."
+    saved = clip_text("Ahriman", "Ah-ree-mahn", opts, None, "en")
+    assert saved.text == "Ah-ree-mahn." and saved.lang == ""
+    book = Book(title="T", lang="en", sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Ahriman.")])])
+    j = Journal(tmp_path / "j")
+    plan(book, opts, j, "v", Events())
+    assert [c.text for c in j.chunks()][-1] == saved.text
+    j.close()

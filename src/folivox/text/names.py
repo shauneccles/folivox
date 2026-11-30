@@ -16,11 +16,17 @@ from folivox.book import Book
 
 _WORD = re.compile(r"[^\W\d_](?:[^\W\d_]|['’\-][^\W\d_])*", re.UNICODE)
 _SENTENCE_START = re.compile(r"(?:^|[.!?…:]\s+|[«“\"(\[—–]\s*)$")
+LOOKBEHIND = 64  # characters before a word that decide whether it starts a sentence
+SHORT_BOOK = 100_000  # below this many characters a name used twice is listed
 _POSSESSIVE = re.compile(r"['’]s$", re.IGNORECASE)
 _SCRIPTS_WITHOUT_CAPITALS = ("zh", "ja", "ko")
 # capitalised everywhere in running text without being a name of a person or a place
 _COMMON = {"god", "mr", "mrs", "ms", "dr", "sir", "lord", "lady", "monday", "tuesday", "wednesday", "thursday",
            "friday", "saturday", "sunday", "english", "french", "german", "spanish", "italian", "russian"}
+
+
+def min_count_for(chars: int) -> int:
+    return 2 if chars < SHORT_BOOK else 3
 
 
 @dataclass(frozen=True)
@@ -44,7 +50,7 @@ def candidates(book: Book, *, min_count: int = 3, lang: str | None = None) -> li
                 if len(word) < 3:
                     continue
                 if word[0].isupper() and not word.isupper():
-                    if not _SENTENCE_START.search(text[:m.start()]):
+                    if not _SENTENCE_START.search(text[max(0, m.start() - LOOKBEHIND):m.start()]):
                         capital[word] += 1
                 elif word[0].islower():
                     lower[word] += 1

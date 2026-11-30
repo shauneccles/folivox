@@ -59,7 +59,8 @@ class ChunkOptions:
     pauses: Pauses = field(default_factory=Pauses)
     speak_headings: bool = True
     lexicon: Lexicon | None = None  # the book's custom pronunciations
-    local_engine: bool = True  # False: an online engine, which cannot take stress marks or phonemes
+    local_engine: bool = True
+    # False: an online or Fish engine, which takes respellings without stress marks or phonemes
     mixed: bool = True  # find stretches of another script (Latin in Russian text, …) and read them in their language
     speaks: frozenset[str] | None = None  # languages the engine can read (None: not checked)
     fallbacks: Counter = field(default_factory=Counter)  # {language: fragments the engine cannot read in it}
