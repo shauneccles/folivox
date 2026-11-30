@@ -89,6 +89,43 @@ undo/redo/save. Routes: `GET /api/books/{id}/text?chapter=N` (the paragraphs the
 `sample_range: {chapter, block_from, block_to}` to read just those paragraphs with their markup. See
 [Speakers and expression tags](markup.md).
 
+## Words to check (implemented)
+
+In *4 · Voice* a folded **Words to check · N** section (one control) lists the names the book needs, with a ▶ to
+hear each as written, a **Say it like** box and a ▶ to hear it that way, then the person's own downloads and loads.
+See [Custom pronunciations](pronunciation.md) for what a person writes and how a list is taken away and brought back.
+Routes, all on `/api/v2`: `GET /books/{id}/words` (`?all=1`, `?engine=` for the price of a clip), `PUT /books/{id}/words/{word}`
+(`say` empty removes; `scope` is `yours` or `book`), `POST /clips`, `GET|DELETE /clips/{id}`,
+`GET /clips/{id}/audio` (FLAC), `GET /words/export?format=csv|pls` and `POST /words/import` (a file, and `replace`).
+Export and import take `?person=` for the owner only.
+
+- **The clip lane** (`ui/cliplane.py`) makes a clip outside the job queue and one at a time. It speaks on the native
+  server that already holds the model, or on its own server when the GPU is idle, or in a PyTorch child when the
+  reader has no server, or at the provider for a paid reader. It never loads a second copy of a model beside a
+  render's. Before any job starts, the studio gives the GPU back: it waits for the clip in flight and stops the lane's
+  servers (`ClipLane.handoff`, called in `JobManager.start`).
+- **The server registry.** Every native server the studio starts is registered, so the lane can find the one that
+  holds a reader's model, and `clip_facts.py` says whether a clip may use a server that is busy with a render. Its
+  `SHARE` is `"never"` for now: a local clip waits for the render to end, and the section says so ("Ready after the
+  current book"). Nothing in these docs is a measurement; the spike has not been run.
+- **A cold start can delay a job.** The first clip after a pause loads the model (a cold load), and a job that starts
+  then waits for the hand-over before it begins. This is accepted.
+- **The cache** is `<data>/clips`: one FLAC per reader, voice, speed and text, kept up to 500 MB and 30 days, least
+  recently used first. A clip heard again is free and quick.
+- **Guest limits.** A guest's clips on any reader count to 30 per 10 minutes (the answer is 429 with Retry-After and
+  "That's a lot of clips"); the owner has no limit. A guest hears only the readers they may use, with voices they
+  may use. A clip belongs to the person who asked: another guest gets 404.
+- **Paid clips** reserve their price from the allowance and settle at what the provider charged, like a job. A guest
+  may spend up to $0.25 a calendar month on clips; at the cap the answer is 422 with a problem in the preflight's
+  shape. The section shows the price before the first clip, and cached clips cost nothing. The owner holds nothing.
+- **Failures** read as one plain line ("Couldn't make this clip. Try again."); the cause goes to the log only. A
+  reader that is busy says so ("The reader is busy; try again in a minute.").
+- **Export and import** write and read the person's own list (`<data>/pronounce/people/<pid>.txt`) as CSV or PLS;
+  an import is capped at 100,000 characters of list and merges as described in the pronunciation guide.
+- **After an audio.cpp upgrade**, run `scripts/spikes/clip_queue_spike.py` against the new release: it measures
+  whether a server queues, refuses or breaks when a clip arrives during a render, and the load and clip times. Put its
+  result line in `clip_facts.py`; until then the safe default stays.
+
 ## Architecture
 
 ```

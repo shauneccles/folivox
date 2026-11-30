@@ -15,7 +15,7 @@ One entry per line, `word = how to read it`. `#` starts a comment. Matching is b
 ```
 # respelling: works with every engine
 Kvothe      = Quothe
-Eld'rin     = EL-drin
+Eld'rin     = El-drin
 
 # stress: + before the stressed vowel, or ' right after it
 Mirandel    = Mir+andel
@@ -30,7 +30,8 @@ Kvothe      = /K W OW1 TH/ | Quothe
 замок       = зам+ок
 ```
 
-In the studio the same text is edited under **Pronunciations** in the book details; it is saved by itself.
+In the studio you rarely need to write this file by hand: **Words to check** (below) lists the names, plays them
+and writes the lines for you. The owner can still edit the whole book's text there with **Edit as text**.
 On the command line the file is found automatically; `--pronounce FILE` uses another one (repeat the option for
 several files, a later file overrides an earlier one).
 
@@ -75,16 +76,58 @@ Every line comes out as `Name = Name   # 12x` (the number of occurrences): repla
 to read it. Words already in the file are skipped. `--min N` and `--limit N` change the thresholds. Not for Chinese,
 Japanese and Korean, which have no capitals.
 
-## Trying it
+## Words to check
 
-In the studio, **Try it by ear** sits right under the list. The text field shows exactly what will be read:
+In the studio, the Voice step has a **Words to check** section: the names the book uses, most often first, each
+with a **▶** to hear the reader say it and a box, **Say it like**, to type how it should sound. Tap **▶** to hear
+the word as written; type a respelling and tap **▶** again to hear it your way. The respelling is saved by itself and
+is used for the whole audiobook. Clearing the box takes the word off the list. A word the finder
+missed can be added at the bottom. The section shows the first twelve names; **Show all** lists the rest.
 
-- **Pick sentences from my book** fills it with sentences of the book that contain the first entries of your list,
-  in the order of the list. A word the book never uses is read on its own, and the studio says which ones.
-- Or type any sentence of your own.
-- **▶ Listen** reads that text with your pronunciations, with the voice and engine chosen below. It takes about
-  half a minute and is not added to the audiobook (an online engine bills this small test). With an empty field
-  it picks the sentences first.
+A clip is one word read on its own, with the voice and reader chosen above. It is not added to the audiobook.
+Clips made before are kept for a while, so hearing the same word again is quick. A local reader may have to wait
+for a book being made right now; the section says how long. A paid reader makes the clip at once and takes its
+small cost from your allowance (see the studio guide).
+
+Two lists are read when a book is made, the book's own last, and the book's wins:
+
+- **yours**, one per person, at `<data>/pronounce/people/<pid>.txt`: a word you fix in the section goes here, so it
+  applies to all your books (unless the word is already on the book's list, where it is changed);
+- **the book's**, `<data>/pronounce/<book>.txt`: the owner's **Edit as text** box.
+
+A book made for a guest reads the guest's list, not the list of whoever presses Make.
+
+Removing a word takes off its own line only. A wildcard line of the same stem (`Ahriman*`) is a line of its own and
+stays, so a word you cleared can still be matched by it until you remove that line too.
+
+## What reads best
+
+Found by ear on CosyVoice 3, so check each name before rendering a whole book:
+
+- **Write a respelling in ordinary mixed case** (`Ahrimun`, `Ah-ree-mahn`). These were the most consistent.
+- **Avoid ALL CAPS.** Capitals are read as letters: `AH-rih-mun` came out as "A. H. Re. Moon".
+- **Phonemes are a fine-tuning tool.** An ARPAbet phoneme string can drop a vowel (`Ahriman` came out as "Armin").
+
+The studio's box hints at a mixed-case example and warns about a syllable in capitals.
+
+## Taking your words with you
+
+**Download my words** (under the list) saves your list as a spreadsheet file, `folivox-words-<name>.csv`; the same
+list as a Pronunciation Lexicon is at `/api/v2/words/export?format=pls`. **Load words…** reads either kind back, in
+this studio or in another one, so a list can follow you from book to book and from machine to machine.
+
+- **CSV** has the columns `word`, `say`, `note`, one word per row (the note is the line's `#` comment). A cell that
+  starts with `=`, `+`, `-` or `@` gets a leading apostrophe so a spreadsheet does not run it.
+- **PLS** is the W3C Pronunciation Lexicon 1.0, which other speech tools read. A respelling is written as an
+  `<alias>`. A phoneme entry (`/K W OW1 TH/ | Quothe`) is written as an `x-arpabet` `<phoneme>`, with its
+  respelling as an `<alias>` too. PLS has no notes. A wildcard's `*` stays in the `<grapheme>`: Folivox reads it
+  back as a wildcard, other tools see a literal star. A lexeme that has only phonemes in another alphabet (IPA)
+  is refused with a reason, as is a file that declares a DOCTYPE or entities.
+- **Merging:** words not on your list are added at the end. A word you already have is kept as you wrote it, unless
+  you choose **Use the file's way**, which replaces it. Every other line of your file is left alone. A word that is
+  twice in the file takes the first. Rows that can't be read are listed with the reason; the rest are still loaded.
+- The owner can read or load another person's list with `?person=<id>` on both routes. A guest can only reach
+  their own.
 
 On the command line the dictionary applies to previews: `folivox book.epub --preview 400 -c 1`.
 After a change only the fragments whose text changed are read again; everything else stays in the cache.
