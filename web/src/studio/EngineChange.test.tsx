@@ -21,6 +21,8 @@ function show(left: number | null, engine: string, engines = [COSY, ONLINE], own
 describe("EngineChange", () => {
   it("a guest with nothing left on a paid reader can still change to the one free reader", async () => {
     const { onEngine } = show(0, "openai");
+    // openai is no longer offered (nothing left), but the trigger still names it
+    expect(screen.getByRole("combobox", { name: copy.voice.readerField }).textContent).toContain("OpenAI online");
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
     fireEvent.click(await screen.findByRole("option", { name: "CosyVoice 3", hidden: true }));
     expect(onEngine).toHaveBeenCalledWith("cosyvoice3");

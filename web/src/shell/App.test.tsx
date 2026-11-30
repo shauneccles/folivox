@@ -157,9 +157,8 @@ describe("the steps unfold in turn", () => {
   it("a voice picked by hand keeps Voice open with the voices in view; Make it's header says Next and opens it", async () => {
     await openBook();
     await screen.findByRole("button", { name: MAKE_FOLDED }); // the page picked Bella
-    fireEvent.keyDown(screen.getByRole("radio", { name: /Bella/ }), { key: "ArrowDown" });
-    await waitFor(() => expect(screen.getByRole("radio", { name: /Adam/ }).getAttribute("aria-checked")).toBe("true"));
-    fireEvent.click(screen.getByRole("radio", { name: /Adam/ }));
+    expect(screen.getByRole("radio", { name: /Adam/ }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByRole("radio", { name: /Adam/ })); // an unselected voice, pressed directly
     expect(screen.getByRole("heading", { name: copy.voice.heading })).toBeTruthy();
     expect(screen.getByRole("radio", { name: /Adam/ }).getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("heading", { name: copy.make.heading })).toBeNull();

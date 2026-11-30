@@ -153,7 +153,7 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
   const api = useApi();
   const { mine, studio, main, other, unusable } = voiceGroups(voices, lang, voice);
   const label = voiceLabels(voices, lang, voice);
-  const credit = !guest && main.some((x) => LIBRIVOX.test(x.name));
+  const credit = !guest && voices.some((x) => x.usable && LIBRIVOX.test(x.name));
   const last = main.length > 0 ? "main" : studio.length > 0 ? "studio" : mine.length > 0 ? "mine" : "none";
   const end = (grid: string) => (tile && last === grid ? <li key="tile">{tile}</li> : null);
   const reasons = new Map<string | null, number>(); // why the reader can't use a voice -> how many
@@ -202,10 +202,10 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
         <>
           {mine.length > 0 || studio.length > 0 ? <h3 className={HEADING}>{copy.voice.others}</h3> : null}
           <ul className={GRID}>{main.map(row)}{end("main")}</ul>
-          {credit ? <p className="m-0 mt-2 text-[0.8125rem] text-muted-foreground">{copy.voice.librivox}</p> : null}
         </>
       ) : null}
       {tile && last === "none" ? <ul className={GRID}><li>{tile}</li></ul> : null}
+      {credit ? <p className="m-0 mt-2 text-[0.8125rem] text-muted-foreground">{copy.voice.librivox}</p> : null}
       {languages.length > 0 || unusable.length > 0 ? (
         <Collapsible>
           <CollapsibleTrigger className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 font-sans text-sm font-medium text-muted-foreground hover:text-foreground">

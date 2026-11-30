@@ -30,9 +30,8 @@ interface Props {
   engine: string;
   voice: string;
   onEngine: (engine: string) => void;
-  /** `manual`: the person pressed the voice (a click, or Space), rather than the page picking it or the arrow keys
-   *  moving through the list. */
-  onVoice: (voice: string, how: { manual: boolean }) => void;
+  /** The voice the person pressed or made, or the page picked. */
+  onVoice: (voice: string) => void;
   /** The chosen voice's name as the list shows it, reported as it becomes known; empty while it isn't, or while the
    *  reader can't use it. */
   onVoiceName?: (name: string) => void;
@@ -79,6 +78,10 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const [voices, setVoices] = useState<Voice[] | null>(null);
   const [failed, setFailed] = useState<Failure | null>(null);
   const [reload, setReload] = useState(0);
+  /** The tile's box, to put the focus back on it when making a voice moved the trigger into it. */
+  const tileBox = useRef<HTMLDivElement>(null);
+  /** A voice was made from the button below the list: once the list has a tile, the focus goes there. */
+  const focusTile = useRef(false);
   /** The reader the voices in hand are for: a reload for the same reader keeps them, so the dialog and its trigger stay put. */
   const listed = useRef(engine);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -132,7 +135,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       autoPicked.current = next;
       picked.current = false;
       say(copy.voice.changedFor);
-      onVoice(next, { manual: false });
+      onVoice(next);
       return;
     }
     // a voice made before any book stays when it reads the book; otherwise the page picks as it would have
@@ -146,11 +149,17 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
     if (lang === undefined || picked.current || !own || next === null || next === voice) return;
     autoPicked.current = next;
     if (voice || elsewhere) say(copy.voice.changedForBook);
-    onVoice(next, { manual: false });
+    onVoice(next);
   }, [voices, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const usable = voices?.filter((v) => v.usable) ?? [];
   const none = voices !== null && usable.length === 0;
+  useEffect(() => {
+    if (focusTile.current && usable.length > 0) {
+      focusTile.current = false;
+      tileBox.current?.querySelector("button")?.focus();
+    }
+  }, [usable.length, voices]);
   useEffect(() => { if (voices !== null) onNoVoices?.(none); }, [voices, none]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chosen = voices?.find((v) => v.id === voice);
@@ -192,14 +201,15 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       defaultLang={lastLang}
       mine={(voices ?? []).filter((v) => v.mine)}
       onChanged={(gone) => {
-        if (gone !== null && gone === voice) onVoice("", { manual: false });
+        if (gone !== null && gone === voice) onVoice("");
         setReload((n) => n + 1);
       }}
       onMade={(v, w) => {
         setWarnings(w);
         setReload((n) => n + 1);
         picked.current = true;
-        onVoice(v.id, { manual: false }); // the dialog gives the focus back to Make your own voice, so the step stays open
+        focusTile.current = usable.length === 0;
+        onVoice(v.id); // the dialog gives the focus back to Make your own voice, so the step stays open
       }}
     />
   ) : null;
@@ -227,11 +237,12 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
           failed ? null : <p role="status" className="my-2 text-sm text-muted-foreground">{copy.voice.loading}</p>
         ) : (
           <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id} guest={guest}
-            tile={usable.length > 0 ? makeVoice("tile") : undefined}
-            onVoice={(id, pressed) => { picked.current = true; setAnnounced(""); onVoice(id, { manual: pressed }); }} />
+            tile={usable.length > 0 ? <div ref={tileBox}>{makeVoice("tile")}</div> : undefined}
+            onVoice={(id) => { picked.current = true; setAnnounced(""); onVoice(id); }} />
         )}
         {warnings.map((w) => <p key={w} role="status" className="my-2 text-sm text-muted-foreground">{w}</p>)}
-        {lang === undefined || (voices !== null && usable.length > 0) ? null : makeVoice("button")}
+        {/* neither while the list loads, so the trigger doesn't jump */}
+        {lang === undefined || (voices === null ? !failed : usable.length > 0) ? null : makeVoice("button")}
       </div>
     </StepCard>
   );

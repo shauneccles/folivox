@@ -190,6 +190,7 @@ describe("VoiceStep", () => {
   });
 
   it("a guest with only the own-voices reader is not offered a change of reader", async () => {
+    // one reader, so no change to offer; FISH renamed "cosyvoice" because the Harness starts on the engine named cosyvoice
     const only: Me = { ...ME, engines: [{ ...FISH, name: "cosyvoice", label: "Fish S2 Pro — your own voices only" }] };
     const api = fake({ voices: async () => [voice({ id: "bella", name: "Bella", usable: false, reason: "No." })] }, only);
     render(<Harness api={api} lang="en" />);
@@ -207,6 +208,56 @@ describe("VoiceStep", () => {
     const last = lists[lists.length - 1]!.lastElementChild as HTMLElement;
     expect(within(last).getByRole("button", { name: copy.voice.make })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: copy.voice.make })).toHaveLength(1);
+  });
+
+  /** Makes a voice from the Make your own voice button, by upload; the dialog closes once the voice is added. */
+  async function makeFromUpload() {
+    fireEvent.click(await screen.findByRole("button", { name: copy.voice.make }));
+    await screen.findByRole("dialog", { hidden: true });
+    fireEvent.click(screen.getByRole("tab", { name: copy.voice.upload, hidden: true }));
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["x"], "me.wav")] } });
+    await screen.findByText(copy.voice.chosenFile("me.wav"));
+    fireEvent.change(screen.getByLabelText(copy.voice.name, { selector: "input, textarea" }), { target: { value: "Me" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
+    const add = screen.getByRole("button", { name: copy.voice.add, hidden: true }) as HTMLButtonElement;
+    await waitFor(() => expect(add.disabled).toBe(false));
+    fireEvent.click(add);
+  }
+  const made = (): Voice => voice({ id: "g1-me", name: "Me", kind: "recorded", mine: true });
+
+  it("making a voice from the tile keeps the tile mounted through the reload", async () => {
+    let added = false;
+    const api = fake({ voices: async () => (added ? [BELLA, made()] : [BELLA]), createVoice: async () => { added = true; return made(); } } as unknown as Partial<Api>);
+    render(<Harness api={api} lang="en" />);
+    const tile = await screen.findByRole("button", { name: copy.voice.make });
+    await makeFromUpload();
+    await screen.findByRole("radio", { name: /Me/ }); // the reloaded list is in
+    expect(tile.isConnected).toBe(true);
+    expect(screen.getByRole("button", { name: copy.voice.make })).toBe(tile);
+  });
+
+  it("while the voices load, Make your own voice is not shown; when they fail to load, it is", async () => {
+    const view = render(<Harness api={fake({ voices: () => new Promise<Voice[]>(() => {}) })} lang="en" />);
+    expect(await screen.findByText(copy.voice.loading)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: copy.voice.make })).toBeNull();
+    view.unmount();
+    render(<Harness api={fake({ voices: async () => { throw new ApiFailure("Broken.", 500); } })} lang="en" />);
+    expect(await screen.findByRole("button", { name: copy.voice.make })).toBeTruthy();
+  });
+
+  it("making the first voice on a reader with none moves the trigger to the tile and focuses it", async () => {
+    let added = false;
+    const api = fake({
+      voices: async () => (added ? [made()] : [voice({ id: "bella", name: "Bella", usable: false, reason: "No." })]),
+      createVoice: async () => { added = true; return made(); },
+    } as unknown as Partial<Api>);
+    render(<Harness api={api} lang="en" start="" />);
+    await makeFromUpload();
+    await screen.findByRole("radio", { name: /Me/ });
+    const tile = screen.getByRole("button", { name: copy.voice.make });
+    expect(tile.closest("[role=radiogroup]")).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(tile));
   });
 
   it("a reader that can use built-in voices keeps the plain empty line", async () => {

@@ -125,6 +125,13 @@ describe("VoiceList", () => {
     expect(screen.queryByText(copy.voice.librivox)).toBeNull();
   });
 
+  it("the caption sits below the last grid, and shows when only a voice in another language is LibriVox", () => {
+    show([voice("b", "Ben", "en", "m"), voice("a", "Russian female · RussLib (LibriVox)", "ru")], "en");
+    const caption = screen.getByText(copy.voice.librivox);
+    const lists = document.querySelectorAll("ul");
+    expect(lists[0]!.compareDocumentPosition(caption) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("the owner's same-name voices are numbered too, without (LibriVox)", () => {
     const naf = (id: string) => voice(id, "French female · Naf (LibriVox)", "fr");
     const rows = show([naf("n1"), naf("n2")], "fr", undefined, "", false);
