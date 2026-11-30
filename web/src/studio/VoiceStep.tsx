@@ -42,6 +42,8 @@ interface Props {
   onNoVoices?: (none: boolean) => void;
   /** The open book's language; undefined while no book is open. */
   lang?: string;
+  /** The language the last book was in, for the dialog's Language while no book is open. */
+  lastLang?: string;
   card?: StepView;
 }
 
@@ -70,7 +72,7 @@ interface Failure {
   status: number | null;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, card = OPEN_STEP }: Props) {
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, lastLang, card = OPEN_STEP }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
@@ -110,8 +112,10 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   useEffect(() => {
     if (voices === null) return;
     const bookChanged = lang !== pickedFor.current;
+    const before = pickedFor.current;
     pickedFor.current = lang;
     const current = voices.find((v) => v.id === voice);
+    const firstBook = bookChanged && lang !== undefined && before === undefined;
     const next = autoPick(voices, lang, me?.default_voice ?? "");
     const elsewhere = noneIn(voices, lang); // the pick is in another language: the line says why
     const say = (words: (name: string) => string) => {
@@ -126,6 +130,12 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       say(copy.voice.changedFor);
       onVoice(next, { manual: false });
       return;
+    }
+    // a voice made before any book stays when it reads the book; otherwise the page picks as it would have
+    if (firstBook && voice) {
+      if (current?.lang === lang) return;
+      autoPicked.current = voice;
+      picked.current = false;
     }
     // a voice that still reads stays: the page picks only for no voice yet, or for a book in another language
     const own = voice === "" || (bookChanged && voice === autoPicked.current);
@@ -167,9 +177,30 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const summary = lang === undefined
     ? copy.voice.noBook
     : [readerName, chosen?.usable ? languageName(chosen.lang) : "", caps?.label ?? engine].filter(Boolean).join(" · ");
+  const makeVoice = me && caps?.local !== false ? (
+    <MakeVoice
+      me={me}
+      engine={engine}
+      design={design}
+      onDesign={setDesign}
+      defaultLang={lastLang}
+      mine={(voices ?? []).filter((v) => v.mine)}
+      onChanged={(gone) => {
+        if (gone !== null && gone === voice) onVoice("", { manual: false });
+        setReload((n) => n + 1);
+      }}
+      onMade={(v, w) => {
+        setWarnings(w);
+        setReload((n) => n + 1);
+        picked.current = true;
+        onVoice(v.id, { manual: false }); // the dialog gives the focus back to Make your own voice, so the step stays open
+      }}
+    />
+  ) : null;
   return (
     <StepCard id="voice" n={2} title={copy.voice.heading} summary={summary} {...card}
-      state={lang === undefined ? "waiting" : card.state} headingRef={heading}>
+      state={lang === undefined ? "waiting" : card.state} headingRef={heading}
+      waitingAction={lang === undefined ? makeVoice : undefined}>
       <div ref={body}>
         {me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
         <p role="status" aria-live="polite" className="my-2 text-sm text-muted-foreground">{announced}</p>
@@ -193,25 +224,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
             onVoice={(id, pressed) => { picked.current = true; setAnnounced(""); onVoice(id, { manual: pressed }); }} />
         )}
         {warnings.map((w) => <p key={w} role="status" className="my-2 text-sm text-muted-foreground">{w}</p>)}
-        {me && caps?.local !== false ? (
-          <MakeVoice
-            me={me}
-            engine={engine}
-            design={design}
-            onDesign={setDesign}
-            mine={(voices ?? []).filter((v) => v.mine)}
-            onChanged={(gone) => {
-              if (gone !== null && gone === voice) onVoice("", { manual: false });
-              setReload((n) => n + 1);
-            }}
-            onMade={(v, w) => {
-              setWarnings(w);
-              setReload((n) => n + 1);
-              picked.current = true;
-              onVoice(v.id, { manual: false }); // the dialog gives the focus back to Make your own voice, so the step stays open
-            }}
-          />
-        ) : null}
+        {lang === undefined ? null : makeVoice}
       </div>
     </StepCard>
   );

@@ -14,6 +14,21 @@ function card(state: StepState, summary = SUMMARY, onOpen = () => {}) {
 }
 
 describe("StepCard", () => {
+  it("waiting, its action sits outside the inert part and can be reached; open, it is not shown", async () => {
+    const view = render(
+      <StepCard id="voice" n={2} title="Voice" state="waiting" summary="Choose a book first." onOpen={() => {}} waitingAction={<button type="button">Act</button>}>
+        <button type="button">Inside</button>
+      </StepCard>,
+    );
+    expect(screen.getByRole("button", { name: "Act" }).closest("[inert]")).toBeNull();
+    view.rerender(
+      <StepCard id="voice" n={2} title="Voice" state="open" summary="s" onOpen={() => {}} waitingAction={<button type="button">Act</button>}>
+        <button type="button">Inside</button>
+      </StepCard>,
+    );
+    expect(screen.queryByRole("button", { name: "Act" })).toBeNull();
+  });
+
   it("folded, it is one button naming the step and its summary; what it holds can't be tabbed to; a click opens it", async () => {
     const onOpen = vi.fn();
     card("folded", SUMMARY, onOpen);

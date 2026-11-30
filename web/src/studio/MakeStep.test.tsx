@@ -1038,6 +1038,105 @@ describe("Studio", () => {
     expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull(); // in the Book menu
   });
 
+  describe("a voice before a book", () => {
+    const own = (lang: string): Voice => ({ ...voice("g1-me", "My voice"), lang, kind: "recorded", mine: true });
+
+    /** A studio whose voice list gains the person's own voice once it is created. */
+    function voiceStudio(lang: string, me: Me = GUEST) {
+      let made: Voice | null = null;
+      const createVoice = vi.fn(async () => { made = own(lang); return { ...made, warnings: [] }; });
+      const api = studio(me);
+      Object.assign(api, { createVoice, voices: async () => (made ? [...VOICES, made] : VOICES) });
+      return api;
+    }
+
+    const voiceCard = async () => (await screen.findByRole("heading", { name: copy.voice.heading })).closest("section")!;
+
+    async function addOwnVoice(card: HTMLElement) {
+      fireEvent.click(within(card).getByRole("button", { name: copy.voice.make }));
+      const dialog = await screen.findByRole("dialog", { hidden: true });
+      fireEvent.click(within(dialog).getByRole("tab", { name: copy.voice.upload, hidden: true }));
+      fireEvent.change(dialog.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [new File(["x"], "me.wav")] } });
+      await within(dialog).findByText(copy.voice.chosenFile("me.wav"));
+      fireEvent.change(within(dialog).getByLabelText(copy.voice.name, { selector: "input" }), { target: { value: "My voice" } });
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
+      const add = within(dialog).getByRole("button", { name: copy.voice.add, hidden: true }) as HTMLButtonElement;
+      await waitFor(() => expect(add.disabled).toBe(false));
+      fireEvent.click(add);
+    }
+
+    it("Make your own voice is reachable while Voice waits, and opens with Upload to hand", async () => {
+      render(<ApiProvider api={studio(GUEST)}><App /></ApiProvider>);
+      const card = await voiceCard();
+      const make = await within(card).findByRole("button", { name: copy.voice.make });
+      expect(make.closest("[inert]")).toBeNull();
+      fireEvent.click(make);
+      const dialog = await screen.findByRole("dialog", { hidden: true });
+      expect(within(dialog).getByRole("tab", { name: copy.voice.upload, hidden: true })).toBeTruthy();
+    });
+
+    it("adding one returns the focus to the button, keeps Voice waiting and opens nothing but Book", async () => {
+      render(<ApiProvider api={voiceStudio("en")}><App /></ApiProvider>);
+      const card = await voiceCard();
+      await addOwnVoice(await voiceCard());
+      const make = within(card).getByRole("button", { name: copy.voice.make });
+      await waitFor(() => expect(document.activeElement).toBe(make));
+      expect(card.getAttribute("data-state")).toBe("waiting");
+      expect(within(card).getByText(copy.voice.noBook)).toBeTruthy();
+      const open = Array.from(document.querySelectorAll("section[data-state=open]")).map((s) => s.querySelector("h2")?.textContent);
+      expect(open).toEqual([copy.book.heading]);
+    });
+
+    it("opening an English book after an English own voice picks that voice", async () => {
+      render(<ApiProvider api={voiceStudio("en")}><App /></ApiProvider>);
+      await addOwnVoice(await voiceCard());
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: copy.voice.make })));
+      fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+      await waitFor(() => expect(screen.getByRole("radio", { name: /My voice/ }).getAttribute("aria-checked")).toBe("true"));
+      expect(screen.getByRole("radio", { name: /Bella/ }).getAttribute("aria-checked")).toBe("false");
+    });
+
+    it("an own voice in another language doesn't win the pick", async () => {
+      render(<ApiProvider api={voiceStudio("de")}><App /></ApiProvider>);
+      await addOwnVoice(await voiceCard());
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: copy.voice.make })));
+      fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+      await waitFor(() => expect(screen.getByRole("radio", { name: /Bella/ }).getAttribute("aria-checked")).toBe("true"));
+    });
+
+    it("the button isn't shown while the current reader is an online one", async () => {
+      render(<ApiProvider api={studio({ ...OWNER, default_engine: "openai" })}><App /></ApiProvider>);
+      const card = await voiceCard();
+      expect(await within(card).findByText(copy.voice.noBook)).toBeTruthy();
+      await pause(50);
+      expect(within(card).queryByRole("button", { name: copy.voice.make })).toBeNull();
+    });
+
+    it("the dialog's Language starts as the last book's language, else English", async () => {
+      localStorage.setItem("folivox.lang.g1", "de");
+      const german = render(<ApiProvider api={studio(GUEST)}><App /></ApiProvider>);
+      fireEvent.click(await within(await voiceCard()).findByRole("button", { name: copy.voice.make }));
+      let dialog = await screen.findByRole("dialog", { hidden: true });
+      fireEvent.click(within(dialog).getByRole("tab", { name: copy.voice.upload, hidden: true }));
+      expect(within(dialog).getByRole("combobox", { name: copy.voice.language, hidden: true }).textContent).toBe("German");
+      german.unmount();
+      localStorage.clear();
+      render(<ApiProvider api={studio(GUEST)}><App /></ApiProvider>);
+      fireEvent.click(await within(await voiceCard()).findByRole("button", { name: copy.voice.make }));
+      dialog = await screen.findByRole("dialog", { hidden: true });
+      fireEvent.click(within(dialog).getByRole("tab", { name: copy.voice.upload, hidden: true }));
+      expect(within(dialog).getByRole("combobox", { name: copy.voice.language, hidden: true }).textContent).toBe("English");
+    });
+
+    it("a guest with no book has at most 10 controls", async () => {
+      render(<ApiProvider api={studio(GUEST)}><App /></ApiProvider>);
+      await within(await voiceCard()).findByRole("button", { name: copy.voice.make });
+      await screen.findByRole("heading", { name: copy.book.heading });
+      const names = reachable();
+      expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
+    });
+  });
+
   it("a guest with Make it open has at most 10 controls", async () => {
     await guestStudio();
     fireEvent.click(screen.getByRole("button", { name: /^Make it: / }));

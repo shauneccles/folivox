@@ -51,10 +51,13 @@ interface Props {
   onChanged: (goneId: string | null) => void;
   /** The new voice, and anything the server noted about the recording. */
   onMade: (voice: Voice, warnings: string[]) => void;
+  /** The Language the dialog starts with (English when absent, or not one the dialog offers). */
+  defaultLang?: string;
 }
 
-export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMade }: Props) {
+export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMade, defaultLang }: Props) {
   const api = useApi();
+  const startLang = defaultLang && defaultLang in copy.voice.languages ? defaultLang : "en";
   /** The server's word: turned on, something left to pay with, and a provider to ask. */
   const canDesign = me.can_describe;
   const [open, setOpen] = useState(false);
@@ -63,7 +66,7 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [gender, setGender] = useState("");
-  const [lang, setLang] = useState("en");
+  const [lang, setLang] = useState(startLang);
   const [consent, setConsent] = useState(false);
   /** What is said in an uploaded recording (a recording made here says the script it showed). */
   const [transcript, setTranscript] = useState("");
@@ -100,7 +103,7 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
     setFile(null);
     setName("");
     setGender("");
-    setLang("en");
+    setLang(startLang);
     setConsent(false);
     setTranscript("");
     setError(null);

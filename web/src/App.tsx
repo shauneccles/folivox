@@ -33,6 +33,14 @@ const lastBook = {
   set(personId: string, bookId: string) {
     try { localStorage.setItem(this.key(personId), bookId); } catch { /* not kept: it opens empty next time */ }
   },
+  /** The language of the last book opened; it outlives the book, which may be gone. */
+  langKey: (personId: string) => `folivox.lang.${personId}`,
+  getLang(personId: string): string | undefined {
+    try { return localStorage.getItem(this.langKey(personId)) ?? undefined; } catch { return undefined; }
+  },
+  setLang(personId: string, lang: string) {
+    try { localStorage.setItem(this.langKey(personId), lang); } catch { /* not kept: the dialog starts in English */ }
+  },
   forget(personId: string) {
     try { localStorage.removeItem(this.key(personId)); } catch { /* nothing kept */ }
   },
@@ -87,6 +95,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     if (next.book_id !== bookId) openedByPerson.current = true;
     setBook(next);
     lastBook.set(me.id, next.book_id);
+    lastBook.setLang(me.id, next.lang);
   }
 
   // The chapters arrive once per book opened: the first time a book has some chosen, Book folds and Voice opens.
@@ -120,7 +129,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     <div className="mx-auto grid max-w-[712px] grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-10">
       <BookStep ref={bookStep} book={book} onBook={open} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
       <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={voicePicked} onVoiceName={setVoiceName}
-        onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} card={card("voice")} />
+        onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} lastLang={lastBook.getLang(me.id)} card={card("voice")} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
         noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} card={card("make")} />
     </div>

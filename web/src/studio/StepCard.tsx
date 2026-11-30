@@ -19,6 +19,8 @@ interface Props extends StepView {
   /** One line: on a folded step's button, or under a waiting step's heading. */
   summary: string;
   children: ReactNode;
+  /** Shown under a waiting step's line, outside what is inert, so something can still be done while it waits. */
+  waitingAction?: ReactNode;
 }
 
 export const OPEN_STEP: StepView = { state: "open", onOpen: () => {} };
@@ -29,7 +31,7 @@ const MARK = "grid size-7 flex-none place-items-center rounded-full text-[0.8125
  * One step of the studio. Open: an elevated card with its number and heading. Folded: one button, its summary, that
  * opens it. Waiting: a quiet heading and its line. What it holds stays mounted, inert and collapsed, while it isn't open.
  */
-export function StepCard({ id, n, title, state, summary, onOpen, headingRef, children }: Props) {
+export function StepCard({ id, n, title, state, summary, onOpen, headingRef, children, waitingAction }: Props) {
   const heading = `${id}-step`;
   const open = state === "open";
   // a sample or preview must not go on sounding behind a step that has just folded
@@ -74,6 +76,7 @@ export function StepCard({ id, n, title, state, summary, onOpen, headingRef, chi
           {state === "waiting" ? <p className="m-0 min-w-0 truncate text-sm text-muted-foreground">{summary}</p> : null}
         </div>
       )}
+      {state === "waiting" && waitingAction ? <div className="px-3.5 pb-3 sm:pl-[58px]">{waitingAction}</div> : null}
       <div inert={!open} className={`grid motion-safe:transition-[grid-template-rows] duration-200 ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
         <div className="min-h-0 overflow-hidden">
           <div className="px-[18px] pt-2 pb-5 sm:pl-[58px]">{children}</div>
