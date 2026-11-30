@@ -111,7 +111,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
   );
   const bringing = (
     <>
-      <FileInput accept=".epub,.fb2,.docx,.pdf,.txt,.zip" value={[]} onValueChange={(f) => upload(f)} onReject={() => setError(copy.book.badType)}>
+      <FileInput className="max-w-none" accept=".epub,.fb2,.docx,.pdf,.txt,.zip" value={[]} onValueChange={(f) => upload(f)} onReject={() => setError(copy.book.badType)}>
         <FileInputDropzone className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-input bg-transparent p-6 text-center">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="size-7 text-muted-foreground">
             <path d="M12 16V4M7 9l5-5 5 5M5 20h14" />

@@ -47,8 +47,8 @@ export function BookPicker({ current, onPick, showPerson }: Props) {
       ) : null}
       <ul className="m-0 grid list-none gap-2 p-0">
         {shown.map((b) => (
-          <li key={b.book_id} className="flex flex-wrap items-center gap-x-1 rounded-lg bg-muted px-2 py-1 text-sm text-muted-foreground">
-            <button type="button" className={`${button.quiet} font-serif text-base`} onClick={() => onPick(b)}>{b.title}</button>
+          <li key={b.book_id} className="flex flex-wrap items-center gap-x-1 rounded-lg border border-border bg-card-elevated px-2 py-1 text-sm text-muted-foreground">
+            <button type="button" className={`${button.quiet} h-auto min-h-9 py-1.5 text-left font-serif text-base`} onClick={() => onPick(b)}>{b.title}</button>
             {b.author ? ` ${copy.book.by} ${b.author}` : ""}
             {showPerson ? ` (${b.person.name})` : ""}
           </li>
