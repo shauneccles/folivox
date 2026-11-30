@@ -30,10 +30,11 @@ export const copy = {
   },
   book: {
     heading: "Your book",
+    formats: "EPUB, PDF, Word, FB2 or TXT",
     drop: "Drop a book here, or choose a file.",
     choose: "Choose a file",
     paste: "Paste text",
-    pasteTitle: "Title",
+    pasteTitle: "Title (optional)",
     pasteText: "Text",
     pasteUse: "Use this text",
     needText: "paste some text",
@@ -59,6 +60,8 @@ export const copy = {
     close: "Close",
     selected: (n: number, of: number) => `${n} of ${of} chapters selected`,
     noChapters: "No chapters found in this book.",
+    /** Said to a screen reader when a book's chapters arrive. */
+    isIn: (title: string, n: number) => `${title} is in: ${n === 1 ? "1 chapter" : `${n} chapters`}.`,
   },
   voice: {
     heading: "Voice",

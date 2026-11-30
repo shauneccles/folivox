@@ -36,12 +36,22 @@ interface Props {
   card?: StepView;
 }
 
+/** The title the server will give pasted text left untitled (app.py paste_text): the first line, cut to 60 and cleaned for a file name. */
+export function pastedTitle(text: string): string {
+  const first = text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/).map((l) => l.trim()).find(Boolean);
+  if (first === undefined) return "";
+  const cut = Array.from(first).slice(0, 60).join("").trimEnd();
+  return cut.replace(/[\\/:*?"<>|]/g, " ").replaceAll(" - ", " – ").replace(/^[ .]+|[ .]+$/g, "") || "Pasted text";
+}
+
 export function BookStep({ ref, book, onBook, onChapters, owner = false, card = OPEN_STEP }: Props) {
   const api = useApi();
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Said once a book's chapters have arrived; empty until then. */
+  const [announcement, setAnnouncement] = useState("");
   /** The Change book dialog, open while another book is being chosen for the open one. */
   const [changing, setChanging] = useState(false);
   // the Book menu's dialogs live outside it, opened through their controllers, so closing one returns the focus to Book
@@ -53,6 +63,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
     setChapters([]);
     setSelected([]);
     setError(null);
+    setAnnouncement("");
     onChapters?.([]);
     if (bookId === null) return;
     let live = true;
@@ -62,6 +73,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
         const all = c.chapters.map((ch) => ch.n);
         setChapters(c.chapters);
         setSelected(all);
+        setAnnouncement(copy.book.isIn(book?.title ?? "", all.length));
         onChapters?.(all);
       },
       () => { if (live) setError(copy.somethingWentWrong); },
@@ -116,17 +128,20 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="size-7 text-muted-foreground">
             <path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
           </svg>
-          <p className="m-0 text-muted-foreground">{copy.book.drop}</p>
-          <FileInputTrigger className={button.secondarySmall}>{copy.book.choose}</FileInputTrigger>
+          <p className="m-0 text-sm text-muted-foreground">{copy.book.formats}</p>
+          <p className="m-0 hidden text-muted-foreground pointer-fine:block">{copy.book.drop}</p>
+          <div className="flex flex-wrap justify-center gap-2.5">
+            <FileInputTrigger className={button.primary}>{copy.book.choose}</FileInputTrigger>
+            <PasteDialog
+              onPaste={async (title, text) => {
+                const ok = await bring(() => api.pasteText(text, title || undefined));
+                if (ok) changeDialog.close();
+                return ok;
+              }}
+            />
+          </div>
         </FileInputDropzone>
       </FileInput>
-      <PasteDialog
-        onPaste={async (title, text) => {
-          const ok = await bring(() => api.pasteText(text, title || undefined));
-          if (ok) changeDialog.close();
-          return ok;
-        }}
-      />
     </>
   );
 
@@ -174,6 +189,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
         </DialogContent>
       </Dialog>
       {changing ? null : notes}
+      <p role="status" className="sr-only">{announcement}</p>
       <ChapterList chapters={chapters} selected={selected} onChange={change} allRef={all} />
     </>,
   );
@@ -185,18 +201,19 @@ function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => Pr
   const needs = useId();
   return (
     <Dialog>
-      <DialogTrigger className={`${button.quiet} mt-2 w-full`}>{copy.book.paste}</DialogTrigger>
+      {/* inside the drop zone, a click here must not also open the file picker */}
+      <DialogTrigger className={button.secondary} onClick={(e) => e.stopPropagation()}>{copy.book.paste}</DialogTrigger>
       <DialogBackdrop />
-      <DialogContent>
+      <DialogContent className="max-sm:h-[100dvh] max-sm:max-h-none" onClick={(e) => e.stopPropagation()}>
         <DialogTitle>{copy.book.paste}</DialogTitle>
         <div className={`${stack} my-4`}>
           <Field>
-            <FieldLabel>{copy.book.pasteTitle}</FieldLabel>
-            <Input className={input} value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
+            <FieldLabel>{copy.book.pasteText}</FieldLabel>
+            <Textarea className={`${textarea} min-h-64 font-serif text-base`} value={text} onChange={(e) => setText(e.currentTarget.value)} />
           </Field>
           <Field>
-            <FieldLabel>{copy.book.pasteText}</FieldLabel>
-            <Textarea className={textarea} value={text} onChange={(e) => setText(e.currentTarget.value)} />
+            <FieldLabel>{copy.book.pasteTitle}</FieldLabel>
+            <Input className={input} value={title} placeholder={pastedTitle(text)} onChange={(e) => setTitle(e.currentTarget.value)} />
           </Field>
         </div>
         <DialogClose

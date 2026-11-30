@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiProvider, type Api } from "../api/client";
 import type { Book, Chapter } from "../api/types";
 import { copy } from "../copy";
-import { BookStep } from "./BookStep";
+import { BookStep, pastedTitle } from "./BookStep";
 
 const BOOK: Book = {
   book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 1000, name: "moby.epub", used: 0, warnings: [],
@@ -83,6 +83,53 @@ describe("BookStep", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: copy.book.pasteUse, hidden: true }));
     await waitFor(() => expect(pasteText).toHaveBeenCalledWith("Once upon a time.", "My story"));
     await waitFor(() => expect(onBook).toHaveBeenCalledWith(BOOK));
+  });
+
+  it("the drop zone lists its formats, and Paste text is a button beside Choose a file", () => {
+    open(fake(), null);
+    expect(screen.getByText(copy.book.formats)).toBeTruthy();
+    const choose = screen.getByRole("button", { name: copy.book.choose });
+    const paste = screen.getByRole("button", { name: copy.book.paste });
+    expect(choose.parentElement).toBe(paste.parentElement);
+  });
+
+  it("the paste dialog puts the text first and offers the derived title", async () => {
+    const pasteText = vi.fn(async (_t: string, _title?: string) => BOOK);
+    open(fake({ pasteText }), null);
+    fireEvent.click(screen.getByRole("button", { name: copy.book.paste }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    const boxes = within(dialog).getAllByRole("textbox", { hidden: true });
+    expect(boxes[0]).toBe(within(dialog).getByLabelText(copy.book.pasteText));
+    expect(boxes[1]).toBe(within(dialog).getByLabelText(copy.book.pasteTitle));
+    fireEvent.change(boxes[0]!, { target: { value: "\n  The Lighthouse  \nIt was dark." } });
+    expect((boxes[1] as HTMLInputElement).placeholder).toBe("The Lighthouse");
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.book.pasteUse, hidden: true }));
+    await waitFor(() => expect(pasteText).toHaveBeenCalledWith("\n  The Lighthouse  \nIt was dark.", undefined));
+  });
+
+  it.each([
+    ["a".repeat(70), "a".repeat(60)],
+    ["   \n\n", ""],
+    ["word ".repeat(12), "word ".repeat(12).slice(0, 60).trimEnd()],
+    ["\n\n  First line  \nsecond", "First line"],
+    ['A/B: "C" - D', "A B   C  – D"],
+    ["...", "Pasted text"],
+    [" . \nreal", "Pasted text"],
+  ])("pastedTitle %j is the title the server stores", (text, title) => {
+    expect(pastedTitle(text)).toBe(title);
+  });
+
+  it("a book that comes in is announced with its chapters", async () => {
+    open(fake({}, 2), BOOK);
+    expect((await screen.findByText("Moby is in: 2 chapters.")).getAttribute("role")).toBe("status");
+  });
+
+  it("a one-chapter book is announced in the singular, and the note goes when the book does", async () => {
+    const api = fake({}, 1);
+    const view = open(api, BOOK);
+    await screen.findByText("Moby is in: 1 chapter.");
+    view.rerender(<ApiProvider api={api}><BookStep book={null} onBook={() => {}} /></ApiProvider>);
+    await waitFor(() => expect(screen.queryByText(/is in:/)).toBeNull());
   });
 
   it("the owner's list is All books, with a filter by person; a guest's is Your books", async () => {
