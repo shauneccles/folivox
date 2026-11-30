@@ -266,7 +266,7 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
     if cloud and opts.stress == "all":  # stress marks are CosyVoice markup; a cloud voice would read them aloud
         events.warning("Stress marks are not used with cloud engines; restoring ё only")
     copts = chunk_options(opts, engine, book.lang)
-    if copts.lexicon:
+    if copts.lexicon is not None:
         for w in copts.lexicon.warnings:
             events.warning(f"Pronunciations: {w}")
         for w in copts.lexicon.unusable_here(copts.local_engine):

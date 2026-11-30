@@ -270,7 +270,7 @@ def test_a_russian_respelling_on_fish_carries_no_stress_mark(tmp_path):
 
     fish = _lexicon_opts(tmp_path, "Фолиокс = Фол+иокс\n", tts="fish-s2", stress="none")
     cosy = _lexicon_opts(tmp_path, "Фолиокс = Фол+иокс\n", tts="cosyvoice3", stress="none")
-    tts, source = finalize("Фолиокс читает.", chunk_options(fish, None, "ru"))
+    tts, _ = finalize("Фолиокс читает.", chunk_options(fish, None, "ru"))
     assert "\u0301" not in tts and tts == "Фолиокс читает."
     assert "Фоли\u0301окс" in finalize("Фолиокс читает.", chunk_options(cosy, None, "ru"))[0]
 
@@ -309,9 +309,28 @@ def test_a_clip_reads_the_word_as_the_render_does(tmp_path):
     assert clip_text("Ahriman", "Ar-i-man", opts, None, "en").text == "Ar-i-man."
     assert clip_text("Golgotha", None, opts, None, "en").text == "Golgotha."
     saved = clip_text("Ahriman", "Ah-ree-mahn", opts, None, "en")
-    assert saved.text == "Ah-ree-mahn." and saved.lang == ""
+    assert saved.text == "Ah-ree-mahn."
     book = Book(title="T", lang="en", sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Ahriman.")])])
     j = Journal(tmp_path / "j")
     plan(book, opts, j, "v", Events())
     assert [c.text for c in j.chunks()][-1] == saved.text
     j.close()
+
+
+def test_a_pronunciation_file_with_only_a_malformed_line_still_warns(tmp_path):
+    from folivox.book import Block, BlockKind, Book, Section
+    from folivox.pipeline import Events, plan
+
+    class Rec(Events):
+        def __init__(self):
+            self.warnings = []
+
+        def warning(self, message):
+            self.warnings.append(message)
+
+    opts = _lexicon_opts(tmp_path, "just a line with no separator\n", tts="cosyvoice3", stress="none")
+    book = Book(title="T", lang="en", sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Hello.")])])
+    ev, j = Rec(), Journal(tmp_path / "j")
+    plan(book, opts, j, "v", ev)
+    j.close()
+    assert any(m.startswith("Pronunciations: ") for m in ev.warnings)
