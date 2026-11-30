@@ -3,6 +3,7 @@ import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { Entry, Estimate, Me, PlanBody, Problem } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
+import { button } from "../shell/buttons";
 import { usePoll } from "../shell/usePoll";
 import { Audiobooks } from "./Audiobooks";
 import { otherChoices } from "./EngineChange";
@@ -197,10 +198,10 @@ export function MakeStep({
         </>
       ) : null}
       <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
-      {error ? <p role="alert">{error}</p> : null}
-      <div className="make-bar">
-        <button type="button" className="secondary" disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
-        <button type="button" className="primary" disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
+      {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+      <div className="mt-3.5 flex flex-wrap gap-2.5">
+        <button type="button" className={`${button.secondary} flex-1 basis-48`} disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
+        <button type="button" className={`${button.primary} flex-1 basis-48`} disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
       </div>
       {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
       <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusId}

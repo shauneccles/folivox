@@ -3,6 +3,8 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from 
 import { ApiFailure, Blocked, useApi, useEnded } from "../api/client";
 import type { Entry } from "../api/types";
 import { copy } from "../copy";
+import { button } from "../shell/buttons";
+import { Progress } from "../shell/Progress";
 
 interface Props {
   /** This person's entries, as the queue last listed them. */
@@ -25,9 +27,9 @@ export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain,
   const books = entries.filter((e) => e.kind === "render");
   if (books.length === 0) return null;
   return (
-    <section aria-labelledby="audiobooks">
-      <h2 id="audiobooks">{copy.make.audiobooks}</h2>
-      <ul>
+    <section aria-labelledby="audiobooks" className="mt-6 border-t border-border pt-4">
+      <h2 id="audiobooks" className="mb-2.5 mt-0 text-[1.0625rem] font-medium">{copy.make.audiobooks}</h2>
+      <ul className="m-0 grid list-none gap-2.5 p-0">
         {books.map((e) => <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} onAgain={onAgain} paid={paid} focus={focus === e.id} />)}
       </ul>
     </section>
@@ -83,29 +85,61 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
     : entry.state === "done" ? copy.make.ready
     : entry.state === "cancelled" ? copy.make.stopped
     : entry.error ?? copy.somethingWentWrong;
+  const failed = entry.state === "error";
+  const pill = failed ? "bg-destructive-soft text-destructive" : live || entry.state === "done" ? "bg-accent-soft text-primary" : "bg-muted text-muted-foreground";
   return (
-    <li ref={row} tabIndex={-1}>
-      <strong>{entry.label}</strong> <small>{copy.make.madeAt(entry.created)}</small>{" "}
-      <span role={entry.state === "error" ? "alert" : "status"}>{status}</span>{" "}
+    <li ref={row} tabIndex={-1}
+      className={`rounded-lg border bg-card p-3.5 ${failed ? "border-destructive/40" : "border-border"}`}>
+      <div className="flex items-start gap-2.5">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <strong className="font-serif text-base font-medium">{entry.label}</strong>
+          <small className="text-[0.8125rem] text-muted-foreground">{copy.make.madeAt(entry.created)}</small>
+        </div>
+        <span role={failed ? undefined : "status"} className={`mt-px flex-none rounded-full px-2.5 py-0.5 text-xs font-semibold ${pill}`}>
+          {failed ? copy.make.failed : status}
+        </span>
+      </div>
       {live ? (
-        <button type="button" aria-label={copy.make.cancel(entry.label)} onClick={() => act(async () => onEntry(await api.cancelJob(entry.id)))}>
-          {copy.make.cancelText}
-        </button>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+          <div className="min-w-40 flex-1">
+            <Progress label={copy.make.making(null)} value={progress ?? undefined} />
+          </div>
+          <button type="button" aria-label={copy.make.cancel(entry.label)} className={button.secondarySmall}
+            onClick={() => act(async () => onEntry(await api.cancelJob(entry.id)))}>
+            {copy.make.cancelText}
+          </button>
+        </div>
       ) : null}
-      {entry.state === "done" ? (
-        <a href={api.jobDownload(entry.id)} download aria-label={copy.make.download(entry.label, !!entry.mp3)}>
-          {entry.mp3 ? copy.make.downloadMp3Text : copy.make.downloadText}
-        </a>
-      ) : null}{" "}
-      {entry.state === "error" || entry.state === "cancelled" ? (
-        <TryAgain entry={entry} label={entry.label} paid={paid} act={act} onAgain={onAgain} onRemoved={onRemoved} />
-      ) : null}{" "}
-      {live ? null : (
-        <button type="button" aria-label={copy.make.remove(entry.label)} onClick={() => act(async () => { await api.removeJob(entry.id); onRemoved(entry.id); })}>
-          {copy.make.removeText}
-        </button>
-      )}
-      {error ? <p role="alert">{error}</p> : null}
+      {failed ? (
+        <p role="alert" className="mb-0 mt-2.5 flex items-start gap-2.5">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"
+            className="mt-0.5 size-[18px] flex-none text-destructive">
+            <circle cx="12" cy="12" r="9" /><path d="M12 7.5v5M12 16h.01" />
+          </svg>
+          <span>{status}</span>
+        </p>
+      ) : null}
+      {!live ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {entry.state === "done" ? (
+            <a href={api.jobDownload(entry.id)} download aria-label={copy.make.download(entry.label, !!entry.mp3)}
+              className={`${button.primarySmall} no-underline`}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="size-4 flex-none">
+                <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
+              </svg>
+              {entry.mp3 ? copy.make.downloadMp3Text : copy.make.downloadText}
+            </a>
+          ) : null}
+          {entry.state === "error" || entry.state === "cancelled" ? (
+            <TryAgain entry={entry} label={entry.label} paid={paid} act={act} onAgain={onAgain} onRemoved={onRemoved} />
+          ) : null}
+          <button type="button" aria-label={copy.make.remove(entry.label)} className={`${button.quiet}`}
+            onClick={() => act(async () => { await api.removeJob(entry.id); onRemoved(entry.id); })}>
+            {copy.make.removeText}
+          </button>
+        </div>
+      ) : null}
+      {error ? <p role="alert" className="mb-0 mt-2 text-destructive">{error}</p> : null}
     </li>
   );
 }
@@ -149,7 +183,7 @@ export function TryAgain({ entry, label, paid, act, onAgain, onRemoved }: {
 
   return (
     <>
-      <button type="button" aria-label={copy.make.again(label)} onClick={() => act(again)}>
+      <button type="button" aria-label={copy.make.again(label)} className={button.secondarySmall} onClick={() => act(again)}>
         {copy.make.againText}
       </button>
       <Dialog open={asking !== null} onOpenChange={(open) => { if (!open) setAsking(null); }}>

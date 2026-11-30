@@ -4,6 +4,7 @@ import { Input } from "@ui-sdk/react/input";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { ApiFailure, useApi } from "../api/client";
 import { copy } from "../copy";
+import { button } from "../shell/buttons";
 
 /** A line of the stored text: a "word = respelling" row, or any other line (a note) kept as it was. */
 type Line = { row: true; word: string; say: string } | { row: false; text: string };
@@ -110,7 +111,7 @@ export function Pronunciations({ bookId }: { bookId: string }) {
       ) : (
         <>
           {rows.map((r, n) => (
-            <div key={r.i} className="pron-row" onBlur={left}>
+            <div key={r.i} className="mb-2 grid grid-cols-[1fr_auto_1fr_auto] items-center gap-2" onBlur={left}>
               <Field>
                 <FieldLabel className="sr-only">{copy.pron.rowWord(n + 1)}</FieldLabel>
                 <Input placeholder={copy.pron.word} value={r.word} onChange={(e) => edit(r.i, { word: e.currentTarget.value })} />
@@ -120,7 +121,7 @@ export function Pronunciations({ bookId }: { bookId: string }) {
                 <FieldLabel className="sr-only">{copy.pron.rowSay(n + 1)}</FieldLabel>
                 <Input placeholder={copy.pron.say} value={r.say} onChange={(e) => edit(r.i, { say: e.currentTarget.value })} />
               </Field>
-              <button type="button" aria-label={copy.pron.remove(n + 1)} onClick={() => {
+              <button type="button" aria-label={copy.pron.remove(n + 1)} className={button.quiet} onClick={() => {
                 const next = lines.filter((_, k) => k !== r.i);
                 change(next);
                 save(next);
@@ -129,12 +130,12 @@ export function Pronunciations({ bookId }: { bookId: string }) {
           ))}
         </>
       )}
-      <div className="pron-actions">
-        {advanced ? null : <button type="button" onClick={() => change([...lines, { row: true, word: "", say: "" }])}>{copy.pron.add}</button>}
-        <button type="button" aria-pressed={advanced} onClick={toggle}>{copy.pron.advanced}</button>
+      <div className="flex flex-wrap gap-2">
+        {advanced ? null : <button type="button" className={button.secondarySmall} onClick={() => change([...lines, { row: true, word: "", say: "" }])}>{copy.pron.add}</button>}
+        <button type="button" aria-pressed={advanced} className={`${button.secondarySmall} aria-pressed:bg-accent-soft`} onClick={toggle}>{copy.pron.advanced}</button>
       </div>
-      {status.map((s) => <p key={s} role="status">{s}</p>)}
-      {error ? <p role="alert">{error}</p> : null}
+      {status.map((s) => <p key={s} role="status" className="mb-0 mt-2 text-sm text-muted-foreground">{s}</p>)}
+      {error ? <p role="alert" className="mb-0 mt-2 text-destructive">{error}</p> : null}
     </div>
   );
 }

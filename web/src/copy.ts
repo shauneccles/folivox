@@ -202,6 +202,7 @@ export const copy = {
     waiting: "Waiting",
     making: (percent: number | null) => (percent === null ? "Making..." : `Making: ${percent}%`),
     ready: "Ready",
+    failed: "Failed",
     stopped: "Stopped.",
     cancel: (label: string) => `Cancel ${label}`,
     cancelText: "Cancel",

@@ -82,8 +82,13 @@ export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onO
 
   return (
     <Collapsible open={open} onOpenChange={(next) => onOpen(next)}>
-      <CollapsibleTrigger>{copy.make.more(shownHere)}</CollapsibleTrigger>
-      <CollapsiblePanel keepMounted>
+      <CollapsibleTrigger className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-0 font-sans text-[0.9375rem] font-medium text-foreground">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" className="size-4 flex-none">
+          <path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" />
+        </svg>
+        {copy.make.more(shownHere)}
+      </CollapsibleTrigger>
+      <CollapsiblePanel keepMounted className="grid gap-3 rounded-lg bg-muted p-3 data-[closed]:hidden">
         {caps?.speed ? <Choice label={copy.make.speed} value={choices.speed} labels={copy.make.speeds} onChange={(speed) => set({ speed })} /> : null}
         {caps?.quality_check ? <Tick checked={choices.qa} onChange={(qa) => set({ qa })} label={copy.make.quality} /> : null}
         <Tick checked={choices.mp3} onChange={(mp3) => set({ mp3 })} label={copy.make.mp3} />
@@ -96,7 +101,7 @@ export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onO
         ) : null}
         {bookId ? (
           <Collapsible>
-            <CollapsibleTrigger>{copy.pron.heading}</CollapsibleTrigger>
+            <CollapsibleTrigger className="flex min-h-9 cursor-pointer items-center border-0 bg-transparent px-0 font-sans text-sm font-medium text-foreground">{copy.pron.heading}</CollapsibleTrigger>
             <CollapsiblePanel keepMounted><Pronunciations key={bookId} bookId={bookId} /></CollapsiblePanel>
           </Collapsible>
         ) : null}

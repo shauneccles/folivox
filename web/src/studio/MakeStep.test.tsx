@@ -269,6 +269,30 @@ describe("MakeStep", () => {
     expect(within(list).queryByRole("button", { name: copy.make.cancel("Moby") })).toBeNull();
   });
 
+  it("a running entry shows an indeterminate progress bar", async () => {
+    make(fake({ jobs: async () => [entry({ state: "running", job_id: "j1" })] }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    const bar = await within(list).findByRole("progressbar");
+    expect(bar.hasAttribute("aria-valuenow")).toBe(false);
+  });
+
+  it("a disabled Make keeps its button shape", async () => {
+    const stop = problem("no_chapters", "Pick at least one chapter.", "pick_all_chapters");
+    make(fake({ preflight: async () => ({ problems: [stop], estimate: FREE }) }));
+    await screen.findByText(stop.message);
+    const make_ = button(copy.make.render);
+    expect(make_.disabled).toBe(true);
+    expect(make_.className).not.toContain("border-dashed");
+    expect(make_.className).toContain("disabled:opacity-50");
+  });
+
+  it("a blocker shows its fix inside its box", async () => {
+    const stop = problem("no_chapters", "Pick at least one chapter.", "pick_all_chapters");
+    make(fake({ preflight: async () => ({ problems: [stop], estimate: FREE }) }));
+    const box = (await screen.findByText(stop.message)).closest("li")!;
+    expect(within(box).getByRole("button", { name: copy.make.fixes.pick_all_chapters })).toBeTruthy();
+  });
+
   it("an ended audiobook can be removed; a live one cannot", async () => {
     let gone = false;
     const done = entry({ id: "e1", state: "done", job_id: "j1" });

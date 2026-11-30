@@ -28,6 +28,11 @@
 
 @theme {
   --font-serif: "Literata Variable", Georgia, serif;
+  --animate-shimmer: shimmer 2.4s ease-in-out infinite alternate;
+  @keyframes shimmer {
+    from { transform: translateX(-20%); }
+    to { transform: translateX(150%); }
+  }
 }
 
 :root {
