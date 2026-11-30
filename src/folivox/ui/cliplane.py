@@ -114,6 +114,10 @@ class ClipError(RuntimeError):
     """A clip that cannot be made; the message is what the person reads."""
 
 
+class NotReady(RuntimeError):
+    """The reader's runtime isn't set up on this computer; the cause is logged, and the route says it plainly."""
+
+
 class _Reroute(Exception):
     """The route this attempt took is gone (the render's server stopped, the render ended): choose again."""
 
@@ -205,7 +209,13 @@ class ClipLane:
     def prepare(self, req: ClipRequest) -> Prepared:
         opts = req.opts
         engine = self._engine(opts) if is_cloud(opts.tts) else None
-        spec = None if engine is not None else self._spec(opts)
+        from folivox.tts import builds, fish
+
+        try:
+            spec = None if engine is not None else self._spec(opts)
+        except (native.NativeError, fish.FishError, builds.CatalogError) as e:
+            diag.event("clip reader not ready", level=30, engine=opts.tts, error=str(e))
+            raise NotReady(str(e)) from e
         text = clip_text(req.word, req.say, opts, engine, req.book_lang)
         key = self.cache.key(take_settings(opts, engine), req.voice_id, req.voice_stamp, opts.speed, text.text)
         return Prepared(key, text, spec.family if spec else None, spec, self.cache.get(key))

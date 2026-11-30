@@ -41,7 +41,8 @@ def routes(ApiError, state) -> list[Route]:
     names = words.Names()
 
     def clip_usd(engine: str):
-        """What one word costs to hear: 0 on this machine, the provider's price on a paid reader (None: no price)."""
+        """What one word costs to hear: 0 on this machine, the provider's price on a paid reader (None: no price, or a
+        reader this studio doesn't know, which hides nothing)."""
         from folivox.tts import cost
         from folivox.ui.capabilities import engine_caps
 
@@ -49,8 +50,8 @@ def routes(ApiError, state) -> list[Route]:
             return 0
         try:
             caps = engine_caps(engine)
-        except Exception:  # noqa: BLE001 — an unknown reader name
-            raise ApiError("Unknown reader", 400) from None
+        except Exception:  # noqa: BLE001 — an unknown reader name, a stale one from an older page
+            return None
         if caps.local:
             return 0
         return cost.estimate_with(engine, CLIP_ESTIMATE_CHARS, {"takes": 1, "qa": False}).get("usd")
@@ -236,7 +237,9 @@ def routes(ApiError, state) -> list[Route]:
         if why:
             raise ApiError(why, 412)
         if caps.local:
-            entry = env.voice(person, voice) if voice else None
+            if not voice:
+                raise ApiError(cliplane.NO_VOICE, 400)
+            entry = env.voice(person, voice)
             if entry is None:
                 raise ApiError("Not found", 404)
             why = env.voice_reason(entry, engine)
@@ -255,8 +258,12 @@ def routes(ApiError, state) -> list[Route]:
         entry = state.book(bid)
         opts, voice_id, stamp = clip_options(person, bid, engine, voice)
         req = cliplane.ClipRequest(person.id, bid, word, say, opts, voice_id, stamp, entry["book"].lang)
-        prep = lane.prepare(req)
         guest = person.id != OWNER_ID
+        try:
+            prep = lane.prepare(req)
+        except cliplane.NotReady:
+            raise ApiError(preflight.ENGINE_NOT_INSTALLED if guest else preflight.ENGINE_NOT_INSTALLED_OWNER,
+                           412) from None
         rid, limited = None, False
         if prep.cached is None:
             limited = guest  # a guest's clips on any reader count to the 30; the owner has no limit

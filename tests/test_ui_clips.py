@@ -313,3 +313,20 @@ def test_a_render_starts_only_after_the_clip_in_flight(clips, synth, monkeypatch
     clips.renders.go.set()
     until(lambda: clips.state_of(ann, e["id"]) == "done")
     assert len(clips.renders.seen) == 1
+
+
+def test_a_reader_that_is_not_set_up_answers_why_not_500(clips, monkeypatch):
+    def not_ready(opts):
+        raise native.NativeError("The native runtime is not ready: /home/someone/secret is missing")
+    monkeypatch.setattr(cliplane.ClipLane, "_spec", staticmethod(not_ready))
+    ann, _ = clips.guest()
+    r = post(ann, clips.book(ann))
+    assert r.status_code == 412 and r.json() == {"error": "This reader isn't ready yet. Ask the studio's owner."}
+    r = post(clips.owner, clips.book(clips.owner, OWNER), headers=OWNER)
+    assert r.status_code == 412 and r.json() == {"error": preflight.ENGINE_NOT_INSTALLED_OWNER}
+
+
+def test_a_local_clip_with_no_voice_chosen_says_so(clips):
+    ann, _ = clips.guest()
+    r = post(ann, clips.book(ann), voice="")
+    assert r.status_code == 400 and r.json() == {"error": "Choose a voice for the reader first."}

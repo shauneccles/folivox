@@ -97,6 +97,13 @@ def test_a_paid_reader_names_the_price_of_a_clip(tmp_path, monkeypatch):
     assert listed(ann, bid, "?engine=cosyvoice3")["clip_usd"] == 0
 
 
+def test_an_unknown_reader_has_no_price_and_hides_nothing(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    got = listed(ann, paste(ann, lecture(MYSTERY)), "?engine=a-reader-long-gone")
+    assert got["clip_usd"] is None and [r["word"] for r in got["words"]] == ["Ahriman", "Golgotha"]
+
+
 def test_your_word_is_used_by_every_book_and_the_book_wins(tmp_path):
     app, _ = make(tmp_path)
     ann, ann_p = guest_client(app, "Ann")
