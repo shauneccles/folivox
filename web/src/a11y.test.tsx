@@ -50,6 +50,7 @@ function fake(me: Me): Api {
     preflight: async () => ({ problems: [], estimate: { seconds: 60, usd: 0.5 } }),
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
+    wordsExport: () => "/api/v2/words/export?format=csv",
     events: () => () => {},
     voiceSample: (id: string) => "/api/v2/voices/" + id + "/sample",
     ...({} as object),
@@ -225,7 +226,7 @@ describe("accessibility", () => {
     await studio(OWNER);
     fireEvent.click(screen.getByRole("button", { name: /^More options/ }));
     fireEvent.click(await screen.findByRole("button", { name: copy.words.heading }));
-    fireEvent.click(await screen.findByRole("button", { name: copy.words.editAsText }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.words.asText }));
     await screen.findByRole("textbox", { name: copy.pron.raw });
     everyInputIsNamed();
   });

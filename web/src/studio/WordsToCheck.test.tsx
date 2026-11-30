@@ -38,6 +38,8 @@ function fake(extra: Partial<Api> = {}) {
     clipState: vi.fn(async () => DONE),
     getPronounce: vi.fn(async (_b: string) => ({ text: "tomato = toh-may-toh\n# my note", count: 1, warnings: [] as string[] })),
     putPronounce: vi.fn(async (_b: string, text: string) => ({ text, count: 1, warnings: [] as string[] })),
+    importWords: vi.fn(async (_f: File, _replace: boolean) => ({ added: 1, replaced: 0, kept: 0, refused: [] as { row: number; word: string; reason: string }[] })),
+    wordsExport: vi.fn((format: string, bookId?: string) => `/api/v2/words/export?format=${format}${bookId ? `&book_id=${bookId}` : ""}`),
     cancelClip: vi.fn(async () => ({ clip_id: "c1", state: "cancelled" as const })),
   };
   return { ...spies, ...extra } as unknown as Api & typeof spies;
@@ -421,8 +423,66 @@ describe("WordsToCheck", () => {
     });
   });
 
+  describe("taking your words with you", () => {
+    const csv = () => new File(["word,say\r\nGolgotha,Gol-go-tha\r\n"], "words.csv", { type: "text/csv" });
+    const fileBox = () => document.querySelector('input[type="file"]') as HTMLInputElement;
+    const pick = (f: File) => fireEvent.change(fileBox(), { target: { files: [f] } });
+    const statuses = () => screen.getAllByRole("status").map((el) => el.textContent);
+    const REFUSED = { row: 3, word: "a=b", reason: "A word is letters, with ' - . or spaces between them." };
+
+    it("the open section offers Download my words and Load words…", async () => {
+      const api = fake();
+      await open(api);
+      const link = screen.getByRole("link", { name: copy.words.download });
+      expect(link.getAttribute("href")).toBe("/api/v2/words/export?format=csv&book_id=b1");
+      expect(api.wordsExport).toHaveBeenCalledWith("csv", "b1");
+      expect(link.hasAttribute("download")).toBe(true);
+      expect(fileBox().getAttribute("accept")).toBe(".csv,.pls,.xml,text/csv,application/pls+xml");
+      expect(screen.getByRole("button", { name: copy.words.load })).toBeTruthy();
+    });
+
+    it("loading a file says what happened, lists what it couldn't read, and asks for the words again", async () => {
+      const result = { added: 2, replaced: 0, kept: 1, refused: [REFUSED] };
+      const importWords = vi.fn(async (_f: File, replace: boolean) => (replace ? { added: 0, replaced: 1, kept: 0, refused: [] } : result));
+      const api = fake({ importWords });
+      await open(api);
+      const asked = api.words.mock.calls.length;
+      const file = csv();
+      pick(file);
+      expect(importWords).toHaveBeenCalledWith(file, false);
+      const said = copy.words.loaded(result);
+      expect(said).toBe("Words loaded: 2 added, 1 kept as you had them, 1 couldn't be read.");
+      await waitFor(() => expect(statuses()).toContain(said));
+      await waitFor(() => expect(live().textContent).toBe(said));
+      expect(screen.getByText("a=b: A word is letters, with ' - . or spaces between them.").className).toMatch(/text-destructive/);
+      await waitFor(() => expect(api.words.mock.calls.length).toBeGreaterThan(asked));
+      fireEvent.click(screen.getByRole("button", { name: "Use the file's way for that word" }));
+      expect(importWords).toHaveBeenLastCalledWith(file, true);
+      await waitFor(() => expect(statuses()).toContain("Words loaded: 0 added, 1 replaced."));
+      expect(screen.queryByRole("button", { name: /Use the file's way/ })).toBeNull();
+      expect(screen.queryByText(/a=b/)).toBeNull();
+    });
+
+    it("says the words for a row with no word, and for several kept words", () => {
+      expect(copy.words.refusedRow(6, "", "Type a word first.")).toBe("Row 6: Type a word first.");
+      expect(copy.words.replaceKept(3)).toBe("Use the file's way for those 3 words");
+    });
+
+    it("a file the server refuses says so in its words; an unsaid failure says it couldn't", async () => {
+      const bad = "This file isn't a word list. Use a CSV with the columns word, say, note, or a PLS file.";
+      const importWords = vi.fn()
+        .mockRejectedValueOnce(new ApiFailure(bad, 400))
+        .mockRejectedValueOnce(new ApiFailure(copy.somethingWentWrong, 502, false));
+      await open(fake({ importWords: importWords as unknown as Api["importWords"] }));
+      pick(csv());
+      expect((await screen.findByRole("alert")).textContent).toBe(bad);
+      pick(csv());
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(copy.words.loadFailed));
+    });
+  });
+
   describe("Edit as text, for the owner", () => {
-    const edit = () => screen.findByRole("button", { name: copy.words.editAsText });
+    const edit = () => screen.findByRole("button", { name: copy.words.asText });
     const text = () => screen.getByRole("textbox", { name: copy.pron.raw }) as HTMLTextAreaElement;
 
     it("the owner edits the book's list as text; a guest can't", async () => {
@@ -433,7 +493,7 @@ describe("WordsToCheck", () => {
       expect(api.getPronounce).toHaveBeenCalledWith("b1");
       cleanup();
       await open(fake(), { me: GUEST });
-      expect(screen.queryByRole("button", { name: copy.words.editAsText })).toBeNull();
+      expect(screen.queryByRole("button", { name: copy.words.asText })).toBeNull();
     });
 
     it("the text is saved when it loses the focus, and the words are asked again", async () => {
@@ -465,12 +525,14 @@ describe("WordsToCheck", () => {
       const asked = api.words.mock.calls.length;
       view.rerender(ui(api, { me: OWNER, bookId: "b2" }));
       await waitFor(() => expect(text().value).toBe("neigh = nay"));
-      answer({ text: "tomato = tuh-mah-toh", count: 1, warnings: [] }); // book one's answer arrives now
+      await waitFor(() => expect(api.words.mock.calls.slice(asked).some((c) => (c as unknown[])[0] === "b2")).toBe(true));
+      const settled = api.words.mock.calls.length;
+      answer({ text: "tomato = tuh-mah-toh", count: 1, warnings: [] }); // book one's answer arrives, after book two's words
       await new Promise((r) => setTimeout(r, 30));
       expect(text().value).toBe("neigh = nay");
       expect(screen.queryByText(copy.words.saved)).toBeNull();
       expect(putPronounce).toHaveBeenCalledTimes(1); // and nothing of book one is sent as book two's
-      expect(api.words.mock.calls.slice(asked).every((c) => (c as unknown[])[0] === "b2")).toBe(true); // book one's save asks for nothing of its own
+      expect(api.words.mock.calls.length).toBe(settled); // the old answer makes the page ask for nothing
     });
 
     it("a failed save says so in the server's words", async () => {

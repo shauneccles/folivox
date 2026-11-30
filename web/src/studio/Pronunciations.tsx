@@ -6,8 +6,8 @@ import { copy } from "../copy";
 
 /**
  * The owner's view of the book's pronunciations: the stored "word = respelling" text itself. It is saved when it loses
- * the focus; "Saved." stays until the next edit. Saves go one after another, and an answer for another book than the
- * one shown is dropped.
+ * the focus; "Saved." stays until the next edit. Saves go one after another. It is keyed by the book, so a save still on
+ * its way when the book changes finds this view gone and does nothing.
  */
 export function PronunciationText({ bookId, onSaved }: { bookId: string; onSaved?: () => void }) {
   const api = useApi();
@@ -20,9 +20,11 @@ export function PronunciationText({ bookId, onSaved }: { bookId: string; onSaved
   const edits = useRef(0);
   /** Saves go one after another, so the server keeps the last one made. */
   const saving = useRef<Promise<void>>(Promise.resolve());
-  /** The book shown now; a save for another one finds it changed. */
-  const shown = useRef(bookId);
-  shown.current = bookId;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -43,18 +45,18 @@ export function PronunciationText({ bookId, onSaved }: { bookId: string; onSaved
   }
 
   async function send(book: string, text: string) {
-    if (book !== shown.current || text === stored.current) return;
+    if (!mounted.current || text === stored.current) return;
     const at = edits.current;
     setError(null);
     try {
       const out = await api.putPronounce(book, text);
-      if (book !== shown.current) return;
+      if (!mounted.current) return;
       stored.current = out.text;
       if (edits.current === at) setRaw(out.text);
       setStatus([copy.words.saved, ...out.warnings]);
       onSaved?.();
     } catch (e) {
-      if (book === shown.current) setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      if (mounted.current) setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
     }
   }
 

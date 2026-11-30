@@ -14,7 +14,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from folivox.providers import ProviderError
@@ -96,6 +96,57 @@ def routes(ApiError, state) -> list[Route]:
         except words.WordError as e:
             raise ApiError(str(e), 400) from None
         return JSONResponse(out)
+
+    # ---- a person's list, to take away and to bring back ------------------------------------------------------------
+    def list_of(request: Request) -> Person:
+        """Whose list: the caller's own, or (the owner only) the one `person` names."""
+        me = person_of(request)
+        named = request.query_params.get("person")
+        if named is None or named == me.id:
+            return me
+        if me.id != OWNER_ID:
+            raise ApiError(v2_routes.OWNERS_ONLY, 403)
+        person = state.people.get(named)
+        if person is None:
+            raise ApiError("Not found", 404)
+        return person
+
+    async def export_words(request: Request):
+        person = list_of(request)
+        kind = request.query_params.get("format", "")
+        if kind not in ("csv", "pls"):
+            raise ApiError(words.FORMAT_BAD, 400)
+        lang = "en"
+        bid = request.query_params.get("book_id")
+        if bid:
+            require(request, "book", bid)
+            lang = (await asyncio.to_thread(state.book, bid))["book"].lang
+        rows = await asyncio.to_thread(words.listed, words.person_file(state.data_dir, person.id))
+        name = f"folivox-words-{v2_routes.slug(person.name) or person.id}.{kind}"
+        text = words.to_csv(rows) if kind == "csv" else words.to_pls(rows, lang)
+        media = "text/csv; charset=utf-8" if kind == "csv" else "application/pls+xml"
+        return Response(text.encode("utf-8"), media_type=media,
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def import_words(request: Request):
+        person = list_of(request)
+        form = await request.form()
+        f = form.get("file")
+        if f is None or not hasattr(f, "read"):
+            raise ApiError(words.FILE_BAD, 400)
+        data = await f.read(words.PRONOUNCE_LIMIT * 4 + 1)
+        replace = form.get("replace") == "true"
+
+        def load() -> dict:
+            rows, refused = words.read_import(data)
+            got = words.merge(words.person_file(state.data_dir, person.id), rows, refused, replace)
+            return {"added": got.added, "replaced": got.replaced, "kept": got.kept,
+                    "refused": [asdict(r) for r in got.refused]}
+
+        try:
+            return JSONResponse(await asyncio.to_thread(load))
+        except words.WordError as e:
+            raise ApiError(str(e), 400) from None
 
     # ---- clips ------------------------------------------------------------------------------------------------------
     lane = state.lane
@@ -284,7 +335,9 @@ def routes(ApiError, state) -> list[Route]:
         await asyncio.to_thread(lane.cancel, clip.id)
         return JSONResponse(item(clip, person_of(request)))
 
-    return [Route("/api/v2/books/{book_id}/words", get_words),
+    return [Route("/api/v2/words/export", export_words, methods=["GET"]),
+            Route("/api/v2/words/import", import_words, methods=["POST"]),
+            Route("/api/v2/books/{book_id}/words", get_words),
             Route("/api/v2/books/{book_id}/words/{word}", put_word, methods=["PUT"]),
             Route("/api/v2/clips", post_clip, methods=["POST"]),
             Route("/api/v2/clips/{clip_id}", get_clip, methods=["GET"]),

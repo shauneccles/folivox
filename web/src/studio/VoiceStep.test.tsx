@@ -38,6 +38,7 @@ function fake(extra: Partial<Api> = {}, me: Me = ME): Api {
     voices: async () => [BELLA, MINE],
     voiceSample: (id: string) => `/api/v2/voices/${id}/sample`,
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
+    wordsExport: () => "/api/v2/words/export?format=csv",
     ...extra,
   } as unknown as Api;
 }

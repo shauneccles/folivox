@@ -15,6 +15,27 @@ function answering(status: number, body: unknown) {
   return { api: httpApi(fetchFn), seen };
 }
 
+describe("httpApi word lists", () => {
+  it("wordsExport is an href for the person's list, with the book's language when a book is open", () => {
+    const { api } = answering(200, {});
+    expect(api.wordsExport("csv")).toBe("/api/v2/words/export?format=csv");
+    expect(api.wordsExport("pls", "b 1")).toBe("/api/v2/words/export?format=pls&book_id=b%201");
+  });
+
+  it("importWords posts the file as a form with whether to replace, and returns the server's counts", async () => {
+    const result = { added: 1, replaced: 0, kept: 0, refused: [] };
+    const { api, seen } = answering(200, result);
+    const file = new File(["word,say\r\n"], "words.csv");
+    expect(await api.importWords(file, true)).toEqual(result);
+    const req = seen[0]!;
+    const form = req.init?.body as FormData;
+    expect(req.url).toBe("/api/v2/words/import");
+    expect(req.init?.method).toBe("POST");
+    expect(form.get("file")).toBe(file);
+    expect(form.get("replace")).toBe("true");
+  });
+});
+
 describe("httpApi errors", () => {
   it("submitJob throws Blocked with the server's problems on 422", async () => {
     const problems: Problem[] = [

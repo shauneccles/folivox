@@ -53,6 +53,7 @@ function studio(extra: Partial<Api> = {}): Api {
     }),
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
+    wordsExport: () => "/api/v2/words/export?format=csv",
     events: () => () => {},
     ...extra,
   } as unknown as Partial<Api>);

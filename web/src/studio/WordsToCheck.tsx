@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { Input } from "@ui-sdk/react/input";
-import { useApi } from "../api/client";
-import type { Me, WordItem, WordList, WordSaved } from "../api/types";
+import { ApiFailure, useApi } from "../api/client";
+import type { ImportResult, Me, WordItem, WordList, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
@@ -31,6 +32,9 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   const [typed, setTyped] = useState("");
   const [announced, setAnnounced] = useState("");
   const [focusWord, setFocusWord] = useState<string | null>(null);
+  /** The last file loaded, with what became of it; `replace` asks the same file again. */
+  const [loaded, setLoaded] = useState<{ file: File; result: ImportResult } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const rows = useRef<HTMLUListElement>(null);
   const speak = useRef<number | undefined>(undefined);
   // cleared first, so a message said twice in a row is announced twice
@@ -41,7 +45,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   }, []);
   useEffect(() => () => clearTimeout(speak.current), []);
 
-  useEffect(() => { setList(null); setAll(false); setAdded([]); }, [bookId]);
+  useEffect(() => { setList(null); setAll(false); setAdded([]); setLoaded(null); setLoadError(null); }, [bookId]);
   useEffect(() => {
     let live = true;
     setFailed(false);
@@ -79,6 +83,19 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
     setFocusWord(there?.word ?? word);
   }
 
+  async function loadFile(file: File, replace: boolean) {
+    setLoadError(null);
+    try {
+      const result = await api.importWords(file, replace);
+      setLoaded({ file, result });
+      announce(copy.words.loaded(result));
+      setReload((n) => n + 1);
+    } catch (e) {
+      setLoaded(null);
+      setLoadError(e instanceof ApiFailure && e.said ? e.message : copy.words.loadFailed);
+    }
+  }
+
   const caps = me.engines.find((e) => e.name === engine);
   const cost = caps?.paid && list?.clip_usd != null ? copy.words.paidNote(shortReader(caps.label), list.clip_usd) : null;
   return (
@@ -110,12 +127,37 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
         </div>
         {me.role === "owner" ? (
           <Collapsible className="mt-3">
-            <CollapsibleTrigger className="flex min-h-11 cursor-pointer items-center border-0 bg-transparent px-0 font-sans text-sm font-medium text-foreground">{copy.words.editAsText}</CollapsibleTrigger>
+            <CollapsibleTrigger className="flex min-h-11 cursor-pointer items-center border-0 bg-transparent px-0 font-sans text-sm font-medium text-foreground">{copy.words.asText}</CollapsibleTrigger>
             <CollapsiblePanel keepMounted>
               <PronunciationText key={bookId} bookId={bookId} onSaved={() => setReload((n) => n + 1)} />
             </CollapsiblePanel>
           </Collapsible>
         ) : null}
+        <div data-words-portable="" className="mt-3">
+          <div className="flex flex-wrap gap-2">
+            <a href={api.wordsExport("csv", bookId)} download className={button.secondary}>{copy.words.download}</a>
+            <FileInput className="w-auto max-w-none" accept=".csv,.pls,.xml,text/csv,application/pls+xml" value={[]}
+              onValueChange={(f) => { if (f[0]) void loadFile(f[0], false); }} onReject={() => setLoadError(copy.words.loadFailed)}>
+              <FileInputTrigger className={button.secondary}>{copy.words.load}</FileInputTrigger>
+            </FileInput>
+          </div>
+          {loaded ? (
+            <>
+              <p role="status" className="mb-0 mt-2 text-sm text-muted-foreground">{copy.words.loaded(loaded.result)}</p>
+              {loaded.result.refused.length > 0 ? (
+                <ul className="m-0 mt-1 list-none p-0 text-sm">
+                  {loaded.result.refused.map((r) => <li key={`${r.row}:${r.word}`} className="text-destructive">{copy.words.refusedRow(r.row, r.word, r.reason)}</li>)}
+                </ul>
+              ) : null}
+              {loaded.result.kept > 0 ? (
+                <button type="button" className={`${button.quiet} mt-1`} onClick={() => void loadFile(loaded.file, true)}>
+                  {copy.words.replaceKept(loaded.result.kept)}
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {loadError ? <p role="alert" className="mb-0 mt-2 text-sm text-destructive">{loadError}</p> : null}
+        </div>
         <p aria-live="polite" className="sr-only">{announced}</p>
       </CollapsiblePanel>
     </Collapsible>

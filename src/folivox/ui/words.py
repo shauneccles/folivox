@@ -2,12 +2,16 @@
 "Words to check" section shows (one per name, with how it is said now and whether it has been heard)."""
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import re
 import threading
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
 
 from folivox.text import names
 from folivox.text.pronounce import Lexicon, PronounceError
@@ -22,7 +26,18 @@ WORD_TOO_LONG = f"A word is at most {WORD_LIMIT} characters."
 WORD_BAD = "A word is letters, with ' - . or spaces between them."
 SAY_BAD = "Write how to say it on one line, without #."
 SAY_TOO_LONG = f"Say it like is at most {SAY_LIMIT} characters."
+SAY_EMPTY = "Type how to say it first."
 SCOPE_BAD = "scope must be yours or book"
+FILE_TOO_BIG = f"The file is too big: {PRONOUNCE_LIMIT} characters at most."
+FILE_BAD = "This file isn't a word list. Use a CSV with the columns word, say, note, or a PLS file."
+FILE_DOCTYPE = "This file can't be read: it declares a DOCTYPE or entities."
+PHONEME_ALPHABET = "Only x-arpabet phonemes can be read, and this word has no respelling."
+IMPORT_DUPLICATE = "This word is earlier in the file too; the first one was used."
+FORMAT_BAD = "format must be csv or pls"
+NOTE_LIMIT = 200
+_FORMULA = ("=", "+", "-", "@")
+_PLS_NS = "http://www.w3.org/2005/01/pronunciation-lexicon"
+_ARPABET = "x-arpabet"
 _COMMENT = re.compile(r"(^|\s)#.*$")
 _SPLIT = re.compile(r"^(.*?)\s*(?:=>|->|=|\t)\s*(.*)$")
 _COUNTS_CAP = 5000
@@ -107,6 +122,12 @@ def _replace(path: Path, text: str) -> None:
     os.replace(part, path)
 
 
+def _check_size(old: str, new: str) -> None:
+    """Refuse a list over the limit only when the change grew it: an edit that shrinks one is always allowed."""
+    if len(new) > PRONOUNCE_LIMIT and len(new) > len(old):
+        raise WordError(f"The pronunciations are longer than {PRONOUNCE_LIMIT} characters")
+
+
 def set_entry(path: Path, word: str, say: str) -> list[str]:
     """Make `word` read as `say` in the file (an empty `say` removes it), leaving every other line as it was."""
     key = word.lower()
@@ -122,10 +143,212 @@ def set_entry(path: Path, word: str, say: str) -> list[str]:
         if say and not placed:
             out.append(f"{word} = {say}")
         text = "\n".join(out) + "\n" if out else ""
-        if len(text) > PRONOUNCE_LIMIT:
-            raise WordError(f"The pronunciations are longer than {PRONOUNCE_LIMIT} characters")
+        _check_size("\n".join(lines), text)
         _replace(path, text)
     return warnings_of(path)
+
+
+# ---------------------------------------------------------------- taking a list away and bringing one in
+
+@dataclass(frozen=True)
+class Listed:
+    word: str
+    say: str  # as written: stress marks, «/…/» and «| respelling» kept
+    note: str
+
+
+def listed(path: Path) -> list[Listed]:
+    """The file's entries in file order; comment-only lines and lines the parser refuses are left out."""
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        c = _COMMENT.search(line)
+        body, note = (line[:c.start()], line[c.end(1) + 1:].strip()) if c else (line, "")
+        m = _SPLIT.match(body.strip())
+        if not m or not m.group(2).strip():
+            continue
+        word, say = m.group(1).strip(), m.group(2).strip()
+        try:
+            check_say(check_word(word), say)
+        except WordError:
+            continue
+        out.append(Listed(word, say, note))
+    return out
+
+
+def _cell(value: str) -> str:
+    return "'" + value if value.startswith(_FORMULA) else value
+
+
+def to_csv(rows: list[Listed]) -> str:
+    """A header and a row each, with a byte-order mark so a spreadsheet reads the UTF-8."""
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["word", "say", "note"])
+    for r in rows:
+        w.writerow([_cell(r.word), _cell(r.say), _cell(r.note)])
+    return "\ufeff" + out.getvalue()
+
+
+def _parts(say: str) -> tuple[str | None, str | None]:
+    """(phonemes, respelling) of a value: «/K W OW1 TH/ | Quothe», «/K W/», or a respelling alone."""
+    rich, _, other = (p.strip() for p in say.partition("|"))
+    if rich.startswith("/") and rich.endswith("/") and len(rich) > 2:
+        return rich[1:-1].strip(), other or None
+    return None, other or rich
+
+
+def to_pls(rows: list[Listed], lang: str) -> str:
+    """The list as a W3C Pronunciation Lexicon (PLS 1.0): respellings as aliases, phonemes as x-arpabet."""
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           f'<lexicon version="1.0" xmlns="{_PLS_NS}" alphabet="{_ARPABET}" xml:lang={quoteattr(lang)}>']
+    for r in rows:
+        phonemes, alias = _parts(r.say)
+        inner = f"<grapheme>{escape(r.word)}</grapheme>"
+        if phonemes:
+            inner += f'<phoneme alphabet="{_ARPABET}">{escape(phonemes)}</phoneme>'
+        if alias:
+            inner += f"<alias>{escape(alias)}</alias>"
+        out.append(f"  <lexeme>{inner}</lexeme>")
+    out.append("</lexicon>")
+    return "\n".join(out) + "\n"
+
+
+@dataclass(frozen=True)
+class Incoming:
+    row: int
+    word: str
+    say: str
+    note: str
+
+
+@dataclass(frozen=True)
+class Refusal:
+    row: int
+    word: str
+    reason: str
+
+
+def _plain(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _read_csv(text: str) -> list[tuple[int, str, str, str]]:
+    try:
+        records = list(csv.reader(io.StringIO(text, newline="")))
+    except csv.Error:
+        raise WordError(FILE_BAD) from None
+    head = [c.strip().lower() for c in records[0]] if records else []
+    if head not in (["word", "say"], ["word", "say", "note"]):
+        raise WordError(FILE_BAD)
+    out = []
+    for n, cells in enumerate(records[1:], start=2):
+        cells = [c[1:] if c[:1] == "'" and c[1:2] in _FORMULA else c for c in cells]
+        if not any(c.strip() for c in cells):
+            continue
+        cells = (cells + ["", "", ""])[:3]
+        out.append((n, cells[0], cells[1], cells[2]))
+    return out
+
+
+def _read_pls(text: str) -> tuple[list[tuple[int, str, str, str]], list[Refusal]]:
+    if re.search(r"<!(?:DOCTYPE|ENTITY)", text, re.IGNORECASE):
+        raise WordError(FILE_DOCTYPE)
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        raise WordError(FILE_BAD) from None
+    local = lambda el: el.tag.rpartition("}")[2]  # noqa: E731 — the namespace is the file's business
+    if local(root) != "lexicon":
+        raise WordError(FILE_BAD)
+    rows, refused = [], []
+    lexemes = [el for el in root if local(el) == "lexeme"]
+    for n, lexeme in enumerate(lexemes, start=1):
+        kids = list(lexeme)
+        graphemes = [_plain(k.text or "") for k in kids if local(k) == "grapheme"]
+        alias = next((_plain(k.text or "") for k in kids if local(k) == "alias"), "")
+        ph = next((k for k in kids if local(k) == "phoneme"), None)
+        say = alias
+        if ph is not None:
+            if (ph.get("alphabet") or root.get("alphabet") or "").lower() == _ARPABET:
+                say = f"/{_plain(ph.text or '')}/" + (f" | {alias}" if alias else "")
+            elif not alias:
+                refused.extend(Refusal(n, g, PHONEME_ALPHABET) for g in graphemes)
+                continue
+        rows.extend((n, g, say, "") for g in graphemes)
+    return rows, refused
+
+
+def read_import(data: bytes) -> tuple[list[Incoming], list[Refusal]]:
+    """The rows a CSV or PLS file holds, each checked, and the rows refused with their reasons; a file that
+    isn't a word list at all raises WordError."""
+    if len(data) > PRONOUNCE_LIMIT * 4:
+        raise WordError(FILE_TOO_BIG)
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise WordError(FILE_BAD) from None
+    if len(text) > PRONOUNCE_LIMIT:
+        raise WordError(FILE_TOO_BIG)
+    if text.lstrip().startswith("<"):
+        raw, refused = _read_pls(text)
+    else:
+        raw, refused = _read_csv(text), []
+    rows: list[Incoming] = []
+    seen: set[str] = set()
+    for n, word, say, note in raw:
+        word, say = word.strip(), say.strip()
+        try:
+            word = check_word(word)
+            if not say:
+                raise WordError(SAY_EMPTY)
+            check_say(word, say)
+            if word.lower() in seen:
+                raise WordError(IMPORT_DUPLICATE)
+        except WordError as e:
+            refused.append(Refusal(n, word, str(e)))
+            continue
+        seen.add(word.lower())
+        rows.append(Incoming(n, word, say, re.sub(r"\s*[\r\n]+\s*", " ", note).strip()[:NOTE_LIMIT]))
+    return rows, sorted(refused, key=lambda r: r.row)
+
+
+@dataclass(frozen=True)
+class Merged:
+    added: int
+    replaced: int
+    kept: int
+    refused: list[Refusal]
+
+
+def merge(path: Path, rows: list[Incoming], refused: list[Refusal], replace: bool) -> Merged:
+    """Put the rows in the file in one write: new words at the end, a word already there kept as it is unless
+    `replace`. Every other line stays. A result over the limit raises and writes nothing."""
+    added = replaced = kept = 0
+    with _lock(path):
+        old = path.read_text(encoding="utf-8") if path.is_file() else ""
+        lines = old.splitlines()
+        for r in rows:
+            key = r.word.lower()
+            at = [i for i, line in enumerate(lines) if _word_of(line) == key]
+            if not at:
+                lines.append(f"{r.word} = {r.say}" + (f"  # {r.note}" if r.note else ""))
+                added += 1
+                continue
+            have = _SPLIT.match(_COMMENT.sub("", lines[at[0]]).strip())
+            same = have is not None and have.group(2).strip() == r.say
+            if same or not replace:
+                kept += 1
+                continue
+            lines[at[0]] = f"{r.word} = {r.say}" + (f"  # {r.note}" if r.note else "")
+            lines = [line for i, line in enumerate(lines) if i not in at[1:]]
+            replaced += 1
+        text = "\n".join(lines) + "\n" if lines else ""
+        _check_size(old, text)
+        if text != old:
+            _replace(path, text)
+    return Merged(added, replaced, kept, refused)
 
 
 def heard(data_dir: Path, book_id: str) -> set[str]:

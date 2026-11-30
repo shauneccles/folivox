@@ -223,6 +223,14 @@ export interface WordList {
   clip_usd: number | null;
 }
 
+/** What loading a word list did: the words added, replaced and kept, and the rows that couldn't be read. */
+export interface ImportResult {
+  added: number;
+  replaced: number;
+  kept: number;
+  refused: { row: number; word: string; reason: string }[];
+}
+
 export interface WordSaved extends WordItem {
   warnings: string[];
 }

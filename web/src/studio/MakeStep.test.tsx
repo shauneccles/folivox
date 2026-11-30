@@ -43,6 +43,7 @@ function fake(extra: Partial<Api> = {}): Api {
     removeJob: async () => {},
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
+    wordsExport: () => "/api/v2/words/export?format=csv",
     ...extra,
   } as unknown as Api;
 }
@@ -1115,7 +1116,8 @@ describe("Studio", () => {
   /** The controls that aren't in a row: what follows the list inside the panel. */
   const afterList = () => {
     const panel = document.querySelector("ul[data-words]")!.parentElement!;
-    return [...panel.querySelectorAll("button, input, textarea")].filter((el) => !el.closest("ul[data-words]"));
+    return [...panel.querySelectorAll("button, input, textarea")]
+      .filter((el) => !el.closest("ul[data-words]") && !el.closest("[data-words-portable]"));
   };
 
   it.each([
@@ -1130,12 +1132,17 @@ describe("Studio", () => {
     const items = document.querySelectorAll("ul[data-words] > li");
     expect(items).toHaveLength(rows);
     for (const li of items) expect(li.querySelectorAll("button, input, textarea").length, li.outerHTML).toBeLessThanOrEqual(3);
-    // after the list: Show all (when there is more), Add a word and Add
+    // after the list: Show all (when there is more), Add a word and Add; Download and Load are a group of their own
     expect(afterList().length).toBeLessThanOrEqual(3);
+    const portable = document.querySelector("[data-words-portable]")!;
+    expect(portable.querySelectorAll("button, a[href]").length).toBeLessThanOrEqual(3);
+    expect(within(portable as HTMLElement).getByRole("link", { name: copy.words.download })).toBeTruthy();
+    expect(names, names.join("\n")).not.toContain(`link "${copy.words.download}"`);
+    expect(names, names.join("\n")).not.toContain(`button "${copy.words.load}"`);
     expect(screen.getByRole("textbox", { name: copy.words.add })).toBeTruthy();
     expect(screen.getByRole("button", { name: copy.words.addButton })).toBeTruthy();
     expect(!!screen.queryByRole("button", { name: copy.words.showAll(rows + more) })).toBe(more > 0);
-    expect(screen.queryByRole("button", { name: copy.words.editAsText })).toBeNull(); // the owner's, not a guest's
+    expect(screen.queryByRole("button", { name: copy.words.asText })).toBeNull(); // the owner's, not a guest's
   });
 
   describe("a voice before a book", () => {
