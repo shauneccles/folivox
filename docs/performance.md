@@ -61,7 +61,7 @@ scripts/perf/bench_pipeline.py --profile          # one more render under py-spy
 The sandbox is a container from the studio's image with the checkout's `src/` mounted over the installed package, the
 studio's data volume read-only, a writable folder (`--sandbox`, default `$TALARIA_BIG_SCRATCH/perf-observe-sandbox`),
 the GPU and no published ports. It never writes to the studio's volumes. Before each engine it waits until the studio
-has no active job and no audio.cpp server, then holds the shared GPU lock (`--lock`) for that engine's renders, and
+has no active job and no audio.cpp server, then holds the shared GPU lock (`--lock`) for one render at a time, and
 gives it back with no server left running. Each render records the GPU memory in use when it started
 (`vram_used_at_start_mib` in the results), since another process on the card changes the numbers. Timings taken
 without the lock, or beside a studio job, are not comparable.

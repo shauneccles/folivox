@@ -11,10 +11,11 @@ Run it on the GPU host (stdlib only; it drives Docker):
     scripts/perf/bench_pipeline.py --profile                       # one extra run under py-spy (speedscope JSON)
     scripts/perf/bench_pipeline.py --compare results/before.json results/after.json
 
-What it does, per engine: waits until the studio is idle, takes the shared GPU lock, renders the book --repeats times
-(a fresh work folder each time, so nothing is reused), releases the lock, and reads each run's timings from its
-journal (the runs table). Results go to <sandbox>/results/<label>.json and a table to stdout. Code that predates
-folivox.timing has no runs table: then only the wall time and the journal's per-fragment times are reported.
+What it does, per engine: renders the book --repeats times (a fresh work folder each time, so nothing is reused), each
+render after the studio is idle and while it holds the shared GPU lock, given back after each render with nothing
+left on the GPU, and reads each run's timings from its journal (the runs table). Results go to
+<sandbox>/results/<label>.json and a table to stdout. Code that predates folivox.timing has no runs table: then only
+the wall time and the journal's per-fragment times are reported.
 
 The sandbox is a container from the studio's image (default homelab/folivox:fork) with this checkout's src/ mounted
 over the installed package, the studio's data volume read-only at /data, a writable folder at /sb, no published ports
@@ -33,7 +34,7 @@ Flags:
   --container NAME   default perf-observe-<folder name of --src> (created when missing, removed with --cleanup)
   --voice DIR        a folder with voice.flac and voice.txt, inside the container (default the owner's voice)
   --lock FILE        the GPU lock shared by every agent (default $TALARIA_BIG_SCRATCH/perf-gpu.lock); every render
-                     runs while it is held, and it is given back between engines
+                     runs while it is held, and it is given back after each render
   --jobs-header FILE curl header file for the studio's /api/v2/jobs (never printed); unset: no studio check
   --studio NAME      the live studio container to keep clear of (default narrate-folivox-1)
   --profile          also record one render per engine under py-spy --native (speedscope JSON in the run folder)
@@ -343,24 +344,21 @@ def main() -> int:
     root = a.sandbox / "runs" / label
     try:
         for engine in engines:
-            wait_idle(a.jobs_header, a.studio)
             runs = []
-            with GpuLock(a.lock):
-                for i in range(1, a.repeats + 1):
-                    why = studio_busy(a.jobs_header, a.studio)
-                    if why:  # never beside a studio job: give the lock back and wait
-                        print(f"  studio busy ({why}); this repeat is skipped", file=sys.stderr)
+            for i in [*range(1, a.repeats + 1), *(["profile"] if pyspy else [])]:
+                wait_idle(a.jobs_header, a.studio)
+                with GpuLock(a.lock):  # one render per turn: others get the card between renders
+                    if studio_busy(a.jobs_header, a.studio):  # a studio job slipped in: give the lock back
+                        wait_idle(a.jobs_header, a.studio)
                         continue
-                    r = render(name, root / f"{engine}-{i}", engine, a)
-                    print(f"  {engine} #{i}: exit {r['exit']}, {r['host_wall']:.1f} s"
-                          + (f", RTF {r['timings'].get('rtf')}" if "timings" in r else ""), file=sys.stderr,
-                          flush=True)
+                    try:
+                        r = render(name, root / f"{engine}-{i}", engine, a, profile=pyspy if i == "profile" else None)
+                    finally:
+                        free_gpu(name)
+                print(f"  {engine} #{i}: exit {r['exit']}, {r['host_wall']:.1f} s"
+                      + (f", RTF {r['timings'].get('rtf')}" if "timings" in r else ""), file=sys.stderr, flush=True)
+                if i != "profile":
                     runs.append(r)
-                if pyspy:
-                    r = render(name, root / f"{engine}-profile", engine, a, profile=pyspy)
-                    print(f"  {engine} profile: exit {r['exit']}, {r['host_wall']:.1f} s, "
-                          f"{root / f'{engine}-profile' / 'profile.speedscope.json'}", file=sys.stderr)
-                free_gpu(name)
             results["engines"][engine] = {**summarize(runs), "each": runs}
     finally:
         if a.cleanup:
