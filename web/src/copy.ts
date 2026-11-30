@@ -278,7 +278,7 @@ export const copy = {
       return `${day(d, today)}, ${time}`;
     },
   },
-  scheme: { toDark: "Switch to dark", toLight: "Switch to light" },
+  scheme: { toDark: "Switch to dark", toLight: "Switch to light", system: "System", light: "Light", dark: "Dark" },
   step: {
     change: "Change",
     next: "Next",
@@ -287,7 +287,7 @@ export const copy = {
     /** A folded step's button: "Your book: The Lighthouse Apprentice · 4 chapters · English. Change". */
     reopen: (title: string, summary: string) => (summary ? `${title}: ${summary}. Change` : `${title}. Change`),
   },
-  menu: { people: "People", queue: "Queue", classic: "Classic studio" },
+  menu: { studio: "Studio", people: "People", queue: "Queue", appearance: "Appearance", classic: "Classic studio" },
   people: {
     name: "Name",
     readers: "Readers",
@@ -329,12 +329,17 @@ export const copy = {
     link: "Link",
     linkNote: "This link works once. Send it to them privately.",
     copy: "Copy",
+    heading: (n: number) => `People · ${n}`,
     copied: "Copied.",
+    copiedShort: "Copied",
+    send: "Send…",
+    shareText: "Your invitation to the Folivox studio",
+    guestsCan: "Guests can use this",
+    onlyYou: "Only you",
     done: "Done",
     yourVoices: "Your voices",
     yourVoicesNote: "Guests can use the voices you share, on any reader that can read them. They can't change them.",
     kinds: { recorded: "Recorded", designed: "Designed" } as Record<string, string>,
-    sharedWithGuests: "Shared with guests",
     sharedFor: (name: string) => `Shared with guests: ${name}`,
     noVoices: "You haven't made any voices yet.",
     templateHeading: "New guests start with",

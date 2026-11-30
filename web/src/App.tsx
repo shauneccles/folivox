@@ -146,7 +146,7 @@ export function App() {
   const OwnerPage = hash === PEOPLE ? People : hash === QUEUE ? Queue : null;
   return (
     <MeContext.Provider value={me}>
-      <Header me={me} brand={OwnerPage !== null} />
+      <Header me={me} page={hash === PEOPLE ? "people" : hash === QUEUE ? "queue" : "studio"} />
       <main>
         {OwnerPage === null ? (
           <>

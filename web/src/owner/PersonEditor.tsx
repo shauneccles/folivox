@@ -7,6 +7,7 @@ import type { EngineCaps, Template, Voice } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
+import { shortReader } from "../shell/readers";
 import { input, stack } from "../shell/fields";
 import { failure } from "./Invite";
 
@@ -112,14 +113,14 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
       <Field>
         <FieldLabel>{copy.people.editorEngine}</FieldLabel>
         <Select
-          items={chosenEngines.map((e) => ({ value: e.name, label: e.label }))}
+          items={chosenEngines.map((e) => ({ value: e.name, label: shortReader(e.label) }))}
           value={settings.default_engine || null}
           placeholder={copy.people.editorEnginePlaceholder}
           onValueChange={(next) => { if (next) change({ default_engine: next }); }}
         >
           <SelectTrigger><SelectValue /></SelectTrigger>
           <SelectContent>
-            {chosenEngines.map((e) => <SelectItem key={e.name} value={e.name}>{e.label}</SelectItem>)}
+            {chosenEngines.map((e) => <SelectItem key={e.name} value={e.name}>{shortReader(e.label)}</SelectItem>)}
           </SelectContent>
         </Select>
       </Field>

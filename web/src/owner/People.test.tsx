@@ -46,8 +46,8 @@ function fake(extra: Partial<Api> = {}): Api {
   } as unknown as Api;
 }
 
-function page(api: Api, ui = <People />) {
-  return render(<ApiProvider api={api}><MeContext.Provider value={OWNER_ME}>{ui}</MeContext.Provider></ApiProvider>);
+function page(api: Api, ui = <People />, me: Me = OWNER_ME) {
+  return render(<ApiProvider api={api}><MeContext.Provider value={me}>{ui}</MeContext.Provider></ApiProvider>);
 }
 
 /** The open dialog with this title (jsdom gives a popover dialog no accessible name, so its title is read). */
@@ -67,6 +67,7 @@ const entry = (over: Partial<Entry>): Entry => ({
 
 afterEach(() => {
   Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+  Object.defineProperty(navigator, "share", { value: undefined, configurable: true });
 });
 
 describe("People", () => {
@@ -79,6 +80,79 @@ describe("People", () => {
     expect(within(row).getByText(copy.people.allowanceLine(5, "month", 1.25))).toBeTruthy();
     const owner = screen.getByRole("row", { name: /Olly/ });
     expect(within(owner).queryByRole("button")).toBeNull();
+  });
+
+  it("the heading counts everyone, the owner first, then the newest", async () => {
+    page(fake({ people: async () => [person({ id: "a", name: "A", created: 5 }), person({ id: "b", name: "B", created: 9 }), { ...OWNER_ROW, created: 1 }] }));
+    expect(await screen.findByRole("heading", { name: "People · 3" })).toBeTruthy();
+    const names = screen.getAllByRole("rowheader").map((h) => h.textContent);
+    expect(names.map((n) => n?.replace(/^[A-Z]/, "").split(" (")[0])).toEqual(["Olly", "B", "A"]);
+  });
+
+  it("the person just invited is highlighted", async () => {
+    let all = [OWNER_ROW, GINA];
+    const invite = vi.fn(async (name: string) => {
+      const made = person({ id: "g9", name, created: 9 });
+      all = [...all, made];
+      return { person: made, link: "https://studio/in/x" };
+    });
+    page(fake({ invite, people: async () => all }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.invite }));
+    const dialog = await titled(copy.people.inviteHeading);
+    fireEvent.change(within(dialog).getByLabelText(copy.people.inviteName), { target: { value: "Hal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.inviteCreate, hidden: true }));
+    await waitFor(() => expect(screen.getByRole("row", { name: /Hal/ }).hasAttribute("data-new")).toBe(true));
+    expect(screen.getByRole("row", { name: /Gina/ }).hasAttribute("data-new")).toBe(false);
+  });
+
+  it("Readers are named short", async () => {
+    const long = { ...COSY, label: "CosyVoice 3 — free, on the studio's computer" };
+    page(fake({ people: async () => [OWNER_ROW, GINA] }), <People />, { ...OWNER_ME, engines: [long, FISH] });
+    expect(within(await screen.findByRole("row", { name: /Gina/ })).getByText("CosyVoice 3")).toBeTruthy();
+  });
+
+  it("Copy turns into Copied with a tick, and Send… shares the link where the device can", async () => {
+    const writeText = vi.fn(async () => {});
+    const share = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    vi.stubGlobal("share", undefined);
+    Object.defineProperty(navigator, "share", { value: share, configurable: true });
+    const invite = vi.fn(async (name: string) => ({ person: person({ id: "g2", name }), link: "https://studio/in/abc" }));
+    page(fake({ invite }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.invite }));
+    const dialog = await titled(copy.people.inviteHeading);
+    fireEvent.change(within(dialog).getByLabelText(copy.people.inviteName), { target: { value: "Hal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.inviteCreate, hidden: true }));
+    const copyButton = await within(dialog).findByRole("button", { name: copy.people.copy, hidden: true });
+    fireEvent.click(copyButton);
+    await waitFor(() => expect(copyButton.textContent).toBe(copy.people.copiedShort));
+    expect(copyButton.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(within(dialog).getByRole("status", { hidden: true }).textContent).toBe(copy.people.copied);
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.send, hidden: true }));
+    await waitFor(() => expect(share).toHaveBeenCalledWith({ text: copy.people.shareText, url: "https://studio/in/abc" }));
+  });
+
+  it("a dismissed share sheet is ignored, and with no share there is no Send…", async () => {
+    const share = vi.fn(async () => { throw new DOMException("dismissed", "AbortError"); });
+    Object.defineProperty(navigator, "share", { value: share, configurable: true });
+    const invite = vi.fn(async (name: string) => ({ person: person({ id: "g2", name }), link: "https://studio/in/abc" }));
+    page(fake({ invite }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.invite }));
+    const dialog = await titled(copy.people.inviteHeading);
+    fireEvent.change(within(dialog).getByLabelText(copy.people.inviteName), { target: { value: "Hal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.inviteCreate, hidden: true }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: copy.people.send, hidden: true }));
+    await waitFor(() => expect(share).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).toBeNull();
+    Object.defineProperty(navigator, "share", { value: undefined, configurable: true });
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.done, hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: copy.people.invite }));
+    const again = await titled(copy.people.inviteHeading);
+    fireEvent.change(within(again).getByLabelText(copy.people.inviteName), { target: { value: "Ida" } });
+    fireEvent.click(within(again).getByRole("button", { name: copy.people.inviteCreate, hidden: true }));
+    await within(again).findByLabelText(copy.people.link);
+    expect(within(again).queryByRole("button", { name: copy.people.send, hidden: true })).toBeNull();
   });
 
   it("each person row shows initials, hidden from screen readers", async () => {
@@ -295,10 +369,21 @@ describe("Your voices", () => {
     expect(within(rows[0]!).getByText("Narrator")).toBeTruthy();
     expect(within(rows[0]!).getByText(/English/)).toBeTruthy();
     expect(within(rows[1]!).getByText(/German/)).toBeTruthy();
-    expect(copy.people.sharedWithGuests).toBe("Shared with guests");
     const on = within(rows[1]!).getByRole("switch");
     expect(on.getAttribute("aria-checked")).toBe("true");
     expect(within(rows[0]!).getByRole("switch").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("Your voices sits above the list, and its switch says who can use the voice", async () => {
+    page(fake({ ownVoices: async () => [NARR], shareVoice: async (_id: string, shared: boolean) => ({ ...NARR, shared }) }));
+    const heading = await screen.findByRole("heading", { name: copy.people.yourVoices });
+    const list = await screen.findByRole("region", { name: copy.people.list });
+    expect(heading.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const row = within(await section()).getByRole("listitem");
+    expect(within(row).getByText(copy.people.onlyYou).getAttribute("aria-hidden")).toBe("true");
+    const sw = within(row).getByRole("switch", { name: copy.people.sharedFor("Narrator") });
+    fireEvent.click(sw);
+    expect(await within(row).findByText(copy.people.guestsCan)).toBeTruthy();
   });
 
   it("turning the switch on asks the server to share the voice", async () => {
@@ -549,6 +634,15 @@ describe("Queue", () => {
     await waitFor(() => expect(cancelJob).toHaveBeenCalledWith("e2"));
   });
 
+  it("a queue row names the reader and its place in line", async () => {
+    const long = { ...COSY, label: "CosyVoice 3 — free, on the studio's computer" };
+    page(fake({ queue: async () => [entry({
+      created: Date.now() / 1000, position: 2, status: "2nd in line", plan: { chapters: [1], engine: "cosyvoice3", voice: "bella", options: {} },
+    })] }), <Queue pollMs={20} />, { ...OWNER_ME, engines: [long, FISH] });
+    const row = await screen.findByRole("row", { name: /Gina/ });
+    expect(within(row).getByText(/^Gina · CosyVoice 3 · today \d\d:\d\d · 2nd in line$/, { selector: "small" })).toBeTruthy();
+  });
+
   it("the queue lists live entries first, then the newest", async () => {
     page(fake({ queue: async () => [
       entry({ id: "a", label: "Old", state: "done", created: 10 }),
@@ -576,7 +670,7 @@ describe("Queue", () => {
     expect(within(hal).queryByText("Boom.")).toBeNull();
     fireEvent.click(within(hal).getByRole("button", { name: copy.failure.details }));
     expect(within(hal).getByText("Boom.").className).not.toContain("text-destructive");
-    expect(within(hal).getByText("today 09:05")).toBeTruthy();
+    expect(within(hal).getByText(/today 09:05$/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: copy.queue.remove("Olly: Dracula") }));
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));
     await waitFor(() => expect(screen.queryByRole("row", { name: /Olly/ })).toBeNull());

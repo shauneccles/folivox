@@ -88,20 +88,30 @@ describe("App", () => {
     expect(screen.queryByText(copy.menu.classic)).toBeNull();
   });
 
-  it("owner menu has People, Queue, Classic studio", async () => {
+  it("owner menu has Studio, People, Queue, Classic studio", async () => {
     open(fake(OWNER));
     fireEvent.click(await screen.findByRole("button", { name: /Olly/ }));
-    expect(await screen.findByRole("menuitem", { name: copy.menu.people, hidden: true })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: copy.menu.queue, hidden: true })).toBeTruthy();
+    expect(await screen.findByRole("menuitemradio", { name: copy.menu.studio, hidden: true })).toBeTruthy();
+    expect(screen.getByRole("menuitemradio", { name: copy.menu.people, hidden: true })).toBeTruthy();
+    expect(screen.getByRole("menuitemradio", { name: copy.menu.queue, hidden: true })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: copy.menu.classic, hidden: true })).toBeTruthy();
   });
 
   it("owner menu items go to their pages", async () => {
     open(fake(OWNER));
     fireEvent.click(await screen.findByRole("button", { name: /Olly/ }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: copy.menu.queue, hidden: true }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: copy.menu.queue, hidden: true }));
     await waitFor(() => expect(window.location.hash).toBe("#/queue"));
     expect(await screen.findByRole("heading", { name: copy.menu.queue, hidden: true })).toBeTruthy();
+  });
+
+  it("Studio in the owner's menu goes back to the studio", async () => {
+    open(fake(OWNER), "#/queue");
+    await screen.findByRole("heading", { name: copy.menu.queue, hidden: true });
+    fireEvent.click(await screen.findByRole("button", { name: /Olly/ }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: copy.menu.studio, hidden: true }));
+    await waitFor(() => expect(window.location.hash).toBe(""));
+    expect(await screen.findByRole("heading", { name: copy.book.heading })).toBeTruthy();
   });
 
   it("guest at #/people sees the owner-only message", async () => {
@@ -111,7 +121,7 @@ describe("App", () => {
 
   it("owner at #/people sees the people page", async () => {
     open(fake(OWNER), "#/people");
-    expect(await screen.findByRole("heading", { name: copy.menu.people, hidden: true })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^People/, hidden: true })).toBeTruthy();
     expect(screen.queryByText(copy.ownerOnly)).toBeNull();
   });
 

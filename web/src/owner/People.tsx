@@ -4,6 +4,7 @@ import { useApi } from "../api/client";
 import type { Person, Template } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
+import { shortReader } from "../shell/readers";
 import { Avatar } from "../shell/status";
 import { useMe } from "../shell/useMe";
 import { Invite, LinkShown, failure } from "./Invite";
@@ -44,6 +45,8 @@ export function People() {
   const [removedName, setRemovedName] = useState<string | null>(null);
   /** A link the server has just sent; held only while its dialog is open. */
   const [link, setLink] = useState<{ name: string; link: string } | null>(null);
+  /** The person the last invite made, marked in the list until the next invite or until the page is left. */
+  const [invitedId, setInvitedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (removedName === null) return;
@@ -55,7 +58,8 @@ export function People() {
 
   const load = useCallback(async () => {
     try {
-      setPeople((await api.people()).filter((p) => !p.revoked));
+      const live = (await api.people()).filter((p) => !p.revoked);
+      setPeople(live.sort((a, b) => (a.role === "owner" ? 0 : 1) - (b.role === "owner" ? 0 : 1) || b.created - a.created));
     } catch {
       setError(copy.somethingWentWrong);
     }
@@ -98,7 +102,7 @@ export function People() {
   }
 
   const engines = me?.engines ?? [];
-  const labelOf = (name: string) => engines.find((e) => e.name === name)?.label ?? name;
+  const labelOf = (name: string) => shortReader(engines.find((e) => e.name === name)?.label ?? name);
   /** "All readers" for someone who has every reader the studio has, else their readers' names. */
   const readersOf = (p: Person) =>
     engines.length > 0 && engines.every((e) => p.engines.includes(e.name)) ? copy.people.allReaders : p.engines.map(labelOf).join(", ");
@@ -106,11 +110,13 @@ export function People() {
   return (
     <div className="mx-auto max-w-[1040px] px-4 pb-10">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="m-0 font-serif text-3xl font-medium">{copy.menu.people}</h1>
-        <Invite onInvited={() => { acting(); void load(); }} />
+        <h1 className="m-0 font-serif text-3xl font-medium">{copy.people.heading(people?.length ?? 0)}</h1>
+        <Invite onInvited={(made) => { acting(); setInvitedId(made.id); void load(); }} />
       </div>
       {error ? <p role="alert" className="text-destructive">{error}</p> : null}
       {removedName ? <p role="status" className="text-muted-foreground">{copy.people.removed(removedName)}</p> : null}
+      <OwnVoices />
+
       {people === null ? (
         <p>{copy.loading}</p>
       ) : people.length === 0 ? (
@@ -135,7 +141,7 @@ export function People() {
               {people.map((p) => (
                 /* the roles keep table semantics under the display overrides; from sm up the name and the actions share
                    the first line and the facts sit under them, in an even grid */
-                <tr role="row" key={p.id} className="grid grid-cols-1 items-start gap-x-6 gap-y-3 rounded-xl bg-card-elevated p-4 shadow-elevated sm:grid-cols-2 lg:grid-cols-5">
+                <tr role="row" key={p.id} data-new={p.id === invitedId ? "" : undefined} className={`grid grid-cols-1 items-start gap-x-6 gap-y-3 rounded-xl ${p.id === invitedId ? "bg-accent-soft" : "bg-card-elevated"} p-4 shadow-elevated sm:grid-cols-2 lg:grid-cols-5`}>
                   <th role="rowheader" scope="row" className="flex min-h-9 min-w-0 items-center gap-3 text-left font-normal sm:row-start-1 lg:col-span-3">
                     <Avatar name={p.name} />
                     <span className="min-w-0 font-semibold">{p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}</span>
@@ -160,8 +166,6 @@ export function People() {
           </table>
         </div>
       )}
-
-      <OwnVoices />
 
       <section aria-labelledby="template-heading" className="mt-6 rounded-xl border border-border bg-card p-4">
         <h2 id="template-heading" className="m-0 font-serif text-lg font-medium text-muted-foreground">{copy.people.templateHeading}</h2>

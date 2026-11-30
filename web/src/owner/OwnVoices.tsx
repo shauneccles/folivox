@@ -33,8 +33,8 @@ export function OwnVoices() {
   }
 
   return (
-    <section aria-labelledby="own-voices-heading" className="mt-6 rounded-xl border border-border bg-card p-4">
-      <h2 id="own-voices-heading" className="m-0 font-serif text-lg font-medium text-muted-foreground">{copy.people.yourVoices}</h2>
+    <section aria-labelledby="own-voices-heading" className="mb-6 rounded-xl border border-border bg-card p-4">
+      <h2 id="own-voices-heading" className="m-0 font-serif text-lg font-medium">{copy.people.yourVoices}</h2>
       <p className="mb-4 mt-1 text-sm text-muted-foreground">{copy.people.yourVoicesNote}</p>
       {error ? <p role="alert" className="text-destructive">{error}</p> : null}
       {loadFailed ? null : voices === null ? (
@@ -50,8 +50,8 @@ export function OwnVoices() {
                 <small className="text-muted-foreground">{[languageName(v.lang), copy.people.kinds[v.kind] ?? v.kind].join(" · ")}</small>
               </span>
               <Field>
-                <FieldLabel>
-                  <span aria-hidden="true">{copy.people.sharedWithGuests}</span>
+                <FieldLabel className="inline-flex min-h-11 items-center gap-3">
+                  <span aria-hidden="true">{v.shared === true ? copy.people.guestsCan : copy.people.onlyYou}</span>
                   <span className="sr-only">{copy.people.sharedFor(v.name)}</span>
                   <Switch checked={v.shared === true} onCheckedChange={(on) => void share(v, on)}>
                     <SwitchThumb />

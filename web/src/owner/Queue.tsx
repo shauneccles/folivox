@@ -3,6 +3,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from 
 import { useApi } from "../api/client";
 import type { Entry } from "../api/types";
 import { copy } from "../copy";
+import { shortReader } from "../shell/readers";
 import { useMe } from "../shell/useMe";
 import { usePoll } from "../shell/usePoll";
 import { button } from "../shell/buttons";
@@ -43,6 +44,12 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
     setEntries((list) => (list ? list.filter((e) => e.id !== id) : list));
   });
 
+  const reader = (e: Entry) => {
+    const name = e.plan?.engine;
+    const label = name ? me?.engines.find((x) => x.name === name)?.label : undefined;
+    return label ? shortReader(label) : null;
+  };
+
   return (
     <div className="mx-auto max-w-[1040px] px-4 pb-10">
       <h1 className="mb-5 mt-0 font-serif text-3xl font-medium">{copy.menu.queue}</h1>
@@ -76,7 +83,7 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
                       <span className="flex min-w-0 flex-col">
                         <span className="font-serif text-base font-medium">{e.label}</span>
                         <small className="text-[0.8125rem] text-muted-foreground">
-                          {e.person.name} · <span>{copy.make.madeAt(e.created)}</span>
+                          {[e.person.name, reader(e), copy.make.madeAt(e.created), e.status].filter(Boolean).join(" · ")}
                         </small>
                       </span>
                     </th>

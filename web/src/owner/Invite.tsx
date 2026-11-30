@@ -3,6 +3,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, Dialog
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { ApiFailure, useApi } from "../api/client";
+import type { Person } from "../api/types";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
 import { button } from "../shell/buttons";
@@ -29,23 +30,39 @@ export function LinkShown({ link }: { link: string }) {
         <FieldLabel>{copy.people.link}</FieldLabel>
         <Input className={input} value={link} readOnly onFocus={(e) => e.currentTarget.select()} />
       </Field>
-      {navigator.clipboard ? (
-        <button
-          type="button"
-          className={`${button.secondary} self-start`}
-          onClick={() => navigator.clipboard.writeText(link).then(() => setCopied(true), () => setCopied(false))}
-        >
-          {copy.people.copy}
-        </button>
-      ) : null}
-      {copied ? <span role="status" className="text-sm text-muted-foreground">{copy.people.copied}</span> : null}
+      <div className="flex flex-wrap gap-2">
+        {navigator.clipboard ? (
+          <button
+            type="button"
+            className={`${button.secondary} gap-2`}
+            onClick={() => navigator.clipboard.writeText(link).then(() => setCopied(true), () => setCopied(false))}
+          >
+            {copied ? (
+              <>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>
+                {copy.people.copiedShort}
+              </>
+            ) : copy.people.copy}
+          </button>
+        ) : null}
+        {typeof navigator.share === "function" ? (
+          <button
+            type="button"
+            className={button.secondary}
+            onClick={() => { navigator.share({ text: copy.people.shareText, url: link }).catch(() => {}); }}
+          >
+            {copy.people.send}
+          </button>
+        ) : null}
+      </div>
+      <span role="status" className="sr-only">{copied ? copy.people.copied : ""}</span>
       <p className="m-0 text-muted-foreground">{copy.people.linkNote}</p>
     </div>
   );
 }
 
 /** Asks for a name, makes the person, and shows their link once. */
-export function Invite({ onInvited }: { onInvited: () => void }) {
+export function Invite({ onInvited }: { onInvited: (person: Person) => void }) {
   const api = useApi();
   const [name, setName] = useState("");
   const [link, setLink] = useState<string | null>(null);
@@ -62,7 +79,7 @@ export function Invite({ onInvited }: { onInvited: () => void }) {
     setBusy(true);
     try {
       const made = await api.invite(name.trim());
-      onInvited(); // the person exists whether or not the dialog is still open
+      onInvited(made.person); // the person exists whether or not the dialog is still open
       if (session.current === mine) setLink(made.link);
     } catch (e) {
       if (session.current === mine) setError(failure(e));
