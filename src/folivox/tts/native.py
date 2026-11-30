@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -111,7 +112,7 @@ def _answers(port: int, probe: float) -> bool:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=probe) as r:  # noqa: S310
             return r.status == 200
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):  # a listener that does not speak HTTP is not our server
         return False
 
 
@@ -415,8 +416,16 @@ def drop_idle() -> int:
                 s.timer.cancel()
                 s.timer = None
             _servers.pop(s.spec, None)
-            s.stop()
-        return len(idle)
+    for s in idle:  # stopping waits for the process: outside the lock, which every acquire and release takes
+        s.stop()
+    return len(idle)
+
+
+def running(spec: Spec) -> bool:
+    """True when this process has a live server for ``spec`` (a request needs no load)."""
+    with _lock:
+        s = _servers.get(spec)
+    return s is not None and s.alive()
 
 
 atexit.register(shutdown_all)

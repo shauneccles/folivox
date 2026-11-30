@@ -1,0 +1,445 @@
+"""The clip lane: a word spoken on the server that holds the model, a cache of the clips, and the GPU given up
+before any job."""
+from __future__ import annotations
+
+import contextlib
+import json
+import multiprocessing as mp
+import os
+import sys
+import threading
+import time
+import types
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from folivox import config
+from folivox.pipeline import RenderOptions
+from folivox.tts import native
+from folivox.tts import native_setup as ns
+from folivox.ui import clip_facts, clipcache, cliplane
+from folivox.ui.cliplane import BUSY, ClipLane, ClipRequest, route
+from folivox.ui.jobs import JobManager
+
+FAKE = Path(__file__).with_name("native_fakes.py")
+T = clip_facts.Timing(load_s=10.0, clip_s=2.0, fragment_s=20.0)
+
+
+def until(cond, timeout=5.0):
+    end = time.time() + timeout
+    while not cond():
+        assert time.time() < end, "timed out"
+        time.sleep(0.02)
+
+
+@pytest.fixture(autouse=True)
+def private(tmp_path, monkeypatch):
+    for k in ("FOLIVOX_RUNTIME", ns.SERVER_ENV, ns.MODEL_ENV):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setenv(ns.DIR_ENV, str(tmp_path / "native"))
+    monkeypatch.setattr(native, "registry_dir", lambda: tmp_path / "servers")
+    config.load.cache_clear()
+    yield
+    native.shutdown_all()
+    config.load.cache_clear()
+
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    """A fake audio.cpp server, a voice, and a manager whose busy() the test sets."""
+    srv, model = tmp_path / "audiocpp_server", tmp_path / "m.gguf"
+    srv.write_bytes(b"x")
+    model.write_bytes(b"x")
+    monkeypatch.setenv(ns.SERVER_ENV, str(srv))
+    monkeypatch.setenv(ns.MODEL_ENV, str(model))
+    monkeypatch.setattr(native, "server_command", lambda server: [sys.executable, str(FAKE)])
+    monkeypatch.setattr(native.Server, "log_tail", staticmethod(lambda n=600: ""))
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "requests.jsonl"))
+    wav = tmp_path / "ref.wav"
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"\0\0" * 24000 * 6)
+    monkeypatch.setattr(native, "reference_wav", lambda voice: voice.wav)
+    lanes: list[ClipLane] = []
+
+    class Studio:
+        def __init__(self):
+            self.tmp_path, self.wav = tmp_path, wav
+            self.busy = False
+
+        def requests(self):
+            p = tmp_path / "requests.jsonl"
+            return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+
+        def registry(self):
+            d = tmp_path / "servers"
+            return sorted(d.glob("*.json")) if d.exists() else []
+
+        def opts(self, **kw):
+            base = dict(output=tmp_path / "x.m4b", tts="cosyvoice3", runtime="native", voice_wav=wav,
+                        voice_text="Привет, мир.")
+            return RenderOptions(**{**base, **kw})
+
+        def req(self, word="Ahriman", say=None, pid="p", opts=None, stamp=None):
+            return ClipRequest(pid, "book", word, say, opts or self.opts(), "v1",
+                               stamp or cliplane.file_stamp(wav), "en")
+
+        def lane(self, **kw):
+            kw.setdefault("share", "queue")
+            kw.setdefault("timings", {"cosyvoice3": T})
+            lane = ClipLane(tmp_path / "data", self.manager, **kw)
+            lanes.append(lane)
+            return lane
+
+        def make(self, lane, req):
+            prep = lane.prepare(req)
+            return lane.submit(req, prep), prep
+
+    s = Studio()
+    s.manager = types.SimpleNamespace(busy=lambda: s.busy, current=None, gen_current=None,
+                                      before_start=contextlib.nullcontext)
+    s.set_current = lambda job: setattr(s.manager, "current", job)
+    yield s
+    for lane in lanes:
+        lane.close()
+    assert not [t for t in threading.enumerate() if t.name.startswith("folivox-clip")]
+    assert not mp.active_children()
+
+
+def pcm(seconds=0.1):
+    return np.full(int(24000 * seconds), 0.1, dtype=np.float32)
+
+
+# -- routing ------------------------------------------------------------------------------------------------------
+
+SPEC = native.Spec(Path("s"), Path("m"), "cpu")
+
+
+@pytest.mark.parametrize("spec,online,busy,registered,share,expect", [
+    (None, True, True, False, "never", "cloud"),
+    (SPEC, True, True, True, "queue", "cloud"),
+    (None, False, True, False, "queue", "wait_other"),
+    (None, False, False, False, "queue", "child"),
+    (SPEC, False, True, True, "queue", "render_server"),
+    (SPEC, False, True, True, "retry", "render_server"),
+    (SPEC, False, True, True, "never", "wait_other"),
+    (SPEC, False, True, False, "queue", "wait_other"),
+    (SPEC, False, False, False, "queue", "own_server"),
+    (SPEC, False, False, True, "never", "own_server"),
+])
+def test_routing(spec, online, busy, registered, share, expect):
+    assert route(spec, online, busy, registered, share) == expect
+
+
+# -- through the render's server, waiting, and the lane's own server ---------------------------------------------------
+
+def test_a_clip_goes_to_the_running_renders_server(studio):
+    lane = studio.lane()
+    server = native.acquire(lane.prepare(studio.req()).spec)  # what a render child holds
+    try:
+        studio.busy = True
+        clip, _ = studio.make(lane, studio.req())
+        assert clip.reason == "fragment" and clip.seconds == round(T.fragment_s + T.clip_s)
+        assert clip.done.wait(5) and clip.state == "done" and clip.path.is_file()
+        assert [r["pid"] for r in studio.requests()] == [server.proc.pid]
+        assert len(native._servers) == 1 and len(studio.registry()) == 1
+    finally:
+        native.release(server, idle=0)
+
+
+def test_a_clip_for_another_reader_waits_for_that_render(studio, monkeypatch):
+    lane = studio.lane()
+    studio.busy = True
+    studio.set_current(types.SimpleNamespace(state="running", total_chars=1000, done_chars=500,
+                                             events=[{"t": time.time() - 60}]))
+    started = []
+    real = native.acquire
+    monkeypatch.setattr(native, "acquire", lambda spec: (started.append(spec), real(spec))[1])
+    clip, _ = studio.make(lane, studio.req())
+    assert (clip.state, clip.reason, clip.seconds) == ("waiting", "other_reader", 60)
+    time.sleep(0.6)
+    assert clip.state == "waiting" and not started and not studio.registry()
+    studio.busy = False
+    assert clip.done.wait(10) and clip.state == "done" and len(started) == 1 and len(studio.registry()) == 1
+
+
+def test_a_render_that_has_not_reported_yet_has_no_estimate(studio):
+    lane = studio.lane()
+    studio.busy = True
+    studio.set_current(types.SimpleNamespace(state="running", total_chars=1000, done_chars=0, events=[]))
+    clip, _ = studio.make(lane, studio.req())
+    assert (clip.reason, clip.seconds) == ("other_reader", None)
+
+
+def test_an_idle_gpu_loads_the_reader_once_and_keeps_it_warm(studio):
+    lane = studio.lane()
+    first, _ = studio.make(lane, studio.req("Ahriman"))
+    assert first.reason == "loading" and first.seconds == round(T.load_s + T.clip_s)
+    assert first.done.wait(15) and first.state == "done"
+    second, _ = studio.make(lane, studio.req("Golgotha"))
+    assert second.reason is None and second.seconds is None
+    assert second.done.wait(10) and second.state == "done"
+    assert len(studio.registry()) == 1 and len({r["pid"] for r in studio.requests()}) == 1
+
+
+def test_a_render_waits_for_the_clip_in_flight_and_the_lanes_server_stops_first(studio, monkeypatch):
+    monkeypatch.setenv("FAKE_SECONDS", "0.5")
+    lane = studio.lane()
+    ended, inside = [], {}
+    lane.on_end = lambda c: ended.append(time.monotonic())
+    clip, _ = studio.make(lane, studio.req("Ahriman"))
+    until(lambda: clip.state == "making")
+
+    def hand_over():
+        with lane.handoff():
+            inside["at"] = time.monotonic()
+            inside["servers"] = dict(native._servers)
+            inside["files"] = studio.registry()
+            other, _ = studio.make(lane, studio.req("Golgotha"))  # a clip while the job is starting
+            inside["other"] = other
+            studio.busy = True  # the job counts as running now
+    t = threading.Thread(target=hand_over)
+    t.start()
+    t.join(15)
+    assert clip.state == "done" and inside["at"] >= ended[0]
+    assert inside["servers"] == {} and inside["files"] == []
+    other = inside["other"]
+    until(lambda: other.reason == "other_reader")
+    time.sleep(0.3)
+    assert other.state == "waiting" and not studio.registry() and not native._servers
+    studio.busy = False
+    assert other.done.wait(10)
+
+
+def test_the_lane_never_starts_a_server_while_a_job_runs(studio, monkeypatch):
+    calls = []
+    monkeypatch.setattr(native, "acquire", lambda spec: calls.append(spec))
+    lane = studio.lane()
+    studio.busy = True  # a PyTorch render: nothing registered
+    clip, _ = studio.make(lane, studio.req())
+    time.sleep(0.6)
+    assert clip.state == "waiting" and clip.reason == "other_reader" and calls == []
+
+
+@pytest.mark.parametrize("share", ["retry", "queue", "never"])
+def test_retry_and_never(studio, monkeypatch, share):
+    monkeypatch.setenv("FAKE_SERVE", "busy")
+    monkeypatch.setenv("FAKE_SECONDS", "1.0")
+    monkeypatch.setattr(cliplane, "RETRY_EVERY", 0.1)
+    lane = studio.lane(share=share)
+    server = native.acquire(lane.prepare(studio.req()).spec)
+    studio.busy = True
+    long = threading.Thread(target=native.speech_request,
+                            args=(server.port, "cosyvoice3", "long long long", studio.wav, "t", 1, 30))
+    long.start()
+    try:
+        until(lambda: studio.requests())
+        clip, _ = studio.make(lane, studio.req("Ahriman"))
+        if share == "never":
+            time.sleep(0.5)
+            assert clip.state == "waiting" and clip.reason == "other_reader"
+            assert [r["input"] for r in studio.requests()] == ["long long long"]
+        elif share == "queue":
+            assert clip.done.wait(5) and (clip.state, clip.error) == ("error", BUSY)
+        else:
+            assert clip.done.wait(10) and clip.state == "done"
+            assert len([r for r in studio.requests() if r["input"] != "long long long"]) >= 2
+    finally:
+        long.join()
+        native.release(server, idle=0)
+
+
+def test_a_clip_is_routed_again_at_each_attempt(studio):
+    lane = studio.lane()
+    studio.busy = True
+    clip, prep = studio.make(lane, studio.req())
+    assert clip.reason == "other_reader"
+    server = native.acquire(prep.spec)  # the render's server comes up while the clip waits
+    try:
+        assert clip.done.wait(10) and clip.state == "done" and clip.reason == "fragment"
+        assert [r["pid"] for r in studio.requests()] == [server.proc.pid]
+    finally:
+        native.release(server, idle=0)
+
+
+def test_a_server_that_dies_under_a_clip_ends_it_with_a_message_not_a_hang(studio, monkeypatch):
+    monkeypatch.setattr(native.Remote, "speech", lambda self, *a: (_ for _ in ()).throw(TimeoutError("timed out")))
+    lane = studio.lane()
+    server = native.acquire(lane.prepare(studio.req()).spec)
+    try:
+        studio.busy = True
+        clip, _ = studio.make(lane, studio.req())
+        assert clip.done.wait(5) and clip.state == "error" and "did not answer" in clip.error
+    finally:
+        native.release(server, idle=0)
+
+
+# -- the cache key -----------------------------------------------------------------------------------------------
+
+def test_the_cache_key_changes_when_and_only_when_what_is_sent_changes(studio, tmp_path):
+    lane = studio.lane()
+    pron = tmp_path / "book.txt"
+    pron.write_text("Zed = Zedd\n", encoding="utf-8")
+
+    def key(**kw):
+        opts = studio.opts(pronounce=(pron,), **kw.pop("opts", {}))
+        return lane.prepare(studio.req(opts=opts, **kw)).key
+    base = key(word="Ahriman")
+    pron.write_text("Zed = Zedd\nGolgotha = Gol-go-tha\n", encoding="utf-8")
+    assert key(word="Ahriman") == base  # an unrelated entry
+    assert key(word="Ahriman", say="Ahrimun") != base
+    assert key(word="Ahriman", opts={"speed": 1.2}) != base
+    st = studio.wav.stat()
+    os.utime(studio.wav, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    assert key(word="Ahriman", stamp=cliplane.file_stamp(studio.wav)) != base
+    os.utime(studio.wav, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert key(word="Ahriman") == base
+    (tmp_path / "config.toml").write_text('[runtime.native]\nweight_type = "bf16"\n', encoding="utf-8")
+    config.load.cache_clear()
+    assert key(word="Ahriman") != base
+
+
+def test_a_cached_clip_is_immediate_and_free(studio):
+    calls, started, ended = [], [], []
+    lane = studio.lane(synth=lambda req, text: (calls.append(text.text), (pcm(), 24000, 0.0))[1])
+    lane.on_start, lane.on_end = started.append, ended.append
+    first, _ = studio.make(lane, studio.req())
+    assert first.done.wait(5) and first.state == "done"
+    second, _ = studio.make(lane, studio.req(pid="q"))
+    assert second.state == "done" and second.path == first.path and second.done.is_set()
+    assert len(calls) == 1 and len(started) == 1 and len(ended) == 2
+
+
+def test_a_paid_reader_is_billed_and_never_waits_for_the_gpu(studio, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    lane = studio.lane(synth=lambda req, text: (pcm(), 24000, 0.02))
+    studio.busy = True
+    req = studio.req(opts=studio.opts(tts="openai", runtime="", tts_model="gpt-4o-mini-tts"))
+    clip, prep = studio.make(lane, req)
+    assert prep.spec is None and prep.family is None
+    assert clip.done.wait(5) and clip.state == "done" and clip.usd == 0.02 and clip.reason is None
+
+
+# -- turns -------------------------------------------------------------------------------------------------------
+
+def test_one_in_flight_per_person_and_people_take_turns(studio):
+    gate, made, ended = threading.Event(), [], []
+
+    def synth(req, text):
+        made.append(req.word)
+        assert gate.wait(10)
+        return pcm(), 24000, 0.0
+    lane = studio.lane(synth=synth)
+    lane.on_end = ended.append
+    a, _ = studio.make(lane, studio.req("Alpha", pid="p"))
+    until(lambda: a.state == "making")
+    b, _ = studio.make(lane, studio.req("Beta", pid="p"))
+    assert b.state == "waiting"
+    c, _ = studio.make(lane, studio.req("Gamma", pid="p"))
+    assert b.state == "cancelled" and b.done.is_set() and b in ended and c.state == "waiting"
+    d, _ = studio.make(lane, studio.req("Delta", pid="q"))
+    assert made == ["Alpha"]
+    gate.set()
+    for clip in (a, c, d):
+        assert clip.done.wait(5) and clip.state == "done"
+    assert made == ["Alpha", "Delta", "Gamma"]
+    assert lane.get(a.id) is a and lane.cancel(a.id) is a and a.state == "done"
+
+
+def test_a_waiting_clip_can_be_cancelled_and_old_ones_are_forgotten(studio):
+    now = [1000.0]
+    lane = studio.lane(synth=lambda req, text: (pcm(), 24000, 0.0), clock=lambda: now[0])
+    studio.busy = True
+    clip, _ = studio.make(lane, studio.req())
+    assert lane.cancel(clip.id) is clip and clip.state == "cancelled" and clip.done.is_set()
+    now[0] += cliplane.KEEP_CLIPS + 1
+    assert lane.get(clip.id) is None
+
+
+# -- the cache ----------------------------------------------------------------------------------------------------
+
+def test_the_cache_keeps_to_its_cap(tmp_path, monkeypatch):
+    cache = clipcache.ClipCache(tmp_path / "clips")
+    rng = np.random.default_rng(1)
+    audio = lambda: rng.uniform(-0.5, 0.5, 2400).astype(np.float32)  # noqa: E731
+    k = [cache.key("s", "v", "st", 1.0, w) for w in "abc"]
+    assert len(set(k)) == 3 and len(k[0]) == 64
+    a = cache.put(k[0], audio(), 24000)
+    b = cache.put(k[1], audio(), 24000)
+    assert not list((tmp_path / "clips").glob("*.part"))
+    monkeypatch.setattr(clipcache, "CACHE_BYTES", 2 * max(a.stat().st_size, b.stat().st_size) + 100)
+    now = time.time()
+    os.utime(a, (now - 200, now - 200))
+    os.utime(b, (now - 100, now - 100))
+    assert cache.get(k[0]) == a  # a is the most recently read now
+    assert cache.get("nothing") is None
+    cache.put(k[2], audio(), 24000)
+    assert cache.get(k[1]) is None and a.exists() and (tmp_path / "clips" / f"{k[2]}.flac").exists()
+    old = tmp_path / "clips" / f"{k[2]}.flac"
+    os.utime(old, (now - 31 * 86400, now - 31 * 86400))
+    cache.prune(now)
+    assert not old.exists() and a.exists()
+
+
+# -- PyTorch: a child process --------------------------------------------------------------------------------------
+
+def test_a_child_serves_pytorch_clips_when_idle_and_waits_during_a_render(studio, monkeypatch):
+    monkeypatch.setattr(cliplane, "CHILD_TARGET", "render_fakes:clip_child")
+    lane = studio.lane()
+    opts = studio.opts(runtime="pytorch")
+    studio.busy = True
+    waiting, prep = studio.make(lane, studio.req("Ahriman", opts=opts))
+    assert prep.spec is None and (waiting.state, waiting.reason) == ("waiting", "other_reader")
+    time.sleep(0.4)
+    assert waiting.state == "waiting"
+    studio.busy = False
+    assert waiting.done.wait(30) and waiting.state == "done"
+    with sf.SoundFile(str(waiting.path)) as f:
+        assert f.samplerate == 24000 and f.frames > 0
+    with lane.handoff():  # the job's start stops the child
+        assert not mp.active_children()
+
+
+# -- a job that cannot start --------------------------------------------------------------------------------------
+
+def test_a_hand_over_for_a_start_that_is_refused_leaves_nothing_held_or_stopped(studio):
+    gate = threading.Event()
+    real = JobManager(lambda book, opts, events: (gate.wait(10), opts.output)[1])
+    lane = studio.lane(share="queue")
+    studio.manager.busy = real.busy
+    real.before_start = lane.handoff
+    clip, _ = studio.make(lane, studio.req("Ahriman"))
+    assert clip.done.wait(15)  # the lane's server is warm and idle
+    assert native._servers
+    opts = studio.opts()
+    first = real.start("render", "b1", None, opts)
+    try:
+        assert not native._servers  # the hand-over freed the GPU for the first job
+        with pytest.raises(RuntimeError):
+            real.start("render", "b1", None, opts)
+        assert lane._gpu.acquire(timeout=1)  # nothing left held
+        lane._gpu.release()
+        other, _ = studio.make(lane, studio.req("Golgotha"))
+        until(lambda: other.reason == "other_reader")
+        assert other.state == "waiting" and not native._servers
+    finally:
+        gate.set()
+    until(lambda: first.state == "done")
+    assert other.done.wait(15) and other.state == "done"
+
+
+def test_a_refused_start_does_not_stop_a_server_that_is_warm(studio):
+    lane = studio.lane()
+    clip, _ = studio.make(lane, studio.req("Ahriman"))
+    assert clip.done.wait(15)
+    studio.busy = True  # a job is running already: the start will be refused
+    with lane.handoff():
+        pass
+    assert len(native._servers) == 1 and len(studio.registry()) == 1

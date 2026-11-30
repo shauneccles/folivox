@@ -745,11 +745,43 @@ def test_drop_idle_stops_only_unused_servers(fake_engine, registry):
     busy = native.acquire(other)
     try:
         a.close()  # idle for the default few minutes
+        assert native.running(a.spec) and native.running(other)
         assert native.drop_idle() == 1
-        assert not a._server.alive() and busy.alive()
+        assert not native.running(a.spec) and not a._server.alive() and busy.alive()
         assert native.lookup(native.spec_key(other)) is not None
     finally:
         native.release(busy, idle=0)
+
+
+def test_a_listener_that_is_not_http_is_not_a_server():
+    import socket
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def garbage():
+            conn, _ = listener.accept()
+            conn.sendall(b"220 hello, I am a mail server\r\n")
+            conn.close()
+        threading.Thread(target=garbage, daemon=True).start()
+        assert native._answers(listener.getsockname()[1], 2.0) is False
+
+
+def test_drop_idle_stops_servers_outside_the_module_lock(fake_engine, registry):
+    eng = native.NativeCosyVoiceEngine()
+    eng.close()
+    server, held, real_stop = eng._server, [], eng._server.stop
+
+    def stop():
+        got = []
+        t = threading.Thread(target=lambda: (native._lock.acquire(), got.append(1), native._lock.release()))
+        t.start()
+        t.join(2)
+        held.append(not got)  # another thread could not take the lock: stop() ran inside it
+        real_stop()
+    server.stop = stop
+    assert native.drop_idle() == 1 and held == [False]
 
 
 @pytest.mark.parametrize("serve,second", [("serial", None), ("busy", 503)])

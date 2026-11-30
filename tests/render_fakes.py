@@ -10,6 +10,18 @@ def ok(book, opts, events):
     return opts.output
 
 
+def clip_child(opts, conn):
+    """A clip lane's PyTorch child, without a model: answers each request with a tone of 0.05 s per character."""
+    import numpy as np
+
+    while conn.poll(30):
+        try:
+            text, wav, transcript, seed, speed = conn.recv()
+        except EOFError:
+            return
+        conn.send(("ok", np.full(int(len(text) * 0.05 * 24000), 0.1, dtype=np.float32), 24000))
+
+
 def fail(book, opts, events):
     raise RuntimeError("no voice")
 
