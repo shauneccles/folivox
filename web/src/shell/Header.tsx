@@ -19,7 +19,7 @@ function Wordmark() {
 /** On the studio page the wordmark is the page's heading, with the tagline under it; on the owner pages, which have headings of their own, it links back to the studio. */
 export function Header({ me, brand = false }: { me: Me; brand?: boolean }) {
   return (
-    <header className={brand ? "border-b border-border" : ""}>
+    <header className={`mb-6 ${brand ? "border-b border-border" : ""}`}>
       <div className={`mx-auto flex items-center gap-3 px-4 pt-4 sm:pt-7 ${brand ? "max-w-[1040px] pb-4" : "max-w-[712px]"}`}>
         {brand ? (
           <a className="text-inherit no-underline" href="#"><Wordmark /></a>

@@ -16,12 +16,17 @@ export function pillColours(state: EntryState): string {
 
 export const PILL = "flex-none rounded-full px-2.5 py-0.5 text-xs font-semibold";
 
-/** A round badge with the first letters of a name; decoration only, so screen readers skip it. */
+/** The first letter of the first two words that start with one: "Gwen (G1)" is "G", "[A1] Guest" is "G". */
+export function initials(name: string): string {
+  return name.trim().split(/\s+/).filter((w) => /^\p{L}/u.test(w)).slice(0, 2)
+    .map((w) => Array.from(w)[0]!.toLocaleUpperCase()).join("");
+}
+
+/** A round badge with the initials of a name; decoration only, so screen readers skip it. */
 export function Avatar({ name }: { name: string }) {
-  const initials = name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
   return (
     <span aria-hidden="true" className="inline-flex size-9 flex-none items-center justify-center rounded-full bg-accent-soft text-[0.8125rem] font-semibold text-primary">
-      {initials}
+      {initials(name)}
     </span>
   );
 }

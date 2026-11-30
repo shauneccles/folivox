@@ -51,14 +51,12 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
       ) : entries.length === 0 ? (
         <p>{copy.queue.empty}</p>
       ) : (
-        <div role="region" aria-label={copy.queue.heading} tabIndex={0} className="rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
+        <div role="region" aria-label={copy.queue.heading} tabIndex={0} className="rounded-xl">
           {/* the roles keep table semantics under the display overrides */}
           <table role="table" className="block w-full">
             <thead role="rowgroup" className="sr-only">
               <tr role="row">
-                <th role="columnheader" scope="col">{copy.queue.person}</th>
                 <th role="columnheader" scope="col">{copy.queue.job}</th>
-                <th role="columnheader" scope="col">{copy.queue.made}</th>
                 <th role="columnheader" scope="col">{copy.queue.state}</th>
                 <th role="columnheader" scope="col">{copy.queue.actions}</th>
               </tr>
@@ -67,18 +65,28 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
               {entries.map((e) => {
                 const live = e.state === "waiting" || e.state === "running";
                 const named = `${e.person.name}: ${e.label}`;
+                const why = e.state === "error" && e.error ? e.error : null;
+                const more = why !== null || e.state === "running"; // the state takes a line of its own, under the job
                 return (
                   /* the roles keep table semantics under the display overrides */
                   <tr role="row" key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl bg-card-elevated p-4 shadow-elevated">
-                    <td role="cell" className="flex"><Avatar name={e.person.name} /></td>
-                    <th role="rowheader" scope="row" className="flex min-w-0 flex-1 basis-48 flex-col text-left font-normal">
-                      <span className="font-serif text-base font-medium">{e.label}</span>
-                      <small className="text-[0.8125rem] text-muted-foreground">
-                        {e.person.name} · <span>{copy.make.madeAt(e.created)}</span>
-                      </small>
+                    <th role="rowheader" scope="row" className="flex min-w-0 flex-1 basis-48 items-center gap-3 text-left font-normal">
+                      <Avatar name={e.person.name} />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="font-serif text-base font-medium">{e.label}</span>
+                        <small className="text-[0.8125rem] text-muted-foreground">
+                          {e.person.name} · <span>{copy.make.madeAt(e.created)}</span>
+                        </small>
+                      </span>
                     </th>
-                    <td role="cell" className="flex">
+                    <td role="cell" className={more ? "order-last flex basis-full flex-wrap items-center gap-x-3 gap-y-2" : "flex"}>
                       <span className={`${PILL} ${pillColours(e.state)}`}>{copy.queue.states[e.state]}</span>
+                      {why !== null ? <span className="min-w-0 flex-1 text-sm text-destructive">{why}</span> : null}
+                      {e.state === "running" ? (
+                        <div className="min-w-40 flex-1">
+                          <Progress label={copy.make.making(null)} value={share(e.job?.done_chars, e.job?.total_chars) ?? undefined} />
+                        </div>
+                      ) : null}
                     </td>
                     <td role="cell" className="flex flex-wrap items-center gap-2">
                       {(e.state === "error" || e.state === "cancelled") && me && e.pid === me.id ? (
@@ -97,14 +105,6 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
                         </button>
                       )}
                     </td>
-                    {e.state === "error" && e.error ? (
-                      <td role="cell" className="basis-full text-sm text-destructive">{e.error}</td>
-                    ) : null}
-                    {e.state === "running" ? (
-                      <td role="cell" className="basis-full">
-                        <Progress label={copy.make.making(null)} value={share(e.job?.done_chars, e.job?.total_chars) ?? undefined} />
-                      </td>
-                    ) : null}
                   </tr>
                 );
               })}

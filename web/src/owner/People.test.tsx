@@ -87,9 +87,24 @@ describe("People", () => {
     expect(within(screen.getByRole("row", { name: /Gina/ })).getByText("G").getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("keeps its column headers for screen readers", async () => {
+  it("keeps its column headers for screen readers, one for each cell of a row", async () => {
     page(fake());
     expect(await screen.findByRole("columnheader", { name: copy.people.readers })).toBeTruthy();
+    const headers = screen.getAllByRole("columnheader");
+    for (const name of [/Gina/, /Olly/]) {
+      const row = screen.getByRole("row", { name });
+      expect([...within(row).getAllByRole("rowheader"), ...within(row).getAllByRole("cell")]).toHaveLength(headers.length);
+    }
+  });
+
+  it("each row says when the person joined", async () => {
+    const at = new Date();
+    at.setMonth(10, 28);
+    page(fake({ people: async () => [OWNER_ROW, person({ created: at.getTime() / 1000 })] }));
+    const row = await screen.findByRole("row", { name: /Gina/ });
+    expect(within(row).getByText("Joined 28 Nov")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Joined" })).toBeTruthy();
+    expect(copy.people.joined(new Date(2025, 0, 3).getTime() / 1000, new Date(2026, 10, 30).getTime())).toBe("Joined 3 Jan 2025");
   });
 
   it("invite shows link once with copy", async () => {
@@ -418,11 +433,26 @@ describe("links are not kept", () => {
 });
 
 describe("Queue", () => {
-  it("each queue entry shows the person's initials, hidden from screen readers", async () => {
+  it("each queue entry shows the person's initials in its row header, hidden from screen readers", async () => {
     page(fake({ queue: async () => [entry({ person: { id: "g1", name: "Gina Rossi" } })] }), <Queue pollMs={20} />);
     const row = await screen.findByRole("row", { name: /Gina Rossi/ });
-    const initials = within(row).getByText("GR");
+    const initials = within(within(row).getByRole("rowheader")).getByText("GR");
     expect(initials.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("has one column header for each cell of every row", async () => {
+    page(fake({ queue: async () => [
+      entry({ id: "a", state: "waiting" }),
+      entry({ id: "b", state: "running", person: { id: "g2", name: "Hal" } }),
+      entry({ id: "c", state: "error", error: "Out of memory.", person: { id: "o", name: "Olly" } }),
+    ] }), <Queue pollMs={20} />);
+    await screen.findByRole("row", { name: /Hal/ });
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(headers).toEqual([copy.queue.job, copy.queue.state, copy.queue.actions]);
+    for (const name of [/Gina/, /Hal/, /Olly/]) {
+      const row = screen.getByRole("row", { name });
+      expect([...within(row).getAllByRole("rowheader"), ...within(row).getAllByRole("cell")]).toHaveLength(headers.length);
+    }
   });
 
   it("a running queue entry has a progress bar, determinate when the job's counts are known", async () => {

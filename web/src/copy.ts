@@ -1,4 +1,13 @@
 // Every word the page shows lives here, so a translation can replace this file later.
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** A day (`d`), with its year only when it isn't this year's: "28 Nov", "3 Jan 2025". */
+function day(d: Date, today: Date): string {
+  const year = d.getFullYear() === today.getFullYear() ? "" : ` ${d.getFullYear()}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
+}
+
 export const copy = {
   title: "Folivox",
   tagline: "Turn a book into an audiobook.",
@@ -223,9 +232,7 @@ export const copy = {
       const today = new Date(now);
       const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
       if (d.toDateString() === today.toDateString()) return `today ${time}`;
-      const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
-      const year = d.getFullYear() === today.getFullYear() ? "" : ` ${d.getFullYear()}`;
-      return `${d.getDate()} ${month}${year}, ${time}`;
+      return `${day(d, today)}, ${time}`;
     },
   },
   scheme: { toDark: "Switch to dark", toLight: "Switch to light" },
@@ -256,6 +263,10 @@ export const copy = {
     newLinkFor: (name: string) => `New link for ${name}`,
     newLinkNote: "Makes a new one-time link; the old one stops working.",
     allReaders: "All readers",
+    /** When someone joined (`created`: seconds since 1970): "Joined 28 Nov", "Joined 3 Jan 2025"; with no date, the
+     *  column's name. */
+    joined: (created?: number, now: number = Date.now()) =>
+      created === undefined ? "Joined" : `Joined ${day(new Date(created * 1000), new Date(now))}`,
     remove: "Remove",
     removeFor: (name: string) => `Remove ${name}`,
     removeHeading: "Remove access",
@@ -303,7 +314,6 @@ export const copy = {
   queue: {
     heading: "Everyone's jobs",
     empty: "Nothing is waiting or running.",
-    person: "Person",
     job: "Job",
     state: "State",
     actions: "Actions",
@@ -313,7 +323,6 @@ export const copy = {
     removeText: "Remove",
     removeHeading: "Remove these voices?",
     takesLost: "Their takes will be lost.",
-    made: "Made",
     states: {
       waiting: "Waiting",
       running: "Running",

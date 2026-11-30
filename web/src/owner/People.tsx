@@ -19,11 +19,12 @@ const settingsOf = (p: Template): Template => ({
   allowance_usd: p.allowance_usd, allowance_period: p.allowance_period, deliver_abs: p.deliver_abs,
 });
 
-/** One value of a person's row, with its small column name above (the column header already names it for screen readers). */
-function Cell({ label, children }: { label: string; children: ReactNode }) {
+/** One value of a person's row, with its small column name above (the column header already names it for screen
+ *  readers). With no label the line stays, empty, so the values line up. */
+function Cell({ label, children }: { label?: string; children: ReactNode }) {
   return (
-    <td role="cell" className="flex min-w-24 flex-col text-sm">
-      <span aria-hidden="true" className="text-xs font-medium text-muted-foreground">{label}</span>
+    <td role="cell" className="flex min-w-0 flex-col text-sm">
+      <span aria-hidden="true" className="min-h-4 text-xs font-medium text-muted-foreground">{label}</span>
       {children}
     </td>
   );
@@ -114,7 +115,7 @@ export function People() {
       ) : people.length === 0 ? (
         <p>{copy.people.empty}</p>
       ) : (
-        <div role="region" aria-label={copy.people.list} tabIndex={0} className="rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
+        <div role="region" aria-label={copy.people.list} tabIndex={0} className="rounded-xl">
           <p id="new-link-note" className="sr-only">{copy.people.newLinkNote}</p>
           {/* the roles keep table semantics under the display overrides */}
           <table role="table" className="block w-full">
@@ -125,22 +126,25 @@ export function People() {
                 <th role="columnheader" scope="col">{copy.people.canDescribe}</th>
                 <th role="columnheader" scope="col">{copy.people.allowance}</th>
                 <th role="columnheader" scope="col">{copy.people.deliver}</th>
+                <th role="columnheader" scope="col">{copy.people.joined()}</th>
                 <th role="columnheader" scope="col">{copy.people.actions}</th>
               </tr>
             </thead>
             <tbody role="rowgroup" className="grid gap-3">
               {people.map((p) => (
-                /* the roles keep table semantics under the display overrides */
-                <tr role="row" key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl bg-card-elevated p-4 shadow-elevated">
-                  <th role="rowheader" scope="row" className="flex min-w-40 flex-1 basis-48 items-center gap-3 text-left font-normal">
+                /* the roles keep table semantics under the display overrides; from sm up the name and the actions share
+                   the first line and the facts sit under them, in an even grid */
+                <tr role="row" key={p.id} className="grid grid-cols-1 items-start gap-x-6 gap-y-3 rounded-xl bg-card-elevated p-4 shadow-elevated sm:grid-cols-2 lg:grid-cols-5">
+                  <th role="rowheader" scope="row" className="flex min-h-9 min-w-0 items-center gap-3 text-left font-normal sm:row-start-1 lg:col-span-3">
                     <Avatar name={p.name} />
-                    <span className="font-semibold">{p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}</span>
+                    <span className="min-w-0 font-semibold">{p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}</span>
                   </th>
                   <Cell label={copy.people.readers}>{readersOf(p)}</Cell>
                   <Cell label={copy.people.canDescribe}>{yesNo(p.may_design)}</Cell>
                   <Cell label={copy.people.allowance}>{p.role === "owner" ? copy.people.noLimit : copy.people.allowanceLine(p.allowance_usd, p.allowance_period, p.spent)}</Cell>
                   <Cell label={copy.people.deliver}>{yesNo(p.deliver_abs)}</Cell>
-                  <td role="cell" className="flex flex-wrap items-center gap-2">
+                  <Cell>{copy.people.joined(p.created)}</Cell>
+                  <td role="cell" className="flex flex-wrap items-center gap-2 max-sm:empty:hidden sm:row-start-1 sm:justify-end lg:col-span-2">
                     {p.role === "owner" ? null : (
                       <>
                         <button type="button" className={button.secondarySmall} aria-label={copy.people.editFor(p.name)} onClick={() => { acting(); setEditing(p); }}>{copy.people.edit}</button>
