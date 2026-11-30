@@ -1,16 +1,41 @@
-"""The two routes of the "Words to check" section: the list a book needs, and one word's saying."""
+"""The routes of the "Words to check" section: the list a book needs, one word's saying, and a word's clip.
+
+A clip is made by the lane (cliplane.py); these routes hold what the lane does not know: whose clip it is, how many a
+guest has made lately, and the money a paid clip takes from the allowance (held when it is asked for, settled at what
+it cost when it ends, given back when it ends otherwise).
+"""
 from __future__ import annotations
 
 import asyncio
+import math
+import threading
+import time
+from dataclasses import asdict
+from pathlib import Path
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
-from folivox.ui import words
+from folivox.providers import ProviderError
+from folivox.ui import cliplane, preflight, v2_routes, words
+from folivox.ui.allowance import OverAllowance
+from folivox.ui.capabilities import engine_caps
 from folivox.ui.ownership import require
+from folivox.ui.people import OWNER_ID, Person
+from folivox.ui.sessions import person_of
 
 CLIP_ESTIMATE_CHARS = 20  # the length a word's clip is priced at
+RATE = 30  # clips a guest's local reader makes in WINDOW seconds
+WINDOW = 600.0
+CLIP_CAP_USD = 0.25  # what a guest may spend a calendar month hearing words with paid readers
+INLINE_WAIT = 15.0  # seconds a request waits for its clip before answering 202
+CLIP_PREFIX = "Clip: "  # what a clip's ledger entry starts with
+MIN_CLIP_USD = 0.0001  # a paid clip is never free in the books: the provider's price rounds a word down to nothing
+TOO_MANY = "That's a lot of clips. Try again in a minute."
+CLIP_FAILED = "Couldn't make this clip. Try again."
+CLIP_CAP_REACHED = "You've used this month's $0.25 for hearing words with paid readers."
+clock = time.monotonic  # tests move it
 
 
 def routes(ApiError, state) -> list[Route]:
@@ -72,5 +97,196 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError(str(e), 400) from None
         return JSONResponse(out)
 
+    # ---- clips ------------------------------------------------------------------------------------------------------
+    lane = state.lane
+    book_lock = threading.RLock()  # held from a clip's submit until its bookkeeping is registered: its hooks wait
+    infos: dict[str, dict] = {}  # clip id -> {"rid": a held reservation or None, "limited": counts to the rate}
+    cached: set[str] = set()  # clips that were already made: they ended without starting
+    made: dict[str, list[float]] = {}  # person id -> when each of their rate-limited clips began
+
+    def on_start(clip) -> None:
+        with book_lock:
+            info = infos.get(clip.id)
+            if info is not None and info["limited"]:
+                made.setdefault(clip.pid, []).append(clock())
+
+    def on_end(clip) -> None:
+        with book_lock:
+            info = infos.pop(clip.id, None)
+            if info is None:
+                cached.add(clip.id)  # a cached clip ends with no start: nothing was held, nothing is counted
+                if len(cached) > 2000:
+                    cached.intersection_update(c for c in list(cached) if lane.get(c) is not None)
+            elif info["rid"]:
+                if clip.state == "done":
+                    state.ledger.settle(info["rid"], max(clip.usd, MIN_CLIP_USD))
+                else:
+                    state.ledger.release(info["rid"])
+        if clip.state == "done" and clip.as_written:
+            words.mark_heard(state.data_dir, clip.book_id, clip.word)
+
+    lane.on_start, lane.on_end = on_start, on_end
+
+    def clip_options(person: Person, book_id: str, engine: str, voice: str):
+        """The options a clip is made with, as a preview of the book would be, with its voice's id and stamp."""
+        options = preflight.applicable_options(engine, {"qa": False, "speed": 1.0, "takes": 1})
+        options.update({"tts": engine, "qa": False, "speed": 1.0, "takes": 1})
+        local = engine_caps(engine).local
+        if not local:
+            from folivox.tts.cloud import generator_class
+
+            options["tts_voice"] = voice  # an online engine's voice is the provider's, not a catalog voice
+            models = generator_class(engine).models  # the model the estimate prices: asking the provider takes a call
+            if models:
+                options["tts_model"] = models[0]["id"]
+        body = {"book_id": book_id, "voice": voice if local else "", "chapters": [], "options": options,
+                "acknowledged": True}  # a word sent to a provider is capped and billed to the person's allowance
+        opts = state.core.build_options(body, state.book(book_id), "preview")
+        stamp = voice
+        if local:
+            try:
+                stamp = cliplane.file_stamp(opts.voice_wav) if opts.voice_wav else ""
+            except OSError:
+                stamp = ""
+        return opts, voice, stamp
+
+    def wait_of(pid: str) -> int | None:
+        """Whole seconds until the oldest rate-limited clip of this person leaves the window (None: not limited)."""
+        now = clock()
+        with book_lock:
+            recent = [t for t in made.get(pid, ()) if t > now - WINDOW]
+            made[pid] = recent
+            return max(1, math.ceil(recent[0] + WINDOW - now)) if len(recent) >= RATE else None
+
+    def checked(person: Person, body: dict):
+        """Everything a clip asks for, checked: the word, say, reader and voice. Raises ApiError."""
+        try:
+            word = words.check_word(body["word"] if isinstance(body.get("word"), str) else "")
+            say = body.get("say")
+            if say is not None and not isinstance(say, str):
+                raise ApiError("say must be text", 400)
+            say = (say or "").strip()
+            if say:
+                words.check_say(word, say)
+        except words.WordError as e:
+            raise ApiError(str(e), 400) from None
+        owner = person.id == OWNER_ID
+        engine = str(body.get("engine") or person.default_engine)
+        voice = str(body.get("voice") or "")
+        if not owner and engine not in person.engines:
+            raise ApiError(preflight.ENGINE_NOT_ALLOWED, 403)
+        try:
+            caps = engine_caps(engine)
+        except ProviderError:
+            raise ApiError(preflight.ENGINE_NOT_INSTALLED_OWNER if owner else preflight.ENGINE_NOT_INSTALLED,
+                           412) from None
+        env = preflight.studio_env(state)
+        why = preflight.readiness(person, caps, env)
+        if why:
+            raise ApiError(why, 412)
+        if caps.local:
+            entry = env.voice(person, voice) if voice else None
+            if entry is None:
+                raise ApiError("Not found", 404)
+            why = env.voice_reason(entry, engine)
+            if why:
+                raise ApiError(why, 409)
+        elif not voice:
+            raise ApiError(cliplane.NO_VOICE, 400)
+        elif not owner and env.saved_voice(engine, voice):
+            raise ApiError(preflight.OWNERS_CLOUD_VOICE, 409)
+        return word, say or None, engine, caps, voice
+
+    def start_clip(person: Person, body: dict):
+        """A clip asked for: a JSON error answer, or the clip made (or found made) and submitted."""
+        word, say, engine, caps, voice = checked(person, body)
+        bid = str(body.get("book_id") or "")
+        entry = state.book(bid)
+        opts, voice_id, stamp = clip_options(person, bid, engine, voice)
+        req = cliplane.ClipRequest(person.id, bid, word, say, opts, voice_id, stamp, entry["book"].lang)
+        prep = lane.prepare(req)
+        guest = person.id != OWNER_ID
+        rid, limited = None, False
+        if prep.cached is None:
+            if caps.local:
+                limited = guest
+                retry = wait_of(person.id) if guest else None
+                if retry is not None:
+                    return JSONResponse({"error": TOO_MANY}, status_code=429, headers={"Retry-After": str(retry)})
+            else:
+                from folivox.tts import cost
+
+                usd = cost.estimate_with(engine, len(prep.text.text), {"takes": 1, "qa": False}).get("usd")
+                usd = max(MIN_CLIP_USD, math.ceil(usd * 10_000 - 1e-6) / 10_000) if usd is not None else 0.0
+                if guest and state.ledger.month_spend(person, CLIP_PREFIX) + usd > CLIP_CAP_USD + 1e-9:
+                    problem = preflight.Problem("clip_cap", CLIP_CAP_REACHED, True, None)
+                    return JSONResponse({"problems": [asdict(problem)]}, status_code=422)
+                try:  # the owner holds nothing: the clip's cost is recorded when it ends
+                    rid = state.ledger.reserve(person, usd if guest else 0.0, f"{CLIP_PREFIX}{word}")
+                except OverAllowance as e:
+                    return JSONResponse({"problems": [asdict(preflight.over_allowance(usd, e.left))]},
+                                        status_code=422)
+        try:
+            with book_lock:
+                clip = lane.submit(req, prep)
+                if clip.id not in cached:
+                    infos[clip.id] = {"rid": rid, "limited": limited}
+        except BaseException as e:
+            if rid:
+                state.ledger.release(rid)
+            if isinstance(e, cliplane.ClipError):
+                raise ApiError(str(e), 503) from None
+            raise
+        return clip
+
+    def item(clip, person: Person) -> dict:
+        out: dict = {"clip_id": clip.id, "state": clip.state}
+        if clip.state == "done":
+            out.update(url=f"/api/v2/clips/{clip.id}/audio", cached=clip.id in cached)
+        elif clip.state == "error":
+            out["error"] = clip.error if clip.error == cliplane.BUSY or person.id == OWNER_ID else CLIP_FAILED
+        elif clip.state in ("waiting", "making"):
+            out["wait"] = {"reason": clip.reason, "seconds": clip.seconds}
+        return out
+
+    def clip_of(request: Request):
+        clip = lane.get(request.path_params["clip_id"])
+        person = person_of(request)
+        if clip is None or (person.id != OWNER_ID and clip.pid != person.id):
+            raise ApiError("Not found", 404)
+        return clip
+
+    async def post_clip(request: Request):
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ApiError("The request body must be a JSON object", 400)
+        require(request, "book", str(body.get("book_id") or ""))
+        person = person_of(request)
+        clip = await asyncio.to_thread(start_clip, person, body)
+        if isinstance(clip, JSONResponse):
+            return clip
+        await asyncio.to_thread(clip.done.wait, INLINE_WAIT)
+        return JSONResponse(item(clip, person), status_code=200 if clip.done.is_set() else 202)
+
+    async def get_clip(request: Request):
+        return JSONResponse(item(clip_of(request), person_of(request)))
+
+    async def clip_audio(request: Request):
+        clip = clip_of(request)
+        if clip.state != "done":
+            raise ApiError(v2_routes.NOT_READY, 409)
+        if clip.path is None or not Path(clip.path).exists():
+            raise ApiError("Not found", 404)
+        return FileResponse(clip.path, media_type="audio/flac", headers={"Cache-Control": "private, max-age=86400"})
+
+    async def delete_clip(request: Request):
+        clip = clip_of(request)
+        await asyncio.to_thread(lane.cancel, clip.id)
+        return JSONResponse(item(clip, person_of(request)))
+
     return [Route("/api/v2/books/{book_id}/words", get_words),
-            Route("/api/v2/books/{book_id}/words/{word}", put_word, methods=["PUT"])]
+            Route("/api/v2/books/{book_id}/words/{word}", put_word, methods=["PUT"]),
+            Route("/api/v2/clips", post_clip, methods=["POST"]),
+            Route("/api/v2/clips/{clip_id}", get_clip, methods=["GET"]),
+            Route("/api/v2/clips/{clip_id}", delete_clip, methods=["DELETE"]),
+            Route("/api/v2/clips/{clip_id}/audio", clip_audio, methods=["GET"])]

@@ -43,6 +43,7 @@ from folivox.ui import (
     words_routes,
 )
 from folivox.ui.allowance import Ledger
+from folivox.ui.cliplane import ClipLane
 from folivox.ui.core import StudioCore
 from folivox.ui.jobs import JobManager, chapter_files
 from folivox.ui.ownership import Owners
@@ -514,6 +515,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
 
     state.manager.on_done = job_done
     state.queue = JobQueue(state.manager, state.data_dir / "queue.json")  # its worker starts with the server
+    state.lane = ClipLane(state.data_dir, state.manager, synth=services.get("clips"))
+    state.manager.before_start = state.lane.handoff
     extra_done.append(state.queue.job_done)
     # money held by a job that died with the server goes back, and an ended render that never settled (the server
     # died before, or the settle failed) settles now at what it recorded; only the waiting entries (the renders that
@@ -2215,6 +2218,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         state.queue.stop()  # before the jobs are cancelled: no waiting entry starts in their place
         cancel_all()
         state.manager.stop_all()
+        state.lane.close()
         state.queue.drain()  # a stopped render is kept to resume, with what it spent; what ended settles now
         end = time.time() + 8
         for t in getattr(state, "markup_tasks", {}).values():

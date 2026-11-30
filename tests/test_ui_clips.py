@@ -1,0 +1,302 @@
+"""Clips on /api/v2: a word spoken on its own, a guest's limits, and what a paid clip costs."""
+from __future__ import annotations
+
+import string
+import threading
+import time
+
+import numpy as np
+import pytest
+
+pytest.importorskip("starlette")
+pytest.importorskip("multipart")
+import test_ui_v2_jobs as jobs  # noqa: E402
+from test_ui_v2_jobs import EN_VOICE, OWNER, studio, until  # noqa: E402, F401
+from test_ui_words import MYSTERY, lecture, row  # noqa: E402
+
+from folivox import voices as catalog  # noqa: E402
+from folivox.tts import native  # noqa: E402
+from folivox.ui import capabilities, cliplane, preflight, v2_routes, words, words_routes  # noqa: E402
+
+
+class Synth:
+    """The injected reader: a 0.4 s tone at 24 kHz, 0.002 USD for a paid reader. It can be held, or made to fail."""
+
+    def __init__(self):
+        self.gate, self.started, self.seen, self.fail, self.cost = threading.Event(), threading.Event(), [], None, 0.002
+        self.gate.set()
+
+    def __call__(self, req, text):
+        self.seen.append((req.word, req.say, text.text))
+        self.started.set()
+        if not self.gate.wait(10):
+            raise RuntimeError("the test never released the reader")
+        if self.fail is not None:
+            raise self.fail
+        t = np.arange(int(0.4 * 24000)) / 24000
+        tone = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+        return tone, 24000, (self.cost if req.opts.tts == "openai" else 0.0)
+
+    def hold(self):
+        self.gate.clear()
+        self.started.clear()
+
+
+@pytest.fixture
+def synth():
+    return Synth()
+
+
+@pytest.fixture
+def clips(studio, synth, monkeypatch):  # noqa: F811 — the jobs studio, whose app is made with the injected reader
+    real = jobs.create_app
+    monkeypatch.setattr(jobs, "create_app", lambda **kw: real(**kw, services={"clips": synth}))
+    studio.app, studio.owner = studio.make()
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 5.0)
+    return studio
+
+
+def post(c, bid, word="Ahriman", say=None, engine="cosyvoice3", voice=EN_VOICE, headers=None):
+    return c.post("/api/v2/clips", json={"book_id": bid, "word": word, "say": say, "engine": engine, "voice": voice},
+                  headers=headers or {})
+
+
+def paid_guest(s, name="Ann", usd=5.0):
+    return s.guest(name, engines=["cosyvoice3", "openai"], allowance_usd=usd)
+
+
+def letters(n):
+    """n different words that are only letters."""
+    return ["Zed" + a + b for a in string.ascii_lowercase for b in string.ascii_lowercase][:n]
+
+
+def test_a_guest_hears_a_word_and_it_is_marked_heard(clips):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    assert row(ann, bid, "Ahriman")["heard"] is False
+    r = post(ann, bid)
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["state"] == "done" and got["cached"] is False and got["url"] == f"/api/v2/clips/{got['clip_id']}/audio"
+    audio = ann.get(got["url"])
+    assert audio.status_code == 200 and audio.headers["content-type"] == "audio/flac"
+    assert audio.headers["cache-control"] == "private, max-age=86400" and audio.content[:4] == b"fLaC"
+    assert row(ann, bid, "Ahriman")["heard"] is True
+    again = post(ann, bid).json()
+    assert again["state"] == "done" and again["cached"] is True
+
+
+def test_a_clip_with_say_it_like_is_not_marked_heard(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    assert post(ann, bid, say="Ahrimun").status_code == 200
+    assert synth.seen[0][1] == "Ahrimun"
+    assert row(ann, bid, "Ahriman")["heard"] is False
+
+
+def test_a_slow_clip_answers_202_with_why_then_finishes(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    bid = clips.book(ann)
+    synth.hold()
+    r = post(ann, bid)
+    assert r.status_code == 202, r.text
+    got = r.json()
+    assert got["state"] in ("waiting", "making") and set(got["wait"]) == {"reason", "seconds"}
+    synth.gate.set()
+    until(lambda: ann.get(f"/api/v2/clips/{got['clip_id']}").json()["state"] == "done")
+    done = ann.get(f"/api/v2/clips/{got['clip_id']}").json()
+    assert done["url"] == f"/api/v2/clips/{got['clip_id']}/audio" and "wait" not in done
+
+
+def test_the_audio_is_not_ready_before_the_clip_is_done(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    synth.hold()
+    cid = post(ann, clips.book(ann)).json()["clip_id"]
+    r = ann.get(f"/api/v2/clips/{cid}/audio")
+    assert r.status_code == 409 and r.json() == {"error": v2_routes.NOT_READY}
+    synth.gate.set()
+
+
+CLIP_ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/audio")]  # for the 404 matrix of test_ui_v2_routes
+
+
+def test_a_clip_is_its_askers(clips):
+    ann, _ = clips.guest()
+    bob, _ = clips.guest("Bob")
+    cid = post(ann, clips.book(ann)).json()["clip_id"]
+    for method, suffix in CLIP_ROUTES:
+        assert bob.request(method, f"/api/v2/clips/{cid}{suffix}").status_code == 404
+    assert clips.owner.get(f"/api/v2/clips/{cid}", headers=OWNER).status_code == 200
+    assert clips.owner.get(f"/api/v2/clips/{cid}/audio", headers=OWNER).status_code == 200
+    assert clips.owner.delete(f"/api/v2/clips/{cid}", headers=OWNER).status_code == 200
+    assert ann.get("/api/v2/clips/nothing").status_code == 404
+
+
+def test_thirty_clips_in_ten_minutes_then_429(clips, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(words_routes, "clock", lambda: now[0])
+    ann, _ = clips.guest()
+    bid = clips.book(ann)
+    names = letters(32)
+    for w in names[:30]:
+        assert post(ann, bid, w).status_code == 200
+    r = post(ann, bid, names[30])
+    assert r.status_code == 429 and r.json() == {"error": words_routes.TOO_MANY} and r.headers["retry-after"] == "600"
+    now[0] += 100
+    assert post(ann, bid, names[30]).headers["retry-after"] == "500"
+    again = post(ann, bid, names[0])  # a clip already made costs nothing and is not counted
+    assert again.status_code == 200 and again.json()["cached"] is True
+    now[0] += 501
+    assert post(ann, bid, names[30]).status_code == 200
+    owner_bid = clips.book(clips.owner, OWNER)
+    for w in ("Own" + n for n in letters(33)):
+        assert post(clips.owner, owner_bid, w, headers=OWNER).status_code == 200
+
+
+def test_a_cached_clip_settles_nothing_and_counts_for_nothing(clips):
+    ann, ann_p = paid_guest(clips)
+    bid = clips.book(ann)
+    r = post(ann, bid, engine="openai", voice="alloy")
+    assert r.status_code == 200, r.text
+    assert r.json()["cached"] is False
+    spent = clips.ui.ledger.spent(ann_p)
+    assert spent == pytest.approx(0.002)
+    for _ in range(35):
+        assert post(ann, bid, engine="openai", voice="alloy").json()["cached"] is True
+    assert clips.ui.ledger.open_reservations() == [] and clips.ui.ledger.spent(ann_p) == pytest.approx(spent)
+    assert post(ann, bid).json()["cached"] is False
+    for _ in range(35):
+        assert post(ann, bid).json()["cached"] is True
+    for w in letters(29):
+        assert post(ann, bid, w).status_code == 200  # 30 made in all: the cached repeats were not counted
+    assert post(ann, bid, "Zedzzz").status_code == 429
+
+
+def test_quick_taps_keep_only_the_latest_clip(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    bid = clips.book(ann)
+    synth.hold()
+    a = post(ann, bid, "Alpha").json()
+    until(synth.started.is_set)
+    b = post(ann, bid, "Bravo").json()
+    c = post(ann, bid, "Charlie").json()
+    assert ann.get(f"/api/v2/clips/{b['clip_id']}").json()["state"] == "cancelled"
+    assert ann.get(f"/api/v2/clips/{c['clip_id']}").json()["state"] == "waiting"
+    synth.gate.set()
+    for x in (a, c):
+        until(lambda x=x: ann.get(f"/api/v2/clips/{x['clip_id']}").json()["state"] == "done")
+    assert [s[0] for s in synth.seen] == ["Alpha", "Charlie"]
+    for w in letters(28):  # 2 clips were made, so 28 more fit in the 30
+        assert post(ann, bid, w).status_code == 200
+    assert post(ann, bid, "Zedzzz").status_code == 429
+
+
+def test_a_superseded_paid_clip_gives_its_money_back(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, ann_p = paid_guest(clips)
+    bid = clips.book(ann)
+    synth.hold()
+    post(ann, bid, "Alpha", engine="openai", voice="alloy")
+    until(synth.started.is_set)
+    post(ann, bid, "Bravo", engine="openai", voice="alloy")
+    assert len(clips.ui.ledger.open_reservations()) == 2
+    c = post(ann, bid, "Charlie", engine="openai", voice="alloy").json()
+    assert sorted(r["what"] for r in clips.ui.ledger.open_reservations()) == ["Clip: Alpha", "Clip: Charlie"]
+    synth.gate.set()
+    until(lambda: ann.get(f"/api/v2/clips/{c['clip_id']}").json()["state"] == "done")
+    until(lambda: clips.ui.ledger.open_reservations() == [])
+    assert clips.ui.ledger.spent(ann_p) == pytest.approx(0.004)
+
+
+def test_paid_clips_spend_from_the_allowance_up_to_the_month_cap(clips):
+    ann, ann_p = paid_guest(clips)
+    bid = clips.book(ann)
+    assert post(ann, bid, engine="openai", voice="alloy").status_code == 200
+    assert clips.ui.ledger.open_reservations() == []
+    assert clips.ui.ledger.month_spend(ann_p, "Clip: ") == pytest.approx(0.002)
+    assert post(ann, bid, engine="openai", voice="alloy").json()["cached"] is True
+    assert clips.ui.ledger.month_spend(ann_p, "Clip: ") == pytest.approx(0.002)
+    clips.ui.ledger.settle(clips.ui.ledger.reserve(ann_p, 0.0, "Clip: Seeded"), 0.248)
+    r = post(ann, bid, "Brand", engine="openai", voice="alloy")
+    assert r.status_code == 422
+    assert r.json() == {"problems": [{"code": "clip_cap", "message": words_routes.CLIP_CAP_REACHED, "blocking": True,
+                                      "fix": None}]}
+    assert words_routes.CLIP_CAP_REACHED == "You've used this month's $0.25 for hearing words with paid readers."
+    assert post(ann, bid, "Brand").status_code == 200  # a local reader is not capped
+    owner = clips.ui.people.owner()
+    clips.ui.ledger.settle(clips.ui.ledger.reserve(owner, 0.0, "Clip: Seeded"), 0.5)
+    obook = clips.book(clips.owner, OWNER)
+    assert post(clips.owner, obook, engine="openai", voice="alloy", headers=OWNER).status_code == 200
+    assert clips.ui.ledger.open_reservations() == []
+
+
+def test_a_paid_clip_that_reports_no_cost_still_counts_for_the_cap(clips, synth):
+    ann, ann_p = paid_guest(clips)
+    synth.cost = 0.0
+    assert post(ann, clips.book(ann), engine="openai", voice="alloy").status_code == 200
+    assert clips.ui.ledger.month_spend(ann_p, "Clip: ") == pytest.approx(words_routes.MIN_CLIP_USD)
+
+
+def test_a_clip_never_spends_past_the_allowance(clips):
+    ann, ann_p = paid_guest(clips, usd=0.00001)
+    r = post(ann, clips.book(ann), engine="openai", voice="alloy")
+    assert r.status_code == 422
+    (problem,) = r.json()["problems"]
+    assert problem["code"] == "over_allowance" and problem["blocking"] is True
+    assert problem["message"].startswith("This would cost about")
+    assert clips.ui.ledger.open_reservations() == [] and clips.ui.ledger.spent(ann_p) == 0
+
+
+def test_what_a_clip_can_ask_for(clips, monkeypatch):
+    ann, _ = clips.guest(engines=["cosyvoice3", "fish-s2"])
+    bob, _ = clips.guest("Bob")
+    bid, bobs = clips.book(ann), clips.book(bob)
+    bad = [(post(ann, bid, ""), words.WORD_EMPTY), (post(ann, bid, "a" * 61), words.WORD_TOO_LONG),
+           (post(ann, bid, say="x" * 61), words.SAY_TOO_LONG)]
+    for r, message in bad:
+        assert r.status_code == 400 and r.json() == {"error": message}
+    assert post(ann, bobs).status_code == 404
+    assert post(ann, bid, voice="nothing-like-this").status_code == 404
+    r = post(ann, bid, engine="openai", voice="alloy")
+    assert r.status_code == 403 and r.json() == {"error": preflight.ENGINE_NOT_ALLOWED}
+    r = post(ann, bid, engine="fish-s2")
+    assert r.status_code == 412 and r.json() == {"error": preflight.ENGINE_NOT_INSTALLED}
+    monkeypatch.setattr(preflight, "readiness", lambda *a, **k: None)
+    why = capabilities.voice_reason(catalog.find(EN_VOICE), "fish-s2", clips.ui.owners)
+    assert why
+    r = post(ann, bid, engine="fish-s2")
+    assert r.status_code == 409 and r.json() == {"error": why}
+
+
+def test_a_guest_reads_a_failure_plainly(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann)
+    synth.fail = RuntimeError("CUDA error: out of memory")
+    cid = post(ann, bid).json()["clip_id"]
+    got = ann.get(f"/api/v2/clips/{cid}").json()
+    assert got["state"] == "error" and got["error"] == words_routes.CLIP_FAILED and "url" not in got
+    # the lane keeps only its own strings (the cause is in the log), and the owner reads the lane's
+    assert clips.owner.get(f"/api/v2/clips/{cid}", headers=OWNER).json()["error"] == cliplane.FAILED
+    synth.fail = native.Refused(503, "busy")
+    cid = post(ann, bid, "Another").json()["clip_id"]
+    assert ann.get(f"/api/v2/clips/{cid}").json()["error"] == cliplane.BUSY
+    assert clips.owner.get(f"/api/v2/clips/{cid}", headers=OWNER).json()["error"] == cliplane.BUSY
+
+
+def test_a_render_starts_only_after_the_clip_in_flight(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    synth.hold()
+    post(ann, clips.book(ann))
+    until(synth.started.is_set)
+    e = clips.queued(ann)
+    time.sleep(0.7)  # longer than the queue's re-check
+    # the queue marks it running as it begins to start it; the job itself waits for the clip
+    assert clips.entry(ann, e["id"])["job_id"] is None and clips.renders.seen == []
+    synth.gate.set()
+    clips.renders.go.set()
+    until(lambda: clips.state_of(ann, e["id"]) == "done")
+    assert len(clips.renders.seen) == 1

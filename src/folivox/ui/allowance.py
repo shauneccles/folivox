@@ -97,6 +97,15 @@ class Ledger:
         with self._lock:
             return self._spent(person)
 
+    def month_spend(self, person: Person, prefix: str) -> float:
+        """The USD of this person's entries whose `what` starts with `prefix` in the current calendar month, open
+        reservations included (whatever the person's allowance period)."""
+        now = time.localtime(self.clock())
+        with self._lock:
+            return sum(e["usd"] for e in self._entries.values()
+                       if e["pid"] == person.id and e["what"].startswith(prefix)
+                       and time.localtime(e["ts"])[:2] == now[:2])
+
     def reserve(self, person: Person, usd: float, what: str) -> str:
         with self._lock:
             if person.role != "owner":

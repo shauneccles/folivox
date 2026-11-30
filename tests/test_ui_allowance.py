@@ -152,3 +152,17 @@ def test_reap_releases_only_unlisted_open(tmp_path):
     assert led.spent(g) == pytest.approx(1.0)
     assert Ledger(p).left(g) == pytest.approx(7.0)
     assert led.reap({kept}) == 0
+
+
+def test_month_spend_counts_this_months_entries_with_the_prefix_and_what_is_held(tmp_path):
+    _, g = _guest(tmp_path, usd=5.0, period="once")
+    now = [_at(2026, 11, 15)]
+    led = Ledger(tmp_path / "spend.json", clock=lambda: now[0])
+    led.settle(led.reserve(g, 0.1, "Clip: Ahriman"), 0.1)
+    led.settle(led.reserve(g, 1.0, "A book"), 1.0)  # another prefix
+    led.reserve(g, 0.05, "Clip: Lucifer")  # held: counted
+    assert led.month_spend(g, "Clip: ") == pytest.approx(0.15)
+    now[0] = _at(2026, 12, 2)
+    assert led.month_spend(g, "Clip: ") == 0  # last month's are not
+    led.settle(led.reserve(g, 0.2, "Clip: Golgotha"), 0.2)
+    assert led.month_spend(g, "Clip: ") == pytest.approx(0.2)
