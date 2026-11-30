@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, ApiProvider, type Api } from "../api/client";
 import type { EngineCaps, Entry, Me, Person, Template, Voice } from "../api/types";
@@ -669,7 +669,7 @@ describe("Queue", () => {
     const failed = entry({ id: "e4", label: "Emma", state: "error", error: "Boom.", person: { id: "g2", name: "Hal" }, created: at.getTime() / 1000 });
     const done = entry({ id: "e3", label: "Dracula", state: "done", person: { id: "o", name: "Olly" } });
     const removeJob = vi.fn(async () => { gone = true; });
-    page(fake({ queue: async () => (gone ? [failed] : [failed, done]), removeJob }), <Queue pollMs={20} />);
+    page(fake({ queue: async () => (gone ? [failed] : [failed, done]), removeJob }), <Queue pollMs={20} undoMs={50} />);
     const hal = await screen.findByRole("row", { name: /Hal/ });
     const why = within(hal).getByText(copy.failure.unknown);
     expect(why.className).not.toContain("text-destructive");
@@ -710,6 +710,44 @@ describe("Queue", () => {
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));
     await waitFor(() => expect(screen.getAllByRole("row", { name: /Olly/ })).toHaveLength(1));
     expect(within(screen.getByRole("row", { name: /Olly/ })).getByText(copy.queue.states.waiting)).toBeTruthy();
+  });
+
+  it("Remove waits with Undo, as Your audiobooks does, and Undo keeps the entry", async () => {
+    const done = entry({ id: "e3", label: "Dracula", state: "done", person: { id: "g2", name: "Hal" } });
+    const removeJob = vi.fn(async () => {});
+    page(fake({ queue: async () => [done], removeJob }), <Queue pollMs={20} undoMs={50} />);
+    fireEvent.click(await screen.findByRole("button", { name: copy.queue.remove("Hal: Dracula") }));
+    expect(await screen.findByText(copy.make.removed("Hal: Dracula"))).toBeTruthy();
+    const undo = screen.getByRole("button", { name: copy.make.undoFor("Hal: Dracula") });
+    await waitFor(() => expect(document.activeElement).toBe(undo));
+    fireEvent.click(undo);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(removeJob).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: copy.queue.remove("Hal: Dracula") })).toBeTruthy();
+  });
+
+  it("a removal in the queue is carried out once the Undo time passes, or at once when the page goes", async () => {
+    let listed = [entry({ id: "e3", label: "Dracula", state: "error", error: "Boom.", person: { id: "g2", name: "Hal" } })];
+    const removeJob = vi.fn(async (id: string) => { listed = listed.filter((e) => e.id !== id); });
+    page(fake({ queue: async () => listed, removeJob }), <Queue pollMs={20} undoMs={50} />);
+    fireEvent.click(await screen.findByRole("button", { name: copy.queue.remove("Hal: Dracula") }));
+    expect(removeJob).not.toHaveBeenCalled();
+    await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));
+    await waitFor(() => expect(screen.queryByText(copy.make.removed("Hal: Dracula"))).toBeNull());
+    cleanup();
+    const stopped = entry({ id: "e4", label: "Emma", state: "cancelled", person: { id: "g2", name: "Hal" } });
+    const view = page(fake({ queue: async () => [stopped], removeJob }), <Queue pollMs={20} undoMs={60_000} />);
+    fireEvent.click(await screen.findByRole("button", { name: copy.queue.remove("Hal: Emma") }));
+    await screen.findByText(copy.make.removed("Hal: Emma"));
+    view.unmount();
+    expect(removeJob).toHaveBeenCalledWith("e4");
+  });
+
+  it("a finished entry whose file is gone says so, as Your audiobooks does", async () => {
+    page(fake({ queue: async () => [entry({ state: "done", missing: true })] }), <Queue pollMs={20} />);
+    const row = await screen.findByRole("row", { name: /Gina/ });
+    expect(within(row).getByText(copy.make.fileGone)).toBeTruthy();
+    expect(within(row).queryByText(copy.queue.states.done)).toBeNull();
   });
 
   it("asks the queue again", async () => {

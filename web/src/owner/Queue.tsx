@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { useApi } from "../api/client";
 import type { Entry } from "../api/types";
@@ -10,10 +10,11 @@ import { button } from "../shell/buttons";
 import { Progress } from "../shell/Progress";
 import { Avatar, PILL, pillColours, share } from "../shell/status";
 import { Failure } from "../shell/Failure";
-import { failureText, libraryOrder, TryAgain } from "../studio/Audiobooks";
+import { failureText, libraryOrder, TryAgain, UNDO_MS, UndoRemove, useUndoRemove } from "../studio/Audiobooks";
 
-/** Everyone's jobs, asked for every couple of seconds. The owner may try their own failed or stopped entries again. */
-export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
+/** Everyone's jobs, asked for every couple of seconds. The owner may try their own failed or stopped entries again.
+ *  Removing an ended entry waits with Undo, as Your audiobooks does; a design nobody kept asks first instead. */
+export function Queue({ pollMs = 2000, undoMs = UNDO_MS }: { pollMs?: number; undoMs?: number }) {
   const api = useApi();
   const { me } = useMe();
   const paid = (name: string) => !!me?.engines.find((e) => e.name === name)?.paid;
@@ -39,9 +40,10 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
     const done = await api.cancelJob(id);
     setEntries((list) => (list ? list.map((e) => (e.id === id ? done : e)) : list));
   });
+  const dropRow = (id: string) => setEntries((list) => (list ? list.filter((e) => e.id !== id) : list));
   const remove = (id: string) => act(async () => {
     await api.removeJob(id);
-    setEntries((list) => (list ? list.filter((e) => e.id !== id) : list));
+    dropRow(id);
   });
 
   const reader = (e: Entry) => {
@@ -70,52 +72,11 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
               </tr>
             </thead>
             <tbody role="rowgroup" className="grid gap-3">
-              {libraryOrder(entries).map((e) => {
-                const live = e.state === "waiting" || e.state === "running";
-                const named = `${e.person.name}: ${e.label}`;
-                const why = e.state === "error" && e.error ? e.error : null;
-                const more = why !== null || e.state === "running"; // the state takes a line of its own, under the job
-                return (
-                  /* the roles keep table semantics under the display overrides */
-                  <tr role="row" key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl bg-card-elevated p-4 shadow-elevated">
-                    <th role="rowheader" scope="row" className="flex min-w-0 flex-1 basis-48 items-center gap-3 text-left font-normal">
-                      <Avatar name={e.person.name} />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="font-serif text-base font-medium">{e.label}</span>
-                        <small className="text-[0.8125rem] text-muted-foreground">
-                          {[e.person.name, reader(e), copy.make.madeAt(e.created), e.status].filter(Boolean).join(" · ")}
-                        </small>
-                      </span>
-                    </th>
-                    <td role="cell" className={more ? "order-last flex basis-full flex-wrap items-center gap-x-3 gap-y-2" : "flex"}>
-                      <span className={`${PILL} ${pillColours(e.state)}`}>{copy.queue.states[e.state]}</span>
-                      {why !== null ? <div className="min-w-0 flex-1 text-sm"><Failure raw={why} owner /></div> : null}
-                      {e.state === "running" ? (
-                        <div className="min-w-40 flex-1">
-                          <Progress label={copy.make.making(null)} value={share(e.job?.done_chars, e.job?.total_chars) ?? undefined} />
-                        </div>
-                      ) : null}
-                    </td>
-                    <td role="cell" className="flex flex-wrap items-center gap-2">
-                      {(e.state === "error" || e.state === "cancelled") && me && e.pid === me.id ? (
-                        <TryAgain entry={e} label={named} paid={paid} act={act}
-                          onAgain={(made) => setEntries((list) => (list ? [...list, made] : list))}
-                          onRemoved={(id) => setEntries((list) => (list ? list.filter((x) => x.id !== id) : list))} />
-                      ) : null}
-                      {live ? (
-                        <button type="button" className={button.secondarySmall} aria-label={copy.queue.cancel(named)} onClick={() => void cancel(e.id)}>
-                          {copy.queue.cancelText}
-                        </button>
-                      ) : (
-                        <button type="button" className={button.quiet} aria-label={copy.queue.remove(named)}
-                          onClick={() => (e.kind === "voice" && e.state === "done" && e.kept === null ? setUnkept(e) : void remove(e.id))}>
-                          {copy.queue.removeText}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
+              {libraryOrder(entries).map((e) => (
+                <QueueRow key={e.id} entry={e} reader={reader(e)} mine={!!me && e.pid === me.id} paid={paid} act={act} undoMs={undoMs}
+                  onCancel={(id) => void cancel(id)} onRemove={(id) => setUnkept(entries.find((x) => x.id === id) ?? null)}
+                  onRemoved={dropRow} onFailed={setError} onAgain={(made) => setEntries((list) => (list ? [...list, made] : list))} />
+              ))}
             </tbody>
           </table>
         </div>
@@ -130,5 +91,75 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function QueueRow({ entry: e, reader, mine, paid, act, undoMs, onCancel, onRemove, onRemoved, onFailed, onAgain }: {
+  entry: Entry;
+  reader: string | null;
+  /** The owner's own entry: a failed or stopped one can be tried again. */
+  mine: boolean;
+  paid: (engine: string) => boolean;
+  act: (work: () => Promise<void>) => Promise<void>;
+  undoMs: number;
+  onCancel: (id: string) => void;
+  /** Remove asked for a design nobody kept: the page asks first. */
+  onRemove: (id: string) => void;
+  onRemoved: (id: string) => void;
+  onFailed: (words: string) => void;
+  onAgain: (made: Entry) => void;
+}) {
+  const row = useRef<HTMLTableRowElement>(null);
+  const { removing, remove, undo, undoButton } = useUndoRemove(e.id, { undoMs, onRemoved, onFailed, row });
+  const live = e.state === "waiting" || e.state === "running";
+  const named = `${e.person.name}: ${e.label}`;
+  const why = e.state === "error" && e.error ? e.error : null;
+  const gone = e.state === "done" && !!e.missing;
+  const more = why !== null || e.state === "running"; // the state takes a line of its own, under the job
+  if (removing) {
+    return (
+      <tr role="row" ref={row} tabIndex={-1} className="flex rounded-xl bg-card-elevated p-4 shadow-elevated">
+        <td role="cell" className="min-w-0 flex-1"><UndoRemove label={named} undo={undo} buttonRef={undoButton} /></td>
+      </tr>
+    );
+  }
+  return (
+    /* the roles keep table semantics under the display overrides */
+    <tr role="row" ref={row} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl bg-card-elevated p-4 shadow-elevated">
+      <th role="rowheader" scope="row" className="flex min-w-0 flex-1 basis-48 items-center gap-3 text-left font-normal">
+        <Avatar name={e.person.name} />
+        <span className="flex min-w-0 flex-col">
+          <span className="font-serif text-base font-medium">{e.label}</span>
+          <small className="text-[0.8125rem] text-muted-foreground">
+            {[e.person.name, reader, copy.make.madeAt(e.created), e.status].filter(Boolean).join(" · ")}
+          </small>
+        </span>
+      </th>
+      <td role="cell" className={more ? "order-last flex basis-full flex-wrap items-center gap-x-3 gap-y-2" : "flex"}>
+        {gone ? <span className="text-sm text-muted-foreground">{copy.make.fileGone}</span>
+          : <span className={`${PILL} ${pillColours(e.state)}`}>{copy.queue.states[e.state]}</span>}
+        {why !== null ? <div className="min-w-0 flex-1 text-sm"><Failure raw={why} owner /></div> : null}
+        {e.state === "running" ? (
+          <div className="min-w-40 flex-1">
+            <Progress label={copy.make.making(null)} value={share(e.job?.done_chars, e.job?.total_chars) ?? undefined} />
+          </div>
+        ) : null}
+      </td>
+      <td role="cell" className="flex flex-wrap items-center gap-2">
+        {(e.state === "error" || e.state === "cancelled") && mine ? (
+          <TryAgain entry={e} label={named} paid={paid} act={act} onAgain={onAgain} onRemoved={onRemoved} />
+        ) : null}
+        {live ? (
+          <button type="button" className={button.secondarySmall} aria-label={copy.queue.cancel(named)} onClick={() => onCancel(e.id)}>
+            {copy.queue.cancelText}
+          </button>
+        ) : (
+          <button type="button" className={button.quiet} aria-label={copy.queue.remove(named)}
+            onClick={() => (e.kind === "voice" && e.state === "done" && e.kept === null ? onRemove(e.id) : remove())}>
+            {copy.queue.removeText}
+          </button>
+        )}
+      </td>
+    </tr>
   );
 }

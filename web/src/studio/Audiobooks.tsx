@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref, type RefObject } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { ApiFailure, Blocked, useApi, useEnded } from "../api/client";
@@ -103,11 +103,9 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   /** The chapters being made (0-based indexes, from the layout event) and the one being read now (1-based). */
   const [layout, setLayout] = useState<number[] | null>(null);
   const [chapter, setChapter] = useState<number | null>(null);
-  const [removing, setRemoving] = useState(false);
   const [started, setStarted] = useState(false);
-  const undone = useRef(false);
   const row = useRef<HTMLLIElement>(null);
-  const undoButton = useRef<HTMLButtonElement>(null);
+  const { removing, remove: removeLater, undo, undoButton } = useUndoRemove(entry.id, { undoMs, onRemoved, onFailed: setError, row });
   const running = entry.state === "running";
   const live = LIVE.has(entry.state);
   const gone = entry.state === "done" && !!entry.missing;
@@ -135,40 +133,10 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
     });
   }, [api, entry.id, running, ended]);
 
-  // The removal is sent when the Undo time passes, or at once if the row goes while it waits; Undo cancels it.
-  useEffect(() => {
-    if (!removing) return;
-    undoButton.current?.focus();
-    let sent = false;
-    const send = () => {
-      if (sent) return;
-      sent = true;
-      api.removeJob(entry.id).then(() => onRemoved(entry.id), (e) => { setError(failureText(e)); setRemoving(false); });
-    };
-    const timer = setTimeout(send, undoMs);
-    return () => {
-      clearTimeout(timer);
-      if (!undone.current) send();
-    };
-  }, [removing]); // eslint-disable-line react-hooks/exhaustive-deps
-
   function remove() {
-    undone.current = false;
     setError(null);
-    setRemoving(true);
+    removeLater();
   }
-
-  function undo() {
-    undone.current = true;
-    setRemoving(false);
-  }
-
-  // Undo puts the row back; the focus was on the Undo button, so it goes to the row instead of dropping to the page.
-  useEffect(() => {
-    if (removing || !undone.current) return;
-    undone.current = false;
-    row.current?.focus();
-  }, [removing]);
 
   async function act(work: () => Promise<void>) {
     setError(null);
@@ -191,12 +159,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   return (
     <li ref={row} tabIndex={-1} className="rounded-lg border border-border bg-card p-3.5">
       {removing ? (
-        <div className="flex flex-wrap items-center gap-2.5">
-          <p className="m-0 min-w-0 flex-1">{copy.make.removed(entry.label)}</p>
-          <button ref={undoButton} type="button" aria-label={copy.make.undoFor(entry.label)} className={button.secondarySmall} onClick={undo}>
-            {copy.make.undo}
-          </button>
-        </div>
+        <UndoRemove label={entry.label} undo={undo} buttonRef={undoButton} />
       ) : (
         <>
           <div className="flex items-start gap-2.5">
@@ -261,6 +224,65 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
         </>
       )}
     </li>
+  );
+}
+
+/**
+ * Remove with Undo, for one row: the removal is sent when the Undo time passes, or at once if the row goes while it
+ * waits; Undo cancels it and puts the focus back on the row (it was on Undo, so it would drop to the page).
+ */
+export function useUndoRemove(entryId: string, { undoMs, onRemoved, onFailed, row }: {
+  undoMs: number;
+  onRemoved: (entryId: string) => void;
+  /** The removal was refused: what went wrong, in words for the person. */
+  onFailed: (words: string) => void;
+  /** The row, focusable (tabIndex -1). */
+  row: RefObject<HTMLElement | null>;
+}) {
+  const api = useApi();
+  const [removing, setRemoving] = useState(false);
+  const undone = useRef(false);
+  const undoButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!removing) return;
+    undoButton.current?.focus();
+    let sent = false;
+    const send = () => {
+      if (sent) return;
+      sent = true;
+      api.removeJob(entryId).then(() => onRemoved(entryId), (e) => { onFailed(failureText(e)); setRemoving(false); });
+    };
+    const timer = setTimeout(send, undoMs);
+    return () => {
+      clearTimeout(timer);
+      if (!undone.current) send();
+    };
+  }, [removing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (removing || !undone.current) return;
+    undone.current = false;
+    row.current?.focus();
+  }, [removing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return {
+    removing,
+    undoButton,
+    remove: () => { undone.current = false; setRemoving(true); },
+    undo: () => { undone.current = true; setRemoving(false); },
+  };
+}
+
+/** What a row says while its removal waits, with Undo. */
+export function UndoRemove({ label, undo, buttonRef }: { label: string; undo: () => void; buttonRef: Ref<HTMLButtonElement> }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2.5">
+      <p className="m-0 min-w-0 flex-1">{copy.make.removed(label)}</p>
+      <button ref={buttonRef} type="button" aria-label={copy.make.undoFor(label)} className={button.secondarySmall} onClick={undo}>
+        {copy.make.undo}
+      </button>
+    </div>
   );
 }
 
