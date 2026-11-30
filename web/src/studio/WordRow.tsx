@@ -123,14 +123,14 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
   const empty = draft.trim() === "";
   return (
     <li role="group" aria-labelledby={id} data-word={item.word}
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border py-3 last:border-b-0 sm:flex-nowrap">
-      <div className="flex min-w-0 basis-full items-center gap-3 sm:basis-auto">
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border py-3 last:border-b-0">
+      <div className="flex min-w-0 max-w-full basis-full items-center gap-3 sm:basis-auto">
         <ClipButton clip={written} label={copy.words.hear(item.word)} stopLabel={copy.words.stop(item.word)}
           onStart={() => written.start(null)} />
         <span id={id} className="min-w-0 break-words font-serif text-lg">{item.word}</span>
         {item.count > 0 ? <span className="flex-none text-sm text-muted-foreground">{copy.words.count(item.count)}</span> : null}
       </div>
-      <div className="flex min-w-0 basis-full items-center gap-3 sm:basis-auto sm:flex-1">
+      <div className="flex min-w-0 basis-full items-center gap-3 sm:min-w-64 sm:basis-auto sm:flex-1">
         <Field className="min-w-0 flex-1">
           <FieldLabel className="sr-only">{copy.words.sayLabel(item.word)}</FieldLabel>
           <Input ref={boxRef} className={input} value={draft} placeholder={copy.words.sayPlaceholder} maxLength={60}
