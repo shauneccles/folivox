@@ -452,6 +452,24 @@ describe("Queue", () => {
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("v1"));
   });
 
+  it("the owner's own ended entries can be tried again; the old row goes", async () => {
+    const plan = { chapters: [1], engine: "cosyvoice3", voice: "bella", options: {} };
+    const mine = entry({ id: "e3", label: "Dracula", pid: "o", state: "error", error: "Failed.", person: { id: "o", name: "Olly" }, plan });
+    const theirs = entry({ id: "e4", label: "Emma", pid: "g2", state: "cancelled", person: { id: "g2", name: "Hal" }, plan });
+    let listed = [mine, theirs];
+    const made = entry({ id: "e5", label: "Dracula", pid: "o", state: "waiting", person: { id: "o", name: "Olly" } });
+    const againJob = vi.fn(async (_id: string, _ok?: boolean) => { listed = [...listed, made]; return made; });
+    const removeJob = vi.fn(async (id: string) => { listed = listed.filter((e) => e.id !== id); });
+    page(fake({ queue: async () => listed, againJob, removeJob }), <Queue pollMs={20} />);
+    const hal = await screen.findByRole("row", { name: /Hal/ });
+    expect(within(hal).queryByRole("button", { name: /Try again/ })).toBeNull(); // only the owner's own
+    fireEvent.click(screen.getByRole("button", { name: copy.make.again("Olly: Dracula") }));
+    await waitFor(() => expect(againJob).toHaveBeenCalledWith("e3", false));
+    await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));
+    await waitFor(() => expect(screen.getAllByRole("row", { name: /Olly/ })).toHaveLength(1));
+    expect(within(screen.getByRole("row", { name: /Olly/ })).getByText(copy.queue.states.waiting)).toBeTruthy();
+  });
+
   it("asks the queue again", async () => {
     const queue = vi.fn(async () => [entry({})]);
     page(fake({ queue }), <Queue pollMs={20} />);

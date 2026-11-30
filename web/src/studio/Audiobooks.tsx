@@ -48,8 +48,6 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
   const ended = useEnded();
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** A paid render waits for this answer before it is made again: what it costs now (null: no price published). */
-  const [asking, setAsking] = useState<{ usd: number | null } | null>(null);
   const row = useRef<HTMLLIElement>(null);
   const running = entry.state === "running";
   const live = entry.state === "waiting" || running;
@@ -75,23 +73,8 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
     try {
       await work();
     } catch (e) {
-      setError(e instanceof Blocked ? e.problems.map((p) => p.message).join(" ")
-        : e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      setError(failureText(e));
     }
-  }
-
-  /** Consent to spend is per action: a paid render's cost is checked now and agreed to again; a free one just goes. */
-  async function again() {
-    const plan = entry.plan;
-    if (!plan || !paid(plan.engine)) {
-      onAgain(await api.againJob(entry.id, false));
-      return;
-    }
-    const kind = entry.kind === "preview" ? "preview" : "render";
-    const checked = await api.preflight({ book_id: entry.book_id, kind, ...plan, confirm_cost: true });
-    const stops = checked.problems.filter((p) => p.blocking);
-    if (stops.length) throw new Blocked(stops);
-    setAsking({ usd: checked.estimate.usd });
   }
 
   const status =
@@ -115,18 +98,8 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
         </a>
       ) : null}{" "}
       {entry.state === "error" || entry.state === "cancelled" ? (
-        <button type="button" aria-label={copy.make.again(entry.label)} onClick={() => act(again)}>
-          {copy.make.againText}
-        </button>
+        <TryAgain entry={entry} label={entry.label} paid={paid} act={act} onAgain={onAgain} onRemoved={onRemoved} />
       ) : null}{" "}
-      <Dialog open={asking !== null} onOpenChange={(open) => { if (!open) setAsking(null); }}>
-        <DialogBackdrop />
-        <DialogContent>
-          <DialogTitle>{asking ? copy.make.againAsk(asking.usd) : ""}</DialogTitle>
-          <DialogClose action={() => act(async () => onAgain(await api.againJob(entry.id, true)))}>{copy.make.againYes}</DialogClose>
-          <DialogClose>{copy.make.againNo}</DialogClose>
-        </DialogContent>
-      </Dialog>
       {live ? null : (
         <button type="button" aria-label={copy.make.remove(entry.label)} onClick={() => act(async () => { await api.removeJob(entry.id); onRemoved(entry.id); })}>
           {copy.make.removeText}
@@ -135,4 +108,64 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
       {error ? <p role="alert">{error}</p> : null}
     </li>
   );
+}
+
+/**
+ * Try again for a failed or stopped entry. Consent to spend is per action: a paid render's cost is checked now and
+ * agreed to again; a free one just goes. Once the new entry is accepted the old row is removed, so retries don't pile up.
+ */
+export function TryAgain({ entry, label, paid, act, onAgain, onRemoved }: {
+  entry: Entry;
+  /** The row's name, for the button's label. */
+  label: string;
+  paid: (engine: string) => boolean;
+  /** Runs the work and shows what went wrong (the row's own error line). */
+  act: (work: () => Promise<void>) => Promise<void>;
+  onAgain: (entry: Entry) => void;
+  onRemoved: (entryId: string) => void;
+}) {
+  const api = useApi();
+  /** A paid render waits for this answer before it is made again: what it costs now (null: no price published). */
+  const [asking, setAsking] = useState<{ usd: number | null } | null>(null);
+
+  async function make(confirmCost: boolean) {
+    onAgain(await api.againJob(entry.id, confirmCost));
+    await api.removeJob(entry.id);
+    onRemoved(entry.id);
+  }
+
+  async function again() {
+    const plan = entry.plan;
+    if (!plan || !paid(plan.engine)) {
+      await make(false);
+      return;
+    }
+    const kind = entry.kind === "preview" ? "preview" : "render";
+    const checked = await api.preflight({ book_id: entry.book_id, kind, ...plan, confirm_cost: true });
+    const stops = checked.problems.filter((p) => p.blocking);
+    if (stops.length) throw new Blocked(stops);
+    setAsking({ usd: checked.estimate.usd });
+  }
+
+  return (
+    <>
+      <button type="button" aria-label={copy.make.again(label)} onClick={() => act(again)}>
+        {copy.make.againText}
+      </button>
+      <Dialog open={asking !== null} onOpenChange={(open) => { if (!open) setAsking(null); }}>
+        <DialogBackdrop />
+        <DialogContent>
+          <DialogTitle>{asking ? copy.make.againAsk(asking.usd) : ""}</DialogTitle>
+          <DialogClose action={() => act(() => make(true))}>{copy.make.againYes}</DialogClose>
+          <DialogClose>{copy.make.againNo}</DialogClose>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** What went wrong, in words for the person: a blocked check's own messages, the server's, or a general line. */
+export function failureText(e: unknown): string {
+  return e instanceof Blocked ? e.problems.map((p) => p.message).join(" ")
+    : e instanceof ApiFailure ? e.message : copy.somethingWentWrong;
 }

@@ -3,11 +3,15 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from 
 import { useApi } from "../api/client";
 import type { Entry } from "../api/types";
 import { copy } from "../copy";
+import { useMe } from "../shell/useMe";
 import { usePoll } from "../shell/usePoll";
+import { failureText, TryAgain } from "../studio/Audiobooks";
 
-/** Everyone's jobs, asked for every couple of seconds. */
+/** Everyone's jobs, asked for every couple of seconds. The owner may try their own failed or stopped entries again. */
 export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
   const api = useApi();
+  const { me } = useMe();
+  const paid = (name: string) => !!me?.engines.find((e) => e.name === name)?.paid;
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** A finished voice design nobody kept, waiting for the owner to confirm its takes go too. */
@@ -21,8 +25,8 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
     setError(null);
     try {
       await work();
-    } catch {
-      setError(copy.somethingWentWrong);
+    } catch (e) {
+      setError(failureText(e));
     }
   }
 
@@ -69,6 +73,11 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
                       {e.state === "error" && e.error ? <><br /><span>{e.error}</span></> : null}
                     </td>
                     <td>
+                      {(e.state === "error" || e.state === "cancelled") && me && e.pid === me.id ? (
+                        <TryAgain entry={e} label={named} paid={paid} act={act}
+                          onAgain={(made) => setEntries((list) => (list ? [...list, made] : list))}
+                          onRemoved={(id) => setEntries((list) => (list ? list.filter((x) => x.id !== id) : list))} />
+                      ) : null}{" "}
                       {live ? (
                         <button type="button" aria-label={copy.queue.cancel(named)} onClick={() => void cancel(e.id)}>
                           {copy.queue.cancelText}

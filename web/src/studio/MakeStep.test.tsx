@@ -39,6 +39,7 @@ function fake(extra: Partial<Api> = {}): Api {
     cancelJob: async (id: string) => entry({ id, state: "cancelled", error: "Stopped." }),
     jobChapter: (id: string, n: number) => `/api/v2/jobs/${id}/chapters/${n}`,
     jobDownload: (id: string) => `/api/v2/jobs/${id}/download`,
+    removeJob: async () => {},
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     ...extra,
   } as unknown as Api;
@@ -658,13 +659,16 @@ describe("MakeStep", () => {
     const stopped = entry({ id: "e2", label: "Emma", state: "cancelled", error: "Stopped." });
     const listed: Entry[] = [failed, stopped];
     const againJob = vi.fn(async (id: string) => { const e = entry({ id: "e3", label: id === "e1" ? "Moby" : "Emma" }); listed.push(e); return e; });
-    make(fake({ jobs: async () => listed, againJob }));
+    const removeJob = vi.fn(async (id: string) => { listed.splice(listed.findIndex((e) => e.id === id), 1); });
+    make(fake({ jobs: async () => listed, againJob, removeJob }));
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });
     expect(within(list).getByRole("button", { name: copy.make.again("Emma") })).toBeTruthy();
     fireEvent.click(await within(list).findByRole("button", { name: copy.make.again("Moby") }));
     await waitFor(() => expect(againJob).toHaveBeenCalledWith("e1", false));
-    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(3));
-    expect(within(list).getAllByRole("button", { name: copy.make.remove("Moby") })).toHaveLength(1); // the new one is live
+    await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e1")); // the old row goes, so retries don't pile up
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    expect(within(list).queryByRole("button", { name: copy.make.remove("Moby") })).toBeNull(); // the new one is live
+    expect(within(list).getByRole("button", { name: copy.make.cancel("Moby") })).toBeTruthy();
   });
 
   it("Try again on a paid audiobook asks first, with the cost checked now; a free one does not", async () => {
