@@ -6,6 +6,10 @@ import re
 
 from folivox.lang import Language, register
 
+# The classic studio page's transliteration (its slug()): the studio makes voice ids with it, so a voice keeps its id
+TRANSLIT = dict(zip("абвгдеёжзийклмнопрстуфхцчшщыэюя",
+                    "a b v g d e e zh z i y k l m n o p r s t u f h ts ch sh sch y e yu ya".split(), strict=True))
+
 
 class Russian(Language):
     code, name, native = "ru", "Russian", "Русский"

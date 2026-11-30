@@ -710,3 +710,9 @@ def test_the_flag_survives_a_reload(studio, tmp_path):
     again = Owners(tmp_path / "ui" / "owners.json")
     assert again.meta("voice", o).get("shared") is True and again.owner_of("voice", o) == "owner"
     assert again.meta("voice", o).get("origin") == "recorded"
+
+
+def test_russian_names_keep_the_voice_ids_they_always_had():
+    assert v2_routes.voice_id("owner", "Анна") == "anna"
+    assert v2_routes.voice_id("owner", "Щука Ёж") == "schuka-ezh"
+    assert v2_routes.voice_id("g-1234", "Юлия Чайковская") == "g-1234-yuliya-chaykovskaya"

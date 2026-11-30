@@ -21,6 +21,7 @@ from starlette.routing import Route
 from folivox import config
 from folivox import voices as catalog
 from folivox.audio.assemble import safe_name
+from folivox.lang.ru import TRANSLIT
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES
 from folivox.tts.consent import is_public
@@ -49,13 +50,10 @@ MISSING_TTL = 30.0  # seconds an entry's "its file is gone" answer is kept (read
 ADDED_OPTIONS = ("tts", "tts_voice", "use_markup")  # what a job's stored options hold beyond what was asked
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
-# The classic page's transliteration for voice ids (its slug()), so the owner's voices get the ids they always had
-CYRILLIC = dict(zip("абвгдеёжзийклмнопрстуфхцчшщыэюя",
-                    "a b v g d e e zh z i y k l m n o p r s t u f h ts ch sh sch y e yu ya".split(), strict=True))
 
 
 def slug(name: str) -> str:
-    s = unicodedata.normalize("NFD", "".join(CYRILLIC.get(c, c) for c in name.lower()))
+    s = unicodedata.normalize("NFD", "".join(TRANSLIT.get(c, c) for c in name.lower()))
     return re.sub(r"[^a-z0-9]+", "-", re.sub("[\u0300-\u036f]", "", s)).strip("-")[:40]
 
 
