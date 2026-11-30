@@ -257,7 +257,6 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
   const [available, setAvailable] = useState(canRecord());
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
   const [done, setDone] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -268,17 +267,6 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
     if (!recording) return;
     const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(timer);
-  }, [recording]);
-
-  // The ring runs on its own clock so it moves smoothly between the whole seconds.
-  useEffect(() => {
-    if (!recording) return;
-    const began = performance.now();
-    let frame = requestAnimationFrame(function tick() {
-      setElapsed((performance.now() - began) / 1000);
-      frame = requestAnimationFrame(tick);
-    });
-    return () => cancelAnimationFrame(frame);
   }, [recording]);
 
   useEffect(() => {
@@ -315,7 +303,6 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
       };
       recorder.current = r;
       setSeconds(0);
-      setElapsed(0);
       r.start();
       setStream(mic);
       setRecording(true);
@@ -334,7 +321,7 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
       <div className="flex flex-col items-center gap-2">
         {recording ? (
           <>
-            <RecordRing elapsed={elapsed} level={level}>
+            <RecordRing level={level}>
               <button type="button" aria-label={copy.voice.stopRecording} disabled={seconds < MIN_SECONDS}
                 onClick={() => recorder.current?.stop()}
                 className="grid size-16 cursor-pointer place-items-center rounded-full border-0 bg-primary text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
@@ -357,7 +344,17 @@ const RING_RADIUS = 52;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
 /** The stop button in a soft circle that swells with the voice, inside a ring that fills over 30 seconds. */
-function RecordRing({ elapsed, level, children }: { elapsed: number; level: number; children: ReactNode }) {
+function RecordRing({ level, children }: { level: number; children: ReactNode }) {
+  const [elapsed, setElapsed] = useState(0);
+  // Its own clock, from when it appears, so only the ring redraws between the whole seconds.
+  useEffect(() => {
+    const began = performance.now();
+    let frame = requestAnimationFrame(function tick() {
+      setElapsed((performance.now() - began) / 1000);
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const share = Math.min(1, elapsed / MAX_SECONDS);
   const turn = (MIN_SECONDS / MAX_SECONDS) * 2 * Math.PI;
   return (

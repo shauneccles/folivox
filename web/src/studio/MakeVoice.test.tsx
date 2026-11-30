@@ -182,6 +182,7 @@ describe("MakeVoice", () => {
     const contexts: { close: ReturnType<typeof vi.fn> }[] = [];
     class FakeAudioContext {
       close = vi.fn(async () => {});
+      resume = vi.fn(async () => {});
       constructor() { contexts.push(this); }
       createAnalyser() {
         return { fftSize: 32, getFloatTimeDomainData: (a: Float32Array) => a.fill(0.1) };

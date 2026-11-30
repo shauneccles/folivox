@@ -7,6 +7,8 @@ export function useLevel(stream: MediaStream | null): number {
   useEffect(() => {
     if (!stream || typeof window.AudioContext === "undefined") return;
     const context = new window.AudioContext();
+    // Safari can leave a context suspended until it is asked to run
+    context.resume().catch(() => {});
     const analyser = context.createAnalyser();
     context.createMediaStreamSource(stream).connect(analyser);
     const samples = new Float32Array(analyser.fftSize);
@@ -23,7 +25,7 @@ export function useLevel(stream: MediaStream | null): number {
     return () => {
       cancelAnimationFrame(frame);
       setLevel(0);
-      void context.close();
+      context.close().catch(() => {});
     };
   }, [stream]);
 
