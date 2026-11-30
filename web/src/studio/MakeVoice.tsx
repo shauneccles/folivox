@@ -165,7 +165,9 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
         {copy.voice.make}
       </DialogTrigger>
       <DialogBackdrop />
-      <DialogContent>
+      <DialogContent className="max-sm:gap-0 max-sm:overflow-hidden max-sm:p-0">
+        {/* On a phone the body scrolls and the footer stays under it; from sm up both wrappers vanish and the dialog scrolls as before. */}
+        <div className="max-sm:flex max-sm:min-h-0 max-sm:flex-1 max-sm:flex-col max-sm:overflow-y-auto max-sm:p-6 sm:contents">
         <DialogTitle>{copy.voice.makeHeading}</DialogTitle>
         <Tabs
           value={tab}
@@ -222,16 +224,21 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
             <GenderField value={gender} onChange={setGender} />
             <LanguageField value={lang} onChange={setLang} />
             <Tick checked={consent} onChange={setConsent} label={copy.voice.consent} />
-            <div className={`${stack} max-sm:sticky max-sm:bottom-0 max-sm:bg-card-elevated max-sm:pb-3 max-sm:pt-3`}>
+          </div>
+        ) : null}
+        </div>
+        <div className="max-sm:flex-none max-sm:border-t max-sm:border-border max-sm:bg-background max-sm:px-6 max-sm:pb-4 max-sm:pt-3 sm:contents">
+        {tab === "record" || tab === "upload" ? (
+          <div className={`${stack} sm:-mt-1`}>
             {error ? <p role="alert" className="m-0 text-destructive">{error}</p> : null}
             <DialogClose className={`${button.primary} w-full`} action={add} disabled={missing.length > 0 || adding} aria-describedby={missing.length ? needsId : undefined}>
               {adding ? copy.voice.adding : copy.voice.add}
             </DialogClose>
             <Needs id={needsId} text={missing.length ? copy.needs(missing) : null} />
-            </div>
           </div>
         ) : null}
         <DialogClose className={`${button.quiet} mt-3 w-full`}>{copy.voice.cancel}</DialogClose>
+        </div>
       </DialogContent>
     </Dialog>
   );
