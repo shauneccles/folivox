@@ -97,7 +97,7 @@ export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onO
         {bookId ? (
           <Collapsible>
             <CollapsibleTrigger>{copy.pron.heading}</CollapsibleTrigger>
-            <CollapsiblePanel keepMounted><Pronunciations bookId={bookId} /></CollapsiblePanel>
+            <CollapsiblePanel keepMounted><Pronunciations key={bookId} bookId={bookId} /></CollapsiblePanel>
           </Collapsible>
         ) : null}
       </CollapsiblePanel>

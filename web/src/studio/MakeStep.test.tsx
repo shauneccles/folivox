@@ -538,6 +538,26 @@ describe("MakeStep", () => {
     expect(screen.queryByText(copy.pron.saved)).toBeNull();
   });
 
+  it("a save still on its way for one book never lands on the next", async () => {
+    let answer: (p: { text: string; count: number; warnings: string[] }) => void = () => {};
+    const putPronounce = vi.fn((_b: string, _t: string) => new Promise<{ text: string; count: number; warnings: string[] }>((r) => { answer = r; }));
+    const getPronounce = async (b: string) => ({ text: b === "b1" ? "tomato = toh-may-toh" : "neigh = nay", count: 1, warnings: [] });
+    const view = make(fake({ getPronounce, putPronounce }));
+    fireEvent.click(moreButton());
+    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
+    await waitFor(() => expect((screen.getByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("tomato"));
+    fireEvent.change(screen.getByLabelText(copy.pron.rowSay(1)), { target: { value: "tuh-mah-toh" } });
+    fireEvent.blur(screen.getByLabelText(copy.pron.rowSay(1)));
+    await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = tuh-mah-toh"));
+    view.again({ bookId: "b2" });
+    await waitFor(() => expect((screen.getByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("neigh"));
+    answer({ text: "tomato = tuh-mah-toh", count: 1, warnings: [] }); // book one's answer arrives now
+    await pause(20);
+    expect((screen.getByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("neigh");
+    expect(screen.queryByText(copy.pron.saved)).toBeNull();
+    expect(putPronounce).toHaveBeenCalledTimes(1); // and nothing of book one is sent as book two's
+  });
+
   it("the Advanced text is saved when it loses the focus", async () => {
     const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 1, warnings: [] }));
     make(fake({ putPronounce }));
