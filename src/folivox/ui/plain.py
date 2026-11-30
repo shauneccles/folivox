@@ -14,6 +14,7 @@ BUSY = "The online service is busy. Try again later."
 FAILED = "The online service couldn't make this voice. Try again later."
 RENDER_FAILED = "Something went wrong making this audio. Try again, or ask the studio's owner."
 STOPPED = "Stopped."
+OUT_OF_MEMORY = "The studio's computer ran out of memory. Try again later, or with fewer chapters."
 ASR_OFF = "Speech recognition isn't available here, so please type what you said."
 DESIGN_OFF = "Making voices from a description isn't turned on for you."
 DESCRIBE = "Describe the voice in a few words."
@@ -29,8 +30,9 @@ VOICE_LANGUAGE = "The words for this recording don't look like the language you 
 VOICE_CHECK = "Listen to the recording again: it may not make a good voice."
 
 # words the studio already wrote for a guest: passed on as they are
-_PLAIN = frozenset({NO_KEY, BUSY, FAILED, RENDER_FAILED, STOPPED, DESIGN_OFF})
+_PLAIN = frozenset({NO_KEY, BUSY, FAILED, RENDER_FAILED, STOPPED, OUT_OF_MEMORY, DESIGN_OFF})
 _AUTH = re.compile(r"api key|\b40[13]\b|unauthori[sz]ed|forbidden", re.IGNORECASE)
+_MEMORY = re.compile(r"out of memory|OutOfMemoryError", re.IGNORECASE)
 _BUSY = re.compile(r"rate limit|request limit|quota|credits|\b429\b|too many requests", re.IGNORECASE)
 
 
@@ -58,6 +60,8 @@ def job_error(text: str | None, state: str | None = None) -> str | None:
         return NO_KEY
     if _BUSY.search(text):
         return BUSY
+    if _MEMORY.search(text):
+        return OUT_OF_MEMORY
     return RENDER_FAILED
 
 

@@ -33,6 +33,16 @@ describe("Failure", () => {
     expect(red.filter((el) => el.tagName.toLowerCase() !== "svg")).toEqual([]);
   });
 
+  it("a guest gets a plain known cause, out of memory first, and never the raw text or Details", () => {
+    for (const raw of ["CUDA out of memory. Tried to allocate 2.00 GiB", "The studio's computer ran out of memory. Try again later, or with fewer chapters."]) {
+      const { unmount } = render(<Failure raw={raw} owner={false} />);
+      expect(screen.getByText(copy.failure.guestOom)).toBeTruthy();
+      expect(screen.queryByText(raw === copy.failure.guestOom ? "never" : raw)).toBeNull();
+      expect(screen.queryByRole("button")).toBeNull();
+      unmount();
+    }
+  });
+
   it("a guest reads the server's words as they are, with no Details", () => {
     const raw = "Something went wrong making this audio. Try again, or ask the studio's owner.";
     render(<Failure raw={raw} owner={false} />);

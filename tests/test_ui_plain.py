@@ -45,6 +45,9 @@ WARM = "A warm, unhurried older woman with a low voice and a gentle Irish lilt"
     ("ElevenLabs: quota or credits exhausted — top up your account or wait for the reset", plain.BUSY),
     ("Fragment 3 took too long (set FOLIVOX_SYNTH_TIMEOUT=seconds to wait longer)", plain.RENDER_FAILED),
     ("The render process crashed (exit code -9). Last output: /home/me/.cache/torch", plain.RENDER_FAILED),
+    ("CUDA out of memory. Tried to allocate 2.00 GiB", plain.OUT_OF_MEMORY),
+    ("java.lang.OutOfMemoryError: Java heap space", plain.OUT_OF_MEMORY),
+    (plain.OUT_OF_MEMORY, plain.OUT_OF_MEMORY),  # already plain: kept
     (plain.FAILED, plain.FAILED),  # already plain: kept
     (plain.DESIGN_OFF, plain.DESIGN_OFF),
 ])

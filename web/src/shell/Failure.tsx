@@ -9,13 +9,18 @@ const CAUSES: [RegExp, string][] = [
   [/rate limit|quota|credits|\b429\b|too many requests/i, copy.failure.busy],
 ];
 
+/** The causes a guest may be told in plain words: not the owner's, which name the graphics card, keys and the classic studio. */
+const GUEST_CAUSES: [RegExp, string][] = [
+  [/out of memory|OutOfMemoryError/i, copy.failure.guestOom],
+];
+
 /** A failure's raw text in words for a person: the first known cause it names, else a general line. */
 export function plainFailure(raw: string): string {
   return CAUSES.find(([pattern]) => pattern.test(raw))?.[1] ?? copy.failure.unknown;
 }
 
-/** Why a job failed. The owner reads the plain words, with the raw text under Details; a guest reads the server's
- *  words as they are, which it already made plain. Only the pill of a failed row is red. */
+/** Why a job failed. The owner reads the plain words, with the raw text under Details; a guest reads a plain known
+ *  cause, else the server's words as they are, which it already made plain; never the raw text or Details. Only the pill of a failed row is red. */
 export function Failure({ raw, owner }: { raw: string | null; owner: boolean }) {
   return (
     <div className="flex items-start gap-2.5">
@@ -39,7 +44,7 @@ export function Failure({ raw, owner }: { raw: string | null; owner: boolean }) 
             ) : null}
           </>
         ) : (
-          <p className="m-0">{raw ?? copy.somethingWentWrong}</p>
+          <p className="m-0">{GUEST_CAUSES.find(([pattern]) => pattern.test(raw ?? ""))?.[1] ?? raw ?? copy.somethingWentWrong}</p>
         )}
       </div>
     </div>
