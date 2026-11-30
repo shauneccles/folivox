@@ -2,14 +2,16 @@
 surviving a restart."""
 from __future__ import annotations
 
+import json
 import threading
 import time
+from dataclasses import asdict
 
 import pytest
 
 from folivox.pipeline import Cancelled, RenderOptions
 from folivox.ui.jobs import JobManager
-from folivox.ui.queue import JobQueue, status
+from folivox.ui.queue import Entry, JobQueue, status
 
 
 def until(cond, timeout=5.0):
@@ -93,11 +95,12 @@ def test_restart_keeps_waiting_and_running_entries(studio, tmp_path):
     assert [(e.id, e.book_id, e.pid, e.label, e.state, e.job_id, e.payload) for e in restored] == [
         (a.id, "a", "g-ann", "Book a", "waiting", None, {"n": 0}),  # first, as it was
         (b.id, "b", "g-ann", "Book b", "waiting", None, {"n": 1}), (d.id, "d", "g-ann", "Book d", "waiting", None,
-                                                                    {"n": 3})]
-    assert [e.created for e in restored] == [a.created, b.created, d.created]
+                                                                    {"n": 3}),
+        (c.id, "c", "g-ann", "Book c", "cancelled", None, {"n": 2})]  # an ended render is kept, after them
+    assert [e.created for e in restored] == [a.created, b.created, d.created, c.created]
     again.go.set()
     again.queue.start()
-    until(lambda: all(e.state == "done" for e in restored))
+    until(lambda: all(e.state == "done" for e in restored[:3]))
     again.queue.stop()
     assert again.ran == ["a", "b", "d"]
 
@@ -145,7 +148,8 @@ def test_shutdown_ends_what_was_cancelled_or_cannot_resume(studio, tmp_path, why
         studio.queue.cancel(a.id)  # the person stopped it just before the server stopped
     shut_down(studio)
     assert a.state == "cancelled" and ended == [a.id]
-    assert Studio(tmp_path).queue.entries(None) == []
+    kept = [(e.id, e.state) for e in Studio(tmp_path).queue.entries(None)]
+    assert kept == ([(a.id, "cancelled")] if why == "cancelled" else [])  # a cancelled render is kept, a voice is not
 
 
 def test_unreadable_queue_file_starts_empty(tmp_path):
@@ -202,9 +206,68 @@ def test_entries_of_one_person(studio):
     assert len(studio.queue.entries(None)) == 3
 
 
-@pytest.mark.parametrize("position,text", [(1, "Waiting for another job"), (2, "2nd in line"), (3, "3rd in line"),
+@pytest.mark.parametrize("position,text", [(1, "Next in line"), (2, "2nd in line"), (3, "3rd in line"),
                                            (4, "4th in line"), (11, "11th in line"), (12, "12th in line"),
                                            (13, "13th in line"), (21, "21st in line"), (22, "22nd in line"),
                                            (111, "111th in line"), (None, None)])
 def test_status(position, text):
     assert status(position) == text
+
+
+def test_ended_renders_are_kept_across_a_restart_until_removed(studio, tmp_path):
+    a, b, c = studio.submit("a"), studio.submit("b"), studio.submit("c")
+    studio.queue.cancel(c.id)
+    studio.go.set()
+    studio.queue.start()
+    until(lambda: a.state == "done" and b.state == "done")
+    studio.queue.stop()
+    again = Studio(tmp_path)
+    assert [(e.id, e.state, e.payload) for e in again.queue.entries(None)] == [
+        (a.id, "done", {}), (b.id, "done", {}), (c.id, "cancelled", {})]
+    assert again.queue.position(a.id) is None
+    assert again.queue.remove(a.id) is True
+    assert [e.id for e in Studio(tmp_path).queue.entries(None)] == [b.id, c.id]
+
+
+def test_a_failed_render_keeps_its_error_and_plan(studio, tmp_path):
+    def broken(entry):
+        raise ValueError("Unknown voice 'x'")
+
+    studio.queue.register("render", broken)
+    a = studio.submit("a", voice="x")
+    studio.queue.start()
+    until(lambda: a.state == "error")
+    studio.queue.stop()
+    kept = Studio(tmp_path).queue.get(a.id)
+    assert (kept.state, kept.error, kept.payload) == ("error", "Unknown voice 'x'", {"voice": "x"})
+
+
+def test_only_renders_are_kept_once_ended(studio, tmp_path):
+    studio.queue.register("preview", studio.start)
+    p = studio.submit("p", kind="preview")
+    studio.go.set()
+    studio.queue.start()
+    until(lambda: p.state == "done")
+    studio.queue.stop()
+    assert Studio(tmp_path).queue.entries(None) == []
+
+
+def test_what_an_end_hook_records_is_saved(studio, tmp_path):
+    studio.queue.ended.append(lambda entry, job: entry.payload.update(output={"path": "a.m4b"}))
+    studio.submit("a")
+    studio.go.set()
+    studio.queue.start()
+    saved = lambda: json.loads((tmp_path / "queue.json").read_text(encoding="utf-8")).get("ended", [])
+    until(lambda: saved() and saved()[0]["payload"].get("output") == {"path": "a.m4b"})
+
+
+def test_a_queue_file_from_before_ended_entries_loads(tmp_path):
+    old = asdict(Entry(id="w1", pid="g-ann", kind="render", label="Book a", book_id="a", created=1.0))
+    (tmp_path / "queue.json").write_text(json.dumps({"running": [], "waiting": [old]}), encoding="utf-8")
+    s = Studio(tmp_path)
+    assert [(e.id, e.state) for e in s.queue.entries(None)] == [("w1", "waiting")]
+    s.go.set()
+    s.queue.start()
+    until(lambda: s.queue.get("w1").state == "done")
+    s.queue.stop()
+    assert [(e.id, e.state) for e in Studio(tmp_path).queue.entries(None)] == [("w1", "done")]

@@ -7,6 +7,9 @@ died) is kept too and runs first at the next start, its journal resuming it; wha
 on the entry (``spent_usd``), so the money settles at the sum once the entry ends. A voice made from a description
 is not resumed: a new run would make (and bill) every take again.
 
+A render that ended (done, failed or stopped) is kept too, with its plan and the record of its output, under "ended"
+in queue.json until its person removes it; a restart brings it back as it was. Other kinds end and are forgotten.
+
 How an entry becomes a job depends on its kind: each kind's start function is registered with :meth:`JobQueue.register`.
 """
 from __future__ import annotations
@@ -27,6 +30,7 @@ EVERY = 0.5  # seconds between the worker's checks that the manager is free
 
 State = Literal["waiting", "running", "done", "error", "cancelled"]
 RESUMABLE = ("render", "preview")  # kinds whose job resumes from its journal after a restart
+KEPT = ("render",)  # kinds kept in queue.json once ended, until removed
 
 
 @dataclass
@@ -53,11 +57,11 @@ def new_id() -> str:
 
 
 def status(position: int | None) -> str | None:
-    """What a waiting entry's place in line says: the next one waits for the job that is running."""
+    """What a waiting entry's place in line says."""
     if position is None:
         return None
     if position == 1:
-        return "Waiting for another job"
+        return "Next in line"
     suffix = "th" if 10 <= position % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(position % 10, "th")
     return f"{position}{suffix} in line"
 
@@ -77,11 +81,13 @@ class JobQueue:
 
     # ---- persistence: the waiting entries, and the running ones that resume -----------------------------------
     def _load(self) -> list[Entry]:
-        """The running entries first, in their order, then the waiting ones: all of them waiting."""
+        """The running entries first, in their order, then the waiting ones (all of them waiting), then the ended ones
+        as they were."""
         try:
             d = json.loads(self.path.read_bytes().decode("utf-8"))
-            kept = [*d.get("running", []), *d["waiting"]]
-            return [Entry(**{**e, "state": "waiting", "job_id": None, "error": None}) for e in kept]
+            kept = [Entry(**{**e, "state": "waiting", "job_id": None, "error": None})
+                    for e in [*d.get("running", []), *d["waiting"]]]
+            return [*kept, *(Entry(**e) for e in d.get("ended", []))]
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return []  # missing or unreadable: nothing waits
 
@@ -91,6 +97,8 @@ class JobQueue:
         kept = {state: [asdict(e) for e in self._entries
                         if e.state == state and (state == "waiting" or e.kind in RESUMABLE)]
                 for state in ("running", "waiting")}
+        kept["ended"] = [asdict(e) for e in self._entries
+                         if e.kind in KEPT and e.state in ("done", "error", "cancelled")]
         part.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
         os.replace(part, self.path)
 
@@ -158,13 +166,14 @@ class JobQueue:
         self._ended(entry, None)
 
     def remove(self, entry_id: str) -> bool:
-        """Forget an ended entry (done, error or cancelled); False when it is still waiting or running. Ended entries
-        are never saved, so nothing is written."""
+        """Forget an ended entry (done, error or cancelled); False when it is still waiting or running. A kept render
+        leaves queue.json too."""
         with self._lock:
             entry = next((e for e in self._entries if e.id == entry_id), None)
             if entry is None or entry.state in ("waiting", "running"):
                 return False
             self._entries.remove(entry)
+            self._save_ended()
             return True
 
     def drop_person(self, pid: str) -> None:
@@ -303,6 +312,8 @@ class JobQueue:
                 from folivox import diag
 
                 diag.event("queue end hook failed", level=40, exc_info=True, entry=entry.id)
+        with self._lock:  # what a hook wrote on the entry (its output's record) is kept too
+            self._save_ended()
 
 
 def _capped(job: Job | None) -> bool:

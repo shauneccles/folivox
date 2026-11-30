@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import io
+import json
+import os
 import threading
 import time
 import zipfile
@@ -21,7 +23,7 @@ from folivox.providers import ProviderError  # noqa: E402
 from folivox.tts import builds, saved, weights  # noqa: E402
 from folivox.tts import runtime as tts_runtime  # noqa: E402
 from folivox.tts.cloud import generator_class  # noqa: E402
-from folivox.ui import plain, preflight  # noqa: E402
+from folivox.ui import outputs, plain, preflight, v2_routes  # noqa: E402
 from folivox.ui.app import PREVIEW_CHARS, create_app  # noqa: E402
 
 TOKEN = "network-token-0123456789"
@@ -203,7 +205,7 @@ def test_waits_for_classic_job(studio):
     a, b = studio.queued(ann), studio.queued(bob)
     time.sleep(0.7)  # longer than the worker's re-check
     first, second = studio.entry(ann, a["id"]), studio.entry(bob, b["id"])
-    assert (first["state"], first["position"], first["status"]) == ("waiting", 1, "Waiting for another job")
+    assert (first["state"], first["position"], first["status"]) == ("waiting", 1, "Next in line")
     assert (second["state"], second["position"], second["status"]) == ("waiting", 2, "2nd in line")
     assert ann.get(f"/api/v2/jobs/{a['id']}/events").status_code == 409  # nothing to follow yet
     studio.renders.go.set()
@@ -638,3 +640,70 @@ def test_a_guest_uses_a_shared_owner_voice_until_it_is_unshared(studio, monkeypa
     assert [x["code"] for x in r.json()["problems"]] == ["voice_unknown"]
     studio.renders.go.set()
     until(lambda: studio.state_of(ann, waiting["id"]) == "done")  # what was queued finishes
+
+
+def restarted(studio, *clients):
+    """The server stops and starts again on the same data, once every ended entry's output record is on disk; each
+    client keeps its cookies."""
+    saved = lambda: json.loads((studio.ui.data_dir / "queue.json").read_text(encoding="utf-8")).get("ended", [])
+    until(lambda: all("output" in e["payload"] for e in saved() if e["state"] == "done"))
+    studio.app.state.ui.queue.stop()
+    studio.app, studio.owner = studio.make()
+    return [TestClient(studio.app, base_url=BASE, follow_redirects=False, cookies=c.cookies) for c in clients]
+
+
+def test_a_finished_audiobook_is_there_after_a_restart_until_removed(studio, monkeypatch):
+    monkeypatch.setattr(v2_routes, "MISSING_TTL", 0.0)
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    (ann,) = restarted(studio, ann)
+    listed = ann.get("/api/v2/jobs").json()["jobs"]
+    assert [(e["id"], e["state"], e["missing"], e["plan"]["voice"]) for e in listed] == [
+        (a["id"], "done", False, EN_VOICE)]
+    r = ann.get(f"/api/v2/jobs/{a['id']}/download")
+    assert r.status_code == 200 and r.content == b"m4b"
+    studio.renders.seen[-1].output.unlink()
+    assert studio.entry(ann, a["id"])["missing"] is True
+    assert ann.get(f"/api/v2/jobs/{a['id']}/download").status_code == 404
+    assert ann.delete(f"/api/v2/jobs/{a['id']}").status_code == 200
+    (ann,) = restarted(studio, ann)
+    assert ann.get("/api/v2/jobs").json()["jobs"] == []
+
+
+def test_a_finished_audiobook_moved_by_another_tool_is_found_after_a_restart(studio, monkeypatch, tmp_path):
+    moved = tmp_path / "shelf"
+    moved.mkdir()
+    monkeypatch.setenv(outputs.MOVED_ENV, str(moved))
+    monkeypatch.setattr(v2_routes, "MISSING_TTL", 0.0)
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    (ann,) = restarted(studio, ann)
+    os.replace(studio.renders.seen[-1].output, moved / "Tale - Ann.m4b")  # a rename keeps the mtime
+    assert studio.entry(ann, a["id"])["missing"] is False
+    assert ann.get(f"/api/v2/jobs/{a['id']}/download").content == b"m4b"
+
+
+def test_the_file_check_is_asked_once_per_entry_while_it_is_fresh(studio, monkeypatch):
+    calls, real = [], outputs.locate
+    monkeypatch.setattr(outputs, "locate", lambda rec, moved=(): calls.append(rec["path"]) or real(rec, moved))
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    until(lambda: studio.state_of(ann, a["id"]) == "done")  # the first done answer asks once
+    for _ in range(3):
+        ann.get("/api/v2/jobs")
+    assert len(calls) == 1
+
+
+def test_a_chapter_being_written_does_not_break_the_chapter_route(studio):
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    (studio.renders.seen[-1].resolved_work_dir() / "chapters" / "002.tmp.flac").write_bytes(b"partial")
+    assert ann.get(f"/api/v2/jobs/{a['id']}/chapters/1").status_code == 200
+    assert ann.get(f"/api/v2/jobs/{a['id']}/chapters/2").status_code == 404

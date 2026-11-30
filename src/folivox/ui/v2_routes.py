@@ -45,6 +45,7 @@ OWNERS_ONLY = "Only the studio's owner can do this."
 NOT_STARTED = "This job hasn't started yet"
 STOP_FIRST = "Stop it first."
 NOT_READY = "Not ready yet."
+MISSING_TTL = 30.0  # seconds an entry's "its file is gone" answer is kept (read at call time)
 ADDED_OPTIONS = ("tts", "tts_voice", "use_markup")  # what a job's stored options hold beyond what was asked
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
@@ -452,10 +453,27 @@ def routes(ApiError, state) -> list[Route]:
             state.ledger.settle(state.ledger.reserve(person, 0.0, entry.label), usd)
 
     def output_record(job: Job | None) -> dict | None:
-        """What a finished job wrote (see :func:`outputs.record`); None when it wrote nothing that is there."""
-        if job is None or job.state != "done" or not job.result or not Path(job.result).exists():
+        """What a finished job wrote (see :func:`outputs.record`); None when it wrote nothing that is there. A result is
+        set only by a render that finished, and the done hooks run just before the job's state says so."""
+        if job is None or not job.result or not Path(job.result).exists():
             return None
         return outputs.record(Path(job.result), seconds=None, chapters=None, now=time.time())
+
+    missing_cache: dict[str, tuple[float, bool]] = {}  # entry id -> (when asked, the answer)
+
+    def output_missing(entry: Entry) -> bool:
+        """A done render whose audio is gone (or was never recorded); asked once per entry per MISSING_TTL, as the
+        check reads the disk."""
+        if entry.kind != "render" or entry.state != "done":
+            return False
+        now = time.monotonic()
+        cached = missing_cache.get(entry.id)
+        if cached is not None and now - cached[0] < MISSING_TTL:
+            return cached[1]
+        rec = entry.payload.get("output") or output_record(state.manager.jobs.get(entry.job_id or ""))
+        gone = rec is None or outputs.locate(rec, outputs.moved_dirs()) is None
+        missing_cache[entry.id] = (now, gone)
+        return gone
 
     def keep_output(entry: Entry, job: Job | None) -> None:
         """A finished render's output, recorded on its entry as it ends, so the entry downloads its own audio and finds
@@ -488,7 +506,7 @@ def routes(ApiError, state) -> list[Route]:
         item = {**entry.public(), "person": named(entry.pid), "job": summary, "position": position,
                 "status": status(position), "kept": entry.payload.get("kept"),  # kept: the voice a design became
                 "mp3": bool((entry.payload.get("options") or {}).get("mp3")),  # its download is a zip of mp3s
-                "plan": plan_asked(entry)}
+                "plan": plan_asked(entry), "missing": output_missing(entry)}
         if for_guest:
             item["error"] = plain.job_error(entry.error, entry.state)
             item["job"] = plain.job(summary) if summary else None
@@ -871,7 +889,7 @@ def routes(ApiError, state) -> list[Route]:
         except BaseException:
             state.owners.drop("voice", vid)
             raise
-        entry.payload["kept"] = vid  # a done entry is not persisted, so the mark lives as long as the entry does
+        entry.payload["kept"] = vid  # voice entries are not kept, so the mark lives as long as the entry does
         person = person_of(request)
         return JSONResponse(voice_item(v, person.default_engine, person.id))
 

@@ -372,5 +372,5 @@ def _child(target: str, book, opts: RenderOptions, conn, cancel, log: str) -> No
 
 def chapter_files(work_dir: Path) -> dict[int, Path]:
     d = work_dir / "chapters"
-    return {int(p.stem): p for p in sorted(d.glob("*.flac"))} if d.exists() else {}
+    return {int(p.stem): p for p in sorted(d.glob("*.flac")) if p.stem.isdigit()} if d.exists() else {}
 
