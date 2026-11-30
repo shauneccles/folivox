@@ -3,7 +3,8 @@
 A clip is made on the native server that already holds the model: the render's server while a render runs (only
 when clip_facts.SHARE says that is safe), the lane's own server when the GPU is idle, a PyTorch child process when
 the reader has no server, or the provider for a paid reader. A clip never loads a second copy of a model beside a
-render's: it waits for the render instead. Before any job starts, ``ClipLane.handoff`` gives the GPU back.
+render's: it waits for the render instead. Before any job starts, ``ClipLane.handoff`` makes the local clips
+waiting at that moment (for HANDOFF_FOR seconds at most), then gives the GPU back.
 """
 from __future__ import annotations
 
@@ -49,6 +50,7 @@ RETRY_EVERY = 1.0  # seconds between resends to a server that is busy
 BUSY_GIVE_UP = 300.0  # seconds after which a resend gives up
 KEEP_CLIPS = 86_400.0  # seconds a finished clip's record is kept
 POLL = 0.25  # seconds between looks at a job that a waiting clip waits for
+HANDOFF_FOR = 30.0  # seconds a starting job gives the clips waiting then, so a stream of clips can't hold the queue
 RETRYABLE = (503, 429, 409)
 CHILD_TARGET = "folivox.ui.cliplane:_child"  # "module:function" the PyTorch child runs (tests swap it)
 
@@ -165,6 +167,7 @@ class ClipLane:
         self.on_end: Callable[[Clip], None] = lambda clip: None
         self._cv = threading.Condition()  # guards everything below
         self._gpu = threading.Lock()  # held while a local clip is made and while a job starts
+        self._yielding = 0  # jobs waiting for the GPU lock: the worker takes no local clip meanwhile
         self._clips: dict[str, Clip] = {}
         self._queues: dict[str, list[_Item]] = {}
         self._people: list[str] = []  # in the order they first asked: the round robin's circle
@@ -382,19 +385,26 @@ class ClipLane:
             return True
         with self._gpu:  # a job starting holds this: nothing here may start a server beside its model
             with self._cv:
-                if item.clip.state != "waiting" or self._closed:
+                if self._yielding:  # a job waits for the lock: its hand-over makes this clip, or the job goes first
                     return False
-            r = self._route_now(item)  # with the lock held, so a job cannot start between this and the request
-            with self._cv:
-                if item.clip.state != "waiting":
-                    return False
-                self._describe(item, r, queued=item.online or r == "wait_other")
-                if r == "wait_other":
-                    return False
-                if not self._claim(item):
-                    return False
-            self._started(item.clip)
-            self._finish(item, lambda: self._make_local(item, r))
+            return self._take_local(item)
+
+    def _take_local(self, item: _Item) -> bool:
+        """Make a local clip if it can be made now (call with the GPU lock held); True when it was taken."""
+        with self._cv:
+            if item.clip.state != "waiting" or self._closed:
+                return False
+        r = self._route_now(item)  # with the lock held, so a job cannot start between this and the request
+        with self._cv:
+            if item.clip.state != "waiting":
+                return False
+            self._describe(item, r, queued=item.online or r == "wait_other")
+            if r == "wait_other":
+                return False
+            if not self._claim(item):
+                return False
+        self._started(item.clip)
+        self._finish(item, lambda: self._make_local(item, r))
         return True
 
     def _claim(self, item: _Item) -> bool:
@@ -599,14 +609,40 @@ class ClipLane:
     # -- the GPU ----------------------------------------------------------------------------------------------------
     @contextlib.contextmanager
     def handoff(self) -> Iterator[None]:
-        """JobManager.before_start: wait for a clip in flight, free the GPU (the lane's idle servers and its child),
-        and keep the lane from starting anything until the job counts as running. When a job is running already the
-        start is refused: nothing is stopped, and the lock is released all the same."""
-        with self._gpu:
-            if not self.manager.busy():
-                native.drop_idle()
-                self._stop_child()
-            yield
+        """JobManager.before_start: wait for a clip in flight, make the local clips waiting now (see
+        :meth:`_clips_first`), free the GPU (the lane's idle servers and its child), and keep the lane from starting
+        anything until the job counts as running. When a job is running already the start is refused: nothing is made
+        or stopped, and the lock is released all the same."""
+        with self._cv:
+            self._yielding += 1
+        try:
+            with self._gpu:
+                if not self.manager.busy():
+                    self._clips_first()
+                    native.drop_idle()
+                    self._stop_child()
+                yield
+        finally:
+            with self._cv:
+                self._yielding -= 1
+                self._cv.notify_all()
+
+    def _clips_first(self) -> None:
+        """Called with the GPU lock held as a job starts: each person's local clip waiting at this moment is made, in
+        the round robin's order, until HANDOFF_FOR seconds have passed (a clip in progress then finishes). A clip asked
+        for after this moment waits for the job."""
+        with self._cv:
+            if self._closed:
+                return
+            waiting = [item for item in self._candidates() if not item.online]
+        began = self._clock()
+        for item in waiting:
+            if self._clock() - began >= HANDOFF_FOR:
+                break
+            try:
+                self._take_local(item)
+            except Exception as e:  # noqa: BLE001 — one bad clip fails alone; the job still starts
+                self._end(item, "error", error=_message(e))
 
     def close(self) -> None:
         """Stop the worker, the child and the lane's servers; clips still waiting are cancelled."""

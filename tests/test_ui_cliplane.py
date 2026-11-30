@@ -594,3 +594,84 @@ def test_a_refused_start_does_not_stop_a_server_that_is_warm(studio):
     with lane.handoff():
         pass
     assert len(native._servers) == 1 and len(studio.registry()) == 1
+
+
+# -- a job's start: the clips waiting at that moment go first -----------------------------------------------------
+
+def test_a_clip_waiting_when_a_render_ends_is_made_before_the_next_job_starts(studio, monkeypatch):
+    monkeypatch.setattr(cliplane, "POLL", 60.0)  # the worker never looks again by itself: no polling decides
+    gate, made = threading.Event(), []
+    real = JobManager(lambda book, opts, events: (gate.wait(10), opts.output)[1])
+    lane = studio.lane(synth=lambda req, text: (made.append(req.word), (pcm(), 24000, 0.0))[1])
+    studio.manager.busy = real.busy
+    real.before_start = lane.handoff
+    looked = threading.Event()
+    route_now = lane._route_now
+
+    def seen(item):
+        r = route_now(item)
+        if threading.current_thread().name == "folivox-clip-lane":
+            looked.set()
+        return r
+    monkeypatch.setattr(lane, "_route_now", seen)
+    opts = studio.opts()
+    first = real.start("render", "b1", None, opts)
+    clip, _ = studio.make(lane, studio.req("Ahriman"))
+    assert looked.wait(5)  # the worker has seen the render: the clip waits for it
+    assert (clip.state, clip.reason) == ("waiting", "other_reader")
+    gate.set()
+    until(lambda: first.state == "done")
+    assert clip.state == "waiting" and made == []
+    second = real.start("render", "b2", None, opts)  # the queue's next entry
+    assert clip.state == "done" and made == ["Ahriman"]
+    until(lambda: second.state == "done")
+
+
+def test_a_job_gives_the_waiting_clips_30_s_at_most(studio, monkeypatch):
+    monkeypatch.setattr(cliplane, "POLL", 60.0)
+    now, made = [0.0], []
+
+    def synth(req, text):
+        made.append(req.word)
+        now[0] += 20.0
+        return pcm(), 24000, 0.0
+    lane = studio.lane(synth=synth, clock=lambda: now[0])
+    studio.busy = True
+    clips = [studio.make(lane, studio.req(w, pid=p))[0] for w, p in (("Alpha", "p"), ("Beta", "q"), ("Gamma", "r"))]
+    studio.busy = False  # the render ended
+    with lane.handoff():
+        studio.busy = True  # the job counts as running
+        assert made == ["Alpha", "Beta"] and [c.state for c in clips] == ["done", "done", "waiting"]
+    studio.busy = False
+    assert clips[2].done.wait(5) and made == ["Alpha", "Beta", "Gamma"]
+
+
+def test_a_job_waiting_to_start_is_not_held_back_by_new_clips(studio, monkeypatch):
+    gate, made = threading.Event(), []
+    now = [0.0]
+
+    def synth(req, text):
+        made.append(req.word)
+        if req.word == "Alpha":
+            assert gate.wait(10)
+        now[0] += 20.0
+        return pcm(), 24000, 0.0
+    lane = studio.lane(synth=synth, clock=lambda: now[0])
+    alpha, _ = studio.make(lane, studio.req("Alpha", pid="p"))
+    until(lambda: alpha.state == "making")
+    inside = {}
+
+    def start_job():
+        with lane.handoff():
+            inside["made"] = list(made)
+            studio.busy = True
+    t = threading.Thread(target=start_job)
+    t.start()
+    until(lambda: lane._yielding)
+    later = [studio.make(lane, studio.req(w, pid=p))[0] for w, p in (("Beta", "q"), ("Gamma", "r"), ("Delta", "s"))]
+    gate.set()
+    t.join(15)
+    assert inside["made"] == ["Alpha", "Beta", "Gamma"]  # 30 s from when the job's turn came, then the job
+    assert later[2].state == "waiting"
+    studio.busy = False
+    assert later[2].done.wait(5)

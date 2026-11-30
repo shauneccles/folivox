@@ -102,8 +102,11 @@ Export and import take `?person=` for the owner only.
 - **The clip lane** (`ui/cliplane.py`) makes a clip outside the job queue and one at a time. It speaks on the native
   server that already holds the model, or on its own server when the GPU is idle, or in a PyTorch child when the
   reader has no server, or at the provider for a paid reader. It never loads a second copy of a model beside a
-  render's. Before any job starts, the studio gives the GPU back: it waits for the clip in flight and stops the lane's
-  servers (`ClipLane.handoff`, called in `JobManager.start`).
+  render's. Before any job starts, the studio gives the GPU back (`ClipLane.handoff`, called in `JobManager.start`
+  and for local voice work): it waits for the clip in flight, makes the local clips waiting at that moment, one per
+  person in turn, for 30 s at most, and then stops the lane's servers. So a clip that waits for a book is made before
+  the next book in the queue starts, and a stream of clips can't hold the queue back. A clip asked for during that
+  moment waits for the job.
 - **The server registry.** Every native server the studio starts is registered, so the lane can find the one that
   holds a reader's model, and `clip_facts.py` says whether a clip may use a server that is busy with a render. Its
   `SHARE` is `"never"` for now: a local clip waits for the render to end, and the section says so ("Ready after the
