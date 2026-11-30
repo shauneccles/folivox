@@ -22,6 +22,13 @@ const MAX_SECONDS = 30;
 /** How many candidates the server makes from one description. */
 const TAKES = 3;
 
+/** The look of a text box and its box of rows, matching the page's cards. */
+const box = "rounded-lg border border-input bg-card-elevated px-3 font-sans text-sm text-foreground";
+const input = `h-11 w-full ${box}`;
+const textarea = `min-h-24 w-full py-2 ${box}`;
+/** A form's fields, stacked. */
+const stack = "flex flex-col gap-4";
+
 type Tab = "record" | "upload" | "describe" | "yours";
 
 /** The languages a description can be made in: the ones a voice-design provider accepts. */
@@ -164,22 +171,22 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
             {mine.length > 0 ? <TabsTab value="yours">{copy.voice.yourVoicesTab}</TabsTab> : null}
           </TabsList>
           <TabsPanel value="record"><Recorder key={session} onFile={setFile} /></TabsPanel>
-          <TabsPanel value="upload">
+          <TabsPanel value="upload" className={stack}>
             <FileInput
               accept=".wav,.mp3,.m4a,.ogg,.opus,.flac,.webm"
               value={file ? [file] : []}
               onValueChange={(f) => setFile(f[0] ?? null)}
               onReject={() => setError(copy.voice.badAudio)}
             >
-              <FileInputDropzone>
-                <p>{copy.voice.dropAudio}</p>
-                <FileInputTrigger>{copy.voice.chooseAudio}</FileInputTrigger>
+              <FileInputDropzone className="flex flex-col items-center gap-3 rounded-xl border border-border bg-muted p-5 text-center text-muted-foreground">
+                <p className="m-0 font-sans text-sm">{copy.voice.dropAudio}</p>
+                <FileInputTrigger className={button.secondary}>{copy.voice.chooseAudio}</FileInputTrigger>
               </FileInputDropzone>
             </FileInput>
-            {file ? <p>{copy.voice.chosenFile(file.name)}</p> : null}
+            {file ? <p className="m-0 font-sans text-sm font-medium">{copy.voice.chosenFile(file.name)}</p> : null}
             <Field>
               <FieldLabel>{copy.voice.transcript}</FieldLabel>
-              <Textarea value={transcript} onChange={(e) => setTranscript(e.currentTarget.value)} />
+              <Textarea className={textarea} value={transcript} onChange={(e) => setTranscript(e.currentTarget.value)} />
             </Field>
           </TabsPanel>
           {canDesign ? (
@@ -193,22 +200,22 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
           ) : null}
         </Tabs>
         {tab === "record" || tab === "upload" ? (
-          <>
+          <div className={`${stack} mt-5 border-t border-border pt-5`}>
             <Field>
               <FieldLabel>{copy.voice.name}</FieldLabel>
-              <Input value={name} onChange={(e) => setName(e.currentTarget.value)} />
+              <Input className={input} value={name} onChange={(e) => setName(e.currentTarget.value)} />
             </Field>
             <GenderField value={gender} onChange={setGender} />
             <LanguageField value={lang} onChange={setLang} />
             <Tick checked={consent} onChange={setConsent} label={copy.voice.consent} />
-            {error ? <p role="alert">{error}</p> : null}
-            <DialogClose action={add} disabled={missing.length > 0 || adding} aria-describedby={missing.length ? needsId : undefined}>
+            {error ? <p role="alert" className="m-0 text-destructive">{error}</p> : null}
+            <DialogClose className={`${button.primary} w-full`} action={add} disabled={missing.length > 0 || adding} aria-describedby={missing.length ? needsId : undefined}>
               {adding ? copy.voice.adding : copy.voice.add}
             </DialogClose>
             <Needs id={needsId} text={missing.length ? copy.needs(missing) : null} />
-          </>
+          </div>
         ) : null}
-        <DialogClose>{copy.voice.cancel}</DialogClose>
+        <DialogClose className={`${button.quiet} mt-3 w-full`}>{copy.voice.cancel}</DialogClose>
       </DialogContent>
     </Dialog>
   );
@@ -464,15 +471,15 @@ function Describe({ me, design, onDesign, onKept }: {
   }
 
   return (
-    <div>
+    <div className={stack}>
       {entry === null && !design ? (
         <>
           <Field>
             <FieldLabel>{copy.voice.description}</FieldLabel>
-            <Textarea value={description} onChange={(e) => ask(() => setDescription(e.currentTarget.value))} />
+            <Textarea className={textarea} value={description} onChange={(e) => ask(() => setDescription(e.currentTarget.value))} />
           </Field>
           <LanguageField value={lang} only={DESIGN_LANGUAGES} onChange={(l) => ask(() => setLang(l))} />
-          <button type="button" disabled={!description.trim()} onClick={price}
+          <button type="button" className={button.secondary} disabled={!description.trim()} onClick={price}
             aria-describedby={description.trim() ? undefined : priceNeeds}>{copy.voice.checkPrice}</button>
           <Needs id={priceNeeds} text={description.trim() ? null : copy.needs([copy.voice.needDescription])} />
           {estimate ? (
@@ -484,7 +491,7 @@ function Describe({ me, design, onDesign, onKept }: {
               {!free ? (
                 <Tick checked={agreed} onChange={setAgreed} label={copy.voice.confirmCost} />
               ) : null}
-              <button type="button" disabled={(!free && !agreed) || over || making} onClick={make}
+              <button type="button" className={button.primary} disabled={(!free && !agreed) || over || making} onClick={make}
                 aria-describedby={!free && !agreed && !over ? makeNeeds : undefined}>{copy.voice.makeVoices}</button>
               <Needs id={makeNeeds} text={!free && !agreed && !over ? copy.needs([copy.voice.needAgree]) : null} />
               {over && left !== null ? <span role="status">{copy.voice.overAllowance(left)}</span> : null}
@@ -497,31 +504,31 @@ function Describe({ me, design, onDesign, onKept }: {
       {entry?.state === "running" ? <p role="status">{copy.voice.making}</p> : null}
       {entry && (entry.state === "error" || entry.state === "cancelled") ? (
         <>
-          <p role="alert">{entry.error ?? copy.somethingWentWrong}</p>
-          <button type="button" onClick={another}>{copy.voice.another}</button>
+          <p role="alert" className="text-destructive">{entry.error ?? copy.somethingWentWrong}</p>
+          <button type="button" className={button.secondary} onClick={another}>{copy.voice.another}</button>
         </>
       ) : null}
       {entry?.state === "done" ? (
         <>
           <RadioGroup value={take} onValueChange={(t) => setTake(String(t))} aria-label={copy.voice.takes}>
             {Array.from({ length: TAKES }, (_, i) => (
-              <div key={i}>
-                <label><Radio value={String(i)}><RadioIndicator /></Radio>{copy.voice.take(i + 1)}</label>
+              <div key={i} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card-elevated px-3 py-2">
+                <label className="flex items-center gap-2"><Radio value={String(i)}><RadioIndicator /></Radio>{copy.voice.take(i + 1)}</label>
                 <Sample id={`take-${entry.id}-${i}`} src={api.designTake(entry.id, i)} label={copy.voice.sample(copy.voice.take(i + 1))} stopLabel={copy.voice.stopSample(copy.voice.take(i + 1))} />
               </div>
             ))}
           </RadioGroup>
           <Field>
             <FieldLabel>{copy.voice.keepName}</FieldLabel>
-            <Input value={name} onChange={(e) => setName(e.currentTarget.value)} />
+            <Input className={input} value={name} onChange={(e) => setName(e.currentTarget.value)} />
           </Field>
           <GenderField value={gender} onChange={setGender} />
-          <DialogClose action={keep} disabled={!name.trim()} aria-describedby={name.trim() ? undefined : keepNeeds}>{copy.voice.keep}</DialogClose>
+          <DialogClose className={button.primary} action={keep} disabled={!name.trim()} aria-describedby={name.trim() ? undefined : keepNeeds}>{copy.voice.keep}</DialogClose>
           <Needs id={keepNeeds} text={name.trim() ? null : copy.needs([copy.voice.needName])} />
-          <button type="button" onClick={another}>{copy.voice.another}</button>
+          <button type="button" className={button.secondary} onClick={another}>{copy.voice.another}</button>
         </>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p role="alert" className="text-destructive">{error}</p> : null}
     </div>
   );
 }
