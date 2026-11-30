@@ -115,7 +115,50 @@ describe("MakeVoice", () => {
     expect(within(dialog).queryByRole("button", { name: copy.voice.startRecording, hidden: true })).toBeNull();
   });
 
-  it("a refused microphone shows the same hint", async () => {
+  it("a refused microphone says so and points to Upload", async () => {
+    class FakeRecorder {}
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => { throw new DOMException("Permission denied", "NotAllowedError"); } } });
+    const dialog = await open({});
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.startRecording, hidden: true }));
+    expect(await within(dialog).findByText(copy.voice.micRefused)).toBeTruthy();
+    expect(within(dialog).queryByText(copy.voice.noRecording)).toBeNull();
+  });
+
+  it("Upload says what it needs", async () => {
+    const dialog = await open({});
+    fireEvent.click(tab(copy.voice.upload));
+    expect(within(dialog).getByText(copy.voice.uploadNeeds)).toBeTruthy();
+  });
+
+  it("on a studio that can't hear recordings, Upload needs the words and says why", async () => {
+    const createVoice = vi.fn(async (_f: FormData) => MADE);
+    const dialog = await open({ createVoice }, { ...ME, transcriber: false });
+    fireEvent.click(tab(copy.voice.upload));
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [new File(["x"], "me.wav")] } });
+    fireEvent.change(field(dialog, copy.voice.name), { target: { value: "Me" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
+    const add = within(dialog).getByRole("button", { name: copy.voice.add, hidden: true }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    expect(within(dialog).getByText(copy.needs([copy.voice.needTranscript]))).toBeTruthy();
+    expect(within(dialog).getByText(copy.voice.transcriptWhy)).toBeTruthy();
+    fireEvent.change(field(dialog, copy.voice.transcriptNeeded), { target: { value: "Hello there." } });
+    await waitFor(() => expect(add.disabled).toBe(false));
+  });
+
+  it("an older server that doesn't say keeps the words optional", async () => {
+    const dialog = await open({});
+    fireEvent.click(tab(copy.voice.upload));
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [new File(["x"], "me.wav")] } });
+    fireEvent.change(field(dialog, copy.voice.name), { target: { value: "Me" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
+    const add = within(dialog).getByRole("button", { name: copy.voice.add, hidden: true }) as HTMLButtonElement;
+    await waitFor(() => expect(add.disabled).toBe(false));
+    expect(field(dialog, copy.voice.transcript)).toBeTruthy();
+    expect(within(dialog).queryByText(copy.voice.transcriptWhy)).toBeNull();
+  });
+
+  it("a microphone that fails another way says recording isn't available", async () => {
     class FakeRecorder {}
     vi.stubGlobal("MediaRecorder", FakeRecorder);
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => { throw new Error("denied"); } } });
@@ -124,7 +167,7 @@ describe("MakeVoice", () => {
     expect(await within(dialog).findByText(copy.voice.noRecording)).toBeTruthy();
   });
 
-  it("a recording of at least ten seconds is added with the consent", async () => {
+  it("after a take the button says Record again and the line says how long: a recording of at least ten seconds is added with the consent", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       class FakeRecorder {
@@ -149,7 +192,10 @@ describe("MakeVoice", () => {
       expect((stop as HTMLButtonElement).disabled).toBe(true);
       await act(async () => { vi.advanceTimersByTime(10_000); });
       expect((stop as HTMLButtonElement).disabled).toBe(false);
+      await act(async () => { vi.advanceTimersByTime(8_000); });
       fireEvent.click(stop);
+      expect(await within(dialog).findByText(copy.voice.gotIt(18))).toBeTruthy();
+      expect(within(dialog).getByRole("button", { name: copy.voice.recordAgain, hidden: true })).toBeTruthy();
       fireEvent.change(field(dialog, copy.voice.name), { target: { value: "Me" } });
       fireEvent.click(within(dialog).getByRole("checkbox", { name: copy.voice.consent, hidden: true }));
       fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.add, hidden: true }));

@@ -27,6 +27,8 @@ export interface Me {
   may_design: boolean;
   /** Describe is offered: designing is turned on, something is left to pay with, and a provider has a key. */
   can_describe: boolean;
+  /** The studio can listen to recordings; absent from an older server, which counts as true. */
+  transcriber?: boolean;
   deliver_abs: boolean;
   /** `left` is null when there is no limit (the owner). */
   allowance: { usd: number; period: "once" | "month"; left: number | null };

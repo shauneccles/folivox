@@ -145,10 +145,13 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
     }
   }
 
+  /** An older server doesn't say; its words stay optional. */
+  const needsWords = me.transcriber === false;
   const missing = [
     ...(file ? [] : [tab === "record" ? copy.voice.needRecord : copy.voice.needUpload]),
     ...(name.trim() ? [] : [copy.voice.needName]),
     ...(consent ? [] : [copy.voice.needConsent]),
+    ...(tab === "upload" && needsWords && !transcript.trim() ? [copy.voice.needTranscript] : []),
   ];
   return (
     <Dialog onOpenChange={(next) => reset(next)}>
@@ -178,6 +181,7 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
           </TabsList>
           <TabsPanel value="record"><Recorder key={session} onFile={setFile} /></TabsPanel>
           <TabsPanel value="upload" className={stack}>
+            <p className="m-0 text-sm text-muted-foreground">{copy.voice.uploadNeeds}</p>
             <FileInput
               accept=".wav,.mp3,.m4a,.ogg,.opus,.flac,.webm"
               value={file ? [file] : []}
@@ -191,8 +195,9 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
             </FileInput>
             {file ? <p className="m-0 font-sans text-sm font-medium">{copy.voice.chosenFile(file.name)}</p> : null}
             <Field>
-              <FieldLabel>{copy.voice.transcript}</FieldLabel>
+              <FieldLabel>{needsWords ? copy.voice.transcriptNeeded : copy.voice.transcript}</FieldLabel>
               <Textarea className={textarea} value={transcript} onChange={(e) => setTranscript(e.currentTarget.value)} />
+              {needsWords ? <p className="m-0 text-sm text-muted-foreground">{copy.voice.transcriptWhy}</p> : null}
             </Field>
           </TabsPanel>
           {canDesign ? (
@@ -214,11 +219,13 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
             <GenderField value={gender} onChange={setGender} />
             <LanguageField value={lang} onChange={setLang} />
             <Tick checked={consent} onChange={setConsent} label={copy.voice.consent} />
+            <div className={`${stack} max-sm:sticky max-sm:bottom-0 max-sm:bg-card-elevated max-sm:pb-3 max-sm:pt-3`}>
             {error ? <p role="alert" className="m-0 text-destructive">{error}</p> : null}
             <DialogClose className={`${button.primary} w-full`} action={add} disabled={missing.length > 0 || adding} aria-describedby={missing.length ? needsId : undefined}>
               {adding ? copy.voice.adding : copy.voice.add}
             </DialogClose>
             <Needs id={needsId} text={missing.length ? copy.needs(missing) : null} />
+            </div>
           </div>
         ) : null}
         <DialogClose className={`${button.quiet} mt-3 w-full`}>{copy.voice.cancel}</DialogClose>
@@ -263,7 +270,10 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
   const [available, setAvailable] = useState(canRecord());
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
-  const [done, setDone] = useState(false);
+  /** Seconds in the take just made, or null before one. */
+  const [took, setTook] = useState<number | null>(null);
+  const [refused, setRefused] = useState(false);
+  const counted = useRef(0);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const microphone = useRef<MediaStream | null>(null);
@@ -274,6 +284,8 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
     const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(timer);
   }, [recording]);
+
+  useEffect(() => { counted.current = seconds; }, [seconds]);
 
   useEffect(() => {
     if (recording && seconds >= MAX_SECONDS) recorder.current?.stop();
@@ -291,7 +303,8 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
 
   async function start() {
     onFile(null);
-    setDone(false);
+    setTook(null);
+    setRefused(false);
     try {
       const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
       microphone.current = mic;
@@ -305,18 +318,22 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
         onFile(new File(chunks, `recording.${ext}`, { type }));
         setStream(null);
         setRecording(false);
-        setDone(true);
+        setTook(counted.current);
       };
       recorder.current = r;
       setSeconds(0);
       r.start();
       setStream(mic);
       setRecording(true);
-    } catch {
-      setAvailable(false); // no microphone, or the person said no
+    } catch (e) {
+      // the person (or the browser's policy) said no, or there is no microphone
+      const name = (e as { name?: string } | null)?.name;
+      if (name === "NotAllowedError" || name === "SecurityError") setRefused(true);
+      else setAvailable(false);
     }
   }
 
+  if (refused) return <p role="status">{copy.voice.micRefused}</p>;
   if (!available) return <p role="status">{copy.voice.noRecording}</p>;
   return (
     <div className="flex flex-col gap-5">
@@ -338,9 +355,9 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
             {seconds < MIN_SECONDS ? <p className="m-0 font-sans text-sm text-muted-foreground">{copy.voice.tooShort}</p> : null}
           </>
         ) : (
-          <button type="button" onClick={start} className={button.primary}>{copy.voice.startRecording}</button>
+          <button type="button" onClick={start} className={button.primary}>{took === null ? copy.voice.startRecording : copy.voice.recordAgain}</button>
         )}
-        {done ? <p role="status" className="m-0 font-sans text-sm text-muted-foreground">{copy.voice.recorded}</p> : null}
+        {took !== null ? <p role="status" className="m-0 font-sans text-sm text-muted-foreground">{copy.voice.gotIt(took)}</p> : null}
       </div>
     </div>
   );
