@@ -21,7 +21,7 @@ function OwnerMenu({ name, page }: { name: string; page: Page }) {
   const { value: scheme } = usePreference(colorScheme);
   return (
     <Menu>
-      <MenuTrigger className="inline-flex items-center gap-1 font-semibold">
+      <MenuTrigger className="inline-flex items-center gap-1 font-semibold max-sm:h-11">
         {name}
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="m6 9 6 6 6-6" />

@@ -172,6 +172,29 @@ describe("targets and text size", () => {
   });
 });
 
+describe("targets on a phone", () => {
+  const PHONE_44 = /(^|\s)max-sm:(min-)?h-11(\s|$)/;
+  const done = { id: "e1", pid: "g1", kind: "render", label: "Tale", book_id: "b1", created: 0, state: "done", job_id: "j1",
+    error: null, person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, kept: null };
+
+  it("Download, More, Cancel and Undo in Your audiobooks, and the owner's menu, reach 44 px on a phone", async () => {
+    const jobs = async () => [done, { ...done, id: "e2", label: "Emma", state: "running", job_id: "j2" }];
+    render(<ApiProvider api={{ ...fake(GUEST), jobs, jobDownload: (id: string) => "/dl/" + id, removeJob: async () => {} } as Api}><App /></ApiProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(BOOK.title) }));
+    const download = await screen.findByRole("link", { name: copy.make.download("Tale", false) });
+    const more = screen.getByRole("button", { name: copy.make.moreFor("Tale") });
+    const cancel = screen.getByRole("button", { name: copy.make.cancel("Emma") });
+    for (const el of [download, more, cancel]) expect(el.className).toMatch(PHONE_44);
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.make.removeText, hidden: true }));
+    expect((await screen.findByRole("button", { name: copy.make.undoFor("Tale") })).className).toMatch(PHONE_44);
+    cleanup();
+    render(<ApiProvider api={fake(OWNER)}><App /></ApiProvider>);
+    expect((await screen.findByRole("button", { name: OWNER.name })).className).toMatch(PHONE_44);
+  });
+
+});
+
 describe("accessibility", () => {
   it("every input in the studio has an accessible name, for a guest and for the owner", async () => {
     await studio(GUEST);
