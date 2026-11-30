@@ -549,16 +549,33 @@ describe("Queue", () => {
     await waitFor(() => expect(cancelJob).toHaveBeenCalledWith("e2"));
   });
 
+  it("the queue lists live entries first, then the newest", async () => {
+    page(fake({ queue: async () => [
+      entry({ id: "a", label: "Old", state: "done", created: 10 }),
+      entry({ id: "b", label: "New", state: "done", created: 30 }),
+      entry({ id: "c", label: "Second", position: 2 }),
+      entry({ id: "d", label: "Now", state: "running", job_id: "j" }),
+      entry({ id: "f", label: "Next", position: 1 }),
+    ] }), <Queue pollMs={20} />);
+    await screen.findByText("Now");
+    const labels = screen.getAllByRole("row").slice(1).map((r) => r.querySelector("th span.font-serif")?.textContent);
+    expect(labels).toEqual(["Now", "Next", "Second", "New", "Old"]);
+  });
+
   it("a failed entry shows why, an ended one can be removed, and every row says when it was made", async () => {
     let gone = false;
     const at = new Date();
     at.setHours(9, 5, 0, 0);
-    const failed = entry({ id: "e4", label: "Emma", state: "error", error: "Out of memory.", person: { id: "g2", name: "Hal" }, created: at.getTime() / 1000 });
+    const failed = entry({ id: "e4", label: "Emma", state: "error", error: "Boom.", person: { id: "g2", name: "Hal" }, created: at.getTime() / 1000 });
     const done = entry({ id: "e3", label: "Dracula", state: "done", person: { id: "o", name: "Olly" } });
     const removeJob = vi.fn(async () => { gone = true; });
     page(fake({ queue: async () => (gone ? [failed] : [failed, done]), removeJob }), <Queue pollMs={20} />);
     const hal = await screen.findByRole("row", { name: /Hal/ });
-    expect(within(hal).getByText("Out of memory.")).toBeTruthy();
+    const why = within(hal).getByText(copy.failure.unknown);
+    expect(why.className).not.toContain("text-destructive");
+    expect(within(hal).queryByText("Boom.")).toBeNull();
+    fireEvent.click(within(hal).getByRole("button", { name: copy.failure.details }));
+    expect(within(hal).getByText("Boom.").className).not.toContain("text-destructive");
     expect(within(hal).getByText("today 09:05")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: copy.queue.remove("Olly: Dracula") }));
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));

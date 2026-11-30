@@ -8,7 +8,8 @@ import { usePoll } from "../shell/usePoll";
 import { button } from "../shell/buttons";
 import { Progress } from "../shell/Progress";
 import { Avatar, PILL, pillColours, share } from "../shell/status";
-import { failureText, TryAgain } from "../studio/Audiobooks";
+import { Failure } from "../shell/Failure";
+import { failureText, libraryOrder, TryAgain } from "../studio/Audiobooks";
 
 /** Everyone's jobs, asked for every couple of seconds. The owner may try their own failed or stopped entries again. */
 export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
@@ -62,7 +63,7 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
               </tr>
             </thead>
             <tbody role="rowgroup" className="grid gap-3">
-              {entries.map((e) => {
+              {libraryOrder(entries).map((e) => {
                 const live = e.state === "waiting" || e.state === "running";
                 const named = `${e.person.name}: ${e.label}`;
                 const why = e.state === "error" && e.error ? e.error : null;
@@ -81,7 +82,7 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
                     </th>
                     <td role="cell" className={more ? "order-last flex basis-full flex-wrap items-center gap-x-3 gap-y-2" : "flex"}>
                       <span className={`${PILL} ${pillColours(e.state)}`}>{copy.queue.states[e.state]}</span>
-                      {why !== null ? <span className="min-w-0 flex-1 text-sm text-destructive">{why}</span> : null}
+                      {why !== null ? <div className="min-w-0 flex-1 text-sm"><Failure raw={why} owner /></div> : null}
                       {e.state === "running" ? (
                         <div className="min-w-40 flex-1">
                           <Progress label={copy.make.making(null)} value={share(e.job?.done_chars, e.job?.total_chars) ?? undefined} />

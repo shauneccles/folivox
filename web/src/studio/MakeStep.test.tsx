@@ -337,11 +337,13 @@ describe("MakeStep", () => {
     const done = entry({ id: "e1", state: "done", job_id: "j1" });
     const waiting = entry({ id: "e2", label: "Emma" });
     const removeJob = vi.fn(async () => { gone = true; });
-    make(fake({ jobs: async () => (gone ? [waiting] : [done, waiting]), removeJob }));
+    make(fake({ jobs: async () => (gone ? [waiting] : [done, waiting]), removeJob }), { undoMs: 50 });
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });
-    expect(within(list).queryByRole("button", { name: copy.make.remove("Emma") })).toBeNull();
-    fireEvent.click(await within(list).findByRole("button", { name: copy.make.remove("Moby") }));
-    await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e1"));
+    await within(list).findByText("Moby");
+    expect(within(list).queryByRole("button", { name: copy.make.moreFor("Emma") })).toBeNull();
+    fireEvent.click(within(list).getByRole("button", { name: copy.make.moreFor("Moby") }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.make.removeText, hidden: true }));
+    await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e1"), { timeout: 1000 });
     await waitFor(() => expect(within(list).queryByText("Moby")).toBeNull());
     await pause(POLL * 3);
     expect(within(list).queryByText("Moby")).toBeNull();
@@ -731,7 +733,7 @@ describe("MakeStep", () => {
     await waitFor(() => expect(againJob).toHaveBeenCalledWith("e1", false));
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e1")); // the old row goes, so retries don't pile up
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
-    expect(within(list).queryByRole("button", { name: copy.make.remove("Moby") })).toBeNull(); // the new one is live
+    expect(within(list).queryByRole("button", { name: copy.make.moreFor("Moby") })).toBeNull(); // the new one is live
     expect(within(list).getByRole("button", { name: copy.make.cancel("Moby") })).toBeTruthy();
   });
 
@@ -838,6 +840,131 @@ async function openStudio(api: Api) {
   await screen.findByText(copy.book.selected(2, 2));
   await screen.findByRole("radio", { name: /Bella/ });
 }
+
+const SHOT_06 = "The native runtime was requested but the native engine is not installed. Install it with folivox runtime install, or use --runtime pytorch.";
+const UNDO = 50;
+
+describe("Your audiobooks", () => {
+  const library = async () => screen.findByRole("region", { name: copy.make.audiobooks });
+  const rows = (list: HTMLElement) => within(list).getAllByRole("listitem").map((li) => li.querySelector("strong")?.textContent);
+  /** Opens a row's More menu and chooses Remove. */
+  async function removeFromMore(label: string) {
+    fireEvent.click(screen.getByRole("button", { name: copy.make.moreFor(label) }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.make.removeText, hidden: true }));
+  }
+
+  it("newest first, with live rows on top", async () => {
+    make(fake({ jobs: async () => [
+      entry({ id: "a", label: "Old", state: "done", created: 10 }),
+      entry({ id: "b", label: "New", state: "done", created: 30 }),
+      entry({ id: "c", label: "Second", position: 2 }),
+      entry({ id: "d", label: "Now", state: "running", job_id: "j" }),
+      entry({ id: "f", label: "Next", position: 1 }),
+    ] }), { undoMs: UNDO });
+    const list = await library();
+    await waitFor(() => expect(rows(list)).toEqual(["Now", "Next", "Second", "New", "Old"]));
+  });
+
+  it("a finished audiobook whose file is gone says so and offers only Remove", async () => {
+    make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1", missing: true })] }), { undoMs: UNDO });
+    const list = await library();
+    expect(await within(list).findByText(copy.make.fileGone)).toBeTruthy();
+    expect(within(list).queryByRole("link")).toBeNull();
+    expect(within(list).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([copy.make.remove("Moby")]);
+  });
+
+  it("Remove waits with Undo, and Undo keeps it", async () => {
+    const removeJob = vi.fn(async () => {});
+    make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1" })], removeJob }), { undoMs: UNDO });
+    const list = await library();
+    await within(list).findByRole("link", { name: copy.make.download("Moby", false) });
+    await removeFromMore("Moby");
+    expect(await within(list).findByText(copy.make.removed("Moby"))).toBeTruthy();
+    expect(removeJob).not.toHaveBeenCalled();
+    fireEvent.click(within(list).getByRole("button", { name: copy.make.undoFor("Moby") }));
+    await pause(UNDO * 2);
+    expect(within(list).getByRole("link", { name: copy.make.download("Moby", false) })).toBeTruthy();
+    expect(removeJob).not.toHaveBeenCalled();
+  });
+
+  it("Remove is carried out once the Undo time passes", async () => {
+    let gone = false;
+    const removeJob = vi.fn(async () => { gone = true; });
+    make(fake({ jobs: async () => (gone ? [] : [entry({ state: "done", job_id: "j1" })]), removeJob }), { undoMs: UNDO });
+    const list = await library();
+    await within(list).findByRole("link", { name: copy.make.download("Moby", false) });
+    await removeFromMore("Moby");
+    await waitFor(() => expect(removeJob).toHaveBeenCalledTimes(1));
+    expect(removeJob).toHaveBeenCalledWith("e1");
+    await waitFor(() => expect(within(list).queryByText("Moby")).toBeNull());
+  });
+
+  it("leaving during the Undo time still removes it", async () => {
+    const removeJob = vi.fn(async () => {});
+    const view = make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1" })], removeJob }), { undoMs: 60_000 });
+    const list = await library();
+    await within(list).findByRole("link", { name: copy.make.download("Moby", false) });
+    await removeFromMore("Moby");
+    await within(list).findByText(copy.make.removed("Moby"));
+    view.unmount();
+    expect(removeJob).toHaveBeenCalledWith("e1");
+  });
+
+  it("the pill is not a live region; one polite line says only what changed", async () => {
+    let state: Entry = entry({ state: "running", job_id: "j1" });
+    let send: (e: JobEvent) => void = () => {};
+    make(fake({ jobs: async () => [state], events: (_id: string, on: (e: JobEvent) => void) => { send = on; return () => {}; } }), { undoMs: UNDO });
+    const list = await library();
+    const announcer = within(list).getByRole("status");
+    expect(announcer.textContent).toBe("");
+    await within(list).findByText(copy.make.making(null));
+    for (const done of [10, 20, 30]) send({ type: "progress", done_chars: done, total_chars: 100 });
+    await within(list).findByText(copy.make.making(30));
+    expect(within(list).getAllByRole("status")).toEqual([announcer]);
+    expect(announcer.textContent).toBe("");
+    state = { ...state, state: "done" };
+    await waitFor(() => expect(announcer.textContent).toBe(copy.make.announce.ready("Moby")));
+  });
+
+  it("an owner's failed row is in plain words, with Details, and only its pill is red", async () => {
+    make(fake({ jobs: async () => [entry({ pid: "owner", state: "error", error: SHOT_06 })] }), { me: OWNER, undoMs: UNDO });
+    const list = await library();
+    expect(await within(list).findByText(copy.failure.nativeMissing)).toBeTruthy();
+    const row = within(list).getByRole("listitem");
+    expect(row.className).not.toContain("destructive");
+    expect(within(row).getByText(copy.make.failed).className).toContain("text-destructive");
+    expect([...row.querySelectorAll("*")].filter((el) => String(el.getAttribute("class")).includes("text-destructive"))
+      .map((el) => el.textContent)).toEqual([copy.make.failed]);
+  });
+
+  it("after Download the row says it started, with the phone hint for an m4b", async () => {
+    make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1" })] }), { undoMs: UNDO });
+    const list = await library();
+    const link = await within(list).findByRole("link", { name: copy.make.download("Moby", false) });
+    link.addEventListener("click", (e) => e.preventDefault());
+    expect(within(list).queryByText(copy.make.downloadStarted)).toBeNull();
+    fireEvent.click(link);
+    expect(within(list).getByText(copy.make.downloadStarted).getAttribute("role")).toBe("status");
+    expect(within(list).getByText(copy.make.phoneHint)).toBeTruthy();
+  });
+
+  it("an MP3 download has no phone hint", async () => {
+    make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1", mp3: true })] }), { undoMs: UNDO });
+    const list = await library();
+    const link = await within(list).findByRole("link", { name: copy.make.download("Moby", true) });
+    link.addEventListener("click", (e) => e.preventDefault());
+    fireEvent.click(link);
+    expect(within(list).getByText(copy.make.downloadStarted)).toBeTruthy();
+    expect(within(list).queryByText(copy.make.phoneHint)).toBeNull();
+  });
+
+  it("with nothing made yet the list says where audiobooks will appear", async () => {
+    make(fake({ jobs: async () => [] }), { undoMs: UNDO });
+    const list = await library();
+    expect(within(list).getByRole("heading", { name: copy.make.audiobooks })).toBeTruthy();
+    expect(within(list).getByText(copy.make.empty)).toBeTruthy();
+  });
+});
 
 describe("Studio", () => {
   it("a guest with no default voice starts with the first usable voice in the book's language, visibly chosen", async () => {
@@ -1008,6 +1135,8 @@ describe("Studio", () => {
   /** The controls a guest can reach: a radio group and the sample buttons in it are one control, the voice group, and
    *  nothing inside a folded step (inert) counts. */
   function reachable(): string[] {
+    // Your audiobooks is a library, not the guest's controls (owner decision D10): its rows are capped on their own
+    const library = (el: Element) => el.closest('section[aria-labelledby="audiobooks"]') !== null;
     const roles = ["button", "checkbox", "radio", "combobox", "textbox", "link", "listbox"];
     const named = (el: HTMLElement) => el.getAttribute("aria-label") || el.textContent || el.closest("label")?.textContent || "";
     const around = (say: (name: string) => string) => say("\u0000").split("\u0000") as [string, string];
@@ -1015,7 +1144,7 @@ describe("Studio", () => {
     const inVoices = (role: string, name: string) =>
       role === "radio" || (role === "button" && sample.some(([lead, tail]) => name.startsWith(lead) && name.endsWith(tail)));
     const controls = roles.flatMap((role) => screen.queryAllByRole(role)
-      .filter((el) => !el.closest("[inert]"))
+      .filter((el) => !el.closest("[inert]") && !library(el))
       .map((el) => ({ role, name: named(el).trim() })));
     const voices = controls.some((c) => inVoices(c.role, c.name)) ? [{ role: "radiogroup", name: copy.voice.heading }] : [];
     return [...controls.filter((c) => !inVoices(c.role, c.name)), ...voices].map((c) => `${c.role} "${c.name}"`);
@@ -1136,6 +1265,28 @@ describe("Studio", () => {
       const names = reachable();
       expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
     });
+  });
+
+  it("a returning guest's audiobooks don't count, and each row has at most 2 controls plus More", async () => {
+    const api = studio(GUEST);
+    (api as unknown as { jobs: () => Promise<Entry[]> }).jobs = async () => [
+      entry({ id: "a", label: "Alpha", state: "done", job_id: "j" }),
+      entry({ id: "b", label: "Bravo", state: "done", job_id: "j", missing: true }),
+      entry({ id: "c", label: "Charlie", state: "error", error: "Something went wrong making this audio." }),
+      entry({ id: "d", label: "Delta", state: "cancelled", error: "Stopped." }),
+      entry({ id: "e", label: "Echo" }),
+      entry({ id: "f", label: "Foxtrot", state: "running", job_id: "j2" }),
+    ];
+    await openStudio(api);
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(6));
+    expect(reachable().length, reachable().join("\n")).toBeLessThanOrEqual(10);
+    for (const row of within(list).getAllByRole("listitem")) {
+      const named = [...within(row).queryAllByRole("button"), ...within(row).queryAllByRole("link")]
+        .map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "");
+      expect(named.filter((n) => !n.startsWith("More for ")).length, named.join("\n")).toBeLessThanOrEqual(2);
+      expect(named.filter((n) => n.startsWith("More for ")).length, named.join("\n")).toBeLessThanOrEqual(1);
+    }
   });
 
   it("a guest with Make it open has at most 10 controls", async () => {

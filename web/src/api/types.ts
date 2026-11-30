@@ -149,6 +149,8 @@ export interface Entry {
   kept: string | null;
   /** A render made as MP3 per chapter: its download is a zip of them. */
   mp3?: boolean;
+  /** A finished render whose audio file is no longer on the server. */
+  missing?: boolean;
   /** A render's or preview's plan as it was asked, to check before trying it again; null for another kind. */
   plan?: { chapters: number[]; engine: string; voice: string; options: Record<string, unknown> } | null;
 }

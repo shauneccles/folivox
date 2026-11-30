@@ -15,6 +15,14 @@ export const copy = {
   ownerOnly: "This page is for the studio's owner.",
   loading: "Loading...",
   somethingWentWrong: "Something went wrong. Please try again.",
+  failure: {
+    details: "Details",
+    nativeMissing: "This reader's fast engine isn't installed. Set it up in the classic studio.",
+    outOfMemory: "The graphics card ran out of memory. Try again when nothing else is running.",
+    noKey: "The online service turned down its key. Check the key in the classic studio.",
+    busy: "The online service is busy or out of credit. Try again later.",
+    unknown: "Something went wrong while making this.",
+  },
   /** What a disabled button waits for: needs(["add a name", "tick the consent box"]) is "Add a name and tick the consent box to continue." */
   needs: (parts: string[]) => {
     const all = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0] ?? "";
@@ -230,6 +238,21 @@ export const copy = {
     againNo: "Cancel",
     remove: (label: string) => `Remove ${label}`,
     removeText: "Remove",
+    empty: "Finished audiobooks appear here.",
+    fileGone: "File no longer available",
+    moreText: "More",
+    moreFor: (label: string) => `More for ${label}`,
+    removed: (label: string) => `Removed ${label}.`,
+    undo: "Undo",
+    undoFor: (label: string) => `Undo removing ${label}`,
+    announce: {
+      started: (label: string) => `Making ${label}.`,
+      ready: (label: string) => `${label} is ready.`,
+      failed: (label: string) => `${label} couldn't be made.`,
+      stopped: (label: string) => `${label} was stopped.`,
+    },
+    downloadStarted: "Download started",
+    phoneHint: "Saves an .m4b; open it in Apple Books or any audiobook app.",
     /** When a job was made (`created`: seconds since 1970): "today 20:41", "28 Nov, 09:05", "3 Jan 2025, 09:05". */
     madeAt: (created: number, now: number = Date.now()) => {
       const d = new Date(created * 1000);

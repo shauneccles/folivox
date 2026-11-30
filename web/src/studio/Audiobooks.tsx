@@ -1,11 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { ApiFailure, Blocked, useApi, useEnded } from "../api/client";
 import type { Entry } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
+import { Failure } from "../shell/Failure";
 import { Progress } from "../shell/Progress";
 import { PILL, pillColours, share } from "../shell/status";
+
+/** How long a removed audiobook waits, with Undo, before the removal is sent. */
+export const UNDO_MS = 6000;
+
+/** A row to scroll into view and focus: asking again with a larger `n` does it again for the same row. */
+export interface RowFocus {
+  id: string;
+  n: number;
+}
 
 interface Props {
   /** This person's entries, as the queue last listed them. */
@@ -14,46 +25,95 @@ interface Props {
   onEntry: (entry: Entry) => void;
   /** An ended entry was removed here. */
   onRemoved: (entryId: string) => void;
-  /** The entry just made here: its row is scrolled into view and takes the focus. */
-  focus?: string | null;
+  /** The row to bring into view and focus (the entry just made here). */
+  focus?: RowFocus | null;
   /** A failed or stopped render was tried again: the new entry. */
   onAgain: (entry: Entry) => void;
   /** Whether a reader costs money: trying a paid render again asks first. */
   paid: (engine: string) => boolean;
+  /** The owner reads a failure's raw text under Details. */
+  owner: boolean;
+  /** How long Undo is offered after Remove (ms). */
+  undoMs?: number;
 }
 
-/** The person's audiobooks: each render's place in line, its progress, Cancel while it can, Download once made,
- *  Try again once failed or stopped, Remove once ended, and when it was made. */
-export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain, paid }: Props) {
-  const books = entries.filter((e) => e.kind === "render");
-  if (books.length === 0) return null;
+const LIVE = new Set(["waiting", "running"]);
+
+/** Running entries first, then waiting ones by place in line, then ended ones, newest first. */
+export function libraryOrder(entries: Entry[]): Entry[] {
+  const rank = (e: Entry) => (e.state === "running" ? 0 : e.state === "waiting" ? 1 : 2);
+  return [...entries].sort((a, b) =>
+    rank(a) - rank(b)
+    || (rank(a) === 1 ? (a.position ?? Infinity) - (b.position ?? Infinity) : 0)
+    || (rank(a) === 2 ? b.created - a.created : 0));
+}
+
+/** The words for a change of state seen on this page, or null when it isn't one worth saying. */
+function announcement(was: string, entry: Entry): string | null {
+  if (was === entry.state) return null;
+  if (entry.state === "running") return was === "waiting" ? copy.make.announce.started(entry.label) : null;
+  if (entry.state === "done") return LIVE.has(was) ? copy.make.announce.ready(entry.label) : null;
+  if (entry.state === "error") return copy.make.announce.failed(entry.label);
+  if (entry.state === "cancelled") return copy.make.announce.stopped(entry.label);
+  return null;
+}
+
+/** The person's audiobooks: live ones first, then the newest. Each row has at most two controls and a More menu:
+ *  Cancel while it can; Download once made; Try again once failed or stopped; Remove from More, with Undo. */
+export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain, paid, owner, undoMs = UNDO_MS }: Props) {
+  const books = libraryOrder(entries.filter((e) => e.kind === "render"));
+  const before = useRef(new Map<string, string>());
+  const [said, setSaid] = useState("");
+  // one polite line for the latest change seen since this page opened; the first list and progress say nothing
+  useEffect(() => {
+    let latest: string | null = null;
+    for (const e of books) {
+      const was = before.current.get(e.id);
+      const words = was === undefined ? null : announcement(was, e);
+      if (words) latest = words;
+    }
+    before.current = new Map(books.map((e) => [e.id, e.state]));
+    if (latest) setSaid(latest);
+  }, [entries]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section aria-labelledby="audiobooks" className="mt-5">
       <h2 id="audiobooks" className="mb-3 mt-0 px-1 font-serif text-[1.3125rem] font-medium leading-tight">{copy.make.audiobooks}</h2>
-      <ul className="m-0 grid list-none gap-2.5 p-0">
-        {books.map((e) => <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} onAgain={onAgain} paid={paid} focus={focus === e.id} />)}
-      </ul>
+      <p role="status" aria-live="polite" className="sr-only">{said}</p>
+      {books.length === 0 ? <p className="m-0 px-1 text-muted-foreground">{copy.make.empty}</p> : (
+        <ul className="m-0 grid list-none gap-2.5 p-0">
+          {books.map((e) => (
+            <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} onAgain={onAgain} paid={paid} owner={owner}
+              undoMs={undoMs} focus={focus} />
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
 
-function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
+function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, focus }: {
   entry: Entry; onEntry: (entry: Entry) => void; onRemoved: (entryId: string) => void; onAgain: (entry: Entry) => void;
-  paid: (engine: string) => boolean; focus: boolean;
+  paid: (engine: string) => boolean; owner: boolean; undoMs: number; focus: RowFocus | null;
 }) {
   const api = useApi();
   const ended = useEnded();
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [started, setStarted] = useState(false);
+  const undone = useRef(false);
   const row = useRef<HTMLLIElement>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
   const running = entry.state === "running";
-  const live = entry.state === "waiting" || running;
+  const live = LIVE.has(entry.state);
+  const gone = entry.state === "done" && !!entry.missing;
+  const asked = focus?.id === entry.id ? focus.n : 0;
 
   useEffect(() => {
-    if (!focus) return;
+    if (asked === 0) return;
     row.current?.scrollIntoView?.({ block: "nearest" });
     row.current?.focus();
-  }, [focus]);
+  }, [asked]);
 
   // A waiting entry's events answer 409, so the stream is opened only while it runs, and closed when it stops.
   useEffect(() => {
@@ -64,6 +124,34 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
       if (p !== null) setProgress(p);
     });
   }, [api, entry.id, running, ended]);
+
+  // The removal is sent when the Undo time passes, or at once if the row goes while it waits; Undo cancels it.
+  useEffect(() => {
+    if (!removing) return;
+    undoButton.current?.focus();
+    let sent = false;
+    const send = () => {
+      if (sent) return;
+      sent = true;
+      api.removeJob(entry.id).then(() => onRemoved(entry.id), (e) => { setError(failureText(e)); setRemoving(false); });
+    };
+    const timer = setTimeout(send, undoMs);
+    return () => {
+      clearTimeout(timer);
+      if (!undone.current) send();
+    };
+  }, [removing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function remove() {
+    undone.current = false;
+    setError(null);
+    setRemoving(true);
+  }
+
+  function undo() {
+    undone.current = true;
+    setRemoving(false);
+  }
 
   async function act(work: () => Promise<void>) {
     setError(null);
@@ -80,63 +168,78 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
     : entry.state === "running" ? copy.make.making(made)
     : entry.state === "done" ? copy.make.ready
     : entry.state === "cancelled" ? copy.make.stopped
-    : entry.error ?? copy.somethingWentWrong;
-  const failed = entry.state === "error";
+    : copy.make.failed;
   return (
-    <li ref={row} tabIndex={-1}
-      className={`rounded-lg border bg-card p-3.5 ${failed ? "border-destructive/40" : "border-border"}`}>
-      <div className="flex items-start gap-2.5">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <strong className="font-serif text-base font-medium">{entry.label}</strong>
-          <small className="text-[0.8125rem] text-muted-foreground">{copy.make.madeAt(entry.created)}</small>
+    <li ref={row} tabIndex={-1} className="rounded-lg border border-border bg-card p-3.5">
+      {removing ? (
+        <div className="flex flex-wrap items-center gap-2.5">
+          <p className="m-0 min-w-0 flex-1">{copy.make.removed(entry.label)}</p>
+          <button ref={undoButton} type="button" aria-label={copy.make.undoFor(entry.label)} className={button.secondarySmall} onClick={undo}>
+            {copy.make.undo}
+          </button>
         </div>
-        <span role={failed ? undefined : "status"} className={`mt-px ${PILL} ${pillColours(entry.state)}`}>
-          {failed ? copy.make.failed : status}
-        </span>
-      </div>
-      {live ? (
-        <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2.5">
-          {running ? (
-            <div className="min-w-40 flex-1">
-              <Progress label={copy.make.making(null)} value={made ?? undefined} />
+      ) : (
+        <>
+          <div className="flex items-start gap-2.5">
+            <div className="flex min-w-0 flex-1 flex-col">
+              <strong className="font-serif text-base font-medium">{entry.label}</strong>
+              <small className="text-[0.8125rem] text-muted-foreground">{copy.make.madeAt(entry.created)}</small>
+            </div>
+            {gone ? null : <span className={`mt-px ${PILL} ${pillColours(entry.state)}`}>{status}</span>}
+          </div>
+          {live ? (
+            <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2.5">
+              {running ? (
+                <div className="min-w-40 flex-1">
+                  <Progress label={copy.make.making(null)} value={made ?? undefined} />
+                </div>
+              ) : null}
+              <button type="button" aria-label={copy.make.cancel(entry.label)} className={button.secondarySmall}
+                onClick={() => act(async () => onEntry(await api.cancelJob(entry.id)))}>
+                {copy.make.cancelText}
+              </button>
             </div>
           ) : null}
-          <button type="button" aria-label={copy.make.cancel(entry.label)} className={button.secondarySmall}
-            onClick={() => act(async () => onEntry(await api.cancelJob(entry.id)))}>
-            {copy.make.cancelText}
-          </button>
-        </div>
-      ) : null}
-      {failed ? (
-        <p role="alert" className="mb-0 mt-2.5 flex items-start gap-2.5">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"
-            className="mt-0.5 size-[18px] flex-none text-destructive">
-            <circle cx="12" cy="12" r="9" /><path d="M12 7.5v5M12 16h.01" />
-          </svg>
-          <span>{status}</span>
-        </p>
-      ) : null}
-      {!live ? (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {entry.state === "done" ? (
-            <a href={api.jobDownload(entry.id)} download aria-label={copy.make.download(entry.label, !!entry.mp3)}
-              className={`${button.primarySmall} no-underline`}>
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="size-4 flex-none">
-                <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
-              </svg>
-              {entry.mp3 ? copy.make.downloadMp3Text : copy.make.downloadText}
-            </a>
+          {entry.state === "error" ? <div className="mt-2.5"><Failure raw={entry.error} owner={owner} /></div> : null}
+          {gone ? <p className="mb-0 mt-2.5 text-muted-foreground">{copy.make.fileGone}</p> : null}
+          {!live ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {gone ? (
+                <button type="button" aria-label={copy.make.remove(entry.label)} className={button.quiet} onClick={remove}>
+                  {copy.make.removeText}
+                </button>
+              ) : (
+                <>
+                  {entry.state === "done" ? (
+                    <a href={api.jobDownload(entry.id)} download aria-label={copy.make.download(entry.label, !!entry.mp3)}
+                      className={`${button.primarySmall} no-underline`} onClick={() => setStarted(true)}>
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="size-4 flex-none">
+                        <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
+                      </svg>
+                      {entry.mp3 ? copy.make.downloadMp3Text : copy.make.downloadText}
+                    </a>
+                  ) : (
+                    <TryAgain entry={entry} label={entry.label} paid={paid} act={act} onAgain={onAgain} onRemoved={onRemoved} />
+                  )}
+                  <Menu>
+                    <MenuTrigger className={button.quiet} aria-label={copy.make.moreFor(entry.label)}>{copy.make.moreText}</MenuTrigger>
+                    <MenuContent align="end">
+                      <MenuItem value="remove" onSelect={remove}>{copy.make.removeText}</MenuItem>
+                    </MenuContent>
+                  </Menu>
+                </>
+              )}
+            </div>
           ) : null}
-          {entry.state === "error" || entry.state === "cancelled" ? (
-            <TryAgain entry={entry} label={entry.label} paid={paid} act={act} onAgain={onAgain} onRemoved={onRemoved} />
+          {started ? (
+            <>
+              <p role="status" className="mb-0 mt-2 text-muted-foreground">{copy.make.downloadStarted}</p>
+              {!entry.mp3 ? <p className="mb-0 mt-1 hidden text-[0.8125rem] text-muted-foreground pointer-coarse:block">{copy.make.phoneHint}</p> : null}
+            </>
           ) : null}
-          <button type="button" aria-label={copy.make.remove(entry.label)} className={button.quiet}
-            onClick={() => act(async () => { await api.removeJob(entry.id); onRemoved(entry.id); })}>
-            {copy.make.removeText}
-          </button>
-        </div>
-      ) : null}
-      {error ? <p role="alert" className="mb-0 mt-2 text-destructive">{error}</p> : null}
+          {error ? <p role="alert" className="mb-0 mt-2 text-destructive">{error}</p> : null}
+        </>
+      )}
     </li>
   );
 }

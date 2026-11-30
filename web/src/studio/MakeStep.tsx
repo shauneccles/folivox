@@ -5,7 +5,7 @@ import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
 import { usePoll } from "../shell/usePoll";
-import { Audiobooks } from "./Audiobooks";
+import { Audiobooks, UNDO_MS, type RowFocus } from "./Audiobooks";
 import { otherChoices } from "./EngineChange";
 import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
 import { Player, type PreviewMade } from "./Player";
@@ -38,6 +38,8 @@ interface Props {
   onJobEnded?: () => void;
   /** How often the queue is asked; tests shorten it. */
   pollMs?: number;
+  /** How long Undo is offered after an audiobook is removed; tests shorten it. */
+  undoMs?: number;
   card?: StepView;
 }
 
@@ -59,7 +61,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
   me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, pollMs = POLL_MS,
-  card = OPEN_STEP,
+  undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
   const owner = me.role === "owner";
@@ -75,7 +77,8 @@ export function MakeStep({
   const [preview, setPreview] = useState<PreviewMade | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   /** The audiobook just made here, whose row takes the focus. */
-  const [focusId, setFocusId] = useState<string | null>(null);
+  const [focusRow, setFocusRow] = useState<RowFocus | null>(null);
+  const focusOn = (id: string) => setFocusRow((f) => ({ id, n: (f?.n ?? 0) + 1 }));
 
   const options = caps ? optionsFor(caps, owner, choices) : {};
   const plan: Omit<PlanBody, "kind"> | null = bookId
@@ -173,7 +176,7 @@ export function MakeStep({
     try {
       const entry = await api.submitJob({ ...plan, kind });
       if (kind === "preview") setPreview({ ...made, entryId: entry.id });
-      else setFocusId(entry.id);
+      else focusOn(entry.id);
       update(entry);
       if (caps?.paid) setConfirm(false); // the tick paid for this one; the next paid job asks again
     } catch (e) {
@@ -215,8 +218,8 @@ export function MakeStep({
         </div>
         {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
       </StepCard>
-      <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusId}
-        onAgain={(entry) => { setFocusId(entry.id); update(entry); }}
+      <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusRow} owner={owner} undoMs={undoMs}
+        onAgain={(entry) => { focusOn(entry.id); update(entry); }}
         paid={(name) => !!me.engines.find((e) => e.name === name)?.paid} />
     </>
   );
