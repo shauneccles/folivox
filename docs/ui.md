@@ -110,9 +110,12 @@ book's owner): on a guest's book the owner saves, downloads and loads that guest
   the next book in the queue starts, and a stream of clips can't hold the queue back. A clip asked for during that
   moment waits for the job.
 - **The server registry.** Every native server the studio starts is registered, so the lane can find the one that
-  holds a reader's model, and `clip_facts.py` says whether a clip may use a server that is busy with a render. Its
-  `SHARE` is `"never"` for now: a local clip waits for the render to end, and the section says so ("Ready after the
-  current book"). Nothing in these docs is a measurement; the spike has not been run.
+  holds a reader's model, and `clip_facts.py` says, per reader family (`SHARE_BY`), whether a clip may use a server
+  that is busy with a render. Measured on audio.cpp v0.9.4 (2026-12-01, RTX 3080 Ti 12 GB): a Fish S2 or CosyVoice 3
+  clip is read on the render's own server between its fragments (S2 waits about 15 s at worst, CosyVoice about 3 s);
+  a Drama 3 clip waits for the render to end, because that model's memory peak (12,044 MiB) was too close to 12 GB, and
+  the section says so ("Ready after the current book"). A reader on another server, and a family not measured
+  (`SHARE`, `"never"`), wait as before. Warm clip times: 0.6 s for S2, 0.7 s for CosyVoice, 7.6 s for Drama 3.
 - **A cold start can delay a job.** The first clip after a pause loads the model (a cold load), and a job that starts
   then waits for the hand-over before it begins. The worst case is a clip's cold model load, up to the native start
   timeout (`native.LOAD_TIMEOUT`, 900 s), plus one synthesis; the clips waiting when the job's turn came only start
@@ -137,7 +140,8 @@ book's owner): on a guest's book the owner saves, downloads and loads that guest
   an import is capped at 100,000 characters of list and merges as described in the pronunciation guide.
 - **After an audio.cpp upgrade**, run `scripts/spikes/clip_queue_spike.py` against the new release: it measures
   whether a server queues, refuses or breaks when a clip arrives during a render, and the load and clip times. Put its
-  result line in `clip_facts.py`; until then the safe default stays.
+  `SHARE_BY` and timings in `clip_facts.py`; until then the old ones stand. `--free-mib` raises the GPU memory the
+  desktop may be using when the run starts (the default is 1500).
 
 ## Architecture
 
