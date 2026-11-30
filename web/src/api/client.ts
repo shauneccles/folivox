@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
-  Book, BookChapters, DesignBody, DesignEstimate, Entry, Estimate, Invited, JobEvent, Me, Person, PlanBody,
-  Problem, Pronounce, Template, Voice,
+  Book, BookChapters, ClipBody, ClipState, DesignBody, DesignEstimate, Entry, Estimate, Invited, JobEvent, Me, Person, PlanBody,
+  Problem, Pronounce, Template, Voice, WordList, WordSaved,
 } from "./types";
 import { copy } from "../copy";
 
@@ -58,6 +58,15 @@ export interface Api {
   putBookMeta(bookId: string, changes: { title?: string; author?: string }): Promise<{ meta: { title: string; author: string } }>;
   getPronounce(bookId: string): Promise<Pronounce>;
   putPronounce(bookId: string, text: string): Promise<Pronounce>;
+  /** The names the book needs the reader to get right; `all` lifts the cap on how many come. */
+  words(bookId: string, engine: string, all?: boolean): Promise<WordList>;
+  /** Keeps how a word is said ("" removes it), in the person's own list or the book's. */
+  putWord(bookId: string, word: string, say: string, scope: "yours" | "book"): Promise<WordSaved>;
+  /** Asks for one word spoken. Throws Blocked, with the server's problems, when refused; any other refusal is an
+   *  ApiFailure with its status (429 when asked too often). */
+  clip(body: ClipBody): Promise<ClipState>;
+  clipState(clipId: string): Promise<ClipState>;
+  cancelClip(clipId: string): Promise<ClipState>;
   // jobs
   preflight(plan: PlanBody): Promise<{ problems: Problem[]; estimate: Estimate }>;
   /** Throws Blocked, with the server's problems, when the server will not start it. */
@@ -147,6 +156,11 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     putBookMeta: (bid, changes) => call(`/books/${id(bid)}/meta`, send("PUT", changes)),
     getPronounce: (bid) => call(`/books/${id(bid)}/pronounce`),
     putPronounce: (bid, text) => call(`/books/${id(bid)}/pronounce`, send("PUT", { text })),
+    words: (bid, engine, all) => call(`/books/${id(bid)}/words?engine=${id(engine)}${all ? "&all=1" : ""}`),
+    putWord: (bid, word, say, scope) => call(`/books/${id(bid)}/words/${id(word)}`, send("PUT", { say, scope })),
+    clip: (body) => call("/clips", send("POST", body)),
+    clipState: (cid) => call(`/clips/${id(cid)}`),
+    cancelClip: (cid) => call(`/clips/${id(cid)}`, send("DELETE")),
     preflight: (plan) => call("/preflight", send("POST", plan)),
     submitJob: (plan) => call("/jobs", send("POST", plan)),
     jobs: async () => (await call<{ jobs: Entry[] }>("/jobs")).jobs,

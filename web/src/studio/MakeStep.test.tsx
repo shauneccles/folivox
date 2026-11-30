@@ -42,6 +42,7 @@ function fake(extra: Partial<Api> = {}): Api {
     jobDownload: (id: string) => `/api/v2/jobs/${id}/download`,
     removeJob: async () => {},
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
+    words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
     ...extra,
   } as unknown as Api;
 }
@@ -589,7 +590,7 @@ describe("MakeStep", () => {
     fireEvent.change(screen.getByLabelText(copy.pron.rowSay(2)), { target: { value: "nay" } });
     fireEvent.blur(screen.getByLabelText(copy.pron.rowSay(2)));
     await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh\n# my note\nneigh = nay"));
-    expect(await screen.findByText(copy.pron.saved)).toBeTruthy();
+    expect(await screen.findByText(copy.words.saved)).toBeTruthy();
     fireEvent.blur(screen.getByLabelText(copy.pron.rowSay(2)));
     await pause(20);
     expect(putPronounce).toHaveBeenCalledTimes(1); // nothing changed: nothing sent
@@ -606,9 +607,9 @@ describe("MakeStep", () => {
     await screen.findByLabelText(copy.pron.rowWord(2));
     fireEvent.click(screen.getByRole("button", { name: copy.pron.remove(2) }));
     await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh"));
-    expect(await screen.findByText(copy.pron.saved)).toBeTruthy();
+    expect(await screen.findByText(copy.words.saved)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(copy.pron.rowSay(1)), { target: { value: "tuh-mah-toh" } });
-    expect(screen.queryByText(copy.pron.saved)).toBeNull();
+    expect(screen.queryByText(copy.words.saved)).toBeNull();
   });
 
   it("a save still on its way for one book never lands on the next", async () => {
@@ -627,7 +628,7 @@ describe("MakeStep", () => {
     answer({ text: "tomato = tuh-mah-toh", count: 1, warnings: [] }); // book one's answer arrives now
     await pause(20);
     expect((screen.getByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("neigh");
-    expect(screen.queryByText(copy.pron.saved)).toBeNull();
+    expect(screen.queryByText(copy.words.saved)).toBeNull();
     expect(putPronounce).toHaveBeenCalledTimes(1); // and nothing of book one is sent as book two's
   });
 

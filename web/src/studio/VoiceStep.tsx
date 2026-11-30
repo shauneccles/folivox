@@ -9,6 +9,7 @@ import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
+import { WordsToCheck } from "./WordsToCheck";
 import { languageName, VoiceList, voiceLabels } from "./VoiceList";
 
 /** What the voice step shows about the plan (see Props.onShown). */
@@ -42,6 +43,8 @@ interface Props {
   onNoVoices?: (none: boolean) => void;
   /** The open book's language; undefined while no book is open. */
   lang?: string;
+  /** The open book, whose names the reader might say wrong are listed in this step; null or absent: none. */
+  bookId?: string | null;
   /** The language the last book was in, for the dialog's Language while no book is open. */
   lastLang?: string;
   card?: StepView;
@@ -72,7 +75,7 @@ interface Failure {
   status: number | null;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, lastLang, card = OPEN_STEP }: Props) {
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, bookId, lastLang, card = OPEN_STEP }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
@@ -254,6 +257,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         {warnings.map((w) => <p key={w} role="status" className="my-2 text-sm text-muted-foreground">{w}</p>)}
         {/* neither while the list loads, so the trigger doesn't jump */}
         {lang === undefined || (voices === null ? !failed : withTile) ? null : <div ref={buttonBox}>{makeVoice("button")}</div>}
+        {lang !== undefined && bookId && me ? <WordsToCheck bookId={bookId} engine={engine} voice={voice} me={me} /> : null}
       </div>
     </StepCard>
   );

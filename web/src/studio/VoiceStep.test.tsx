@@ -37,13 +37,14 @@ function fake(extra: Partial<Api> = {}, me: Me = ME): Api {
     me: async () => me,
     voices: async () => [BELLA, MINE],
     voiceSample: (id: string) => `/api/v2/voices/${id}/sample`,
+    words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
     ...extra,
   } as unknown as Api;
 }
 
 /** `lang`: the open book's language ("en" unless a test says); `book` false: no book is open. */
-function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}, lang: bookLang = "en", book = true, onNoVoices, onVoiceName, onShown, card }: {
-  api: Api; start?: string; onVoice?: (v: string) => void; onEngine?: (e: string) => void; lang?: string; book?: boolean;
+function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}, lang: bookLang = "en", book = true, bookId, onNoVoices, onVoiceName, onShown, card }: {
+  api: Api; start?: string; onVoice?: (v: string) => void; onEngine?: (e: string) => void; lang?: string; book?: boolean; bookId?: string | null;
   onNoVoices?: (none: boolean) => void; onVoiceName?: (name: string) => void; onShown?: (shown: VoiceArea) => void; card?: StepView;
 }) {
   const lang = book ? bookLang : undefined;
@@ -55,6 +56,7 @@ function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}
         engine={engine}
         voice={v}
         lang={lang}
+        bookId={bookId}
         onEngine={(e) => { setEngine(e); onEngine(e); }}
         onVoice={(x) => { setV(x); onVoice(x); }}
         onNoVoices={onNoVoices}
@@ -73,6 +75,15 @@ async function changeReader(label: string) {
 }
 
 describe("VoiceStep", () => {
+  it("Words to check shows once a book is open", async () => {
+    const view = render(<Harness api={fake()} book={false} bookId="b1" />);
+    await waitFor(() => expect(screen.getAllByText(copy.voice.noBook).length).toBeGreaterThan(0));
+    expect(screen.queryByRole("button", { name: copy.words.heading })).toBeNull();
+    view.unmount();
+    render(<Harness api={fake()} lang="en" bookId="b1" />);
+    expect(await screen.findByRole("button", { name: copy.words.heading })).toBeTruthy();
+  });
+
   it("voices the reader can't use sit under More voices, with the reason once and no radio or sample", async () => {
     const reason = "This reader needs a voice you recorded.";
     const api = fake({

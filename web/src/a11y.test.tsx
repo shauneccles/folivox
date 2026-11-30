@@ -49,6 +49,7 @@ function fake(me: Me): Api {
     ownVoices: async () => [],
     preflight: async () => ({ problems: [], estimate: { seconds: 60, usd: 0.5 } }),
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
+    words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
     events: () => () => {},
     voiceSample: (id: string) => "/api/v2/voices/" + id + "/sample",
     ...({} as object),

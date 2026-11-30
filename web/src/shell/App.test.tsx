@@ -52,6 +52,7 @@ function studio(extra: Partial<Api> = {}): Api {
       estimate: { seconds: 60, usd: 0 },
     }),
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
+    words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
     events: () => () => {},
     ...extra,
   } as unknown as Partial<Api>);

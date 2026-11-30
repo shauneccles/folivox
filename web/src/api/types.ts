@@ -204,3 +204,42 @@ export interface Invited {
   person: Person;
   link: string;
 }
+
+/** A name from the book, with the way the person says it (empty: as written) and where that is kept. */
+export interface WordItem {
+  word: string;
+  count: number;
+  say: string;
+  from: "yours" | "book" | null;
+  heard: boolean;
+}
+
+export interface WordList {
+  words: WordItem[];
+  /** Names left out of `words`; `all` asks for them. */
+  more: number;
+  lang: string;
+  /** What a clip costs with this reader, in dollars; null when that is not known. */
+  clip_usd: number | null;
+}
+
+export interface WordSaved extends WordItem {
+  warnings: string[];
+}
+
+export interface ClipBody {
+  book_id: string;
+  word: string;
+  say: string | null;
+  engine: string;
+  voice: string;
+}
+
+export interface ClipState {
+  clip_id: string;
+  state: "waiting" | "making" | "done" | "error" | "cancelled";
+  url?: string;
+  cached?: boolean;
+  wait?: { reason: "fragment" | "loading" | "other_reader" | "line"; seconds: number | null };
+  error?: string;
+}

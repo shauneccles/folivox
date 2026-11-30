@@ -59,7 +59,7 @@ export function Pronunciations({ bookId }: { bookId: string }) {
   /** Any edit makes "Saved." stale; the server's other notes stay until the next save. */
   const edited = () => {
     edits.current += 1;
-    setStatus((s) => s.filter((x) => x !== copy.pron.saved));
+    setStatus((s) => s.filter((x) => x !== copy.words.saved));
   };
   const change = (next: Line[]) => { setLines(next); edited(); };
   const edit = (i: number, to: { word?: string; say?: string }) =>
@@ -87,7 +87,7 @@ export function Pronunciations({ bookId }: { bookId: string }) {
         setLines(parse(out.text));
         if (advanced) setRaw(out.text);
       }
-      setStatus([copy.pron.saved, ...out.warnings]);
+      setStatus([copy.words.saved, ...out.warnings]);
     } catch (e) {
       setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
     }
