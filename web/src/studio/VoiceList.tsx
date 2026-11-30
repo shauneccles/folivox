@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
@@ -144,9 +144,7 @@ const HEADING = "mb-2 mt-4 font-sans text-sm font-medium text-muted-foreground";
 interface Props {
   voices: Voice[];
   voice: string;
-  /** `pressed`: chosen by a click or Space, not by the arrow keys moving through the list. Pressing the chosen voice
-   *  reports it again, pressed (the group's own change skips a value that didn't change). */
-  onVoice: (id: string, pressed: boolean) => void;
+  onVoice: (id: string) => void;
   /** The open book's language: voices in it are listed first, the others wait under "More voices…". */
   lang?: string;
   /** The person looking: other people's voices (the owner sees them) say whose they are. */
@@ -167,7 +165,9 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
   const label = voiceLabels(voices, lang, voice);
   const credit = !guest && voices.some((x) => x.usable && LIBRIVOX.test(x.name));
   const last = main.length > 0 ? "main" : studio.length > 0 ? "studio" : mine.length > 0 ? "mine" : "none";
-  const end = (grid: string) => (tile && last === grid ? <li key="tile">{tile}</li> : null);
+  // the tile sits last in the grid but isn't one of the radios: the wrapper owns it, so it is read after the group
+  const tileId = useId();
+  const end = (grid: string) => (tile && last === grid ? <li key="tile" id={tileId} role="none">{tile}</li> : null);
   const reasons = new Map<string | null, number>(); // why the reader can't use a voice -> how many
   for (const v of unusable) reasons.set(v.reason, (reasons.get(v.reason) ?? 0) + 1);
   // the other languages, the chosen voice's among them, so the choice stays put when a voice in it is picked
@@ -187,8 +187,7 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
       <Sample id={`voice-${v.id}`} src={api.voiceSample(v.id)} label={copy.voice.sample(label.get(v.id) ?? v.name)} stopLabel={copy.voice.stopSample(label.get(v.id) ?? v.name)} />
       <label className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 self-stretch">
         {details(v)}
-        <Radio value={v.id} onClick={() => { if (v.id === voice) onVoice(v.id, true); }}
-          onKeyDown={(e) => { if (e.key === " " && v.id === voice) onVoice(v.id, true); }}>
+        <Radio value={v.id}>
           <RadioIndicator />
         </Radio>
       </label>
@@ -196,57 +195,58 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
   );
 
   return (
-    <RadioGroup value={voice} onValueChange={(next, how) => onVoice(String(next), how.reason === "item-press")} aria-label={copy.voice.heading}
-      className="@container">
-      {mine.length > 0 ? (
-        <>
-          <h3 className={HEADING}>{copy.voice.yours}</h3>
-          <ul className={GRID}>{mine.map(row)}{end("mine")}</ul>
-        </>
-      ) : null}
-      {studio.length > 0 ? (
-        <>
-          <h3 className={HEADING}>{copy.voice.studioVoices}</h3>
-          <ul className={GRID}>{studio.map(row)}{end("studio")}</ul>
-        </>
-      ) : null}
-      {main.length > 0 ? (
-        <>
-          {mine.length > 0 || studio.length > 0 ? <h3 className={HEADING}>{copy.voice.others}</h3> : null}
-          <ul className={GRID}>{main.map(row)}{end("main")}</ul>
-        </>
-      ) : null}
-      {tile && last === "none" ? <ul className={GRID}><li>{tile}</li></ul> : null}
-      {credit ? <p className="m-0 mt-2 text-[0.8125rem] text-muted-foreground">{copy.voice.librivox}</p> : null}
-      {languages.length > 0 || unusable.length > 0 ? (
-        <Collapsible>
-          <CollapsibleTrigger className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 font-sans text-sm font-medium text-muted-foreground hover:text-foreground">
-            <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round">
-              <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z" />
-            </svg>
-            {copy.voice.more}
-          </CollapsibleTrigger>
-          <CollapsiblePanel>
-            {otherLang !== undefined ? (
-              <>
-                <Field>
-                  <FieldLabel>{copy.voice.language}</FieldLabel>
-                  <Select items={languages.map((l) => ({ value: l, label: languageName(l) }))} value={otherLang}
-                    onValueChange={(next) => { if (next) setPicked(String(next)); }}>
-                    <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
-                    <SelectContent>
-                      {languages.map((l) => <SelectItem key={l} value={l}>{languageName(l)}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <ul className={GRID}>{other.filter((v) => v.lang === otherLang).map(row)}</ul>
-              </>
-            ) : null}
-            {[...reasons].map(([reason, n]) => <p key={reason ?? ""}>{copy.voice.cantUseCount(n, reason)}</p>)}
-          </CollapsiblePanel>
-        </Collapsible>
-      ) : null}
-    </RadioGroup>
+    <div className="@container" aria-owns={tile ? tileId : undefined}>
+      <RadioGroup value={voice} onValueChange={(next) => onVoice(String(next))} aria-label={copy.voice.heading}>
+        {/* with no usable voice the tile keeps this grid, so deleting the last one from the tile's dialog keeps it open */}
+        {mine.length > 0 || (tile && last === "none") ? (
+          <>
+            {mine.length > 0 ? <h3 className={HEADING}>{copy.voice.yours}</h3> : null}
+            <ul role={mine.length > 0 ? undefined : "none"} className={GRID}>{mine.map(row)}{end("mine")}{end("none")}</ul>
+          </>
+        ) : null}
+        {studio.length > 0 ? (
+          <>
+            <h3 className={HEADING}>{copy.voice.studioVoices}</h3>
+            <ul className={GRID}>{studio.map(row)}{end("studio")}</ul>
+          </>
+        ) : null}
+        {main.length > 0 ? (
+          <>
+            {mine.length > 0 || studio.length > 0 ? <h3 className={HEADING}>{copy.voice.others}</h3> : null}
+            <ul className={GRID}>{main.map(row)}{end("main")}</ul>
+          </>
+        ) : null}
+        {credit ? <p className="m-0 mt-2 text-[0.8125rem] text-muted-foreground">{copy.voice.librivox}</p> : null}
+        {languages.length > 0 || unusable.length > 0 ? (
+          <Collapsible>
+            <CollapsibleTrigger className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 font-sans text-sm font-medium text-muted-foreground hover:text-foreground">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round">
+                <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z" />
+              </svg>
+              {copy.voice.more}
+            </CollapsibleTrigger>
+            <CollapsiblePanel>
+              {otherLang !== undefined ? (
+                <>
+                  <Field>
+                    <FieldLabel>{copy.voice.language}</FieldLabel>
+                    <Select items={languages.map((l) => ({ value: l, label: languageName(l) }))} value={otherLang}
+                      onValueChange={(next) => { if (next) setPicked(String(next)); }}>
+                      <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
+                      <SelectContent>
+                        {languages.map((l) => <SelectItem key={l} value={l}>{languageName(l)}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <ul className={GRID}>{other.filter((v) => v.lang === otherLang).map(row)}</ul>
+                </>
+              ) : null}
+              {[...reasons].map(([reason, n]) => <p key={reason ?? ""}>{copy.voice.cantUseCount(n, reason)}</p>)}
+            </CollapsiblePanel>
+          </Collapsible>
+        ) : null}
+      </RadioGroup>
+    </div>
   );
 }
 

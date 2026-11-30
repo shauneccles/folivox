@@ -55,6 +55,8 @@ interface Props {
   defaultLang?: string;
   /** "button": an outline button; "tile": a card in the voice grid, as its last voice. */
   trigger?: "button" | "tile";
+  /** The dialog opened (true) or closed. */
+  onOpenChange?: (open: boolean) => void;
 }
 
 const MIC = (
@@ -63,7 +65,7 @@ const MIC = (
   </svg>
 );
 
-export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMade, defaultLang, trigger = "button" }: Props) {
+export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMade, defaultLang, trigger = "button", onOpenChange }: Props) {
   const api = useApi();
   const startLang = defaultLang && defaultLang in copy.voice.languages ? defaultLang : "en";
   /** The server's word: turned on, something left to pay with, and a provider to ask. */
@@ -106,6 +108,7 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
 
   function reset(next: boolean) {
     setOpen(next);
+    onOpenChange?.(next);
     if (next) void findWaitingDesign();
     setTab("record");
     setFile(null);

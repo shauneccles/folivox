@@ -237,6 +237,30 @@ describe("VoiceStep", () => {
     expect(screen.getByRole("button", { name: copy.voice.make })).toBe(tile);
   });
 
+  it("deleting the last usable voice from the tile's dialog keeps the dialog open", async () => {
+    let gone = false;
+    const api = fake({
+      voices: async () => [voice({ id: "bella", name: "Bella", usable: false, reason: "No." }), ...(gone ? [] : [MINE])],
+      deleteVoice: async () => { gone = true; },
+    } as unknown as Partial<Api>);
+    render(<Harness api={api} start="g1-me" lang="en" />);
+    await screen.findByRole("radio", { name: /My voice/ });
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.make })); // the tile
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    fireEvent.click(within(dialog).getByRole("tab", { name: copy.voice.yourVoicesTab, hidden: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.remove, hidden: true }));
+    fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.removeSure, hidden: true }));
+    expect(await screen.findByText(copy.voice.none)).toBeTruthy(); // the list is in again, with nothing usable
+    await new Promise((r) => setTimeout(r, 20));
+    expect(dialog.isConnected).toBe(true);
+    expect(screen.getByRole("dialog", { hidden: true })).toBe(dialog);
+    fireEvent.keyDown(dialog, { key: "Escape" }); // closed, the trigger is the button below the list, focused
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    const trigger = await screen.findByRole("button", { name: copy.voice.make });
+    expect(trigger.closest("[role=radiogroup]")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
   it("while the voices load, Make your own voice is not shown; when they fail to load, it is", async () => {
     const view = render(<Harness api={fake({ voices: () => new Promise<Voice[]>(() => {}) })} lang="en" />);
     expect(await screen.findByText(copy.voice.loading)).toBeTruthy();

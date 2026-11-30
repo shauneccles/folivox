@@ -280,6 +280,39 @@ describe("VoiceList", () => {
       pending.mockRestore();
     }
   });
+
+  it("pressing the voice already chosen reports nothing", () => {
+    const onVoice = vi.fn();
+    render(
+      <ApiProvider api={{ voiceSample: (id: string) => "/s/" + id } as unknown as Api}>
+        <VoiceList voices={[voice("a", "Anna", "en"), voice("b", "Ben", "en", "m")]} voice="a" onVoice={onVoice} />
+      </ApiProvider>,
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Anna/ }));
+    fireEvent.keyDown(screen.getByRole("radio", { name: /Anna/ }), { key: " " });
+    expect(onVoice).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: /Ben/ }));
+    expect(onVoice).toHaveBeenCalledWith("b");
+  });
+
+  it("the tile is the grid's last card but not part of the voice radio group", () => {
+    for (const voices of [[voice("a", "Anna", "en")], [voice("x", "Old", "en", "f", { usable: false, reason: "No." })]]) {
+      const view = render(
+        <ApiProvider api={{ voiceSample: (id: string) => "/s/" + id } as unknown as Api}>
+          <VoiceList voices={voices} voice="" onVoice={() => {}} lang="en" tile={<button type="button">Tile</button>} />
+        </ApiProvider>,
+      );
+      const tile = screen.getByRole("button", { name: "Tile" });
+      const group = screen.getByRole("radiogroup");
+      const grids = group.querySelectorAll("ul, [data-grid]");
+      expect(grids[grids.length - 1]!.lastElementChild!.contains(tile)).toBe(true); // visually the last card
+      const owner = document.querySelector("[aria-owns]")!;
+      const owned = document.getElementById(owner.getAttribute("aria-owns")!)!;
+      expect(owned.contains(tile) && owned.getAttribute("role")).toBe("none");
+      expect(owner.contains(group) && !group.contains(owner)).toBe(true); // read after the group, not inside it
+      view.unmount();
+    }
+  });
 });
 
 describe("VoiceList studio voices", () => {

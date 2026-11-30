@@ -82,6 +82,11 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const tileBox = useRef<HTMLDivElement>(null);
   /** A voice was made from the button below the list: once the list has a tile, the focus goes there. */
   const focusTile = useRef(false);
+  /** The tile's dialog is open: the tile stays while it is, even when its last usable voice was deleted in it. */
+  const [tileOpen, setTileOpen] = useState(false);
+  /** The box of the button below the list, to put the focus there when the tile it replaced has gone. */
+  const buttonBox = useRef<HTMLDivElement>(null);
+  const focusButton = useRef(false);
   /** The reader the voices in hand are for: a reload for the same reader keeps them, so the dialog and its trigger stay put. */
   const listed = useRef(engine);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -154,12 +159,17 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
 
   const usable = voices?.filter((v) => v.usable) ?? [];
   const none = voices !== null && usable.length === 0;
+  const withTile = usable.length > 0 || tileOpen;
   useEffect(() => {
     if (focusTile.current && usable.length > 0) {
       focusTile.current = false;
       tileBox.current?.querySelector("button")?.focus();
     }
-  }, [usable.length, voices]);
+    if (focusButton.current && !withTile) {
+      focusButton.current = false;
+      buttonBox.current?.querySelector("button")?.focus();
+    }
+  }, [usable.length, voices, withTile]);
   useEffect(() => { if (voices !== null) onNoVoices?.(none); }, [voices, none]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chosen = voices?.find((v) => v.id === voice);
@@ -194,6 +204,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const makeVoice = (trigger: "button" | "tile") => me && caps?.local !== false ? (
     <MakeVoice
       trigger={trigger}
+      onOpenChange={trigger === "tile" ? (open) => { setTileOpen(open); focusButton.current = !open && usable.length === 0; } : undefined}
       me={me}
       engine={engine}
       design={design}
@@ -237,12 +248,12 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
           failed ? null : <p role="status" className="my-2 text-sm text-muted-foreground">{copy.voice.loading}</p>
         ) : (
           <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id} guest={guest}
-            tile={usable.length > 0 ? <div ref={tileBox}>{makeVoice("tile")}</div> : undefined}
+            tile={withTile ? <div ref={tileBox}>{makeVoice("tile")}</div> : undefined}
             onVoice={(id) => { picked.current = true; setAnnounced(""); onVoice(id); }} />
         )}
         {warnings.map((w) => <p key={w} role="status" className="my-2 text-sm text-muted-foreground">{w}</p>)}
         {/* neither while the list loads, so the trigger doesn't jump */}
-        {lang === undefined || (voices === null ? !failed : usable.length > 0) ? null : makeVoice("button")}
+        {lang === undefined || (voices === null ? !failed : withTile) ? null : <div ref={buttonBox}>{makeVoice("button")}</div>}
       </div>
     </StepCard>
   );
