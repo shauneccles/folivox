@@ -85,14 +85,17 @@ function languageFirst(voices: Voice[], lang?: string): Voice[] {
   return lang ? [...voices.filter((v) => v.lang === lang), ...voices.filter((v) => v.lang !== lang)] : voices;
 }
 
-/** Each voice's name as listed: a name met again further down the list is numbered " (2)", " (3)". */
+/** Each voice's name as listed: names that more than one voice shows are numbered in list order, "Naf 1", "Naf 2". */
 function numbered(order: Voice[], guest: boolean): Map<string, string> {
+  const names = order.map((v) => speaker(v, guest));
+  const total = new Map<string, number>();
+  for (const name of names) total.set(name, (total.get(name) ?? 0) + 1);
   const seen = new Map<string, number>();
-  return new Map(order.map((v) => {
-    const name = speaker(v, guest);
+  return new Map(order.map((v, i) => {
+    const name = names[i]!;
     const n = (seen.get(name) ?? 0) + 1;
     seen.set(name, n);
-    return [v.id, n > 1 ? `${name} (${n})` : name];
+    return [v.id, total.get(name)! > 1 ? `${name} ${n}` : name];
   }));
 }
 

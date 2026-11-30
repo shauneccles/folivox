@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ApiProvider, type Api } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
-import { VoiceList } from "./VoiceList";
+import { VoiceList, voiceLabels } from "./VoiceList";
 import { nowPlaying } from "./nowPlaying";
 
 /** Matches any voice's sample button, built from the copy. */
@@ -149,9 +149,21 @@ describe("VoiceList", () => {
     expect(shown()).toEqual(["Ben", "Anna"]);
   });
 
-  it("identical names are numbered in list order", () => {
+  it("identical names are numbered in list order, the first too", () => {
     const rows = show([voice("a", "Bella", "en"), voice("b", "Bella", "en"), voice("c", "Bella", "en", "f", { mine: true })], "en");
-    expect(rows.map((r) => r!.split(" English")[0])).toEqual(["Bella", "Bella (2)", "Bella (3)"]);
+    expect(rows.map((r) => r!.split(" English")[0])).toEqual(["Bella 1", "Bella 2", "Bella 3"]);
+  });
+
+  it("two voices sharing a name get the same number in the radio, the sample button and the summary's name", () => {
+    const naf = (id: string) => voice(id, "French female · Naf (LibriVox)", "fr");
+    const voices = [naf("fr-naf-1"), naf("fr-naf-2"), voice("b", "Ben", "fr", "m")];
+    const rows = show(voices, "fr", undefined, "", true);
+    expect(rows.map((r) => r!.split(" French")[0])).toEqual(["Naf 1", "Naf 2", "Ben"]);
+    expect(screen.getByRole("radio", { name: /^Naf 2/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hear a sample of Naf 2" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Hear a sample of Naf" })).toBeNull();
+    expect(voiceLabels(voices, "fr", "fr-naf-2", true).get("fr-naf-2")).toBe("Naf 2");
+    expect(voiceLabels(voices, "fr", "fr-naf-2", true).get("b")).toBe("Ben");
   });
 
   it("never offers to hear a voice the reader can't use", () => {

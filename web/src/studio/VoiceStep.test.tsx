@@ -143,7 +143,7 @@ describe("VoiceStep", () => {
     const view = render(<Harness api={api} start="" onVoice={onVoice} lang="en" />);
     await waitFor(() => expect(onVoice).toHaveBeenLastCalledWith("b1"));
     await changeReader("Fish S2");
-    expect(await screen.findByText(copy.voice.changedFor("Bella (2)"))).toBeTruthy();
+    expect(await screen.findByText(copy.voice.changedFor("Bella 2"))).toBeTruthy();
     view.rerender(<Harness api={api} start="" onVoice={onVoice} lang="de" />);
     await waitFor(() => expect(onVoice).toHaveBeenLastCalledWith("hans"));
     expect(await screen.findByText(copy.voice.changedForBook("Hans"))).toBeTruthy();
