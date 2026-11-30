@@ -2,7 +2,8 @@
 
 Release measured: v0.9.4 (RTX 3080 Ti, 12 GB). The spike has NOT been run yet (the owner decided to build first and
 test later), so these are the safe fallbacks: SHARE is "never" (a clip never touches a render's server) and no family
-has a measured timing. Run the spike after an audio.cpp upgrade, or now, and replace SHARE and TIMINGS from its RESULT line.
+has a measured timing. Run the spike after an audio.cpp upgrade, or now, and replace SHARE and TIMINGS from its RESULT
+line.
 """
 from dataclasses import dataclass
 from typing import Literal
