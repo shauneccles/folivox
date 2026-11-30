@@ -99,8 +99,6 @@ export function App() {
       <main>
         {OwnerPage === null ? (
           <>
-            <h1>{copy.title}</h1>
-            <p>{copy.tagline}</p>
             <Studio me={me} onJobEnded={refresh} />
           </>
         ) : me.role === "owner" ? (

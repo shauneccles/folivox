@@ -230,6 +230,7 @@ export const copy = {
       return `${d.getDate()} ${month}${year}, ${time}`;
     },
   },
+  scheme: { toDark: "Switch to dark", toLight: "Switch to light" },
   menu: { people: "People", queue: "Queue", classic: "Classic studio" },
   people: {
     name: "Name",

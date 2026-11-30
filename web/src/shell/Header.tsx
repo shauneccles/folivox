@@ -2,24 +2,52 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { CLASSIC, PEOPLE, QUEUE } from "../routes";
 import { copy } from "../copy";
 import type { Me } from "../api/types";
+import { ThemeToggle } from "./ThemeToggle";
 
-/** The name links back to the studio, and shows only where the page has no heading of its own saying it. */
+function Wordmark() {
+  return (
+    <span className="inline-flex items-center gap-2 font-serif text-[1.375rem] font-semibold tracking-tight sm:text-[1.625rem]">
+      <svg viewBox="0 0 24 24" className="size-[22px] text-primary" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M5 19c0-8 4-14 15-14 0 9-5 14-13 14" />
+        <path d="M5 19c3-4 6-7 10-9" />
+      </svg>
+      {copy.title}
+    </span>
+  );
+}
+
+/** On the studio page the wordmark is the page's heading, with the tagline under it; on the owner pages, which have headings of their own, it links back to the studio. */
 export function Header({ me, brand = false }: { me: Me; brand?: boolean }) {
   return (
-    <header>
-      {brand ? <a className="brand" href="#">{copy.title}</a> : <span />}
-      {me.role === "owner" ? (
-        <Menu>
-          <MenuTrigger>{me.name}</MenuTrigger>
-          <MenuContent>
-            <MenuItem value="people" onSelect={() => { window.location.hash = PEOPLE; }}>{copy.menu.people}</MenuItem>
-            <MenuItem value="queue" onSelect={() => { window.location.hash = QUEUE; }}>{copy.menu.queue}</MenuItem>
-            <MenuItem value="classic" onSelect={() => { window.location.assign(CLASSIC); }}>{copy.menu.classic}</MenuItem>
-          </MenuContent>
-        </Menu>
-      ) : (
-        <span>{me.name}</span>
-      )}
+    <header className={brand ? "border-b border-border" : ""}>
+      <div className={`mx-auto flex items-center gap-3 px-4 pt-4 sm:pt-7 ${brand ? "max-w-[1040px] pb-4" : "max-w-[712px]"}`}>
+        {brand ? (
+          <a className="text-inherit no-underline" href="#"><Wordmark /></a>
+        ) : (
+          <h1 className="m-0"><Wordmark /></h1>
+        )}
+        <div className="ml-auto flex items-center gap-2 text-sm">
+          {me.role === "owner" ? (
+            <Menu>
+              <MenuTrigger className="inline-flex items-center gap-1 font-semibold">
+                {me.name}
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </MenuTrigger>
+              <MenuContent>
+                <MenuItem value="people" onSelect={() => { window.location.hash = PEOPLE; }}>{copy.menu.people}</MenuItem>
+                <MenuItem value="queue" onSelect={() => { window.location.hash = QUEUE; }}>{copy.menu.queue}</MenuItem>
+                <MenuItem value="classic" onSelect={() => { window.location.assign(CLASSIC); }}>{copy.menu.classic}</MenuItem>
+              </MenuContent>
+            </Menu>
+          ) : (
+            <span className="text-muted-foreground">{me.name}</span>
+          )}
+          <ThemeToggle />
+        </div>
+      </div>
+      {brand ? null : <p className="mx-auto mt-0.5 max-w-[712px] px-4 text-[0.9375rem] text-muted-foreground">{copy.tagline}</p>}
     </header>
   );
 }
