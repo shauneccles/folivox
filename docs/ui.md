@@ -114,7 +114,9 @@ book's owner): on a guest's book the owner saves, downloads and loads that guest
   `SHARE` is `"never"` for now: a local clip waits for the render to end, and the section says so ("Ready after the
   current book"). Nothing in these docs is a measurement; the spike has not been run.
 - **A cold start can delay a job.** The first clip after a pause loads the model (a cold load), and a job that starts
-  then waits for the hand-over before it begins. This is accepted.
+  then waits for the hand-over before it begins. The worst case is a clip's cold model load, up to the native start
+  timeout (`native.LOAD_TIMEOUT`, 900 s), plus one synthesis; the clips waiting when the job's turn came only start
+  within its first 30 s. This is accepted.
 - **Which words are listed.** The names the finder suggests, and each word on the book owner's list or the book's
   list that the book uses (a count above 0). A listed word the book doesn't use is left out of the rows and the heading
   count, still applies at render time, and stays in Edit as text and the downloads. The counts come from one pass over
