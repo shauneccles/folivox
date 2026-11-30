@@ -1,5 +1,6 @@
-import type { ReactNode, RefObject } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { copy } from "../copy";
+import { nowPlaying } from "./nowPlaying";
 
 export type StepId = "book" | "voice" | "make";
 export type StepState = "open" | "folded" | "waiting";
@@ -31,6 +32,12 @@ const MARK = "grid size-7 flex-none place-items-center rounded-full text-[0.8125
 export function StepCard({ id, n, title, state, summary, onOpen, headingRef, children }: Props) {
   const heading = `${id}-step`;
   const open = state === "open";
+  // a sample or preview must not go on sounding behind a step that has just folded
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) nowPlaying.stop();
+    wasOpen.current = open;
+  }, [open]);
   const done = state === "folded" && id !== "make"; // Make it is never finished, so it keeps its number
   const mark = done ? (
     <span aria-hidden="true" className={`${MARK} bg-accent-soft text-primary`}>

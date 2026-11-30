@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ApiProvider, Unauthorized, useApi, type Api } from "../api/client";
-import type { Book, EngineCaps, Me, PlanBody, Template, Voice } from "../api/types";
+import type { Book, EngineCaps, Entry, Me, PlanBody, Template, Voice } from "../api/types";
 import { copy } from "../copy";
 import { usePoll } from "./usePoll";
 import { page } from "./useMe";
@@ -58,6 +58,11 @@ function studio(extra: Partial<Api> = {}): Api {
 }
 
 const MAKE_FOLDED = "Make it: 2 chapters · about 1 min · free · read by Bella. Change";
+
+const job = (over: Partial<Entry>): Entry => ({
+  id: "e1", pid: "g1", kind: "render", label: "Moby", book_id: "b1", created: 0, state: "done", job_id: null, error: null,
+  person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, kept: null, ...over,
+});
 
 async function openBook() {
   open(studio());
@@ -186,6 +191,29 @@ describe("the steps unfold in turn", () => {
     expect(all.getAttribute("aria-checked")).toBe("true");
     expect(all.closest("[inert]")).toBeNull();
   });
+
+  it("a preview playing in Make it stops when Voice's summary is pressed", async () => {
+    let asked = false;
+    const preview = job({ id: "p1", kind: "preview" });
+    open(studio({
+      submitJob: async () => { asked = true; return preview; },
+      jobs: async () => (asked ? [preview] : []),
+      jobChapter: (id: string, n: number) => `/api/v2/jobs/${id}/chapters/${n}`,
+    } as unknown as Partial<Api>));
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Bella/ }));
+    await screen.findByRole("heading", { name: copy.make.heading });
+    const previewButton = screen.getByRole("button", { name: copy.make.preview }) as HTMLButtonElement;
+    await waitFor(() => expect(previewButton.disabled).toBe(false));
+    fireEvent.click(previewButton);
+    fireEvent.click(await screen.findByRole("button", { name: copy.make.playPreview("Bella") }));
+    expect(document.querySelector("audio")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Voice: / }));
+    await screen.findByRole("heading", { name: copy.voice.heading });
+    await waitFor(() => expect(document.querySelector("audio")).toBeNull());
+    expect(screen.getByRole("button", { name: copy.make.playPreview("Bella"), hidden: true })).toBeTruthy(); // the player is still there, folded
+  });
+
 });
 
 describe("usePoll", () => {
