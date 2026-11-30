@@ -471,7 +471,9 @@ def routes(ApiError, state) -> list[Route]:
         if cached is not None and now - cached[0] < MISSING_TTL:
             return cached[1]
         rec = entry.payload.get("output") or output_record(state.manager.jobs.get(entry.job_id or ""))
-        gone = rec is None or outputs.locate(rec, outputs.moved_dirs()) is None
+        if rec is None:
+            return True  # nothing recorded yet: not remembered, the record may be on its way
+        gone = outputs.locate(rec, outputs.moved_dirs()) is None
         missing_cache[entry.id] = (now, gone)
         return gone
 
@@ -578,6 +580,7 @@ def routes(ApiError, state) -> list[Route]:
         if not state.queue.remove(entry.id):
             raise ApiError(STOP_FIRST, 409)
         state.owners.drop("job", entry.id)
+        missing_cache.pop(entry.id, None)
         return JSONResponse({"ok": True})
 
     async def job_events(request: Request):

@@ -707,3 +707,18 @@ def test_a_chapter_being_written_does_not_break_the_chapter_route(studio):
     (studio.renders.seen[-1].resolved_work_dir() / "chapters" / "002.tmp.flac").write_bytes(b"partial")
     assert ann.get(f"/api/v2/jobs/{a['id']}/chapters/1").status_code == 200
     assert ann.get(f"/api/v2/jobs/{a['id']}/chapters/2").status_code == 404
+
+
+def test_a_finished_render_is_not_called_missing_before_its_output_is_recorded(studio):
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    entry = studio.ui.queue.get(a["id"])
+    until(lambda: "output" in entry.payload)  # no poll yet, so nothing is cached
+    job = studio.ui.manager.jobs[entry.job_id]
+    rec, result = entry.payload.pop("output"), job.result
+    job.result = None  # done, and nothing recorded yet
+    assert studio.entry(ann, a["id"])["missing"] is True
+    entry.payload["output"] = rec
+    job.result = result  # the record arrives: the next poll must not repeat the earlier answer
+    assert studio.entry(ann, a["id"])["missing"] is False
