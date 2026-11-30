@@ -72,8 +72,6 @@ export const copy = {
     stopSample: (name: string) => `Stop the sample of ${name}`,
     cantUse: (name: string, reason: string) => `${name}: ${reason}`,
     yourVoicesTab: "Your voices",
-    hear: (name: string) => `Hear ${name}`,
-    sampleNone: "Hear the chosen voice",
     renameField: (name: string) => `New name for ${name}`,
     rename: "Rename",
     remove: "Delete",

@@ -5,6 +5,7 @@ import { ApiProvider, type Api } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
 import { VoiceList } from "./VoiceList";
+import { nowPlaying } from "./nowPlaying";
 
 const voice = (id: string, name: string, lang: string, gender = "f", over: Partial<Voice> = {}): Voice => ({
   id, name, gender, lang, kind: "bundled", mine: false, usable: true, reason: null, person: null, peaks: [], seconds: 3, ...over,
@@ -30,6 +31,49 @@ function Picking({ voices, lang }: { voices: Voice[]; lang: string }) {
     </ApiProvider>
   );
 }
+
+describe("VoiceList samples", () => {
+  const crowd = [
+    voice("b", "Ben", "en"), voice("m", "Mina", "en", "f", { mine: true }), voice("a", "Anna", "de"),
+    voice("x", "Old", "en", "f", { usable: false, reason: "No." }),
+  ];
+  const playing = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed") === "true";
+
+  it("every usable voice card has its own play button, in every list, and there is no Hear button", () => {
+    show(crowd, "en");
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.more }));
+    for (const name of ["Ben", "Mina", "Anna"]) {
+      expect(screen.getByRole("button", { name: copy.voice.sample(name), hidden: true })).toBeTruthy();
+    }
+    expect(screen.queryByRole("button", { name: /^Hear (?!a sample)/, hidden: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.voice.sample("Old"), hidden: true })).toBeNull();
+  });
+
+  it("nothing loads by itself, and the time shows only once the clip's length is known", () => {
+    show(crowd, "en");
+    expect(document.querySelector("audio")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Ben") }));
+    const audio = document.querySelector("audio")!;
+    expect(screen.queryByText(/\//)).toBeNull();
+    Object.defineProperty(audio, "duration", { value: 11, configurable: true });
+    fireEvent.loadedMetadata(audio);
+    expect(screen.getByText("0:00 / 0:11")).toBeTruthy();
+    Object.defineProperty(audio, "currentTime", { value: 5.5, configurable: true });
+    fireEvent.timeUpdate(audio);
+    expect(screen.getByText("0:05 / 0:11")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
+  });
+
+  it("one sample at a time", () => {
+    show(crowd, "en");
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Ben") }));
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Mina") }));
+    expect(playing(copy.voice.stopSample("Mina"))).toBe(true);
+    expect(playing(copy.voice.sample("Ben"))).toBe(false);
+    expect(document.querySelectorAll("audio")).toHaveLength(1);
+    nowPlaying.stop();
+  });
+});
 
 describe("VoiceList", () => {
   it("the other languages' choice keeps the language picked after a voice in it is chosen", async () => {
@@ -99,8 +143,8 @@ describe("VoiceList", () => {
 
   it("never offers to hear a voice the reader can't use", () => {
     show([voice("a", "Anna", "en"), voice("x", "Old", "en", "f", { usable: false, reason: "No." })], "en", undefined, "x");
-    expect(screen.queryByRole("button", { name: copy.voice.hear("Old") })).toBeNull();
-    expect((screen.getByRole("button", { name: copy.voice.sampleNone }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: copy.voice.sample("Old") })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Hear a sample of / })).toHaveLength(1);
   });
 
   it("puts the language first within Your voices as well", () => {
@@ -126,7 +170,7 @@ describe("VoiceList", () => {
         <VoiceList voices={[voice("a", "Anna", "en")]} voice="a" onVoice={() => {}} />
       </ApiProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: copy.voice.hear("Anna") }));
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Anna") }));
     fireEvent.error(document.querySelector("audio")!);
     expect(screen.getByText(copy.make.clipFailed)).toBeTruthy();
   });

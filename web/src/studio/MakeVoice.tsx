@@ -137,7 +137,12 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
   ];
   return (
     <Dialog onOpenChange={(next) => reset(next)}>
-      <DialogTrigger>{copy.voice.make}</DialogTrigger>
+      <DialogTrigger className="mt-4 flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-transparent px-3.5 py-2 font-sans text-sm font-medium hover:bg-accent-soft">
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+          <rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" />
+        </svg>
+        {copy.voice.make}
+      </DialogTrigger>
       <DialogBackdrop />
       <DialogContent>
         <DialogTitle>{copy.voice.makeHeading}</DialogTitle>
@@ -452,7 +457,7 @@ function Describe({ me, design, onDesign, onKept }: {
             {Array.from({ length: TAKES }, (_, i) => (
               <div key={i}>
                 <label><Radio value={String(i)}><RadioIndicator /></Radio>{copy.voice.take(i + 1)}</label>
-                <Sample src={api.designTake(entry.id, i)} label={copy.voice.sample(copy.voice.take(i + 1))} stopLabel={copy.voice.stopSample(copy.voice.take(i + 1))} />
+                <Sample id={`take-${entry.id}-${i}`} src={api.designTake(entry.id, i)} label={copy.voice.sample(copy.voice.take(i + 1))} stopLabel={copy.voice.stopSample(copy.voice.take(i + 1))} />
               </div>
             ))}
           </RadioGroup>

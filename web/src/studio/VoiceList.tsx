@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
@@ -7,21 +7,51 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ApiFailure, useApi } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
+import { nowPlaying, usePlaying } from "./nowPlaying";
 
-/** A sample button. The audio element exists only after a click, so nothing plays or loads by itself. */
-export function Sample({ src, label, stopLabel, text, disabled }: {
-  src: string; label: string; stopLabel?: string; text?: string; disabled?: boolean;
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/**
+ * A round play button. The audio element exists only while this id is the one playing, so nothing loads by itself and
+ * only one sample sounds at a time. The progress bar and the time appear with it; the time waits for the clip's length.
+ */
+export function Sample({ id, src, label, stopLabel, text, disabled }: {
+  id: string; src: string; label: string; stopLabel?: string; text?: string; disabled?: boolean;
 }) {
-  const [on, setOn] = useState(false);
+  const on = usePlaying() === id;
   const [failed, setFailed] = useState(false);
+  const [at, setAt] = useState(0);
+  const [length, setLength] = useState<number | null>(null);
+  useEffect(() => () => nowPlaying.stop(id), [id]);
+  useEffect(() => { if (!on) { setAt(0); setLength(null); } }, [on]);
+  const share = length ? Math.min(100, Math.round((at / length) * 100)) : 0;
   return (
     <>
       <button type="button" aria-label={on ? stopLabel ?? label : label} aria-pressed={on} disabled={disabled}
-        onClick={() => { setFailed(false); setOn(!on); }}>
-        {on ? "■" : "▶"}{text ? ` ${text}` : ""}
+        onClick={() => { setFailed(false); if (on) nowPlaying.stop(id); else nowPlaying.play(id); }}
+        className={`flex size-10 flex-none cursor-pointer items-center justify-center gap-1.5 border border-border font-sans text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${text ? "h-10 w-auto rounded-full px-4" : "rounded-full"} ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-primary"}`}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor">
+          {on ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 5.5v13l11-6.5z" />}
+        </svg>
+        {text}
       </button>
-      {on ? <audio src={src} autoPlay onEnded={() => setOn(false)} onError={() => { setOn(false); setFailed(true); }} /> : null}
-      {failed ? <span role="alert">{copy.make.clipFailed}</span> : null}
+      {on ? (
+        <audio src={src} autoPlay
+          onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)}
+          onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
+          onEnded={() => nowPlaying.stop(id)}
+          onError={() => { nowPlaying.stop(id); setFailed(true); }} />
+      ) : null}
+      {on ? (
+        <div className="order-last flex basis-full items-center gap-3">
+          <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={share}
+            className="h-1 flex-1 overflow-hidden rounded-full bg-border">
+            <div className="h-full bg-primary" style={{ width: `${share}%` }} />
+          </div>
+          {length ? <span className="font-sans text-xs tabular-nums text-muted-foreground">{clock(at)} / {clock(length)}</span> : null}
+        </div>
+      ) : null}
+      {failed ? <span role="alert" className="order-last basis-full text-sm text-destructive">{copy.make.clipFailed}</span> : null}
     </>
   );
 }
@@ -86,6 +116,10 @@ export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: s
   return numbered([...mine, ...main, ...other, ...unusable], guest);
 }
 
+const CARD = "border-border bg-card has-[[role=radio][aria-checked=true]]:border-primary has-[[role=radio][aria-checked=true]]:bg-accent-soft";
+const GRID = "m-0 grid list-none grid-cols-1 gap-2 p-0 @[40rem]:grid-cols-2";
+const HEADING = "mb-2 mt-4 font-sans text-sm font-medium text-muted-foreground";
+
 interface Props {
   voices: Voice[];
   voice: string;
@@ -101,7 +135,7 @@ interface Props {
 }
 
 /**
- * The usable voices as radios, and one button to hear the chosen one. Behind "More voices…": a Language choice with
+ * The usable voices as cards, each a radio with its own play button. Behind "More voices…": a Language choice with
  * that language's usable voices, a sample each, and one line per reason saying how many voices the reader can't use.
  */
 export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = false }: Props) {
@@ -117,49 +151,48 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
   const otherLang = picked !== null && languages.includes(picked) ? picked : languages[0];
 
   const details = (v: Voice) => (
-    <span className="voice-name">
-      <strong>{label.get(v.id) ?? v.name}</strong>{" "}
-      <small>{[languageName(v.lang), genderName(v.gender)].filter(Boolean).join(" · ")}</small>
-      {v.person_id && v.person && v.person_id !== viewerId ? <> <small>{copy.voice.heldBy(v.person.name)}</small></> : null}
+    <span className="min-w-0">
+      <strong className="block truncate font-medium">{label.get(v.id) ?? v.name}</strong>{" "}
+      <small className="text-muted-foreground">{[languageName(v.lang), genderName(v.gender)].filter(Boolean).join(" · ")}</small>
+      {v.person_id && v.person && v.person_id !== viewerId ? <> <small className="text-muted-foreground">{copy.voice.heldBy(v.person.name)}</small></> : null}
     </span>
   );
-  const row = (v: Voice, withSample: boolean) => (
-    <li key={v.id}>
-      <label>
+  const row = (v: Voice) => (
+    <li key={v.id} className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border p-2.5 ${CARD}`}>
+      <Sample id={`voice-${v.id}`} src={api.voiceSample(v.id)} label={copy.voice.sample(label.get(v.id) ?? v.name)} stopLabel={copy.voice.stopSample(label.get(v.id) ?? v.name)} />
+      <label className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 self-stretch">
+        {details(v)}
         <Radio value={v.id} onClick={() => { if (v.id === voice) onVoice(v.id, true); }}
           onKeyDown={(e) => { if (e.key === " " && v.id === voice) onVoice(v.id, true); }}>
           <RadioIndicator />
         </Radio>
-        {details(v)}
       </label>
-      {withSample ? <Sample src={api.voiceSample(v.id)} label={copy.voice.sample(label.get(v.id) ?? v.name)} stopLabel={copy.voice.stopSample(label.get(v.id) ?? v.name)} /> : null}
     </li>
   );
 
   return (
-    <RadioGroup value={voice} onValueChange={(next, how) => onVoice(String(next), how.reason === "item-press")} aria-label={copy.voice.heading}>
+    <RadioGroup value={voice} onValueChange={(next, how) => onVoice(String(next), how.reason === "item-press")} aria-label={copy.voice.heading}
+      className="@container">
       {mine.length > 0 ? (
         <>
-          <h3>{copy.voice.yours}</h3>
-          <ul>{mine.map((v) => row(v, false))}</ul>
+          <h3 className={HEADING}>{copy.voice.yours}</h3>
+          <ul className={GRID}>{mine.map(row)}</ul>
         </>
       ) : null}
       {main.length > 0 ? (
         <>
-          {mine.length > 0 ? <h3>{copy.voice.others}</h3> : null}
-          <ul>{main.map((v) => row(v, false))}</ul>
+          {mine.length > 0 ? <h3 className={HEADING}>{copy.voice.others}</h3> : null}
+          <ul className={GRID}>{main.map(row)}</ul>
         </>
       ) : null}
-      <Sample
-        src={chosen ? api.voiceSample(chosen.id) : ""}
-        disabled={!chosen}
-        label={chosen ? copy.voice.hear(label.get(chosen.id) ?? chosen.name) : copy.voice.sampleNone}
-        stopLabel={chosen ? copy.voice.stopSample(label.get(chosen.id) ?? chosen.name) : undefined}
-        text={chosen ? copy.voice.hear(label.get(chosen.id) ?? chosen.name) : copy.voice.sampleNone}
-      />
       {languages.length > 0 || unusable.length > 0 ? (
         <Collapsible className="more-voices">
-          <CollapsibleTrigger>{copy.voice.more}</CollapsibleTrigger>
+          <CollapsibleTrigger className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 font-sans text-sm font-medium text-muted-foreground hover:text-foreground">
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round">
+              <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z" />
+            </svg>
+            {copy.voice.more}
+          </CollapsibleTrigger>
           <CollapsiblePanel>
             {otherLang !== undefined ? (
               <>
@@ -173,7 +206,7 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
                     </SelectContent>
                   </Select>
                 </Field>
-                <ul>{other.filter((v) => v.lang === otherLang).map((v) => row(v, true))}</ul>
+                <ul className={GRID}>{other.filter((v) => v.lang === otherLang).map(row)}</ul>
               </>
             ) : null}
             {[...reasons].map(([reason, n]) => <p key={reason ?? ""}>{copy.voice.cantUseCount(n, reason)}</p>)}

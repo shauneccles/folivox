@@ -7,6 +7,7 @@ import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
+import { nowPlaying } from "./nowPlaying";
 import { languageName, VoiceList, voiceLabels } from "./VoiceList";
 
 /** What the voice step shows about the plan (see Props.onShown). */
@@ -160,6 +161,9 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       (radios.find((r) => r.getAttribute("aria-checked") === "true") ?? radios[0] ?? heading.current)?.focus();
     },
   }));
+
+  // a sample must not go on sounding behind a folded step
+  useEffect(() => { if (card.state === "folded") nowPlaying.stop(); }, [card.state]);
 
   const caps = me?.engines.find((e) => e.name === engine);
   const another = me ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : false;

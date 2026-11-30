@@ -34,6 +34,7 @@ export function Player({ made, entry }: { made: PreviewMade; entry: Entry | unde
       {state === "running" ? <p role="status">{copy.make.previewMaking}</p> : null}
       {state === "done" ? (
         <Sample
+          id={`preview-${made.entryId}`}
           src={api.jobChapter(made.entryId, PREVIEW_FILE)}
           label={copy.make.playPreview(made.voiceName)}
           stopLabel={copy.make.stopPreview(made.voiceName)}

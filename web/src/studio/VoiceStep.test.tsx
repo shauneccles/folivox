@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiFailure, ApiProvider, httpApi, type Api } from "../api/client";
 import type { EngineCaps, Me, Voice } from "../api/types";
 import { copy } from "../copy";
+import type { StepView } from "./StepCard";
 import { VoiceStep, type VoiceArea } from "./VoiceStep";
 
 const COSY: EngineCaps = {
@@ -38,9 +39,9 @@ function fake(extra: Partial<Api> = {}, me: Me = ME): Api {
 }
 
 /** `lang`: the open book's language ("en" unless a test says); `book` false: no book is open. */
-function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}, lang: bookLang = "en", book = true, onNoVoices, onVoiceName, onShown }: {
+function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}, lang: bookLang = "en", book = true, onNoVoices, onVoiceName, onShown, card }: {
   api: Api; start?: string; onVoice?: (v: string) => void; onEngine?: (e: string) => void; lang?: string; book?: boolean;
-  onNoVoices?: (none: boolean) => void; onVoiceName?: (name: string) => void; onShown?: (shown: VoiceArea) => void;
+  onNoVoices?: (none: boolean) => void; onVoiceName?: (name: string) => void; onShown?: (shown: VoiceArea) => void; card?: StepView;
 }) {
   const lang = book ? bookLang : undefined;
   const [engine, setEngine] = useState("cosyvoice");
@@ -56,6 +57,7 @@ function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}
         onNoVoices={onNoVoices}
         onVoiceName={onVoiceName}
         onShown={onShown}
+        card={card}
       />
     </ApiProvider>
   );
@@ -157,7 +159,7 @@ describe("VoiceStep", () => {
     await waitFor(() => expect(onNoVoices).toHaveBeenLastCalledWith(true));
     expect(screen.getByRole("button", { name: copy.make.fixes.pick_engine })).toBeTruthy();
     expect(screen.queryByRole("button", { name: copy.make.fixes.pick_voice })).toBeNull();
-    expect(screen.queryByRole("button", { name: copy.voice.hear("Bella") })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.voice.sample("Bella") })).toBeNull();
   });
 
   it("before a book the card says to choose one, with no voices to pick; once its language is known one in it is", async () => {
@@ -170,7 +172,7 @@ describe("VoiceStep", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(onVoice).not.toHaveBeenCalled();
     expect(screen.queryAllByRole("radio")).toEqual([]);
-    expect(screen.queryByRole("button", { name: copy.voice.sampleNone })).toBeNull();
+    expect(screen.queryAllByRole("button", { name: /^Hear a sample of / })).toEqual([]);
     expect(screen.queryByRole("button", { name: copy.voice.more })).toBeNull();
     view.rerender(<Harness api={api} start="" onVoice={onVoice} lang="en" />);
     expect(await screen.findByRole("radio", { name: /Bella/ })).toBeTruthy();
@@ -218,29 +220,36 @@ describe("VoiceStep", () => {
     expect(screen.queryByRole("button", { name: copy.voice.make })).toBeNull();
   });
 
-  it("the default step has one Hear button and no per-voice samples or Manage button", async () => {
+  it("the default step has a play button on every voice card and no Manage button", async () => {
     const reason = "Needs a recorded voice.";
     const api = fake({
       voices: async () => [BELLA, voice({ id: "adam", name: "Adam", gender: "m" }), MINE, voice({ id: "old", name: "Old", usable: false, reason })],
     });
     render(<Harness api={api} />);
     await screen.findByRole("button", { name: copy.voice.make });
-    const names = screen.getAllByRole("button").map((b) => b.textContent);
-    expect([...names].sort()).toEqual([copy.voice.more, `▶ ${copy.voice.hear("Bella")}`, copy.voice.make].sort());
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect([...names].sort()).toEqual([
+      copy.voice.more, copy.voice.make, ...["Bella", "Adam", "My voice"].map(copy.voice.sample),
+    ].sort());
     expect(screen.getAllByRole("radio")).toHaveLength(3);
-    expect(screen.queryByRole("button", { name: /Hear a sample of/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Manage/ })).toBeNull();
     expect(document.querySelector("audio")).toBeNull();
   });
 
-  it("Hear plays the chosen voice only when pressed, and is disabled with none chosen", async () => {
-    const { unmount } = render(<Harness api={fake({ voices: async () => [] })} start="" />);
-    expect((await screen.findByRole("button", { name: copy.voice.sampleNone }) as HTMLButtonElement).disabled).toBe(true);
-    unmount();
+  it("folding the step stops the sample", async () => {
+    const api = fake();
+    const view = render(<Harness api={api} card={{ state: "open", onOpen: () => {} }} />);
+    fireEvent.click(await screen.findByRole("button", { name: copy.voice.sample("Bella") }));
+    expect(document.querySelector("audio")).not.toBeNull();
+    view.rerender(<Harness api={api} card={{ state: "folded", onOpen: () => {} }} />);
+    await waitFor(() => expect(document.querySelector("audio")).toBeNull());
+  });
+
+  it("a card's play button plays its voice only when pressed", async () => {
     render(<Harness api={fake()} />);
     await screen.findByRole("radio", { name: /Bella/ });
     expect(document.querySelector("audio")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: copy.voice.hear("Bella") }));
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Bella") }));
     expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/voices/bella/sample");
   });
 
