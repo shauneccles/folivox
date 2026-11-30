@@ -218,7 +218,7 @@ export function MakeStep({
         summary={plan === null ? copy.make.noBook : line ?? (renderCheck.pending ? copy.make.checking : copy.make.checkFailed)}>
         {line !== null ? <p>{line}</p> : null}
         {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
-        <MoreOptions caps={caps} bookId={bookId} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
+        <MoreOptions caps={caps} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
           onOpen={setMoreOpen} focusCap={focusCap} />
         {caps?.paid && plan !== null ? (
           <>

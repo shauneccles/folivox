@@ -217,12 +217,16 @@ describe("accessibility", () => {
   it("every input in the studio has an accessible name, for a guest and for the owner", async () => {
     await studio(GUEST);
     fireEvent.click(screen.getByRole("button", { name: /^More options/ }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.words.heading }));
     everyInputIsNamed();
   });
 
   it("the owner's studio with a paid reader names the cost tick and the cap", async () => {
     await studio(OWNER);
     fireEvent.click(screen.getByRole("button", { name: /^More options/ }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.words.heading }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.words.editAsText }));
+    await screen.findByRole("textbox", { name: copy.pron.raw });
     everyInputIsNamed();
   });
 

@@ -7,7 +7,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { EngineCaps } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
-import { Pronunciations } from "./Pronunciations";
 
 /** What the person picked under More options; only what the engine takes is ever sent. */
 export interface Choices {
@@ -34,8 +33,6 @@ export function optionsFor(caps: EngineCaps, owner: boolean, c: Choices): Record
 interface Props {
   /** The chosen reader's abilities; null when it isn't one this person has. */
   caps: EngineCaps | null;
-  /** The open book, whose pronunciations are kept here; null: none. */
-  bookId: string | null;
   owner: boolean;
   choices: Choices;
   onChoices: (next: Choices) => void;
@@ -64,17 +61,15 @@ function Choice({ label, value, labels, onChange }: {
 
 /**
  * The options the engine allows: Speed, Quality check, MP3 per chapter; for the owner also Spending cap.
- * The book's pronunciations are here too. The panel stays mounted, so unsaved pronunciation rows survive closing it.
  */
-export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onOpen, focusCap }: Props) {
+export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, focusCap }: Props) {
   const capInput = useRef<HTMLInputElement>(null);
   const set = (change: Partial<Choices>) => onChoices({ ...choices, ...change });
   const showCap = owner && !!caps?.paid;
-  // what the button names: the reader's own choices and the book's pronunciations, not the options every reader has
+  // what the button names: the reader's own choices, not the options every reader has
   const shownHere = [
     ...(caps?.speed ? [copy.make.moreParts.speed] : []),
     ...(showCap ? [copy.make.moreParts.cap] : []),
-    ...(bookId ? [copy.make.moreParts.pronunciations] : []),
   ];
 
   useEffect(() => {
@@ -99,12 +94,6 @@ export function MoreOptions({ caps, bookId, owner, choices, onChoices, open, onO
             <Input ref={capInput} type="number" min="0" step="0.5" inputMode="decimal" value={choices.cap}
               onChange={(e) => set({ cap: e.currentTarget.value })} />
           </Field>
-        ) : null}
-        {bookId ? (
-          <Collapsible>
-            <CollapsibleTrigger className="flex min-h-9 cursor-pointer items-center border-0 bg-transparent px-0 font-sans text-sm font-medium text-foreground">{copy.pron.heading}</CollapsibleTrigger>
-            <CollapsiblePanel keepMounted><Pronunciations key={bookId} bookId={bookId} /></CollapsiblePanel>
-          </Collapsible>
         ) : null}
       </CollapsiblePanel>
     </Collapsible>

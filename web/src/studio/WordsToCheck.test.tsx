@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiFailure, ApiProvider, Blocked, type Api } from "../api/client";
 import type { ClipState, EngineCaps, Me, WordItem } from "../api/types";
@@ -19,6 +19,8 @@ const GUEST: Me = {
   may_design: false, can_describe: false, deliver_abs: false, allowance: { usd: 5, period: "month", left: 5 },
 };
 
+const OWNER: Me = { ...GUEST, id: "o1", name: "Olly", role: "owner" };
+
 const word = (over: Partial<WordItem>): WordItem => ({ word: "x", count: 1, say: "", from: null, heard: false, ...over });
 const WORDS = [
   word({ word: "Ahriman", count: 36 }),
@@ -34,6 +36,8 @@ function fake(extra: Partial<Api> = {}) {
       ({ ...word({ word: w, count: 1 }), say, from: say ? scope : null, warnings: [] as string[] })),
     clip: vi.fn(async () => DONE),
     clipState: vi.fn(async () => DONE),
+    getPronounce: vi.fn(async (_b: string) => ({ text: "tomato = toh-may-toh\n# my note", count: 1, warnings: [] as string[] })),
+    putPronounce: vi.fn(async (_b: string, text: string) => ({ text, count: 1, warnings: [] as string[] })),
     cancelClip: vi.fn(async () => ({ clip_id: "c1", state: "cancelled" as const })),
   };
   return { ...spies, ...extra } as unknown as Api & typeof spies;
@@ -414,6 +418,70 @@ describe("WordsToCheck", () => {
         type("Ahriman", say);
         expect(within(row("Ahriman")).queryByText(copy.words.capsNote), say).toBeNull();
       }
+    });
+  });
+
+  describe("Edit as text, for the owner", () => {
+    const edit = () => screen.findByRole("button", { name: copy.words.editAsText });
+    const text = () => screen.getByRole("textbox", { name: copy.pron.raw }) as HTMLTextAreaElement;
+
+    it("the owner edits the book's list as text; a guest can't", async () => {
+      const api = fake();
+      await open(api, { me: OWNER });
+      fireEvent.click(await edit());
+      await waitFor(() => expect(text().value).toBe("tomato = toh-may-toh\n# my note"));
+      expect(api.getPronounce).toHaveBeenCalledWith("b1");
+      cleanup();
+      await open(fake(), { me: GUEST });
+      expect(screen.queryByRole("button", { name: copy.words.editAsText })).toBeNull();
+    });
+
+    it("the text is saved when it loses the focus, and the words are asked again", async () => {
+      const api = fake();
+      await open(api, { me: OWNER });
+      fireEvent.click(await edit());
+      await waitFor(() => expect(text().value).toContain("tomato"));
+      const asked = api.words.mock.calls.length;
+      fireEvent.change(text(), { target: { value: "tomato = tuh-mah-toh" } });
+      expect(api.putPronounce).not.toHaveBeenCalled();
+      fireEvent.blur(text());
+      await waitFor(() => expect(api.putPronounce).toHaveBeenCalledWith("b1", "tomato = tuh-mah-toh"));
+      expect(await screen.findByText(copy.words.saved)).toBeTruthy();
+      await waitFor(() => expect(api.words.mock.calls.length).toBeGreaterThan(asked));
+    });
+
+    it("a save still on its way for one book never lands on the next", async () => {
+      type Out = { text: string; count: number; warnings: string[] };
+      let answer: (p: Out) => void = () => {};
+      const putPronounce = vi.fn((_b: string, _t: string) => new Promise<Out>((r) => { answer = r; }));
+      const getPronounce = vi.fn(async (b: string) => ({ text: b === "b1" ? "tomato = toh-may-toh" : "neigh = nay", count: 1, warnings: [] as string[] }));
+      const api = fake({ getPronounce, putPronounce });
+      const view = await open(api, { me: OWNER });
+      fireEvent.click(await edit());
+      await waitFor(() => expect(text().value).toBe("tomato = toh-may-toh"));
+      fireEvent.change(text(), { target: { value: "tomato = tuh-mah-toh" } });
+      fireEvent.blur(text());
+      await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = tuh-mah-toh"));
+      const asked = api.words.mock.calls.length;
+      view.rerender(ui(api, { me: OWNER, bookId: "b2" }));
+      await waitFor(() => expect(text().value).toBe("neigh = nay"));
+      answer({ text: "tomato = tuh-mah-toh", count: 1, warnings: [] }); // book one's answer arrives now
+      await new Promise((r) => setTimeout(r, 30));
+      expect(text().value).toBe("neigh = nay");
+      expect(screen.queryByText(copy.words.saved)).toBeNull();
+      expect(putPronounce).toHaveBeenCalledTimes(1); // and nothing of book one is sent as book two's
+      expect(api.words.mock.calls.slice(asked).every((c) => (c as unknown[])[0] === "b2")).toBe(true); // book one's save asks for nothing of its own
+    });
+
+    it("a failed save says so in the server's words", async () => {
+      const putPronounce = vi.fn(async () => { throw new ApiFailure("That word is too long", 400); });
+      await open(fake({ putPronounce }), { me: OWNER });
+      fireEvent.click(await edit());
+      await waitFor(() => expect(text().value).toContain("tomato"));
+      fireEvent.change(text(), { target: { value: "x".repeat(300) + " = y" } });
+      fireEvent.blur(text());
+      const alert = await screen.findAllByRole("alert");
+      expect(within(alert.at(-1)!).getByText("That word is too long")).toBeTruthy();
     });
   });
 });

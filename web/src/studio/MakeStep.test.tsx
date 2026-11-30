@@ -566,100 +566,19 @@ describe("MakeStep", () => {
     expect(screen.getAllByText(voiceGone.message)).toHaveLength(1);
   });
 
-  it("Pronunciations sit under More options, once a book is open", async () => {
-    const view = make(fake(), { bookId: null, chapters: [] });
+  it("More options holds no pronunciations", async () => {
+    make(fake(), { bookId: "b1", chapters: [1, 2] });
     fireEvent.click(moreButton());
-    expect(screen.queryByRole("button", { name: copy.pron.heading })).toBeNull();
-    view.again({ bookId: "b1", chapters: [1, 2] });
-    expect(await screen.findByRole("button", { name: copy.pron.heading })).toBeTruthy();
-  });
-
-  it("pronunciation rows round-trip to word = respelling lines, each saved as it loses the focus", async () => {
-    const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 2, warnings: [] }));
-    const getPronounce = async () => ({ text: "tomato = toh-may-toh\n# my note\n", count: 1, warnings: [] });
-    make(fake({ getPronounce, putPronounce }));
-    fireEvent.click(moreButton());
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
-    expect((await screen.findByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("tomato");
-    expect((screen.getByLabelText(copy.pron.rowSay(1)) as HTMLInputElement).value).toBe("toh-may-toh");
-    expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull(); // rows save on their own
-    fireEvent.click(screen.getByRole("button", { name: copy.pron.add }));
-    fireEvent.change(screen.getByLabelText(copy.pron.rowWord(2)), { target: { value: "neigh" } });
-    fireEvent.blur(screen.getByLabelText(copy.pron.rowWord(2)), { relatedTarget: screen.getByLabelText(copy.pron.rowSay(2)) });
-    expect(putPronounce).not.toHaveBeenCalled(); // the focus moved within the row
-    fireEvent.change(screen.getByLabelText(copy.pron.rowSay(2)), { target: { value: "nay" } });
-    fireEvent.blur(screen.getByLabelText(copy.pron.rowSay(2)));
-    await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh\n# my note\nneigh = nay"));
-    expect(await screen.findByText(copy.words.saved)).toBeTruthy();
-    fireEvent.blur(screen.getByLabelText(copy.pron.rowSay(2)));
-    await pause(20);
-    expect(putPronounce).toHaveBeenCalledTimes(1); // nothing changed: nothing sent
-    // Advanced shows the raw text
-    fireEvent.click(screen.getByRole("button", { name: copy.pron.advanced }));
-    expect((screen.getByLabelText(copy.pron.raw) as HTMLTextAreaElement).value).toBe("tomato = toh-may-toh\n# my note\nneigh = nay");
-  });
-
-  it("a removed row is saved at once, and Saved. goes with the next edit", async () => {
-    const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 1, warnings: [] }));
-    make(fake({ getPronounce: async () => ({ text: "tomato = toh-may-toh\nneigh = nay", count: 2, warnings: [] }), putPronounce }));
-    fireEvent.click(moreButton());
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
-    await screen.findByLabelText(copy.pron.rowWord(2));
-    fireEvent.click(screen.getByRole("button", { name: copy.pron.remove(2) }));
-    await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh"));
-    expect(await screen.findByText(copy.words.saved)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(copy.pron.rowSay(1)), { target: { value: "tuh-mah-toh" } });
-    expect(screen.queryByText(copy.words.saved)).toBeNull();
-  });
-
-  it("a save still on its way for one book never lands on the next", async () => {
-    let answer: (p: { text: string; count: number; warnings: string[] }) => void = () => {};
-    const putPronounce = vi.fn((_b: string, _t: string) => new Promise<{ text: string; count: number; warnings: string[] }>((r) => { answer = r; }));
-    const getPronounce = async (b: string) => ({ text: b === "b1" ? "tomato = toh-may-toh" : "neigh = nay", count: 1, warnings: [] });
-    const view = make(fake({ getPronounce, putPronounce }));
-    fireEvent.click(moreButton());
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
-    await waitFor(() => expect((screen.getByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("tomato"));
-    fireEvent.change(screen.getByLabelText(copy.pron.rowSay(1)), { target: { value: "tuh-mah-toh" } });
-    fireEvent.blur(screen.getByLabelText(copy.pron.rowSay(1)));
-    await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = tuh-mah-toh"));
-    view.again({ bookId: "b2" });
-    await waitFor(() => expect((screen.getByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("neigh"));
-    answer({ text: "tomato = tuh-mah-toh", count: 1, warnings: [] }); // book one's answer arrives now
-    await pause(20);
-    expect((screen.getByLabelText(copy.pron.rowWord(1)) as HTMLInputElement).value).toBe("neigh");
-    expect(screen.queryByText(copy.words.saved)).toBeNull();
-    expect(putPronounce).toHaveBeenCalledTimes(1); // and nothing of book one is sent as book two's
-  });
-
-  it("the Advanced text is saved when it loses the focus", async () => {
-    const putPronounce = vi.fn(async (_b: string, text: string) => ({ text, count: 1, warnings: [] }));
-    make(fake({ putPronounce }));
-    fireEvent.click(moreButton());
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.advanced }));
-    fireEvent.change(screen.getByLabelText(copy.pron.raw), { target: { value: "tomato = toh-may-toh" } });
-    fireEvent.blur(screen.getByLabelText(copy.pron.raw));
-    await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = toh-may-toh"));
-  });
-
-  it("a failed pronunciation save says so in the server's words", async () => {
-    const putPronounce = vi.fn(async () => { throw new ApiFailure("That word is too long", 400); });
-    make(fake({ putPronounce }));
-    fireEvent.click(moreButton());
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.heading }));
-    fireEvent.click(await screen.findByRole("button", { name: copy.pron.add }));
-    fireEvent.change(screen.getByLabelText(copy.pron.rowWord(1)), { target: { value: "x".repeat(300) } });
-    fireEvent.blur(screen.getByLabelText(copy.pron.rowWord(1)));
-    const alert = await screen.findAllByRole("alert");
-    expect(within(alert.at(-1)!).getByText("That word is too long")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: copy.pron.raw })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Words to check/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pronunciations" })).toBeNull();
   });
 
   it("More options names what this reader offers there", async () => {
     const view = make(fake(), { me: { ...GUEST, engines: [COSY, FISH] } });
-    expect(moreButton().textContent).toBe("More options: speed, pronunciations");
+    expect(moreButton().textContent).toBe("More options: speed");
     view.again({ engine: "fish-s2" });
-    expect(moreButton().textContent).toBe("More options: pronunciations");
+    expect(moreButton().textContent).toBe("More options");
     view.again({ engine: "cosyvoice3", bookId: null, chapters: [] });
     expect(moreButton().textContent).toBe("More options: speed");
   });
@@ -1144,6 +1063,12 @@ describe("Studio", () => {
   function reachable(): string[] {
     // Your audiobooks is a library, not the guest's controls (owner decision D10): its rows are capped on their own
     const library = (el: Element) => el.closest('section[aria-labelledby="audiobooks"]') !== null;
+    // Words to check's open panel is a list with its own caps, not the guest's controls (owner decision Q2, ruling F3): its
+    // trigger still counts, and each row is capped at 3 and what follows the list at 3 by the tests below
+    const wordsPanel = (el: Element) => {
+      const panel = document.querySelector("ul[data-words]")?.parentElement;
+      return !!panel && !panel.hasAttribute("hidden") && panel.contains(el);
+    };
     const roles = ["button", "checkbox", "radio", "combobox", "textbox", "link", "listbox"];
     const named = (el: HTMLElement) => el.getAttribute("aria-label") || el.textContent || el.closest("label")?.textContent || "";
     const around = (say: (name: string) => string) => say("\u0000").split("\u0000") as [string, string];
@@ -1151,16 +1076,20 @@ describe("Studio", () => {
     const inVoices = (role: string, name: string) =>
       role === "radio" || (role === "button" && sample.some(([lead, tail]) => name.startsWith(lead) && name.endsWith(tail)));
     const controls = roles.flatMap((role) => screen.queryAllByRole(role)
-      .filter((el) => !el.closest("[inert]") && !library(el))
+      .filter((el) => !el.closest("[inert]") && !library(el) && !wordsPanel(el))
       .map((el) => ({ role, name: named(el).trim() })));
     const voices = controls.some((c) => inVoices(c.role, c.name)) ? [{ role: "radiogroup", name: copy.voice.heading }] : [];
     return [...controls.filter((c) => !inVoices(c.role, c.name)), ...voices].map((c) => `${c.role} "${c.name}"`);
   }
 
-  async function guestStudio() {
-    const api = studio(GUEST);
+  const wordItems = (n: number) => Array.from({ length: n }, (_, i) => ({ word: `Name${i}`, count: 5, say: "", from: null, heard: false }));
+  const readers = (n: number, more = 0): Api["words"] => (async () => ({ words: wordItems(n), more, lang: "en", clip_usd: 0 })) as Api["words"];
+
+  async function guestStudio(words: Api["words"] = readers(3), me: Me = GUEST) {
+    const api = studio(me);
     // a voice in another language puts "More voices…" in the default view too
     (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [...VOICES, { ...voice("hans", "Hans"), lang: "de" }];
+    Object.assign(api, { words });
     await openStudio(api);
     expect(screen.getByRole("button", { name: copy.voice.more })).toBeTruthy();
     await enabled();
@@ -1168,11 +1097,45 @@ describe("Studio", () => {
 
   it("a guest with a book open, in the default view, has at most 10 controls", async () => {
     await guestStudio();
-    // the theme, Book's summary, the voices with their samples, More voices…, Make your own voice, Make it's summary
+    // the theme, Book's summary, the voices with their samples, More voices…, Make your own voice, Make it's summary,
+    // and Words to check folded: one control
     const names = reachable();
+    expect(names, names.join("\n")).toContain(`button "${copy.words.headingCount(3)}"`);
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
     expect(names, names.join("\n")).toContain(`button "${copy.make.heading}: 2 chapters · about 34 min long · free · read by Bella. Next"`);
     expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull(); // in the Book menu
+  });
+
+  const wordsOpen = async (rows: number, more: number, me: Me = GUEST) => {
+    await guestStudio(readers(rows, more), me);
+    fireEvent.click(await screen.findByRole("button", { name: copy.words.headingCount(rows + more) }));
+    await screen.findByRole("button", { name: copy.words.hear("Name0") });
+  };
+
+  /** The controls that aren't in a row: what follows the list inside the panel. */
+  const afterList = () => {
+    const panel = document.querySelector("ul[data-words]")!.parentElement!;
+    return [...panel.querySelectorAll("button, input, textarea")].filter((el) => !el.closest("ul[data-words]"));
+  };
+
+  it.each([
+    ["one reader", GUEST],
+    ["several readers", { ...GUEST, engines: [COSY, FISH] }],
+  ])("a guest with Words to check open, %s: the rows don't count, each has at most 3 controls, and the studio stays within 10", async (_label, me) => {
+    const [rows, more] = [12, 4];
+    await wordsOpen(rows, more, me);
+    const names = reachable();
+    expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
+    expect(names, names.join("\n")).toContain(`button "${copy.words.headingCount(rows + more)}"`);
+    const items = document.querySelectorAll("ul[data-words] > li");
+    expect(items).toHaveLength(rows);
+    for (const li of items) expect(li.querySelectorAll("button, input, textarea").length, li.outerHTML).toBeLessThanOrEqual(3);
+    // after the list: Show all (when there is more), Add a word and Add
+    expect(afterList().length).toBeLessThanOrEqual(3);
+    expect(screen.getByRole("textbox", { name: copy.words.add })).toBeTruthy();
+    expect(screen.getByRole("button", { name: copy.words.addButton })).toBeTruthy();
+    expect(!!screen.queryByRole("button", { name: copy.words.showAll(rows + more) })).toBe(more > 0);
+    expect(screen.queryByRole("button", { name: copy.words.editAsText })).toBeNull(); // the owner's, not a guest's
   });
 
   describe("a voice before a book", () => {

@@ -8,6 +8,7 @@ import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
 import { shortReader } from "../shell/readers";
+import { PronunciationText } from "./Pronunciations";
 import { WordRow } from "./WordRow";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -23,6 +24,8 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   const [list, setList] = useState<WordList | null>(null);
   const [failed, setFailed] = useState(false);
   const [all, setAll] = useState(false);
+  /** Bumped to ask the server for the words again. */
+  const [reload, setReload] = useState(0);
   /** Words the person added that the server does not list yet (it keeps one only once it has a respelling). */
   const [added, setAdded] = useState<WordItem[]>([]);
   const [typed, setTyped] = useState("");
@@ -47,7 +50,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
       () => { if (live) setFailed(true); },
     );
     return () => { live = false; };
-  }, [api, bookId, engine, all]);
+  }, [api, bookId, engine, all, reload]);
 
   const shown = [...added.filter((a) => !list?.words.some((w) => same(w.word, a.word))), ...(list?.words ?? [])];
   const n = shown.length + (list?.more ?? 0);
@@ -105,6 +108,14 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
           </Field>
           <button type="button" className={button.secondary} onClick={add}>{copy.words.addButton}</button>
         </div>
+        {me.role === "owner" ? (
+          <Collapsible className="mt-3">
+            <CollapsibleTrigger className="flex min-h-11 cursor-pointer items-center border-0 bg-transparent px-0 font-sans text-sm font-medium text-foreground">{copy.words.editAsText}</CollapsibleTrigger>
+            <CollapsiblePanel keepMounted>
+              <PronunciationText key={bookId} bookId={bookId} onSaved={() => setReload((n) => n + 1)} />
+            </CollapsiblePanel>
+          </Collapsible>
+        ) : null}
         <p aria-live="polite" className="sr-only">{announced}</p>
       </CollapsiblePanel>
     </Collapsible>
