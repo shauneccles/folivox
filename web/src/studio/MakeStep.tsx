@@ -230,7 +230,10 @@ export function MakeStep({
         {error ? <p role="alert" className="text-destructive">{error}</p> : null}
         {made ? <p role="status">{copy.make.done}</p> : null}
         <div className="mt-3.5 flex flex-wrap gap-2.5">
-          <button type="button" className={`${button.secondary} flex-1 basis-48`} disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
+          <button type="button" className={`${button.secondary} flex-1 basis-48`} disabled={previewOff} onClick={() => start("preview")}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
+            {copy.make.preview}
+          </button>
           <button type="button" className={`${made ? button.quiet : button.primary} flex-1 basis-48`} disabled={renderOff} onClick={make}>{made ? copy.make.makeAgain : copy.make.render}</button>
         </div>
         {entries.some((e) => e.kind === "render" && LIVE.has(e.state)) ? (

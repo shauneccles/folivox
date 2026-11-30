@@ -4,6 +4,7 @@ import type { Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { CLASSIC } from "../routes";
+import { shortReader } from "../shell/readers";
 import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
@@ -78,6 +79,8 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const [voices, setVoices] = useState<Voice[] | null>(null);
   const [failed, setFailed] = useState<Failure | null>(null);
   const [reload, setReload] = useState(0);
+  /** The reader the voices in hand are for: a reload for the same reader keeps them, so the dialog and its trigger stay put. */
+  const listed = useRef(engine);
   const [warnings, setWarnings] = useState<string[]>([]);
   /** What the page last did to the choice by itself, for the live line. */
   const [announced, setAnnounced] = useState("");
@@ -95,7 +98,8 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   useEffect(() => {
     let live = true;
     setFailed(null);
-    setVoices(null); // the old reader's answers must not be shown for the new one
+    if (listed.current !== engine) setVoices(null); // the old reader's answers must not be shown for the new one
+    listed.current = engine;
     api.voices(engine).then(
       (v) => { if (live) setVoices(v); },
       (e: unknown) => {
@@ -119,7 +123,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
     const next = autoPick(voices, lang, me?.default_voice ?? "");
     const elsewhere = noneIn(voices, lang); // the pick is in another language: the line says why
     const say = (words: (name: string) => string) => {
-      const name = voiceLabels(voices, lang, next!, guest).get(next!)!;
+      const name = voiceLabels(voices, lang, next!).get(next!)!;
       setAnnounced(elsewhere ? copy.voice.noneInLanguage(languageName(lang!), name) : words(name));
     };
     setAnnounced(""); // a line about the last reader or book is stale now
@@ -150,7 +154,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   useEffect(() => { if (voices !== null) onNoVoices?.(none); }, [voices, none]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chosen = voices?.find((v) => v.id === voice);
-  const chosenName = chosen && voices ? voiceLabels(voices, lang, voice, guest).get(chosen.id) ?? chosen.name : "";
+  const chosenName = chosen && voices ? voiceLabels(voices, lang, voice).get(chosen.id) ?? chosen.name : "";
   // the summary's "read by" names only a voice this reader can use
   const readerName = chosen?.usable ? chosenName : "";
   useEffect(() => { onVoiceName?.(readerName); }, [readerName]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -178,8 +182,9 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const summary = lang === undefined
     ? copy.voice.noBook
     : [readerName, chosen?.usable ? languageName(chosen.lang) : "", caps?.label ?? engine].filter(Boolean).join(" · ");
-  const makeVoice = me && caps?.local !== false ? (
+  const makeVoice = (trigger: "button" | "tile") => me && caps?.local !== false ? (
     <MakeVoice
+      trigger={trigger}
       me={me}
       engine={engine}
       design={design}
@@ -201,7 +206,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   return (
     <StepCard id="voice" n={2} title={copy.voice.heading} summary={summary} {...card}
       state={lang === undefined ? "waiting" : card.state} headingRef={heading}
-      waitingAction={lang === undefined ? makeVoice : undefined}>
+      waitingAction={lang === undefined ? makeVoice("button") : undefined}>
       <div ref={body}>
         {me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
         <p role="status" aria-live="polite" className="my-2 text-sm text-muted-foreground">{announced}</p>
@@ -213,7 +218,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         ) : null}
         {none && lang !== undefined ? (
           <p className="my-2 text-sm">
-            {ownOnly ? copy.voice.noneOwnOnly(caps.label.split(" — ")[0]!) : copy.voice.none}
+            {ownOnly ? copy.voice.noneOwnOnly(shortReader(caps.label), another) : copy.voice.none}
             {another ? <>{" "}<button type="button" className={button.quiet} onClick={() => engineChange.current?.open()}>{copy.make.fixes.pick_engine}</button></> : null}
           </p>
         ) : null}
@@ -222,10 +227,11 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
           failed ? null : <p role="status" className="my-2 text-sm text-muted-foreground">{copy.voice.loading}</p>
         ) : (
           <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id} guest={guest}
+            tile={usable.length > 0 ? makeVoice("tile") : undefined}
             onVoice={(id, pressed) => { picked.current = true; setAnnounced(""); onVoice(id, { manual: pressed }); }} />
         )}
         {warnings.map((w) => <p key={w} role="status" className="my-2 text-sm text-muted-foreground">{w}</p>)}
-        {lang === undefined ? null : makeVoice}
+        {lang === undefined || (voices !== null && usable.length > 0) ? null : makeVoice("button")}
       </div>
     </StepCard>
   );

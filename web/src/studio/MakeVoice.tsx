@@ -53,9 +53,17 @@ interface Props {
   onMade: (voice: Voice, warnings: string[]) => void;
   /** The Language the dialog starts with (English when absent, or not one the dialog offers). */
   defaultLang?: string;
+  /** "button": an outline button; "tile": a card in the voice grid, as its last voice. */
+  trigger?: "button" | "tile";
 }
 
-export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMade, defaultLang }: Props) {
+const MIC = (
+  <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" />
+  </svg>
+);
+
+export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMade, defaultLang, trigger = "button" }: Props) {
   const api = useApi();
   const startLang = defaultLang && defaultLang in copy.voice.languages ? defaultLang : "en";
   /** The server's word: turned on, something left to pay with, and a provider to ask. */
@@ -144,10 +152,10 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
   ];
   return (
     <Dialog onOpenChange={(next) => reset(next)}>
-      <DialogTrigger className="mt-4 flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-transparent px-3.5 py-2 font-sans text-sm font-medium hover:bg-accent-soft">
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-          <rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" />
-        </svg>
+      <DialogTrigger className={trigger === "tile"
+        ? "flex min-h-14 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-input bg-transparent px-3.5 py-2.5 font-sans text-sm font-medium text-foreground hover:bg-muted"
+        : `${button.secondary} mt-4`}>
+        {MIC}
         {copy.voice.make}
       </DialogTrigger>
       <DialogBackdrop />

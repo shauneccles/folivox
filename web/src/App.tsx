@@ -108,9 +108,9 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     openedByPerson.current = false;
   }
 
-  function voicePicked(id: string, how: { manual: boolean }) {
+  // Voice stays open after any pick: the person may still change it, and Make it's header says Next.
+  function voicePicked(id: string) {
     setVoice(id);
-    if (how.manual) show("make");
   }
 
   // The step opens first, so the fix runs once its content is no longer inert.

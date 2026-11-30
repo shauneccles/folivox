@@ -64,8 +64,11 @@ export const copy = {
     heading: "Voice",
     // the server's label already says what it costs and where it runs
     reader: (label: string) => `Reader: ${label}`,
-    change: "Change",
     readerField: "Reader",
+    /** A guest with one reader hears where it runs, not its name. */
+    readHere: "Read on the studio's computer, free",
+    readOnline: "Read by an online service, paid",
+    librivox: "The built-in voices are LibriVox readers.",
     yours: "Your voices",
     studioVoices: "The studio's voices",
     others: "Voices",
@@ -84,7 +87,8 @@ export const copy = {
     loadFailed: "The voices couldn't be loaded. Try again later.",
     loading: "Loading voices...",
     none: "No voices are ready for this reader.",
-    noneOwnOnly: (reader: string) => `${reader} can't use the built-in voices. Make your own voice below, or change the reader.`,
+    noneOwnOnly: (reader: string, canChange: boolean) =>
+      `${reader} can't use the built-in voices. Make your own voice below${canChange ? ", or change the reader" : ""}.`,
     female: "Female",
     male: "Male",
     sample: (name: string) => `Hear a sample of ${name}`,
@@ -178,7 +182,7 @@ export const copy = {
     priceUnknown: "price unknown",
     checking: "Checking...",
     checkFailed: "The checks couldn't run. Please try again.",
-    preview: "▶ Preview a minute",
+    preview: "Preview a minute",
     render: "Make the audiobook",
     done: "Done. It's in Your audiobooks below.",
     makeAgain: "Make it again",
@@ -268,6 +272,9 @@ export const copy = {
   scheme: { toDark: "Switch to dark", toLight: "Switch to light" },
   step: {
     change: "Change",
+    next: "Next",
+    /** Make it's folded button, which goes on rather than back: "Make it: 2 chapters. Next". */
+    onward: (title: string, summary: string) => (summary ? `${title}: ${summary}. Next` : `${title}. Next`),
     /** A folded step's button: "Your book: The Lighthouse Apprentice · 4 chapters · English. Change". */
     reopen: (title: string, summary: string) => (summary ? `${title}: ${summary}. Change` : `${title}. Change`),
   },

@@ -106,14 +106,42 @@ describe("VoiceList", () => {
       voice("a", "Russian female · RussLib (LibriVox)", "ru"),
       voice("b", "Bella", "en"),
     ]);
-    expect(rows[0]).toBe("RussLib (LibriVox) Russian · Female");
+    expect(rows[0]).toBe("RussLib Russian · Female");
     expect(rows[1]).toBe("Bella English · Female");
   });
 
-  it("a guest's list drops the (LibriVox) suffix; the owner's keeps it", () => {
-    const rows = show([voice("a", "Russian female · RussLib (LibriVox)", "ru"), voice("b", "Kalynda (LibriVox)", "en")],
-      undefined, undefined, "", true);
+  it("every list drops (LibriVox); the owner reads it once in a caption", () => {
+    const voices = [voice("a", "Russian female · RussLib (LibriVox)", "ru"), voice("b", "Kalynda (LibriVox)", "en")];
+    const view = render(
+      <ApiProvider api={{ voiceSample: (id: string) => "/s/" + id } as unknown as Api}>
+        <VoiceList voices={voices} voice="" onVoice={() => {}} guest={false} />
+      </ApiProvider>,
+    );
+    const rows = screen.getAllByRole("radio").map((r) => r.closest("li")!.textContent);
     expect(rows).toEqual(["RussLib Russian · Female", "Kalynda English · Female"]);
+    expect(screen.getAllByText(copy.voice.librivox)).toHaveLength(1);
+    view.unmount();
+    expect(show(voices, undefined, undefined, "", true)).toEqual(["RussLib Russian · Female", "Kalynda English · Female"]);
+    expect(screen.queryByText(copy.voice.librivox)).toBeNull();
+  });
+
+  it("the owner's same-name voices are numbered too, without (LibriVox)", () => {
+    const naf = (id: string) => voice(id, "French female · Naf (LibriVox)", "fr");
+    const rows = show([naf("n1"), naf("n2")], "fr", undefined, "", false);
+    expect(rows.map((r) => r!.split(" French")[0])).toEqual(["Naf 1", "Naf 2"]);
+    expect(screen.getByRole("radio", { name: /^Naf 2/ })).toBeTruthy();
+  });
+
+  it("a tile ends the last grid shown", () => {
+    const view = render(
+      <ApiProvider api={{ voiceSample: (id: string) => "/s/" + id } as unknown as Api}>
+        <VoiceList voices={[voice("m", "Mine", "en", "f", { mine: true }), voice("b", "Ben", "en", "m")]} voice="" onVoice={() => {}} lang="en"
+          tile={<button type="button">Tile</button>} />
+      </ApiProvider>,
+    );
+    const lists = view.container.querySelectorAll("ul");
+    expect(lists[lists.length - 1]!.lastElementChild!.textContent).toBe("Tile");
+    expect(lists[0]!.textContent).not.toContain("Tile");
   });
 
   it("voices the reader can't use are one line with how many and why, and no names", () => {
@@ -162,8 +190,8 @@ describe("VoiceList", () => {
     expect(screen.getByRole("radio", { name: /^Naf 2/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hear a sample of Naf 2" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Hear a sample of Naf" })).toBeNull();
-    expect(voiceLabels(voices, "fr", "fr-naf-2", true).get("fr-naf-2")).toBe("Naf 2");
-    expect(voiceLabels(voices, "fr", "fr-naf-2", true).get("b")).toBe("Ben");
+    expect(voiceLabels(voices, "fr", "fr-naf-2").get("fr-naf-2")).toBe("Naf 2");
+    expect(voiceLabels(voices, "fr", "fr-naf-2").get("b")).toBe("Ben");
   });
 
   it("never offers to hear a voice the reader can't use", () => {

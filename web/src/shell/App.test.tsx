@@ -57,7 +57,7 @@ function studio(extra: Partial<Api> = {}): Api {
   } as unknown as Partial<Api>);
 }
 
-const MAKE_FOLDED = "Make it: 2 chapters · about 1 min long · free · read by Bella. Change";
+const MAKE_FOLDED = "Make it: 2 chapters · about 1 min long · free · read by Bella. Next";
 
 const job = (over: Partial<Entry>): Entry => ({
   id: "e1", pid: "g1", kind: "render", label: "Moby", book_id: "b1", created: 0, state: "done", job_id: null, error: null,
@@ -154,28 +154,29 @@ describe("the steps unfold in turn", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it("a voice picked by hand opens Make it, focuses its heading and folds Voice; the page's own pick and the arrow keys do not", async () => {
+  it("a voice picked by hand keeps Voice open with the voices in view; Make it's header says Next and opens it", async () => {
     await openBook();
     await screen.findByRole("button", { name: MAKE_FOLDED }); // the page picked Bella
     fireEvent.keyDown(screen.getByRole("radio", { name: /Bella/ }), { key: "ArrowDown" });
     await waitFor(() => expect(screen.getByRole("radio", { name: /Adam/ }).getAttribute("aria-checked")).toBe("true"));
-    expect(screen.getByRole("heading", { name: copy.voice.heading })).toBeTruthy(); // still open
-    fireEvent.click(screen.getByRole("radio", { name: /Bella/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Adam/ }));
+    expect(screen.getByRole("heading", { name: copy.voice.heading })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Adam/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("heading", { name: copy.make.heading })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Make it: .*\. Next$/ }));
     const heading = await screen.findByRole("heading", { name: copy.make.heading });
     await waitFor(() => expect(document.activeElement).toBe(heading));
-    expect(screen.getByRole("button", { name: "Voice: Bella · English · CosyVoice 3. Change" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Voice: / })).toBeTruthy();
   });
 
-  it("pressing the voice the page already chose, by click or Space, opens Make it with the focus on its heading", async () => {
+  it("pressing the chosen voice again does nothing but keep it chosen", async () => {
     await openBook();
     await screen.findByRole("button", { name: MAKE_FOLDED }); // the page picked Bella
     fireEvent.click(screen.getByRole("radio", { name: /Bella/ }));
-    const heading = await screen.findByRole("heading", { name: copy.make.heading });
-    await waitFor(() => expect(document.activeElement).toBe(heading));
-    fireEvent.click(screen.getByRole("button", { name: /^Voice: / }));
-    await screen.findByRole("heading", { name: copy.voice.heading });
     fireEvent.keyDown(screen.getByRole("radio", { name: /Bella/ }), { key: " " });
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: copy.make.heading })));
+    expect(screen.getByRole("heading", { name: copy.voice.heading })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Bella/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("heading", { name: copy.make.heading })).toBeNull();
   });
 
   it("a summary reopens its step and folds the open one; with no chapters chosen, Pick all chapters reopens Book on All chapters, ticked", async () => {
@@ -184,7 +185,7 @@ describe("the steps unfold in turn", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: copy.book.heading })));
     expect(screen.getByRole("button", { name: /^Voice: / })).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: copy.book.allChapters })); // none chosen now
-    fireEvent.click(await screen.findByRole("button", { name: "Make it: No chapters chosen. Change" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make it: No chapters chosen. Next" }));
     fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.pick_all_chapters }));
     const all = await screen.findByRole("checkbox", { name: copy.book.allChapters });
     await waitFor(() => expect(document.activeElement).toBe(all));
@@ -202,6 +203,7 @@ describe("the steps unfold in turn", () => {
     } as unknown as Partial<Api>));
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
     fireEvent.click(await screen.findByRole("radio", { name: /Bella/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Make it: .*\. Next$/ }));
     await screen.findByRole("heading", { name: copy.make.heading });
     const previewButton = screen.getByRole("button", { name: copy.make.preview }) as HTMLButtonElement;
     await waitFor(() => expect(previewButton.disabled).toBe(false));

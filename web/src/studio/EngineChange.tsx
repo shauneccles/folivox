@@ -1,9 +1,8 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import type { EngineCaps } from "../api/types";
 import { copy } from "../copy";
-import { button } from "../shell/buttons";
 
 export interface EngineChangeHandle {
   /** Opens the choice of reader and puts the focus on it. */
@@ -39,56 +38,45 @@ export function otherChoices(engines: EngineCaps[], left: number | null, engine:
   return engineChoices(engines, left, owner).filter((e) => e.name !== engine);
 }
 
-/** The reader line; with another reader to pick it has a Change link that opens the choice. */
+/** The reader line. With another reader to pick it is the choice itself, a Select named Reader; with none, the owner
+ *  reads the reader's full name and a guest reads where it runs. */
 export function EngineChange({ ref, engines: all, left, owner = false, engine, onEngine }: Props) {
   const engines = engineChoices(all, left, owner);
   const another = otherChoices(all, left, engine, owner).length > 0;
   const [open, setOpen] = useState(false);
-  const [focus, setFocus] = useState(0);
-  const choice = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLDivElement>(null);
   const caps = all.find((e) => e.name === engine);
 
   useImperativeHandle(ref, () => ({
     open: () => {
+      field.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
       setOpen(true);
-      setFocus((n) => n + 1);
     },
   }));
 
-  useEffect(() => {
-    if (focus > 0 && open) choice.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
-  }, [focus, open]);
-
+  if (!another) {
+    const line = owner ? (caps ? copy.voice.reader(readerLabel(caps, true)) : null) : caps ? (caps.local ? copy.voice.readHere : copy.voice.readOnline) : null;
+    return line === null ? null : <p className="my-2 text-sm text-muted-foreground">{line}</p>;
+  }
+  // the reader in use may be one no longer offered (paid, nothing left), but the trigger still names it
+  const named = caps && !engines.some((e) => e.name === caps.name) ? [caps, ...engines] : engines;
   return (
-    <div>
-      <p className="my-2 text-sm">
-        {caps ? copy.voice.reader(readerLabel(caps, owner)) : null}{" "}
-        {another ? (
-          <button type="button" className={button.quiet} onClick={() => setOpen(!open)} aria-expanded={open}>{copy.voice.change}</button>
-        ) : null}
-      </p>
-      {open && another ? (
-        <div ref={choice}>
-          <Field>
-            <FieldLabel>{copy.voice.readerField}</FieldLabel>
-            <Select
-              items={engines.map((e) => ({ value: e.name, label: readerLabel(e, owner) }))}
-              value={engine}
-              onValueChange={(next) => {
-                if (next) {
-                  onEngine(next);
-                  setOpen(false);
-                }
-              }}
-            >
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {engines.map((e) => <SelectItem key={e.name} value={e.name}>{readerLabel(e, owner)}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </Field>
-        </div>
-      ) : null}
+    <div ref={field} className="my-2">
+      <Field>
+        <FieldLabel>{copy.voice.readerField}</FieldLabel>
+        <Select
+          items={named.map((e) => ({ value: e.name, label: readerLabel(e, owner) }))}
+          value={engine}
+          open={open}
+          onOpenChange={setOpen}
+          onValueChange={(next) => { if (next) onEngine(next); }}
+        >
+          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {engines.map((e) => <SelectItem key={e.name} value={e.name}>{readerLabel(e, owner)}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </Field>
     </div>
   );
 }

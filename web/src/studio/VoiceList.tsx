@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
@@ -72,12 +72,14 @@ function genderName(g: string): string {
   return g === "f" ? copy.voice.female : g === "m" ? copy.voice.male : "";
 }
 
-/** The speaker part of a name that starts with its own language and gender ("Russian female · RussLib" -> "RussLib");
- *  for a guest, without the "(LibriVox)" the built-in voices end with. */
-function speaker(v: Voice, guest: boolean): string {
+const LIBRIVOX = /\s*\(LibriVox\)$/i;
+
+/** The speaker part of a name that starts with its own language and gender ("Russian female · RussLib" -> "RussLib"),
+ *  without the "(LibriVox)" the built-in voices end with (the owner reads that once, see VoiceList). */
+function speaker(v: Voice): string {
   const lead = `${languageName(v.lang)} ${genderName(v.gender)} · `.toLowerCase();
   const name = v.name.toLowerCase().startsWith(lead) ? v.name.slice(lead.length) : v.name;
-  return guest ? name.replace(/\s*\(LibriVox\)$/i, "") : name;
+  return name.replace(LIBRIVOX, "");
 }
 
 /** The book's language first; the server's order otherwise. */
@@ -86,8 +88,8 @@ function languageFirst(voices: Voice[], lang?: string): Voice[] {
 }
 
 /** Each voice's name as listed: names that more than one voice shows are numbered in list order, "Naf 1", "Naf 2". */
-function numbered(order: Voice[], guest: boolean): Map<string, string> {
-  const names = order.map((v) => speaker(v, guest));
+function numbered(order: Voice[]): Map<string, string> {
+  const names = order.map(speaker);
   const total = new Map<string, number>();
   for (const name of names) total.set(name, (total.get(name) ?? 0) + 1);
   const seen = new Map<string, number>();
@@ -117,11 +119,10 @@ export function voiceGroups(voices: Voice[], lang: string | undefined, chosen: s
   };
 }
 
-/** Each voice's name as the list shows it (the speaker, numbered; a guest's without "(LibriVox)"), with `chosen` the
- *  voice picked. */
-export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: string, guest = false): Map<string, string> {
+/** Each voice's name as the list shows it (the speaker, numbered, without "(LibriVox)"), with `chosen` the voice picked. */
+export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: string): Map<string, string> {
   const { mine, studio, main, other, unusable } = voiceGroups(voices, lang, chosen);
-  return numbered([...mine, ...studio, ...main, ...other, ...unusable], guest);
+  return numbered([...mine, ...studio, ...main, ...other, ...unusable]);
 }
 
 const CARD = "border-border bg-card has-[[role=radio][aria-checked=true]]:border-primary has-[[role=radio][aria-checked=true]]:bg-accent-soft";
@@ -138,18 +139,23 @@ interface Props {
   lang?: string;
   /** The person looking: other people's voices (the owner sees them) say whose they are. */
   viewerId?: string;
-  /** A guest reads the built-in voices' names without "(LibriVox)". */
+  /** The owner is told once that the built-in voices are LibriVox readers; a guest is not. */
   guest?: boolean;
+  /** Shown as the last card of the last grid listed. */
+  tile?: ReactNode;
 }
 
 /**
  * The usable voices as cards, each a radio with its own play button. Behind "More voices…": a Language choice with
  * that language's usable voices, a sample each, and one line per reason saying how many voices the reader can't use.
  */
-export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = false }: Props) {
+export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = false, tile }: Props) {
   const api = useApi();
   const { mine, studio, main, other, unusable } = voiceGroups(voices, lang, voice);
-  const label = voiceLabels(voices, lang, voice, guest);
+  const label = voiceLabels(voices, lang, voice);
+  const credit = !guest && main.some((x) => LIBRIVOX.test(x.name));
+  const last = main.length > 0 ? "main" : studio.length > 0 ? "studio" : mine.length > 0 ? "mine" : "none";
+  const end = (grid: string) => (tile && last === grid ? <li key="tile">{tile}</li> : null);
   const reasons = new Map<string | null, number>(); // why the reader can't use a voice -> how many
   for (const v of unusable) reasons.set(v.reason, (reasons.get(v.reason) ?? 0) + 1);
   // the other languages, the chosen voice's among them, so the choice stays put when a voice in it is picked
@@ -183,21 +189,23 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
       {mine.length > 0 ? (
         <>
           <h3 className={HEADING}>{copy.voice.yours}</h3>
-          <ul className={GRID}>{mine.map(row)}</ul>
+          <ul className={GRID}>{mine.map(row)}{end("mine")}</ul>
         </>
       ) : null}
       {studio.length > 0 ? (
         <>
           <h3 className={HEADING}>{copy.voice.studioVoices}</h3>
-          <ul className={GRID}>{studio.map(row)}</ul>
+          <ul className={GRID}>{studio.map(row)}{end("studio")}</ul>
         </>
       ) : null}
       {main.length > 0 ? (
         <>
           {mine.length > 0 || studio.length > 0 ? <h3 className={HEADING}>{copy.voice.others}</h3> : null}
-          <ul className={GRID}>{main.map(row)}</ul>
+          <ul className={GRID}>{main.map(row)}{end("main")}</ul>
+          {credit ? <p className="m-0 mt-2 text-[0.8125rem] text-muted-foreground">{copy.voice.librivox}</p> : null}
         </>
       ) : null}
+      {tile && last === "none" ? <ul className={GRID}><li>{tile}</li></ul> : null}
       {languages.length > 0 || unusable.length > 0 ? (
         <Collapsible>
           <CollapsibleTrigger className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 font-sans text-sm font-medium text-muted-foreground hover:text-foreground">

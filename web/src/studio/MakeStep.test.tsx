@@ -78,6 +78,11 @@ describe("MakeStep", () => {
     expect(button(copy.make.render).disabled).toBe(true);
   });
 
+  it("the Preview button's name has no symbol", async () => {
+    make(fake());
+    expect(await screen.findByRole("button", { name: "Preview a minute" })).toBeTruthy();
+  });
+
   it("a note alone leaves the buttons on", async () => {
     const note = problem("language", "This engine can't read German; those parts will be read in English.", "pick_engine", false);
     make(fake({ preflight: async () => ({ problems: [note], estimate: FREE }) }));
@@ -992,13 +997,13 @@ describe("Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
     await screen.findByRole("dialog", { hidden: true });
     expect(screen.queryByRole("tab", { name: copy.voice.describe, hidden: true })).toBeNull();
-    expect(screen.queryByRole("button", { name: copy.voice.change })).toBeNull(); // the only reader left is the free one
+    expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull(); // the only reader left is the free one
   });
 
   it("a guest with something left sees the design tab and the paid reader", async () => {
     const some = { ...GUEST, may_design: true, can_describe: true, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 1 } };
     await openStudio(studio(some));
-    expect(screen.getByRole("button", { name: copy.voice.change })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: copy.voice.readerField })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
     expect(await screen.findByRole("tab", { name: copy.voice.describe, hidden: true })).toBeTruthy();
   });
@@ -1030,13 +1035,12 @@ describe("Studio", () => {
       : [voice("bella", "Bella")]);
     render(<ApiProvider api={api}><App /></ApiProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
-    expect(await screen.findByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min long · free · read by Bella") })).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: copy.voice.change }));
+    expect(await screen.findByRole("button", { name: copy.step.onward(copy.make.heading, "2 chapters · about 34 min long · free · read by Bella") })).toBeTruthy();
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
     fireEvent.click(await screen.findByRole("option", { name: "Fish S2 Pro", hidden: true }));
-    await screen.findByText(copy.voice.noneOwnOnly("Fish S2 Pro")); // Fish's list is in: none of its voices can be used
+    await screen.findByText(copy.voice.noneOwnOnly("Fish S2 Pro", true)); // Fish's list is in: none of its voices can be used
     await pause(100);
-    expect(screen.getByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min long · free") })).toBeTruthy();
+    expect(screen.getByRole("button", { name: copy.step.onward(copy.make.heading, "2 chapters · about 34 min long · free") })).toBeTruthy();
     expect(screen.queryByText(/read by/)).toBeNull();
   });
 
@@ -1045,7 +1049,7 @@ describe("Studio", () => {
     (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [voice("k", "English female · Kalynda (LibriVox)")];
     render(<ApiProvider api={api}><App /></ApiProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
-    expect(await screen.findByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min long · free · read by Kalynda") })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: copy.step.onward(copy.make.heading, "2 chapters · about 34 min long · free · read by Kalynda") })).toBeTruthy();
   });
 
   it("the open book is remembered for this person and opened again on load", async () => {
@@ -1164,7 +1168,7 @@ describe("Studio", () => {
     // the theme, Book's summary, the voices with their samples, More voices…, Make your own voice, Make it's summary
     const names = reachable();
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
-    expect(names, names.join("\n")).toContain(`button "${copy.make.heading}: 2 chapters · about 34 min long · free · read by Bella. Change"`);
+    expect(names, names.join("\n")).toContain(`button "${copy.make.heading}: 2 chapters · about 34 min long · free · read by Bella. Next"`);
     expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull(); // in the Book menu
   });
 

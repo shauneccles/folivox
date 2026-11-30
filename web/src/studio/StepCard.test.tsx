@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { StepCard, type StepState } from "./StepCard";
+import { copy } from "../copy";
+import { StepCard, type StepId, type StepState } from "./StepCard";
 
 const SUMMARY = "The Lighthouse Apprentice · 4 chapters · English";
 
@@ -49,6 +50,32 @@ describe("StepCard", () => {
     card("folded", long);
     expect(screen.getByText(long).classList.contains("truncate")).toBe(true);
     expect(screen.getByRole("button", { name: `Your book: ${long}. Change` })).toBeTruthy();
+  });
+
+  it("a folded Make it says Next", () => {
+    render(
+      <StepCard id="make" n={3} title="Make it" state="folded" summary="2 chapters" onOpen={() => {}}>
+        <button type="button">Inside</button>
+      </StepCard>,
+    );
+    const next = screen.getByRole("button", { name: copy.step.onward("Make it", "2 chapters") });
+    expect(next.textContent).toContain(copy.step.next);
+    expect(next.textContent).not.toContain(copy.step.change);
+    expect(copy.step.onward("Make it", "2 chapters")).toBe("Make it: 2 chapters. Next");
+  });
+
+  it("a folded Voice summary may take two lines on a phone; the others stay on one", () => {
+    const fold = (id: StepId, summary: string) => render(
+      <StepCard id={id} n={2} title={id} state="folded" summary={summary} onOpen={() => {}}>
+        <span />
+      </StepCard>,
+    );
+    fold("voice", "a voice summary");
+    expect(screen.getByText("a voice summary").className).toContain("line-clamp-2");
+    fold("book", "a book summary");
+    const book = screen.getByText("a book summary").className;
+    expect(book).toContain("truncate");
+    expect(book).not.toContain("line-clamp-2");
   });
 
   it("open, it shows its heading and what it holds, with no summary button", () => {
