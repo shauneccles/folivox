@@ -172,6 +172,8 @@ def routes(ApiError, state) -> list[Route]:
             elif info["rid"]:
                 if clip.state == "done":
                     state.ledger.settle(info["rid"], max(clip.usd, MIN_CLIP_USD))
+                elif clip.usd > 0:  # failed after the provider made the audio: what it recorded was spent
+                    state.ledger.settle(info["rid"], clip.usd)
                 else:
                     state.ledger.release(info["rid"])
         if clip.state == "done" and clip.as_written:

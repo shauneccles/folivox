@@ -455,13 +455,14 @@ class ClipLane:
         clip.done.set()
 
     def _finish(self, item: _Item, make: Callable[[], tuple[np.ndarray, int, float]]) -> None:
+        usd = 0.0
         try:
             audio, sr, usd = make()
             if audio is None or len(audio) == 0:
                 raise ClipError(FAILED)
             path = self.cache.put(item.prep.key, audio, sr)
         except Exception as e:  # noqa: BLE001 — whatever went wrong is the clip's error, never the lane's
-            self._end(item, "error", error=_message(e))
+            self._end(item, "error", error=_message(e), usd=usd)  # a provider that spoke has been paid
         else:
             self._end(item, "done", path=path, usd=usd)
 

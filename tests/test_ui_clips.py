@@ -330,3 +330,23 @@ def test_a_local_clip_with_no_voice_chosen_says_so(clips):
     ann, _ = clips.guest()
     r = post(ann, clips.book(ann), voice="")
     assert r.status_code == 400 and r.json() == {"error": "Choose a voice for the reader first."}
+
+
+def test_a_paid_clip_that_fails_after_the_provider_spoke_is_charged_what_it_cost(clips, synth, monkeypatch):
+    ann, ann_p = paid_guest(clips)
+    bid = clips.book(ann)
+    real = cliplane.ClipCache.put
+
+    def full_disk(self, key, audio, sr):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(cliplane.ClipCache, "put", full_disk)
+    r = post(ann, bid, engine="openai", voice="alloy")
+    assert r.status_code == 200 and r.json()["state"] == "error"
+    until(lambda: clips.ui.ledger.open_reservations() == [])
+    assert clips.ui.ledger.month_spend(ann_p, "Clip: ") == pytest.approx(0.002)  # the provider was paid
+    monkeypatch.setattr(cliplane.ClipCache, "put", real)
+    synth.fail = RuntimeError("the provider refused")  # it failed before any audio: nothing is charged
+    r = post(ann, bid, "Another", engine="openai", voice="alloy")
+    assert r.status_code == 200 and r.json()["state"] == "error"
+    until(lambda: clips.ui.ledger.open_reservations() == [])
+    assert clips.ui.ledger.month_spend(ann_p, "Clip: ") == pytest.approx(0.002)
