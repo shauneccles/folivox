@@ -840,13 +840,13 @@ describe("Studio", () => {
       : [voice("bella", "Bella")]);
     render(<ApiProvider api={api}><App /></ApiProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
-    expect(await screen.findByText("2 chapters · about 34 min · free · read by Bella")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min · free · read by Bella") })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: copy.voice.change }));
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
     fireEvent.click(await screen.findByRole("option", { name: "Fish S2 Pro", hidden: true }));
     await screen.findByText(copy.voice.none); // Fish's list is in: none of its voices can be used
     await pause(100);
-    expect(screen.getByText("2 chapters · about 34 min · free")).toBeTruthy();
+    expect(screen.getByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min · free") })).toBeTruthy();
     expect(screen.queryByText(/read by/)).toBeNull();
   });
 
@@ -855,7 +855,7 @@ describe("Studio", () => {
     (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [voice("k", "English female · Kalynda (LibriVox)")];
     render(<ApiProvider api={api}><App /></ApiProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
-    expect(await screen.findByText("2 chapters · about 34 min · free · read by Kalynda")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min · free · read by Kalynda") })).toBeTruthy();
   });
 
   it("the open book is remembered for this person and opened again on load", async () => {
@@ -927,33 +927,63 @@ describe("Studio", () => {
       estimate: FREE,
     }));
     await openStudio(studio({ ...GUEST, engines: [COSY, FISH] }, preflight));
+    const openMake = async () => fireEvent.click(await screen.findByRole("button", { name: /^Make it: / }));
+    fireEvent.click(screen.getByRole("button", { name: /^Your book: / }));
     fireEvent.click(screen.getByRole("checkbox", { name: copy.book.allChapters }));
+    await openMake();
     fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.pick_all_chapters }));
     expect(await screen.findByText(copy.book.selected(2, 2))).toBeTruthy();
+    await openMake();
     fireEvent.click(screen.getByRole("button", { name: copy.make.fixes.pick_engine }));
     const reader = await screen.findByRole("combobox", { name: copy.voice.readerField });
     await waitFor(() => expect(document.activeElement).toBe(reader));
+    await openMake();
     fireEvent.click(screen.getByRole("button", { name: copy.make.fixes.pick_voice }));
-    expect(document.activeElement).toBe(screen.getByRole("radio", { name: /Bella/ }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("radio", { name: /Bella/ })));
   });
 
-  // Task 4 removes Hear; Task 3 rewrites this test
-  it.fails("default guest view has at most 10 interactive controls", async () => {
+  /** The controls a guest can reach: a radio group and the sample buttons in it are one control, the voice group, and
+   *  nothing inside a folded step (inert) counts. */
+  function reachable(): string[] {
+    const roles = ["button", "checkbox", "radio", "combobox", "textbox", "link", "listbox"];
+    const named = (el: HTMLElement) => el.getAttribute("aria-label") || el.textContent || el.closest("label")?.textContent || "";
+    const around = (say: (name: string) => string) => say("\u0000").split("\u0000") as [string, string];
+    const sample = [around(copy.voice.sample), around(copy.voice.stopSample)];
+    const inVoices = (role: string, name: string) =>
+      role === "radio" || (role === "button" && sample.some(([lead, tail]) => name.startsWith(lead) && name.endsWith(tail)));
+    const controls = roles.flatMap((role) => screen.queryAllByRole(role)
+      .filter((el) => !el.closest("[inert]"))
+      .map((el) => ({ role, name: named(el).trim() })));
+    const voices = controls.some((c) => inVoices(c.role, c.name)) ? [{ role: "radiogroup", name: copy.voice.heading }] : [];
+    return [...controls.filter((c) => !inVoices(c.role, c.name)), ...voices].map((c) => `${c.role} "${c.name}"`);
+  }
+
+  async function guestStudio() {
     const api = studio(GUEST);
     // a voice in another language puts "More voices…" in the default view too
     (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [...VOICES, { ...voice("hans", "Hans"), lang: "de" }];
     await openStudio(api);
     expect(screen.getByRole("button", { name: copy.voice.more })).toBeTruthy();
     await enabled();
-    const roles = ["button", "checkbox", "radio", "combobox", "textbox", "link", "listbox"];
-    const named = (el: HTMLElement) => el.getAttribute("aria-label") || el.textContent || el.closest("label")?.textContent || "";
-    const controls = roles.flatMap((role) => screen.queryAllByRole(role).map((el) => ({ role, name: named(el) })));
-    // a radio group is one control, one tab stop (the Task 7 ruling); the chapter listbox is one, All chapters another
-    const counted = [...controls.filter((c) => c.role !== "radio"), ...(controls.some((c) => c.role === "radio") ? [{ role: "radiogroup", name: copy.voice.heading }] : [])];
-    const names = counted.map((c) => `${c.role} "${c.name.trim()}"`);
+  }
+
+  it("a guest with a book open, in the default view, has at most 10 controls", async () => {
+    await guestStudio();
+    // the theme, Book's summary, the voices, Hear, More voices…, Make your own voice, Make it's summary
+    const names = reachable();
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
-    // Book, All chapters, the chapters, the voices, Hear, More voices…, Make your own voice, More options, Preview, Make
-    expect(names, names.join("\n")).toHaveLength(10);
+    expect(names, names.join("\n")).toContain(`button "${copy.make.heading}: 2 chapters · about 34 min · free · read by Bella. Change"`);
     expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull(); // in the Book menu
+  });
+
+  it("a guest with Make it open has at most 10 controls", async () => {
+    await guestStudio();
+    fireEvent.click(screen.getByRole("button", { name: /^Make it: / }));
+    await screen.findByRole("heading", { name: copy.make.heading });
+    // the theme, Book's and Voice's summaries, More options, Preview, Make
+    const names = reachable();
+    expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
+    expect(names, names.join("\n")).toContain(`button "${copy.make.render}"`);
+    expect(names.some((n) => n.startsWith("radiogroup")), names.join("\n")).toBe(false); // folded with Voice
   });
 });

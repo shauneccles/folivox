@@ -9,6 +9,7 @@ import { otherChoices } from "./EngineChange";
 import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
 import { Player, type PreviewMade } from "./Player";
 import { Problems, type Fix } from "./Problems";
+import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
 import { usePreflight } from "./usePreflight";
 import type { VoiceArea } from "./VoiceStep";
 
@@ -36,6 +37,7 @@ interface Props {
   onJobEnded?: () => void;
   /** How often the queue is asked; tests shorten it. */
   pollMs?: number;
+  card?: StepView;
 }
 
 function summary(chapters: number, estimate: Estimate, paid: boolean, voiceName: string): string {
@@ -55,6 +57,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, the preview's player and the person's audiobooks. */
 export function MakeStep({
   me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, pollMs = POLL_MS,
+  card = OPEN_STEP,
 }: Props) {
   const api = useApi();
   const owner = me.role === "owner";
@@ -179,11 +182,11 @@ export function MakeStep({
     }
   }
 
+  const line = plan !== null && estimate ? summary(renderCheck.asked?.chapters.length ?? chapters.length, estimate, !!caps?.paid, voiceName) : null;
   return (
-    <section aria-labelledby="make-step">
-      <h2 id="make-step">{copy.make.heading}</h2>
-      {plan === null ? <p>{copy.make.noBook}</p> : null}
-      {plan !== null && estimate ? <p>{summary(renderCheck.asked?.chapters.length ?? chapters.length, estimate, !!caps?.paid, voiceName)}</p> : null}
+    <StepCard id="make" n={3} title={copy.make.heading} {...card} state={plan === null ? "waiting" : card.state}
+      summary={plan === null ? copy.make.noBook : line ?? (renderCheck.pending ? copy.make.checking : copy.make.checkFailed)}>
+      {line !== null ? <p>{line}</p> : null}
       {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
       <MoreOptions caps={caps} bookId={bookId} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
         onOpen={setMoreOpen} focusCap={focusCap} />
@@ -203,6 +206,6 @@ export function MakeStep({
       <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusId}
         onAgain={(entry) => { setFocusId(entry.id); update(entry); }}
         paid={(name) => !!me.engines.find((e) => e.name === name)?.paid} />
-    </section>
+    </StepCard>
   );
 }

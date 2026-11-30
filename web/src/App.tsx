@@ -5,6 +5,7 @@ import { copy } from "./copy";
 import { BookStep, type BookStepHandle } from "./studio/BookStep";
 import { MakeStep } from "./studio/MakeStep";
 import type { Fix } from "./studio/Problems";
+import type { StepId, StepView } from "./studio/StepCard";
 import { VoiceStep, type VoiceArea, type VoiceStepHandle } from "./studio/VoiceStep";
 import { People } from "./owner/People";
 import { Queue } from "./owner/Queue";
@@ -37,8 +38,12 @@ const lastBook = {
   },
 };
 
-/** The three steps: the book, the voice, and making it. A fix the check offers goes to the step that owns it. The book
- *  open last time opens again, while it is still there. */
+/** The steps a fix carries out in, opened first; the others are done in Make it. */
+const FIX_STEP: Partial<Record<Fix, StepId>> = { pick_all_chapters: "book", pick_engine: "voice", pick_voice: "voice" };
+
+/** The three steps: the book, the voice, and making it, one open at a time. A book opening folds Book and opens Voice;
+ *  a voice pressed opens Make it; a folded step's summary opens it. A fix the check offers opens the step that owns it,
+ *  then is carried out there. The book open last time opens again, while it is still there. */
 function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   const api = useApi();
   const [book, setBook] = useState<Book | null>(null);
@@ -51,6 +56,21 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   const bookStep = useRef<BookStepHandle>(null);
   const voiceStep = useRef<VoiceStepHandle>(null);
   const bookId = book?.book_id ?? null;
+  const [openStep, setOpenStep] = useState<StepId>("book");
+  /** Asks for the open step's heading to take the focus, once per ask. */
+  const [focusAsk, setFocusAsk] = useState(0);
+  const headings = { book: useRef<HTMLHeadingElement>(null), voice: useRef<HTMLHeadingElement>(null), make: useRef<HTMLHeadingElement>(null) };
+  /** The book whose chapters last moved the page on to Voice. */
+  const movedOnFor = useRef<string | null>(null);
+  /** The person opened a book (not the page, with the remembered one): Voice's heading takes the focus when it opens. */
+  const openedByPerson = useRef(false);
+
+  useEffect(() => { if (focusAsk > 0) headings[openStep].current?.focus(); }, [focusAsk]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function show(step: StepId) {
+    setOpenStep(step);
+    setFocusAsk((n) => n + 1);
+  }
 
   useEffect(() => {
     const kept = lastBook.get(me.id);
@@ -64,24 +84,46 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   }, [api, me.id]);
 
   function open(next: Book) {
+    if (next.book_id !== bookId) openedByPerson.current = true;
     setBook(next);
     lastBook.set(me.id, next.book_id);
   }
 
-  function fix(code: Fix) {
-    if (code === "pick_all_chapters") bookStep.current?.selectAll();
-    else if (code === "pick_engine") voiceStep.current?.pickEngine();
-    else if (code === "pick_voice") voiceStep.current?.pickVoice();
+  // The chapters arrive once per book opened: the first time a book has some chosen, Book folds and Voice opens.
+  function chaptersChosen(next: number[]) {
+    setChapters(next);
+    if (next.length === 0 || bookId === null || movedOnFor.current === bookId) return;
+    movedOnFor.current = bookId;
+    setOpenStep("voice");
+    if (openedByPerson.current) setFocusAsk((n) => n + 1);
+    openedByPerson.current = false;
   }
 
+  function voicePicked(id: string, how: { manual: boolean }) {
+    setVoice(id);
+    if (how.manual) show("make");
+  }
+
+  // The step opens first, so the fix runs once its content is no longer inert.
+  function fix(code: Fix) {
+    const step = FIX_STEP[code];
+    if (step) show(step);
+    requestAnimationFrame(() => {
+      if (code === "pick_all_chapters") bookStep.current?.selectAll();
+      else if (code === "pick_engine") voiceStep.current?.pickEngine();
+      else if (code === "pick_voice") voiceStep.current?.pickVoice();
+    });
+  }
+
+  const card = (step: StepId): StepView => ({ state: step === openStep ? "open" : "folded", onOpen: () => show(step), headingRef: headings[step] });
   return (
-    <>
-      <BookStep ref={bookStep} book={book} onBook={open} onChapters={setChapters} owner={me.role === "owner"} />
-      <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={setVoice} onVoiceName={setVoiceName}
-        onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} />
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
+      <BookStep ref={bookStep} book={book} onBook={open} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
+      <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={voicePicked} onVoiceName={setVoiceName}
+        onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} card={card("voice")} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
-        noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} />
-    </>
+        noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} card={card("make")} />
+    </div>
   );
 }
 

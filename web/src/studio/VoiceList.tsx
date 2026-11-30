@@ -89,7 +89,8 @@ export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: s
 interface Props {
   voices: Voice[];
   voice: string;
-  onVoice: (id: string) => void;
+  /** `pressed`: chosen by a click or Space, not by the arrow keys moving through the list. */
+  onVoice: (id: string, pressed: boolean) => void;
   /** The open book's language: voices in it are listed first, the others wait under "More voices…". */
   lang?: string;
   /** The person looking: other people's voices (the owner sees them) say whose they are. */
@@ -132,7 +133,7 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
   );
 
   return (
-    <RadioGroup value={voice} onValueChange={(next) => onVoice(String(next))} aria-label={copy.voice.heading}>
+    <RadioGroup value={voice} onValueChange={(next, how) => onVoice(String(next), how.reason === "item-press")} aria-label={copy.voice.heading}>
       {mine.length > 0 ? (
         <>
           <h3>{copy.voice.yours}</h3>

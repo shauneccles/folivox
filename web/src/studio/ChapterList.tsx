@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type Ref } from "react";
 import type { Chapter } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
@@ -15,6 +15,8 @@ interface Props {
   /** The chapter numbers (`n`) that are selected. */
   selected: number[];
   onChange: (selected: number[]) => void;
+  /** The All chapters tick. */
+  allRef?: Ref<HTMLButtonElement>;
 }
 
 /**
@@ -22,7 +24,7 @@ interface Props {
  * aria-activedescendant, so a row that scrolls out of the window never takes focus with it; the current row is
  * always rendered.
  */
-export function ChapterList({ chapters, selected, onChange }: Props) {
+export function ChapterList({ chapters, selected, onChange, allRef }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
   const [anchor, setAnchor] = useState<number | null>(null);
@@ -92,6 +94,7 @@ export function ChapterList({ chapters, selected, onChange }: Props) {
     <section aria-label={copy.book.chapters}>
       <div className="chapter-bar">
         <Tick
+          ref={allRef}
           checked={chosen.size === chapters.length ? true : chosen.size === 0 ? false : "indeterminate"}
           onChange={(on) => onChange(on ? chapters.map((c) => c.n) : [])}
           label={copy.book.allChapters}

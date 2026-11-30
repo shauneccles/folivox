@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useState, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { Button } from "@ui-sdk/react/button";
 import {
   createDialogController, Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger, type DialogController,
@@ -14,9 +14,12 @@ import { copy } from "../copy";
 import { Needs } from "../Needs";
 import { BookPicker } from "./BookPicker";
 import { ChapterList } from "./ChapterList";
+import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
+import { languageName } from "./VoiceList";
 
 /** What the make step's fixes ask of this step. */
 export interface BookStepHandle {
+  /** Chooses every chapter and puts the focus on All chapters. */
   selectAll(): void;
 }
 
@@ -28,9 +31,10 @@ interface Props {
   onChapters?: (selected: number[]) => void;
   /** The owner's book list names each book's person. */
   owner?: boolean;
+  card?: StepView;
 }
 
-export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props) {
+export function BookStep({ ref, book, onBook, onChapters, owner = false, card = OPEN_STEP }: Props) {
   const api = useApi();
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
@@ -89,7 +93,13 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
     onChapters?.(next);
   }
 
-  useImperativeHandle(ref, () => ({ selectAll: () => change(chapters.map((c) => c.n)) }));
+  const all = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(ref, () => ({
+    selectAll: () => {
+      change(chapters.map((c) => c.n));
+      all.current?.focus();
+    },
+  }));
 
   const notes = (
     <>
@@ -115,20 +125,25 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
     </>
   );
 
+  const summary = book
+    ? [book.title, selected.length ? copy.make.chapters(selected.length) : copy.make.noChaptersChosen, languageName(book.lang)].join(" · ")
+    : "";
+  const step = (body: ReactNode) => (
+    <StepCard id="book" n={1} title={copy.book.heading} summary={summary} {...card}>{body}</StepCard>
+  );
+
   // With no book open the ways to bring one are on the page; with one open they wait behind "Change book".
   if (!book) {
-    return (
-      <section aria-labelledby="book-step">
-        <h2 id="book-step">{copy.book.heading}</h2>
+    return step(
+      <>
         {bringing}
         {notes}
         <BookPicker current={null} onPick={onBook} showPerson={owner} />
-      </section>
+      </>,
     );
   }
-  return (
-    <section aria-labelledby="book-step">
-      <h2 id="book-step">{copy.book.heading}</h2>
+  return step(
+    <>
       <div className="book-title">
         <strong>{book.title}</strong>
         {book.author ? ` ${copy.book.by} ${book.author}` : ""}{" "}
@@ -152,8 +167,8 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false }: Props
         </DialogContent>
       </Dialog>
       {changing ? null : notes}
-      <ChapterList chapters={chapters} selected={selected} onChange={change} />
-    </section>
+      <ChapterList chapters={chapters} selected={selected} onChange={change} allRef={all} />
+    </>,
   );
 }
 

@@ -231,6 +231,11 @@ export const copy = {
     },
   },
   scheme: { toDark: "Switch to dark", toLight: "Switch to light" },
+  step: {
+    change: "Change",
+    /** A folded step's button: "Your book: The Lighthouse Apprentice · 4 chapters · English. Change". */
+    reopen: (title: string, summary: string) => (summary ? `${title}: ${summary}. Change` : `${title}. Change`),
+  },
   menu: { people: "People", queue: "Queue", classic: "Classic studio" },
   people: {
     name: "Name",

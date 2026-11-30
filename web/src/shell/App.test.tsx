@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ApiProvider, Unauthorized, useApi, type Api } from "../api/client";
-import type { Me, Template } from "../api/types";
+import type { Book, EngineCaps, Me, PlanBody, Template, Voice } from "../api/types";
 import { copy } from "../copy";
 import { usePoll } from "./usePoll";
 import { page } from "./useMe";
@@ -22,6 +22,47 @@ function fake(me: Me | Error, extra: Partial<Api> = {}): Api {
     people: async () => [], template: async () => TEMPLATE, queue: async () => [],
     ...extra,
   } as unknown as Api;
+}
+
+const COSY: EngineCaps = {
+  name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled"], speed: true, device: true,
+  quality_check: true, ready: true, why: null,
+};
+const READER: Me = { ...GUEST, engines: [COSY], default_voice: "bella" };
+const BOOK: Book = {
+  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 900, name: "moby.epub", used: 0, warnings: [],
+  person: { id: "g1", name: "Gina" },
+};
+const voice = (id: string, name: string): Voice => ({
+  id, name, gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null, peaks: [], seconds: 3,
+});
+
+/** A guest's studio with one book of two chapters and two voices; with no chapters chosen the check says so. */
+function studio(extra: Partial<Api> = {}): Api {
+  return fake(READER, {
+    books: async () => [BOOK],
+    book: async () => BOOK,
+    chapters: async (id: string) => ({
+      book_id: id, chapters: [{ n: 1, title: "One", chars: 500, seconds: 30 }, { n: 2, title: "Two", chars: 500, seconds: 30 }],
+    }),
+    voices: async () => [voice("bella", "Bella"), voice("adam", "Adam")],
+    voiceSample: (id: string) => `/api/v2/voices/${id}/sample`,
+    preflight: async (p: PlanBody) => ({
+      problems: p.chapters.length ? [] : [{ code: "no_chapters", message: "Pick at least one chapter.", blocking: true, fix: "pick_all_chapters" }],
+      estimate: { seconds: 60, usd: 0 },
+    }),
+    getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
+    events: () => () => {},
+    ...extra,
+  } as unknown as Partial<Api>);
+}
+
+const MAKE_FOLDED = "Make it: 2 chapters · about 1 min · free · read by Bella. Change";
+
+async function openBook() {
+  open(studio());
+  fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+  await screen.findByRole("radio", { name: /Bella/ });
 }
 
 function open(api: Api, hash = "") {
@@ -87,6 +128,51 @@ describe("App", () => {
   it("an Unauthorized from the first call shows the ended screen", async () => {
     open(fake(new Unauthorized()));
     expect(await screen.findByText(copy.ended)).toBeTruthy();
+  });
+});
+
+describe("the steps unfold in turn", () => {
+  it("once a book opens, Book folds to its summary, Voice opens, and Make it waits folded with the plan", async () => {
+    await openBook();
+    expect(screen.getByRole("heading", { name: copy.voice.heading })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Your book: Moby · 2 chapters · English. Change" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: MAKE_FOLDED })).toBeTruthy();
+    expect(screen.getByRole("button", { name: copy.book.menu }).closest("[inert]")).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: copy.voice.heading })));
+  });
+
+  it("a remembered book opens folded with Voice open, and leaves the focus alone", async () => {
+    localStorage.setItem(`folivox.book.${READER.id}`, "b1");
+    open(studio());
+    expect(await screen.findByRole("button", { name: "Your book: Moby · 2 chapters · English. Change" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: copy.voice.heading })).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("a voice picked by hand opens Make it, focuses its heading and folds Voice; the page's own pick and the arrow keys do not", async () => {
+    await openBook();
+    await screen.findByRole("button", { name: MAKE_FOLDED }); // the page picked Bella
+    fireEvent.keyDown(screen.getByRole("radio", { name: /Bella/ }), { key: "ArrowDown" });
+    await waitFor(() => expect(screen.getByRole("radio", { name: /Adam/ }).getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByRole("heading", { name: copy.voice.heading })).toBeTruthy(); // still open
+    fireEvent.click(screen.getByRole("radio", { name: /Bella/ }));
+    const heading = await screen.findByRole("heading", { name: copy.make.heading });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(screen.getByRole("button", { name: "Voice: Bella · English · CosyVoice 3. Change" })).toBeTruthy();
+  });
+
+  it("a summary reopens its step and folds the open one; with no chapters chosen, Pick all chapters reopens Book on All chapters, ticked", async () => {
+    await openBook();
+    fireEvent.click(screen.getByRole("button", { name: /^Your book: / }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: copy.book.heading })));
+    expect(screen.getByRole("button", { name: /^Voice: / })).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: copy.book.allChapters })); // none chosen now
+    fireEvent.click(await screen.findByRole("button", { name: "Make it: No chapters chosen. Change" }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.pick_all_chapters }));
+    const all = await screen.findByRole("checkbox", { name: copy.book.allChapters });
+    await waitFor(() => expect(document.activeElement).toBe(all));
+    expect(all.getAttribute("aria-checked")).toBe("true");
+    expect(all.closest("[inert]")).toBeNull();
   });
 });
 

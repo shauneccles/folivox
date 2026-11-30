@@ -6,6 +6,7 @@ import { CLASSIC } from "../routes";
 import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
+import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
 import { languageName, VoiceList, voiceLabels } from "./VoiceList";
 
 /** What the voice step shows about the plan (see Props.onShown). */
@@ -27,7 +28,9 @@ interface Props {
   engine: string;
   voice: string;
   onEngine: (engine: string) => void;
-  onVoice: (voice: string) => void;
+  /** `manual`: the person pressed the voice (a click, or Space), rather than the page picking it or the arrow keys
+   *  moving through the list. */
+  onVoice: (voice: string, how: { manual: boolean }) => void;
   /** The chosen voice's name as the list shows it, reported as it becomes known; empty while it isn't, or while the
    *  reader can't use it. */
   onVoiceName?: (name: string) => void;
@@ -38,6 +41,7 @@ interface Props {
   onNoVoices?: (none: boolean) => void;
   /** The open book's language; undefined while no book is open. */
   lang?: string;
+  card?: StepView;
 }
 
 /** Whether no usable voice reads the book's language (false while no book is open). */
@@ -65,7 +69,7 @@ interface Failure {
   status: number | null;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang }: Props) {
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, card = OPEN_STEP }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
@@ -119,7 +123,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       autoPicked.current = next;
       picked.current = false;
       say(copy.voice.changedFor);
-      onVoice(next);
+      onVoice(next, { manual: false });
       return;
     }
     // a voice that still reads stays: the page picks only for no voice yet, or for a book in another language
@@ -127,7 +131,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
     if (lang === undefined || picked.current || !own || next === null || next === voice) return;
     autoPicked.current = next;
     if (voice || elsewhere) say(copy.voice.changedForBook);
-    onVoice(next);
+    onVoice(next, { manual: false });
   }, [voices, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const usable = voices?.filter((v) => v.usable) ?? [];
@@ -144,13 +148,14 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const shownKey = JSON.stringify({ messages: [failed?.message ?? null, cantUse].filter((m) => m !== null), failed: !!failed });
   useEffect(() => { onShown?.(JSON.parse(shownKey) as VoiceArea); }, [shownKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const section = useRef<HTMLElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const ownHeading = useRef<HTMLHeadingElement>(null);
+  const heading = card.headingRef ?? ownHeading;
   const engineChange = useRef<EngineChangeHandle>(null);
   useImperativeHandle(ref, () => ({
     pickEngine: () => engineChange.current?.open(),
     pickVoice: () => {
-      const radios = Array.from(section.current?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []).filter(
+      const radios = Array.from(body.current?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []).filter(
         (r) => !r.hasAttribute("disabled") && r.getAttribute("aria-disabled") !== "true" && !r.closest("[hidden]"));
       (radios.find((r) => r.getAttribute("aria-checked") === "true") ?? radios[0] ?? heading.current)?.focus();
     },
@@ -158,51 +163,55 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
 
   const caps = me?.engines.find((e) => e.name === engine);
   const another = me ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : false;
+  const summary = lang === undefined
+    ? copy.voice.noBook
+    : [readerName, chosen?.usable ? languageName(chosen.lang) : "", caps?.label ?? engine].filter(Boolean).join(" · ");
   return (
-    <section ref={section} aria-labelledby="voice-step">
-      <h2 id="voice-step" ref={heading} tabIndex={-1}>{copy.voice.heading}</h2>
-      {me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
-      <p role="status" aria-live="polite">{announced}</p>
-      {failed ? (
-        <p role="alert">
-          {failed.message}
-          {owner && failed.status === 412 ? <>{" "}<a href={CLASSIC}>{copy.make.fixes.open_classic_keys}</a></> : null}
-        </p>
-      ) : null}
-      {lang === undefined ? <p>{copy.voice.noBook}</p> : null}
-      {none && lang !== undefined ? (
-        <p>
-          {copy.voice.none}
-          {another ? <>{" "}<button type="button" onClick={() => engineChange.current?.open()}>{copy.make.fixes.pick_engine}</button></> : null}
-        </p>
-      ) : null}
-      {cantUse ? <p role="alert">{copy.voice.cantUse(chosenName, cantUse)}</p> : null}
-      {lang === undefined ? null : voices === null ? (
-        failed ? null : <p role="status">{copy.voice.loading}</p>
-      ) : (
-        <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id} guest={guest}
-          onVoice={(id) => { picked.current = true; setAnnounced(""); onVoice(id); }} />
-      )}
-      {warnings.map((w) => <p key={w} role="status">{w}</p>)}
-      {me && caps?.local !== false ? (
-        <MakeVoice
-          me={me}
-          engine={engine}
-          design={design}
-          onDesign={setDesign}
-          mine={(voices ?? []).filter((v) => v.mine)}
-          onChanged={(gone) => {
-            if (gone !== null && gone === voice) onVoice("");
-            setReload((n) => n + 1);
-          }}
-          onMade={(v, w) => {
-            setWarnings(w);
-            setReload((n) => n + 1);
-            picked.current = true;
-            onVoice(v.id);
-          }}
-        />
-      ) : null}
-    </section>
+    <StepCard id="voice" n={2} title={copy.voice.heading} summary={summary} {...card}
+      state={lang === undefined ? "waiting" : card.state} headingRef={heading}>
+      <div ref={body}>
+        {me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
+        <p role="status" aria-live="polite">{announced}</p>
+        {failed ? (
+          <p role="alert">
+            {failed.message}
+            {owner && failed.status === 412 ? <>{" "}<a href={CLASSIC}>{copy.make.fixes.open_classic_keys}</a></> : null}
+          </p>
+        ) : null}
+        {none && lang !== undefined ? (
+          <p>
+            {copy.voice.none}
+            {another ? <>{" "}<button type="button" onClick={() => engineChange.current?.open()}>{copy.make.fixes.pick_engine}</button></> : null}
+          </p>
+        ) : null}
+        {cantUse ? <p role="alert">{copy.voice.cantUse(chosenName, cantUse)}</p> : null}
+        {lang === undefined ? null : voices === null ? (
+          failed ? null : <p role="status">{copy.voice.loading}</p>
+        ) : (
+          <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id} guest={guest}
+            onVoice={(id, pressed) => { picked.current = true; setAnnounced(""); onVoice(id, { manual: pressed }); }} />
+        )}
+        {warnings.map((w) => <p key={w} role="status">{w}</p>)}
+        {me && caps?.local !== false ? (
+          <MakeVoice
+            me={me}
+            engine={engine}
+            design={design}
+            onDesign={setDesign}
+            mine={(voices ?? []).filter((v) => v.mine)}
+            onChanged={(gone) => {
+              if (gone !== null && gone === voice) onVoice("", { manual: false });
+              setReload((n) => n + 1);
+            }}
+            onMade={(v, w) => {
+              setWarnings(w);
+              setReload((n) => n + 1);
+              picked.current = true;
+              onVoice(v.id, { manual: false }); // the dialog gives the focus back to Make your own voice, so the step stays open
+            }}
+          />
+        ) : null}
+      </div>
+    </StepCard>
   );
 }
