@@ -22,7 +22,7 @@ from folivox.pipeline import RenderOptions
 from folivox.tts import native
 from folivox.tts import native_setup as ns
 from folivox.ui import clip_facts, clipcache, cliplane
-from folivox.ui.cliplane import BUSY, ClipLane, ClipRequest, route
+from folivox.ui.cliplane import BUSY, FAILED, NO_VOICE, STOPPING, ClipLane, ClipRequest, route
 from folivox.ui.jobs import JobManager
 
 FAKE = Path(__file__).with_name("native_fakes.py")
@@ -276,7 +276,7 @@ def test_a_server_that_dies_under_a_clip_ends_it_with_a_message_not_a_hang(studi
     try:
         studio.busy = True
         clip, _ = studio.make(lane, studio.req())
-        assert clip.done.wait(5) and clip.state == "error" and "did not answer" in clip.error
+        assert clip.done.wait(5) and clip.state == "error" and clip.error == FAILED
     finally:
         native.release(server, idle=0)
 
@@ -365,6 +365,31 @@ def test_a_waiting_clip_can_be_cancelled_and_old_ones_are_forgotten(studio):
 
 # -- the cache ----------------------------------------------------------------------------------------------------
 
+def test_a_cache_writes_to_a_name_of_its_own_and_sweeps_old_leftovers(tmp_path):
+    cache = clipcache.ClipCache(tmp_path / "clips")
+    key = cache.key("s", "v", "st", 1.0, "same")
+    errors = []
+
+    def put():
+        try:
+            cache.put(key, np.full(2400, 0.1, dtype=np.float32), 24000)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    threads = [threading.Thread(target=put) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == [] and cache.get(key) is not None and not list((tmp_path / "clips").glob("*.part"))
+    old, fresh = tmp_path / "clips" / "a.part", tmp_path / "clips" / "b.part"
+    old.write_bytes(b"x")
+    fresh.write_bytes(b"x")
+    now = time.time()
+    os.utime(old, (now - 7200, now - 7200))
+    cache.prune(now)
+    assert not old.exists() and fresh.exists() and cache.get(key) is not None
+
+
 def test_the_cache_keeps_to_its_cap(tmp_path, monkeypatch):
     cache = clipcache.ClipCache(tmp_path / "clips")
     rng = np.random.default_rng(1)
@@ -405,6 +430,132 @@ def test_a_child_serves_pytorch_clips_when_idle_and_waits_during_a_render(studio
         assert f.samplerate == 24000 and f.frames > 0
     with lane.handoff():  # the job's start stops the child
         assert not mp.active_children()
+
+
+# -- supersede and cancel against the worker -------------------------------------------------------------------------
+
+def pause_worker(lane, monkeypatch):
+    """The lane's worker stops once between choosing a route and claiming the clip."""
+    inside, go, first = threading.Event(), threading.Event(), []
+    real = lane._route_now
+
+    def slow(item):
+        r = real(item)
+        if threading.current_thread().name == "folivox-clip-lane" and not first:
+            first.append(1)
+            inside.set()
+            assert go.wait(10)
+        return r
+    monkeypatch.setattr(lane, "_route_now", slow)
+    return inside, go
+
+
+def quick_lane(studio, made, ended):
+    lane = studio.lane(synth=lambda req, text: (made.append(req.word), (pcm(), 24000, 0.0))[1])
+    lane.on_end = ended.append
+    return lane
+
+
+def test_a_clip_superseded_while_the_worker_holds_it_is_not_made(studio, monkeypatch):
+    made, ended = [], []
+    lane = quick_lane(studio, made, ended)
+    inside, go = pause_worker(lane, monkeypatch)
+    a, _ = studio.make(lane, studio.req("Alpha"))
+    assert inside.wait(5)
+    b, _ = studio.make(lane, studio.req("Beta"))
+    assert a.state == "cancelled" and a.done.is_set()
+    go.set()
+    assert b.done.wait(5) and b.state == "done"
+    assert made == ["Beta"] and ended.count(a) == 1 and a.state == "cancelled"
+    c, _ = studio.make(lane, studio.req("Gamma"))  # the lane lives on
+    assert c.done.wait(5) and c.state == "done"
+
+
+def test_a_clip_cancelled_while_the_worker_holds_it_is_not_made(studio, monkeypatch):
+    made, ended = [], []
+    lane = quick_lane(studio, made, ended)
+    inside, go = pause_worker(lane, monkeypatch)
+    a, _ = studio.make(lane, studio.req("Alpha"))
+    assert inside.wait(5)
+    assert lane.cancel(a.id) is a and a.state == "cancelled"
+    go.set()
+    c, _ = studio.make(lane, studio.req("Gamma", pid="q"))
+    assert c.done.wait(5) and c.state == "done"
+    assert made == ["Gamma"] and ended.count(a) == 1 and a.state == "cancelled"
+
+
+def test_cancelling_a_clip_that_is_being_made_leaves_it_making(studio):
+    gate = threading.Event()
+    lane = studio.lane(synth=lambda req, text: (gate.wait(10), (pcm(), 24000, 0.0))[1])
+    a, _ = studio.make(lane, studio.req("Alpha"))
+    until(lambda: a.state == "making")
+    assert lane.cancel(a.id) is a and a.state == "making" and not a.done.is_set()
+    gate.set()
+    assert a.done.wait(5) and a.state == "done"
+
+
+def test_a_clip_that_breaks_the_lane_fails_alone(studio, monkeypatch):
+    lane = studio.lane(synth=lambda req, text: (pcm(), 24000, 0.0))
+    real = lane._route_now
+
+    def route_now(item):
+        if item.clip.word == "Alpha" and threading.current_thread().name == "folivox-clip-lane":
+            raise RuntimeError("/secret/path exploded")
+        return real(item)
+    monkeypatch.setattr(lane, "_route_now", route_now)
+    a, _ = studio.make(lane, studio.req("Alpha"))
+    b, _ = studio.make(lane, studio.req("Beta", pid="q"))
+    assert a.done.wait(5) and (a.state, a.error) == ("error", FAILED)
+    assert b.done.wait(5) and b.state == "done"
+
+
+# -- what a person reads -------------------------------------------------------------------------------------------
+
+def test_a_person_only_ever_reads_the_pinned_strings(studio):
+    def broken(req, text):
+        raise OSError("/home/someone/secret/path is unreadable")
+    lane = studio.lane(synth=broken)
+    clip, _ = studio.make(lane, studio.req())
+    assert clip.done.wait(5) and clip.error == FAILED and "secret" not in clip.error
+    assert (NO_VOICE, STOPPING, FAILED) == ("Choose a voice for the reader first.", "The studio is stopping.",
+                                            "Couldn't say this word. Try again.")
+    for status in (503, 429, 409):
+        assert cliplane._message(native.Refused(status, "x")) == BUSY
+    for e in (native.Refused(400, "bad reference /x"), ValueError("v"), TimeoutError(), native.ServerGone("g"),
+              RuntimeError("r")):
+        assert cliplane._message(e) == FAILED
+
+
+def test_a_clip_without_a_voice_says_so(studio):
+    lane = studio.lane()
+    clip, _ = studio.make(lane, studio.req(opts=studio.opts(voice_wav=None)))
+    assert clip.done.wait(5) and clip.error == NO_VOICE
+
+
+# -- the wait that is told -----------------------------------------------------------------------------------------
+
+def test_a_clip_that_loads_is_not_told_it_is_in_line(studio, monkeypatch):
+    lane = studio.lane(synth=lambda req, text: (pcm(), 24000, 0.0))
+    inside, go = pause_worker(lane, monkeypatch)
+    a, _ = studio.make(lane, studio.req("Alpha", pid="p"))
+    assert a.reason == "loading"
+    assert inside.wait(5)
+    d, _ = studio.make(lane, studio.req("Delta", pid="q"))
+    assert (d.reason, d.seconds) == ("line", round(T.clip_s))
+    go.set()
+    assert a.done.wait(5) and d.done.wait(5)
+    assert a.reason == "loading" and a.seconds == round(T.load_s + T.clip_s)
+
+
+# -- the child that went idle ---------------------------------------------------------------------------------------
+
+def test_a_child_that_left_is_replaced_once_and_the_clip_is_made(studio, monkeypatch, tmp_path):
+    monkeypatch.setattr(cliplane, "CHILD_TARGET", "render_fakes:clip_child_leaves_once")
+    monkeypatch.setenv("FAKE_MARK", str(tmp_path / "left"))
+    lane = studio.lane()
+    clip, _ = studio.make(lane, studio.req(opts=studio.opts(runtime="pytorch")))
+    assert clip.done.wait(60) and clip.state == "done"
+    assert (tmp_path / "left").exists()
 
 
 # -- a job that cannot start --------------------------------------------------------------------------------------

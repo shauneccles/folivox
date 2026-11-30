@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import tempfile
 import time
 from pathlib import Path
 
@@ -39,9 +40,11 @@ class ClipCache:
 
         self.root.mkdir(parents=True, exist_ok=True)
         path = self._path(key)
-        part = path.with_name(path.name + ".part")  # a half-written file must never be taken for a clip
+        fd, name = tempfile.mkstemp(dir=self.root, suffix=".part")  # its own name: two puts of a key never meet
+        os.close(fd)
+        part = Path(name)  # a half-written file must never be taken for a clip
         try:
-            sf.write(str(part), audio, sr, format="FLAC")
+            sf.write(name, audio, sr, format="FLAC")
             os.replace(part, path)
         finally:
             part.unlink(missing_ok=True)
@@ -58,6 +61,12 @@ class ClipCache:
             except OSError:
                 continue
             files.append((st.st_mtime, p.name, st.st_size, p))
+        for p in self.root.glob("*.part"):  # left by a put that died
+            try:
+                if now - p.stat().st_mtime > 3600:
+                    p.unlink(missing_ok=True)
+            except OSError:
+                continue
         files.sort()
         total = sum(f[2] for f in files)
         for mtime, _, size, p in files:

@@ -36,14 +36,14 @@ from folivox.pipeline import (
     take_settings,
 )
 from folivox.tts import native
-from folivox.tts.base import SynthTimeout, synth_timeout
+from folivox.tts.base import synth_timeout
 from folivox.ui import clip_facts
 from folivox.ui.clipcache import ClipCache
 
 BUSY = "The reader is busy; try again in a minute."
-GONE = "The reader stopped; try again."
-TOO_SLOW = "The reader did not answer in time; try again."
-SILENT = "The reader made no sound; try again."
+NO_VOICE = "Choose a voice for the reader first."
+STOPPING = "The studio is stopping."
+FAILED = "Couldn't say this word. Try again."  # every other failure: the cause goes to the log, never to the person
 ONLINE_POOL = 2  # clips made at once at a paid reader (inside the provider's own limiter)
 RETRY_EVERY = 1.0  # seconds between resends to a server that is busy
 BUSY_GIVE_UP = 300.0  # seconds after which a resend gives up
@@ -144,18 +144,13 @@ def synthesize_native(server, family: str, text: str, voice, seed: int, speed: f
 
 
 def _message(e: Exception) -> str:
-    """What the person reads for a clip that failed."""
+    """What the person reads for a clip that failed: one of our own strings. The cause goes to the log only."""
     if isinstance(e, ClipError):
-        return str(e)
-    if isinstance(e, native.Refused) and e.status == 503:
+        return str(e)  # always one of the strings above
+    diag.event("clip failed", level=40, exc_info=(type(e), e, e.__traceback__), error=str(e))
+    if isinstance(e, native.Refused) and e.status in RETRYABLE:
         return BUSY
-    if isinstance(e, (TimeoutError, SynthTimeout)):
-        return TOO_SLOW
-    if isinstance(e, native.ServerGone):
-        return GONE
-    if not isinstance(e, (native.NativeError, ValueError, OSError, RuntimeError)):
-        diag.event("clip failed", level=40, exc_info=True)
-    return str(e) or type(e).__name__
+    return FAILED
 
 
 class ClipLane:
@@ -229,10 +224,9 @@ class ClipLane:
         r = self._route_now(item)
         with self._cv:
             if self._closed:
-                raise ClipError("The studio is stopping.")
+                raise ClipError(STOPPING)
             queue = self._queues.setdefault(req.pid, [])
-            superseded = queue[:]
-            queue.clear()
+            superseded = [self._cancel_locked(old) for old in queue[:]]
             queue.append(item)
             if req.pid not in self._people:
                 self._people.append(req.pid)
@@ -243,7 +237,7 @@ class ClipLane:
                 self._worker.start()
             self._cv.notify_all()
         for old in superseded:
-            self._end(old, "cancelled")
+            self._announce(old)
         return clip
 
     def get(self, clip_id: str) -> Clip | None:
@@ -256,9 +250,22 @@ class ClipLane:
         with self._cv:
             clip = self._clips.get(clip_id)
             item = next((i for i in self._queues.get(clip.pid, ()) if i.clip is clip), None) if clip else None
-        if item is not None:
-            self._end(item, "cancelled")
+            cancelled = self._cancel_locked(item) if item is not None else None
+        if cancelled is not None:
+            self._announce(cancelled)
         return clip
+
+    def _cancel_locked(self, item: _Item) -> Clip:
+        """A waiting clip leaves the queue and is cancelled in one step, so the worker never takes a clip that is
+        cancelled (call with the lock held; follow with :meth:`_announce`)."""
+        item.clip.state = "cancelled"
+        self._queues[item.clip.pid].remove(item)
+        self._cv.notify_all()
+        return item.clip
+
+    def _announce(self, clip: Clip) -> None:
+        self._notify_end(clip)
+        clip.done.set()
 
     def _forget(self) -> None:
         now = self._clock()
@@ -283,16 +290,21 @@ class ClipLane:
         return None
 
     def _ahead(self, pid: str) -> int:
-        """Other people's local clips that are queued or being made."""
-        queued = sum(1 for p, q in self._queues.items() if p != pid for i in q if not i.online)
+        """Other people's local clips that come first: those being made, and those of the people the round robin
+        reaches before this one."""
+        n = len(self._people)
+        start = (self._people.index(self._last) + 1) if self._last in self._people else 0
+        order = [self._people[(start + i) % n] for i in range(n)]
+        before = order[:order.index(pid)] if pid in order else order
+        queued = sum(1 for p in before for i in self._queues.get(p, ()) if not i.online)
         return queued + sum(1 for p, i in self._making.items() if p != pid and not i.online)
 
-    def _describe(self, item: _Item, r: Route) -> None:
-        """Set what the person is told about the wait (call with the lock held)."""
+    def _describe(self, item: _Item, r: Route, queued: bool = True) -> None:
+        """Set what the person is told about the wait (call with the lock held). A clip being taken has nobody ahead."""
         t = self._timing(item.prep.family)
         reason: Reason | None
         seconds: float | None = None
-        ahead = self._ahead(item.clip.pid)
+        ahead = self._ahead(item.clip.pid) if queued else 0
         if r == "wait_other":
             reason, seconds = "other_reader", self._remaining()
         elif r == "cloud":
@@ -326,8 +338,12 @@ class ClipLane:
                     continue
             made = False
             for item in waiting:
-                if self._try(item):
+                try:
+                    made = self._try(item)
+                except Exception as e:  # noqa: BLE001 — one bad clip fails alone; the lane lives on
+                    self._end(item, "error", error=_message(e))
                     made = True
+                if made:
                     break
             if not made:
                 with self._cv:
@@ -355,7 +371,8 @@ class ClipLane:
             with self._cv:
                 if item.clip.state != "waiting" or self._closed:
                     return False
-                self._claim(item)
+                if not self._claim(item):
+                    return False
                 self._online_active += 1
                 self._describe(item, "cloud")
                 if self._pool is None:
@@ -371,20 +388,24 @@ class ClipLane:
             with self._cv:
                 if item.clip.state != "waiting":
                     return False
-                self._describe(item, r)
+                self._describe(item, r, queued=item.online or r == "wait_other")
                 if r == "wait_other":
                     return False
-                self._claim(item)
+                if not self._claim(item):
+                    return False
             self._started(item.clip)
             self._finish(item, lambda: self._make_local(item, r))
         return True
 
-    def _claim(self, item: _Item) -> None:
-        """The clip leaves the queue and is being made (call with the lock held)."""
+    def _claim(self, item: _Item) -> bool:
+        """The clip leaves the queue and is being made (call with the lock held); False if it is no longer queued."""
+        if item not in self._queues.get(item.clip.pid, ()):
+            return False
         self._queues[item.clip.pid].remove(item)
         self._making[item.clip.pid] = item
         self._last = item.clip.pid
         item.clip.state = "making"
+        return True
 
     def _started(self, clip: Clip) -> None:
         try:
@@ -417,7 +438,7 @@ class ClipLane:
         try:
             audio, sr, usd = make()
             if audio is None or len(audio) == 0:
-                raise ClipError(SILENT)
+                raise ClipError(FAILED)
             path = self.cache.put(item.prep.key, audio, sr)
         except Exception as e:  # noqa: BLE001 — whatever went wrong is the clip's error, never the lane's
             self._end(item, "error", error=_message(e))
@@ -446,7 +467,7 @@ class ClipLane:
             except _Reroute:
                 r = self._route_now(item)
                 with self._cv:
-                    self._describe(item, r)
+                    self._describe(item, r, queued=False)
                 if r == "wait_other":
                     break
         raise ClipError(BUSY)
@@ -458,7 +479,7 @@ class ClipLane:
 
         opts, spec = item.req.opts, item.prep.spec
         if opts.voice_wav is None:
-            raise ClipError("Choose a voice for the reader first.")
+            raise ClipError(NO_VOICE)
         voice = load_voice(opts.voice_wav, opts.voice_text)
         seed = _seed(item.prep.key, 0)
         refs = self.data_dir / "clips" / "refs"
@@ -504,7 +525,7 @@ class ClipLane:
                 if not self.manager.busy():
                     raise _Reroute from None  # the render ended while the clip waited
                 if self._closing.wait(RETRY_EVERY):
-                    raise ClipError("The studio is stopping.") from None
+                    raise ClipError(STOPPING) from None
 
     def _speak_online(self, item: _Item):
         opts = replace(item.req.opts, lang=item.req.opts.lang or item.req.book_lang)
@@ -532,31 +553,36 @@ class ClipLane:
     def _speak_child(self, item: _Item):
         opts = item.req.opts
         if opts.voice_wav is None:
-            raise ClipError("Choose a voice for the reader first.")
+            raise ClipError(NO_VOICE)
         key = (opts.tts, opts.runtime, opts.device, opts.llm, opts.threads, opts.model_dir, opts.tts_build)
-        if not self._child_alive() or self._child[0] != key:
-            self._stop_child()
-            ctx = mp.get_context("spawn")  # never fork a process that may hold CUDA or Metal state
-            parent, child_end = ctx.Pipe()
-            proc = ctx.Process(target=_run_child, args=(CHILD_TARGET, opts, child_end), daemon=True,
-                               name="folivox-clip-child")
-            proc.start()
-            child_end.close()
-            self._child = (key, proc, parent)
-        _, proc, conn = self._child
         text = item.prep.text.text
-        try:
-            conn.send((text, str(opts.voice_wav), opts.voice_text, _seed(item.prep.key, 0), opts.speed))
-            if not conn.poll(native.LOAD_TIMEOUT + synth_timeout(len(text))):  # the first clip waits for the load
+        for attempt in (0, 1):  # a child that left after going idle is replaced once
+            if not self._child_alive() or self._child[0] != key:
                 self._stop_child()
-                raise ClipError(TOO_SLOW)
-            reply = conn.recv()
-        except (EOFError, OSError):
-            self._stop_child()
-            raise ClipError(GONE) from None
-        if reply[0] != "ok":
-            raise ClipError(reply[1])
-        return reply[1], reply[2], 0.0
+                ctx = mp.get_context("spawn")  # never fork a process that may hold CUDA or Metal state
+                parent, child_end = ctx.Pipe()
+                proc = ctx.Process(target=_run_child, args=(CHILD_TARGET, opts, child_end), daemon=True,
+                                   name="folivox-clip-child")
+                proc.start()
+                child_end.close()
+                self._child = (key, proc, parent)
+            conn = self._child[2]
+            try:
+                conn.send((text, str(opts.voice_wav), opts.voice_text, _seed(item.prep.key, 0), opts.speed))
+                if not conn.poll(native.LOAD_TIMEOUT + synth_timeout(len(text))):  # the first clip waits for the load
+                    self._stop_child()
+                    raise ClipError(FAILED)
+                reply = conn.recv()
+            except (EOFError, OSError):
+                self._stop_child()
+                if attempt:
+                    raise ClipError(FAILED) from None
+                continue
+            if reply[0] != "ok":
+                diag.event("clip child failed", level=40, error=str(reply[1]))
+                raise ClipError(FAILED)
+            return reply[1], reply[2], 0.0
+        raise AssertionError("unreachable")
 
     def _stop_child(self) -> None:
         child, self._child = self._child, None

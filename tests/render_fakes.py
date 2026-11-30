@@ -22,6 +22,17 @@ def clip_child(opts, conn):
         conn.send(("ok", np.full(int(len(text) * 0.05 * 24000), 0.1, dtype=np.float32), 24000))
 
 
+def clip_child_leaves_once(opts, conn):
+    """A clip child that, the first time ever, takes a request and exits unanswered, as an idle one that left."""
+    mark = os.environ["FAKE_MARK"]
+    if not os.path.exists(mark):
+        open(mark, "w").close()  # noqa: SIM115
+        conn.poll(30)
+        conn.recv()
+        return
+    clip_child(opts, conn)
+
+
 def fail(book, opts, events):
     raise RuntimeError("no voice")
 
