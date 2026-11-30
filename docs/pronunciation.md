@@ -84,6 +84,11 @@ the word as written; type a respelling and tap **▶** again to hear it your way
 is used for the whole audiobook. Clearing the box takes the word off the list. A word the finder
 missed can be added at the bottom. The section shows the first twelve names; **Show all** lists the rest.
 
+A word on your list, or on the book's, shows in a book's section only when that book uses it, so a long list that
+follows you from book to book doesn't fill every section, and the count in the heading is the rows you can open. A
+listed word the book doesn't use still applies when the book is made, and the whole list stays in **Edit as text**
+(the owner) and in **Download my words**.
+
 A clip is one word read on its own, with the voice and reader chosen above. It is not added to the audiobook.
 Clips made before are kept for a while, so hearing the same word again is quick. A local reader may have to wait
 for a book being made right now; the section says how long. A paid reader makes the clip at once and takes its

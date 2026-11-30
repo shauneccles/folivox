@@ -56,11 +56,12 @@ def routes(ApiError, state) -> list[Route]:
             return 0
         return cost.estimate_with(engine, CLIP_ESTIMATE_CHARS, {"takes": 1, "qa": False}).get("usd")
 
-    def rows_of(book_id: str, show_all: bool) -> dict:
+    def rows_of(book_id: str, show_all: bool, keep: tuple[str, ...] = ()) -> dict:
         entry = state.book(book_id)
         owner = state.owners.owner_of("book", book_id)
         found = names.of(book_id, entry["path"], entry["book"])
-        return words.words_of(state.data_dir, book_id, owner, entry["book"], found, show_all)
+        stamp = entry["path"].stat().st_mtime_ns
+        return words.words_of(state.data_dir, book_id, owner, entry["book"], stamp, found, show_all, keep)
 
     async def get_words(request: Request):
         bid = request.path_params["book_id"]
@@ -76,7 +77,7 @@ def routes(ApiError, state) -> list[Route]:
         if say:
             words.check_say(word, say)
         warnings = words.set_entry(path, word, say)
-        row = next((r for r in rows_of(bid, True)["words"] if r["word"].lower() == word.lower()), None)
+        row = next((r for r in rows_of(bid, True, (word,))["words"] if r["word"].lower() == word.lower()), None)
         if row is None:  # a word taken off that was never listed
             heard = word.lower() in words.heard(state.data_dir, bid)
             row = {"word": word, "count": 0, "say": "", "from": None, "heard": heard}

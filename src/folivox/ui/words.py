@@ -2,6 +2,7 @@
 "Words to check" section shows (one per name, with how it is said now and whether it has been heard)."""
 from __future__ import annotations
 
+import bisect
 import csv
 import io
 import json
@@ -9,12 +10,13 @@ import os
 import re
 import threading
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from collections import Counter, OrderedDict
+from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 from folivox.text import names
-from folivox.text.pronounce import Lexicon, PronounceError
+from folivox.text.pronounce import ACUTE, Entry, Lexicon, PronounceError
 
 PRONOUNCE_LIMIT = 100_000
 LIMIT = 12  # names the section shows before "show all"
@@ -40,7 +42,8 @@ _PLS_NS = "http://www.w3.org/2005/01/pronunciation-lexicon"
 _ARPABET = "x-arpabet"
 _COMMENT = re.compile(r"(^|\s)#.*$")
 _SPLIT = re.compile(r"^(.*?)\s*(?:=>|->|=|\t)\s*(.*)$")
-_COUNTS_CAP = 5000
+BOOKS_KEPT = 8  # books whose word counts are kept
+_RUN = re.compile(rf"[\w{ACUTE}]+")  # a word as the entries' patterns see one (pronounce._WORD)
 
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
@@ -397,38 +400,130 @@ class Names:
         return found
 
 
-_counts: dict[tuple[str, str, int], tuple[object, int]] = {}
+def _stamp(path: Path) -> tuple[int, int, int] | None:
+    """A list file's version: a save replaces the file, so its inode changes too."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
 
 
-def _matches(book_id: str, book, pattern: re.Pattern) -> int:
-    """How often an entry's pattern matches in the book (kept while the same book object is loaded)."""
-    key = (book_id, pattern.pattern, pattern.flags)
-    hit = _counts.get(key)
-    if hit and hit[0] is book:
-        return hit[1]
-    n = sum(len(pattern.findall(b.text)) for ch in book.chapters(max_depth=99) for b in ch.blocks)
-    if len(_counts) > _COUNTS_CAP:
-        _counts.clear()
-    _counts[key] = (book, n)
-    return n
+@dataclass
+class _Counted:
+    stamp: object  # the book file's version
+    tokens: Counter  # each word of the book, lower case and without stress marks, with how often it occurs
+    vocab: list[str]  # those words, sorted, for a wildcard entry's prefix
+    text: str  # the book's text, a block a line, for entries of more than one word
+    lists: object = None  # the versions of the lists `counts` was made from
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+def _index(book, stamp: object) -> _Counted:
+    text = "\n".join(b.text for ch in book.chapters(max_depth=99) for b in ch.blocks)
+    tokens = Counter(t.replace(ACUTE, "").lower() for t in _RUN.findall(text))
+    return _Counted(stamp, tokens, sorted(tokens), text)
+
+
+def _count(index: _Counted, entries: dict[str, Entry]) -> dict[str, int]:
+    """How often each entry matches in the book, from one pass over its text: a one-word entry is looked up in the
+    book's word counts; the rest (spaces, hyphens, apostrophes, dots) go into one pattern, longest first."""
+    out: dict[str, int] = {}
+    spans: list[tuple[str, Entry]] = []
+    for key, e in entries.items():
+        stem = e.word.rstrip("*").strip().replace(ACUTE, "").lower()
+        parts = _RUN.findall(stem)
+        if len(parts) == 1 and parts[0] == stem:
+            if not e.wildcard:
+                out[key] = index.tokens.get(stem, 0)
+                continue
+            at, n = bisect.bisect_left(index.vocab, stem), 0
+            while at < len(index.vocab) and index.vocab[at].startswith(stem):
+                n += index.tokens[index.vocab[at]]
+                at += 1
+            out[key] = n
+        elif parts and all(p in index.tokens for p in parts[:-1]) and (
+                e.wildcard or parts[-1] in index.tokens):
+            spans.append((key, e))
+        else:
+            out[key] = 0  # a part of it is nowhere in the book
+    if spans:
+        names = {f"e{i}": key for i, (key, _) in enumerate(spans)}
+        found = Counter(m.lastgroup for m in _trie([e for _, e in spans]).finditer(index.text))
+        out.update({key: found.get(name, 0) for name, key in names.items()})
+    return out
+
+
+def _trie(entries: list[Entry]) -> re.Pattern:
+    """One pattern for many entries that matches as their own patterns do, the longest first, built as a tree of
+    their letters so each place in the text is tried once, not once per entry. Group ``e<i>`` marks entry i."""
+    root: dict = {}
+    for i, e in enumerate(entries):
+        node = root
+        for c in e.word.rstrip("*").strip().replace(ACUTE, "").lower():
+            node = node.setdefault(c, {})
+        node.setdefault("", []).append((i, e.wildcard))
+
+    def emit(node: dict, first: bool) -> str:
+        alts = [("" if first else f"(?:{ACUTE})?") + re.escape(c) + emit(kid, False)
+                for c, kid in node.items() if c]
+        ends = sorted(node.get("", ()), key=lambda t: not t[1])  # a wildcard is the longer word
+        alts += [f"(?P<e{i}>)" + (rf"[\w{ACUTE}]*" if wild else rf"(?![\w{ACUTE}])") for i, wild in ends]
+        return "(?:" + "|".join(alts) + ")"
+    return re.compile(rf"(?<![\w{ACUTE}])" + emit(root, True), re.IGNORECASE)
+
+
+class _Books:
+    """The word counts of the last BOOKS_KEPT books asked about, each for one version of the book and its lists."""
+
+    def __init__(self, cap: int = BOOKS_KEPT):
+        self.cap = cap
+        self._items: OrderedDict[str, _Counted] = OrderedDict()
+        self._guard = threading.Lock()
+
+    def counts(self, book_id: str, stamp: object, book, lists: object, entries: dict[str, Entry]) -> dict[str, int]:
+        with self._guard:
+            hit = self._items.get(book_id)
+            if hit is not None and hit.stamp == stamp:
+                self._items.move_to_end(book_id)
+                if hit.lists == lists:
+                    return hit.counts
+        if hit is None or hit.stamp != stamp:
+            hit = _index(book, stamp)
+        counts = _count(hit, entries)
+        with self._guard:
+            hit.lists, hit.counts = lists, counts
+            self._items[book_id] = hit
+            self._items.move_to_end(book_id)
+            while len(self._items) > self.cap:
+                self._items.popitem(last=False)
+        return counts
+
+
+_books = _Books()
 
 
 # ---------------------------------------------------------------- the rows
 
-def words_of(data_dir: Path, book_id: str, owner_pid: str, book, found: list[Found], show_all: bool) -> dict:
-    """Every name found and every word on either list, each with how it is said now and whether it was heard."""
-    yours = {e.word.lower(): e for e in Lexicon.load([person_file(data_dir, owner_pid)]).entries} \
-        if person_file(data_dir, owner_pid).is_file() else {}
-    books = {e.word.lower(): e for e in Lexicon.load([book_file(data_dir, book_id)]).entries} \
-        if book_file(data_dir, book_id).is_file() else {}
+def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, found: list[Found], show_all: bool,
+             keep: tuple[str, ...] = ()) -> dict:
+    """Every name found, and every word on either list that the book uses, each with how it is said now and whether it
+    was heard. A listed word the book never uses is left out (it still applies when the book is made), unless it is
+    in `keep`. `stamp`: the book file's version."""
+    mine, own = person_file(data_dir, owner_pid), book_file(data_dir, book_id)
+    yours = {e.word.lower(): e for e in Lexicon.load([mine]).entries} if mine.is_file() else {}
+    books = {e.word.lower(): e for e in Lexicon.load([own]).entries} if own.is_file() else {}
     seen = heard(data_dir, book_id)
+    keep = tuple(k.lower() for k in keep)
     rows: dict[str, dict] = {}
     for f in found:
         rows[f.word.lower()] = {"word": f.word, "count": f.count}
-    for entries in (yours, books):
-        for key, e in entries.items():
-            if key not in rows:
-                rows[key] = {"word": e.word, "count": _matches(book_id, book, e.pattern)}
+    listed = {**yours, **books}
+    if any(key not in rows for key in listed):
+        counts = _books.counts(book_id, stamp, book, (_stamp(mine), _stamp(own)), listed)
+        for key, e in listed.items():
+            if key not in rows and (counts.get(key, 0) > 0 or key in keep):
+                rows[key] = {"word": e.word, "count": counts.get(key, 0)}
     for key, row in rows.items():
         entry, origin = (books[key], "book") if key in books else (yours.get(key), "yours" if key in yours else None)
         row["say"] = entry.raw if entry else ""

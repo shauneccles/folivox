@@ -196,11 +196,11 @@ def test_heard_words_are_kept_with_the_book_and_go_with_it(tmp_path):
     ann, ann_p = guest_client(app, "Ann")
     bid = paste(ann, lecture(MYSTERY))
     ui = app.state.ui
-    assert put(ann, bid, "Kvothe", "Quothe", "yours").status_code == 200
+    assert put(ann, bid, "Lucifer", "Loo-si-fer", "yours").status_code == 200
     words.mark_heard(ui.data_dir, bid, "Ahriman")
     got = listed(ann, bid)["words"]
-    # unchecked first though it is used less; Kvothe has a say, so it follows
-    assert [(r["word"], r["heard"]) for r in got] == [("Golgotha", False), ("Ahriman", True), ("Kvothe", False)]
+    # unchecked first though it is used less; Lucifer has a say, so it follows
+    assert [(r["word"], r["heard"]) for r in got] == [("Golgotha", False), ("Ahriman", True), ("Lucifer", False)]
     assert words.heard_file(ui.data_dir, bid).is_file()
     assert ann.delete(f"/api/v2/books/{bid}").status_code == 200
     assert not words.heard_file(ui.data_dir, bid).exists()
@@ -232,3 +232,77 @@ def test_a_mark_and_a_save_at_once_lose_nothing(tmp_path):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert len(f.read_text(encoding="utf-8").splitlines()) == 20
+
+
+def test_a_listed_word_shows_only_in_a_book_that_uses_it(tmp_path):
+    app, _ = make(tmp_path)
+    ann, ann_p = guest_client(app, "Ann")
+    bid = paste(ann, lecture(MYSTERY + "Kvothe's road ran to Saint-Malo. "))
+    ui = app.state.ui
+    for word, say, scope in (("Zorblat", "Zor-blat", "yours"), ("Kvothe", "Quothe", "yours"),
+                             ("Lucifer", "Loo-si-fer", "book"), ("Narnia", "Nar-nee-a", "book"),
+                             ("Saint-Malo", "San Ma-lo", "yours"), ("hill*", "hil", "yours"),
+                             ("Mont Blanc", "Mon Blon", "yours")):
+        saved = put(ann, bid, word, say, scope).json()
+        assert (saved["word"], saved["say"], saved["from"]) == (word, say, scope)  # a save answers its row
+    got = listed(ann, bid)
+    assert {r["word"]: r["count"] for r in got["words"] if r["from"]} == {
+        "Kvothe": 1, "Lucifer": 1, "Saint-Malo": 1, "hill*": 330}
+    assert got["more"] == 0 and len(got["words"]) == 6  # with Ahriman and Golgotha: the heading counts these
+    export = ann.get("/api/v2/words/export?format=csv").text
+    assert "Zorblat" in export and "Mont Blanc" in export  # the whole list still goes with the person
+    opts = ui.core.build_options({"book_id": bid, "voice": EN_VOICE, "options": {}}, ui.book(bid), "render")
+    assert opts.pronounce == (words.person_file(ui.data_dir, ann_p.id), words.book_file(ui.data_dir, bid))
+
+
+def test_a_book_is_counted_once_per_version_and_a_few_books_are_kept(tmp_path, monkeypatch):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    built = []
+    real = words._index
+    monkeypatch.setattr(words, "_index", lambda book, stamp: built.append(stamp) or real(book, stamp))
+    monkeypatch.setattr(words, "_books", words._Books(cap=2))
+    b1, b2, b3 = (paste(ann, lecture(MYSTERY, pad)) for pad in (330, 331, 332))
+    assert put(ann, b1, "quiet", "kwy-et", "yours").json()["count"] == 330
+    assert put(ann, b1, "soul", "sole", "yours").json()["count"] == 330  # the list changed: the book is not read again
+    assert listed(ann, b1)["words"] and len(built) == 1
+    listed(ann, b2)
+    listed(ann, b3)
+    assert len(built) == 3
+    listed(ann, b1)  # the oldest of three went
+    assert len(built) == 4
+    path = app.state.ui.book(b1)["path"]
+    later = path.stat().st_mtime + 1
+    os.utime(path, (later, later))
+    listed(ann, b1)  # a new version of the book is read again
+    assert len(built) == 5
+
+
+def test_a_long_list_on_a_long_book_loads_in_under_2_s(tmp_path):
+    import random
+    import time
+
+    rng = random.Random(7)
+    syll = ["ka", "ri", "mo", "zu", "te", "va", "lo", "ni", "sha", "dre", "qua", "fen"]
+
+    def coined():
+        return "".join(rng.choice(syll) for _ in range(4)).capitalize()
+    listed_words = sorted({coined() for _ in range(5000)})[:3000]
+    lines = [f"{w} = {w.lower()}-a" for w in listed_words[:2900]]  # one word each, then two words, then wildcards
+    lines += [f"{w} Vale = x-a" for w in listed_words[2900:2950]] + [f"{w}* = y-a" for w in listed_words[2950:]]
+    used = listed_words[:2900:60] + [f"{listed_words[2940]} Vale", f"{listed_words[2970]}*"]  # 51 are in the book
+    told = [w.rstrip("*") + ("ish" if w.endswith("*") else "") for w in used]
+    app, _ = make(tmp_path)
+    ann, ann_p = guest_client(app, "Ann")
+    f = words.person_file(app.state.ui.data_dir, ann_p.id)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    story = "".join(f"On the way we met {w} by the old road. " for w in told)
+    bid = paste(ann, lecture(story, pad=12_200))
+    assert app.state.ui.book(bid)["book"].chars > 1_000_000
+    began = time.monotonic()
+    got = listed(ann, bid, "?all=1")
+    took = time.monotonic() - began
+    print(f"3,000-word list, {app.state.ui.book(bid)['book'].chars} characters: {took:.2f} s")
+    assert took < 2.0
+    assert {r["word"]: r["count"] for r in got["words"] if r["from"] == "yours"} == dict.fromkeys(used, 1)

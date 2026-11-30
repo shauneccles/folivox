@@ -113,6 +113,11 @@ Export and import take `?person=` for the owner only.
   current book"). Nothing in these docs is a measurement; the spike has not been run.
 - **A cold start can delay a job.** The first clip after a pause loads the model (a cold load), and a job that starts
   then waits for the hand-over before it begins. This is accepted.
+- **Which words are listed.** The names the finder suggests, and each word on the book owner's list or the book's
+  list that the book uses (a count above 0). A listed word the book doesn't use is left out of the rows and the heading
+  count, still applies at render time, and stays in Edit as text and the downloads. The counts come from one pass over
+  the book: a word index for one-word entries and one pattern for the rest. They are kept for the last 8 books, per
+  version of the book file and of its two lists.
 - **The cache** is `<data>/clips`: one FLAC per reader, voice, speed and text, kept up to 500 MB and 30 days, least
   recently used first. A clip heard again is free and quick.
 - **Guest limits.** A guest's clips on any reader count to 30 per 10 minutes (paid readers too; the answer is 429 with
