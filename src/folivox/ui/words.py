@@ -448,9 +448,8 @@ def _count(index: _Counted, entries: dict[str, Entry]) -> dict[str, int]:
         else:
             out[key] = 0  # a part of it is nowhere in the book
     if spans:
-        names = {f"e{i}": key for i, (key, _) in enumerate(spans)}
         found = Counter(m.lastgroup for m in _trie([e for _, e in spans]).finditer(index.text))
-        out.update({key: found.get(name, 0) for name, key in names.items()})
+        out.update({key: found.get(f"e{i}", 0) for i, (key, _) in enumerate(spans)})
     return out
 
 
