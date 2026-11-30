@@ -49,6 +49,7 @@ class Renders:
 
     def __init__(self):
         self.go, self.seen, self.outboxes, self.spend = threading.Event(), [], [], [0.05, 0.12]
+        self.timings: dict | None = None  # reported as the render ends, when set
 
     def __call__(self, book, opts, events):
         self.seen.append(opts)
@@ -68,6 +69,8 @@ class Renders:
             (opts.output / "01.mp3").write_bytes(b"mp3")
         else:
             opts.output.write_bytes(b"m4b")
+        if self.timings is not None:
+            events.timings(self.timings)
         return opts.output
 
 
@@ -685,6 +688,26 @@ def test_a_finished_audiobook_moved_by_another_tool_is_found_after_a_restart(stu
     os.replace(studio.renders.seen[-1].output, moved / "Tale - Ann.m4b")  # a rename keeps the mtime
     assert studio.entry(ann, a["id"])["missing"] is False
     assert ann.get(f"/api/v2/jobs/{a['id']}/download").content == b"m4b"
+
+
+def test_the_owner_sees_where_a_jobs_time_went_and_a_guest_does_not(studio):
+    studio.renders.timings = {"v": 1, "wall": 0.5, "stages": {"synth": 0.3}, "idle": 0.2, "started": time.time()}
+    ann, _ = studio.guest()
+    studio.busy()  # the owner's render holds the GPU: the guest's waits in line
+    a = studio.queued(ann)
+    time.sleep(0.3)
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    seen = studio.entry(studio.owner, a["id"], OWNER)
+    t = seen["timings"]
+    assert t["stages"] == {"synth": 0.3} and t["wall"] == 0.5 and "started" not in t
+    assert 0.3 <= t["queue"] < 5  # waited in line behind the owner's render
+    assert seen["job"]["timings"] == t
+    mine = studio.entry(ann, a["id"])
+    assert "timings" not in mine and "timings" not in mine["job"]
+    assert '"timings"' not in ann.get(f"/api/v2/jobs/{a['id']}/events").text
+    (owner,) = restarted(studio, studio.owner)
+    assert studio.entry(owner, a["id"], OWNER)["timings"] == t  # kept on the entry: the job is gone
 
 
 def test_the_file_check_is_asked_once_per_entry_while_it_is_fresh(studio, monkeypatch):

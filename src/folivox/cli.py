@@ -227,6 +227,11 @@ class RichEvents(Events):
     spent: float | None = None
     cap: float | None = None
 
+    def timings(self, summary):
+        from folivox import timing
+
+        console.log(f"[dim]Time: {timing.line(summary)}[/]")
+
     def spend(self, chars, usd, cap):
         self.spent, self.cap = usd, cap
 

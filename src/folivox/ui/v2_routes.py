@@ -486,11 +486,18 @@ def routes(ApiError, state) -> list[Route]:
             if rec is not None:
                 state.queue.update_payload(entry, output=rec)
 
+    def keep_timings(entry: Entry, job: Job | None) -> None:
+        """Where an ended render's time went, kept on its entry: the job is gone after a restart."""
+        breakdown = job.breakdown() if job is not None else None
+        if breakdown is not None:
+            state.queue.update_payload(entry, timings=breakdown)
+
     state.queue.register("render", start_render)
     state.queue.register("preview", start_render)
     state.queue.spend_of = spent
     state.queue.ended.append(settle)
     state.queue.ended.append(keep_output)
+    state.queue.ended.append(keep_timings)
 
     def forget(entry: Entry) -> bool:
         """An ended entry leaves the queue (and queue.json); its files stay. False when it is still live."""
@@ -529,6 +536,8 @@ def routes(ApiError, state) -> list[Route]:
         if for_guest:
             item["error"] = plain.job_error(entry.error, entry.state)
             item["job"] = plain.job(summary) if summary else None
+        else:  # where the time went (folivox.timing): the owner's diagnostics
+            item["timings"] = entry.payload.get("timings") or (summary or {}).get("timings")
         return item
 
     async def job_items(entries: list[Entry], for_guest: bool) -> list[dict]:

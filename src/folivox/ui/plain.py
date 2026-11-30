@@ -68,7 +68,7 @@ def job_error(text: str | None, state: str | None = None) -> str | None:
 def job(summary: dict) -> dict:
     """A guest's view of :meth:`Job.summary`: no result (the file is fetched by the download route, never by its
     path), the error in plain words."""
-    out = {k: v for k, v in summary.items() if k != "result"}
+    out = {k: v for k, v in summary.items() if k not in ("result", "timings")}
     out["error"] = job_error(summary.get("error"), summary.get("state"))
     return out
 
@@ -77,7 +77,7 @@ def event(ev: dict) -> dict | None:
     """A guest's view of one job event; None: the guest does not see it. Warnings are advice to the owner; a stage
     keeps its name, not its detail; a download its progress, not its file."""
     kind = ev.get("type")
-    if kind == "warning":
+    if kind in ("warning", "timings"):  # timings: the owner's diagnostics
         return None
     if kind == "stage":
         return {k: v for k, v in ev.items() if k in ("type", "t", "name")}
