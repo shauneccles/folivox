@@ -482,7 +482,7 @@ def routes(ApiError, state) -> list[Route]:
         if entry.state == "done" and entry.kind in ("render", "preview"):
             rec = output_record(job)
             if rec is not None:
-                entry.payload["output"] = rec
+                state.queue.update_payload(entry, output=rec)
 
     state.queue.register("render", start_render)
     state.queue.register("preview", start_render)
@@ -891,7 +891,7 @@ def routes(ApiError, state) -> list[Route]:
         except BaseException:
             state.owners.drop("voice", vid)
             raise
-        entry.payload["kept"] = vid  # voice entries are not kept, so the mark lives as long as the entry does
+        state.queue.update_payload(entry, kept=vid)  # voice entries are not kept, so the mark lives as long as the entry does
         person = person_of(request)
         return JSONResponse(voice_item(v, person.default_engine, person.id))
 

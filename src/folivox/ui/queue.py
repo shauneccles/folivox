@@ -176,6 +176,11 @@ class JobQueue:
             self._save_ended()
             return True
 
+    def update_payload(self, entry: Entry, **values: object) -> None:
+        """Write onto an entry's payload under the lock, as a save may be reading it from another thread."""
+        with self._lock:
+            entry.payload.update(values)
+
     def drop_person(self, pid: str) -> None:
         """Cancel everything this person has waiting or running."""
         for entry in self.entries(pid):

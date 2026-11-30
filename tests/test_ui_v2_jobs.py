@@ -754,3 +754,24 @@ def test_an_ended_render_left_unsettled_is_charged_what_it_recorded_at_the_next_
     assert studio.ui.ledger.open_reservations() == []
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12)  # what the run spent, not the hold
     assert studio.ui.ledger.left(ann_p) == pytest.approx(5.0 - 0.12)
+
+
+def test_a_finished_renders_output_record_is_written_under_the_queue_lock(studio):
+    lock, seen = studio.ui.queue._lock, []
+
+    class Watched(dict):
+        def __setitem__(self, key, value):
+            seen.append((key, lock.locked()))
+            super().__setitem__(key, value)
+
+        def update(self, *args, **kw):
+            seen.extend((key, lock.locked()) for key in dict(*args, **kw))
+            super().update(*args, **kw)
+
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    entry = studio.ui.queue.get(a["id"])
+    entry.payload = Watched(entry.payload)
+    studio.renders.go.set()
+    until(lambda: "output" in entry.payload)
+    assert ("output", True) in seen and ("output", False) not in seen
