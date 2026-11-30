@@ -4,6 +4,8 @@ from __future__ import annotations
 import pymupdf
 import pytest
 
+import textwrap
+
 from folivox.book import clean_text, clean_title
 from folivox.readers import read_book
 
@@ -135,7 +137,7 @@ def test_zero_width_span_in_another_size_does_not_block_the_join(tmp_path):
     ("and then he said: \"go.\"", False),
     ("he left (quietly.)", False),
     ("really?\u00bb", False),
-    ("a list;", False),
+    ("a list;", True),
 ])
 def test_page_break_sentence_end_rule(tmp_path, tail, joins):
     pages = [[([tail], 11)], [(["next words follow."], 11)]]
@@ -235,3 +237,151 @@ def test_paragraph_crossing_a_page_still_joins_after_the_split(tmp_path):
     out = chunks(read_book(make_page_pdf(tmp_path / "x.pdf", [p1, p2])))
     assert any(t.endswith("and it goes on and on to the next page.") for t in out)
     assert "Fresh start here." in " ".join(out)
+
+
+# --- regressions the in-page split must not cause (other layouts) -----------------------------
+PROSE = ("The house stood at the end of the lane, where the road gave out among the stones. Nobody had lived there "
+         "for years. In the spring the swallows came back to the eaves, and the old man who kept the mill would walk up "
+         "of an evening to watch them. He did not go in. He said the door was locked; it was not. He said the floors "
+         "were rotten, and that may have been true. What he feared he never said, and we did not ask him. ")
+
+
+def _page(doc, items, x=50, start=70.0):
+    """items: (text, size, pitch) lines, or a number for extra space."""
+    page = doc.new_page(width=420, height=595)
+    y = start
+    for it in items:
+        if isinstance(it, (int, float)):
+            y += it
+            continue
+        text, size, pitch = it
+        page.insert_text((x, y), text, fontsize=size, fontname="tiro")
+        y += pitch
+    return page
+
+
+def _save(doc, path, title="T"):
+    doc.set_metadata({"title": title})
+    doc.save(str(path))
+    return path
+
+
+def test_footnotes_on_the_page_do_not_split_the_body(tmp_path):
+    body = textwrap.wrap(("The commentary on this verse has a long history, and the readings given by the older schools "
+                          "differ in several places from those that the later editors preferred, though the sense is in "
+                          "most cases the same. "), 62)
+    notes = textwrap.wrap("1 See the edition of 1834, where the variant is discussed at length. 2 The manuscript has a "
+                          "lacuna here; the reading is supplied from the Paris copy. 3 Cf. the note above. " * 3, 95)
+    doc = pymupdf.open()
+    page = _page(doc, [(ln, 11, 14.5) for ln in body])
+    y = 595 - 50 - len(notes) * 9.5
+    for ln in notes:
+        page.insert_text((50, y), ln, fontsize=7.5, fontname="tiro")
+        y += 9.5
+    out = chunks(read_book(_save(doc, tmp_path / "f.pdf")))
+    assert any(t.startswith("The commentary") and "in most cases the same." in t for t in out)
+    assert len(out) <= 2
+
+
+def test_two_columns_do_not_split_the_left_column(tmp_path):
+    html = "".join(f"<p>Para{n} begins here. {PROSE}</p>" for n in range(1, 7))
+    story = pymupdf.Story(html=html, user_css="p {text-align: justify; text-indent: 1em; margin: 0; "
+                          "font-family: serif; font-size: 9pt; line-height: 1.2}")
+    path = tmp_path / "c.pdf"
+    wr = pymupdf.DocumentWriter(str(path))
+    more = 1
+    while more:
+        dev = wr.begin_page(pymupdf.Rect(0, 0, 420, 595))
+        for r in [(40, 50, 202, 545), (218, 50, 380, 545)]:
+            more, _ = story.place(pymupdf.Rect(*r))
+            story.draw(dev)
+            if not more:
+                break
+        wr.end_page()
+    wr.close()
+    doc = pymupdf.open(str(path))
+    out = chunks(read_book(_save(doc, tmp_path / "c2.pdf", "Cols")))
+    assert len(out) <= 7  # six paragraphs, one may be cut by a column break; never one per short sentence-final line
+
+
+def test_verse_stanzas_split_only_at_the_gaps(tmp_path):
+    ballad = ["O where ha you been, Lord Randal, my son?", "And where ha you been, my handsome young man?",
+              "I ha been at the greenwood; mother, mak my bed soon,", "For I am wearied wi huntin, and fain wad lie down."]
+    hymn = ["Amazing grace! How sweet the sound", "That saved a wretch like me!", "I once was lost, but now am found;",
+            "Was blind, but now I see."]
+    items = []
+    for st in (ballad, hymn, ballad, hymn):
+        items += [(ln, 11, 14.3) for ln in st] + [10]
+    doc = pymupdf.open()
+    _page(doc, items)
+    assert len(chunks(read_book(_save(doc, tmp_path / "v.pdf")))) == 4  # one per stanza, never per line
+
+
+def test_continuous_verse_is_not_split_per_line(tmp_path):
+    lines = ["Shall I compare thee to a summer day?", "Thou art more lovely and more temperate:",
+             "Rough winds do shake the darling buds of May,", "And summer lease hath all too short a date;",
+             "Sometime too hot the eye of heaven shines,", "And often is his gold complexion dimmed.",
+             "And every fair from fair sometime declined.", "By chance or nature changing course untrimmed.",
+             "But thy eternal summer shall not fade.", "Nor lose possession of that fair thou owest."]
+    doc = pymupdf.open()
+    _page(doc, [(ln, 11, 14.3) for ln in lines])
+    assert len(chunks(read_book(_save(doc, tmp_path / "w.pdf")))) <= 2
+
+
+def test_tall_inline_glyph_does_not_split_a_paragraph(tmp_path):
+    lines = textwrap.wrap(PROSE * 3, 70)
+    doc = pymupdf.open()
+    page = doc.new_page(width=420, height=595)
+    y = 60.0
+    for k, ln in enumerate(lines):
+        page.insert_text((50, y), ln, fontsize=11, fontname="helv")
+        if k == 4:
+            page.insert_text((50 + pymupdf.get_text_length(ln, "helv", 11) + 3, y), "\u03a3", fontsize=17, fontname="helv")
+        y += 13.5
+    assert len(chunks(read_book(_save(doc, tmp_path / "g.pdf")))) == 1
+
+
+def test_page_ending_in_semicolon_still_joins_the_next_page(tmp_path):
+    filler = textwrap.wrap("Every line here is part of one long paragraph of plain prose that goes on and on, " * 6, 70)
+    doc = pymupdf.open()
+    _page(doc, [(ln, 11, 14.3) for ln in filler[:-1]] + [("and it ends this page with the first point;", 11, 14.3)])
+    _page(doc, [("the second point follows on the next page, and the sentence ends here.", 11, 14.3)])
+    out = chunks(read_book(_save(doc, tmp_path / "s.pdf")))
+    assert any("first point; the second point" in t for t in out)
+
+
+def test_outline_chapters_keep_a_paragraph_that_crossed_a_page(tmp_path):
+    filler = textwrap.wrap("Every line here is part of one long paragraph of plain prose that goes on and on, " * 6, 70)
+    doc = pymupdf.open()
+    _page(doc, [("Chapter One", 18, 30)] + [(ln, 11, 14.3) for ln in filler[:14]])
+    _page(doc, [("and here the long paragraph of chapter one finally comes to its end.", 11, 30),
+                ("Chapter Two", 18, 30)] + [(ln, 11, 14.3) for ln in filler[:10]] + [("Fin.", 11, 14.3)])
+    doc.set_toc([[1, "1. Beginnings", 1], [1, "2. The Middle Part", 2]])
+    book = read_book(_save(doc, tmp_path / "o.pdf"))
+    first, second = book.chapters()[0], book.chapters()[1]
+    assert any("chapter one finally comes to its end." in b.text for b in first.blocks)
+    assert not any("chapter one finally" in b.text for b in second.blocks)
+
+
+# --- zero-width and title extras -----------------------------------------------------------
+@pytest.mark.parametrize("raw,want", [
+    (f"Steiner,{Z}{Z}who", "Steiner, who"),
+    (f"said:{Z}{Z}Gospel", "said: Gospel"),
+    (f"the word{Z}{Z}\u201cmoral\u201d", "the word \u201cmoral\u201d"),
+    (f"\u0e2a\u0e27\u0e31\u0e2a{Z}{Z}\u0e14\u0e35", "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35"),
+    (f"\u65e5\u672c{Z}{Z}\u8a9e", "\u65e5\u672c\u8a9e"),
+    (f"\u65e5\u672c,{Z}{Z}\u8a9e", "\u65e5\u672c,\u8a9e"),
+    (f"to-{Z}{Z}day", "to-day"),
+])
+def test_clean_text_zero_width_after_punctuation_and_cjk(raw, want):
+    assert clean_text(raw) == want
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("Заметки - Документы Google", "Заметки"),
+    ("Бюджет \u2013 Таблицы Google", "Бюджет"),
+    ("Доклад \u2014 Презентации Google", "Доклад"),
+    ("Мои Документы Google", "Мои Документы Google"),
+])
+def test_clean_title_russian_chrome_suffix(raw, want):
+    assert clean_title(raw) == want
