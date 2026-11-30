@@ -52,6 +52,7 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
         <p>{copy.queue.empty}</p>
       ) : (
         <div role="region" aria-label={copy.queue.heading} tabIndex={0} className="rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
+          {/* the roles keep table semantics under the display overrides */}
           <table role="table" className="block w-full">
             <thead role="rowgroup" className="sr-only">
               <tr role="row">
@@ -67,12 +68,13 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
                 const live = e.state === "waiting" || e.state === "running";
                 const named = `${e.person.name}: ${e.label}`;
                 return (
+                  /* the roles keep table semantics under the display overrides */
                   <tr role="row" key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl bg-card-elevated p-4 shadow-elevated">
                     <td role="cell" className="flex"><Avatar name={e.person.name} /></td>
                     <th role="rowheader" scope="row" className="flex min-w-0 flex-1 basis-48 flex-col text-left font-normal">
                       <span className="font-serif text-base font-medium">{e.label}</span>
                       <small className="text-[0.8125rem] text-muted-foreground">
-                        {e.person.name} · <span>{live && e.status ? e.status : copy.make.madeAt(e.created)}</span>
+                        {e.person.name} · <span>{copy.make.madeAt(e.created)}</span>
                       </small>
                     </th>
                     <td role="cell" className="flex">
@@ -114,9 +116,9 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
         <DialogBackdrop />
         <DialogContent>
           <DialogTitle>{copy.queue.removeHeading}</DialogTitle>
-          <p>{copy.queue.takesLost}</p>
-          <DialogClose action={() => { if (unkept) void remove(unkept.id); }}>{copy.queue.removeText}</DialogClose>
-          <DialogClose>{copy.queue.cancelText}</DialogClose>
+          <p className="mb-4 mt-2">{copy.queue.takesLost}</p>
+          <DialogClose className={button.destructive} action={() => { if (unkept) void remove(unkept.id); }}>{copy.queue.removeText}</DialogClose>
+          <DialogClose className={`${button.quiet} ml-2`}>{copy.queue.cancelText}</DialogClose>
         </DialogContent>
       </Dialog>
     </div>

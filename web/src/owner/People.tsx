@@ -116,6 +116,7 @@ export function People() {
       ) : (
         <div role="region" aria-label={copy.people.list} tabIndex={0} className="rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
           <p id="new-link-note" className="sr-only">{copy.people.newLinkNote}</p>
+          {/* the roles keep table semantics under the display overrides */}
           <table role="table" className="block w-full">
             <thead role="rowgroup" className="sr-only">
               <tr role="row">
@@ -129,6 +130,7 @@ export function People() {
             </thead>
             <tbody role="rowgroup" className="grid gap-3">
               {people.map((p) => (
+                /* the roles keep table semantics under the display overrides */
                 <tr role="row" key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl bg-card-elevated p-4 shadow-elevated">
                   <th role="rowheader" scope="row" className="flex min-w-40 flex-1 basis-48 items-center gap-3 text-left font-normal">
                     <Avatar name={p.name} />

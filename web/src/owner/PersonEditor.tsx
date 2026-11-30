@@ -7,7 +7,7 @@ import type { EngineCaps, Template, Voice } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
-import { input, stack } from "../studio/MakeVoice";
+import { input, stack } from "../shell/fields";
 import { failure } from "./Invite";
 
 interface Props {

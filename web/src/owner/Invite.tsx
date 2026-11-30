@@ -6,7 +6,7 @@ import { ApiFailure, useApi } from "../api/client";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
 import { button } from "../shell/buttons";
-import { input, stack } from "../studio/MakeVoice";
+import { input, stack } from "../shell/fields";
 
 /** The server's refusal in the owner's words; a message that names a field is never shown as it is. */
 export function failure(e: unknown): string {
