@@ -158,11 +158,31 @@ describe("VoiceStep", () => {
     const onNoVoices = vi.fn();
     render(<Harness api={fake({ voices }, { ...ME, engines: [COSY, FISH] })} onNoVoices={onNoVoices} lang="en" />);
     await changeReader("Fish S2");
-    expect(await screen.findByText(copy.voice.none)).toBeTruthy();
+    expect(await screen.findByText(copy.voice.noneOwnOnly("Fish S2"))).toBeTruthy();
     await waitFor(() => expect(onNoVoices).toHaveBeenLastCalledWith(true));
     expect(screen.getByRole("button", { name: copy.make.fixes.pick_engine })).toBeTruthy();
     expect(screen.queryByRole("button", { name: copy.make.fixes.pick_voice })).toBeNull();
     expect(screen.queryByRole("button", { name: copy.voice.sample("Bella") })).toBeNull();
+  });
+
+  it("a reader with no built-in voices and none of the person's own says so, by its short name, with Make your own voice below", async () => {
+    const fishVoices = [voice({ id: "bella", name: "Bella", usable: false, reason: "No." })];
+    const api = fake({ voices: async (engine?: string) => (engine === "fish-s2" ? fishVoices : [BELLA]) },
+      { ...ME, engines: [COSY, { ...FISH, label: "Fish S2 Pro — your own voices only" }] });
+    render(<Harness api={api} lang="en" />);
+    await changeReader("Fish S2 Pro — your own voices only");
+    expect(await screen.findByText(copy.voice.noneOwnOnly("Fish S2 Pro"))).toBeTruthy();
+    expect(copy.voice.noneOwnOnly("Fish S2 Pro")).toBe("Fish S2 Pro can't use the built-in voices. Make your own voice below, or change the reader.");
+    expect(screen.queryByText(copy.voice.none)).toBeNull();
+    expect(screen.getByRole("button", { name: copy.make.fixes.pick_engine })).toBeTruthy();
+    expect(screen.getByRole("button", { name: copy.voice.make })).toBeTruthy();
+  });
+
+  it("a reader that can use built-in voices keeps the plain empty line", async () => {
+    const api = fake({ voices: async () => [voice({ id: "bella", name: "Bella", usable: false, reason: "No." })] });
+    render(<Harness api={api} lang="en" />);
+    expect(await screen.findByText(copy.voice.none)).toBeTruthy();
+    expect(screen.queryByText(/can't use the built-in voices/)).toBeNull();
   });
 
   it("before a book the card says to choose one, with no voices to pick; once its language is known one in it is", async () => {

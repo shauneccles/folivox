@@ -75,6 +75,7 @@ export const copy = {
     loadFailed: "The voices couldn't be loaded. Try again later.",
     loading: "Loading voices...",
     none: "No voices are ready for this reader.",
+    noneOwnOnly: (reader: string) => `${reader} can't use the built-in voices. Make your own voice below, or change the reader.`,
     female: "Female",
     male: "Male",
     sample: (name: string) => `Hear a sample of ${name}`,

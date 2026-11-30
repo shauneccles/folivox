@@ -174,6 +174,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
 
   const caps = me?.engines.find((e) => e.name === engine);
   const another = me ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : false;
+  const ownOnly = caps !== undefined && caps.local !== false && !caps.voice_kinds.includes("bundled");
   const summary = lang === undefined
     ? copy.voice.noBook
     : [readerName, chosen?.usable ? languageName(chosen.lang) : "", caps?.label ?? engine].filter(Boolean).join(" · ");
@@ -212,7 +213,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         ) : null}
         {none && lang !== undefined ? (
           <p className="my-2 text-sm">
-            {copy.voice.none}
+            {ownOnly ? copy.voice.noneOwnOnly(caps.label.split(" — ")[0]!) : copy.voice.none}
             {another ? <>{" "}<button type="button" className={button.quiet} onClick={() => engineChange.current?.open()}>{copy.make.fixes.pick_engine}</button></> : null}
           </p>
         ) : null}
