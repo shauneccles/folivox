@@ -276,6 +276,35 @@ describe("MakeStep", () => {
     expect(bar.hasAttribute("aria-valuenow")).toBe(false);
   });
 
+  it("the bar and the pill share one value, from the job's counts when no event came", async () => {
+    const job = { done_chars: 30, total_chars: 120 } as Entry["job"];
+    make(fake({ jobs: async () => [entry({ state: "running", job_id: "j1", job })] }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    expect(await within(list).findByText(copy.make.making(25))).toBeTruthy();
+    expect(within(list).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
+  });
+
+  it("only a blocker's fix is tinted; a note's fix is neutral", async () => {
+    const stop = problem("no_chapters", "Pick at least one chapter.", "pick_all_chapters");
+    const note = problem("language", "This engine can't read German.", "pick_engine", false);
+    make(fake({ preflight: async () => ({ problems: [stop, note], estimate: FREE }) }), { me: { ...GUEST, engines: [COSY, FISH] } });
+    const blocker = (await screen.findByText(stop.message)).closest("li")!;
+    const noted = screen.getByText(note.message).closest("li")!;
+    expect(within(blocker).getByRole("button").className).toContain("text-destructive");
+    expect(within(noted).getByRole("button").className).not.toContain("destructive");
+  });
+
+  it("the closed More options panel hides its controls", async () => {
+    make(fake());
+    await screen.findByText(/2 chapters/);
+    const panel = document.querySelector('[data-slot="collapsible-panel"]') as HTMLElement;
+    expect(panel.hasAttribute("data-closed")).toBe(true);
+    expect(screen.queryByRole("checkbox", { name: copy.make.mp3 })).toBeNull();
+    fireEvent.click(moreButton());
+    expect(await screen.findByRole("checkbox", { name: copy.make.mp3 })).toBeTruthy();
+    expect(panel.hasAttribute("data-closed")).toBe(false);
+  });
+
   it("a disabled Make keeps its button shape", async () => {
     const stop = problem("no_chapters", "Pick at least one chapter.", "pick_all_chapters");
     make(fake({ preflight: async () => ({ problems: [stop], estimate: FREE }) }));

@@ -79,9 +79,10 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
     }
   }
 
+  const made = progress ?? share(entry.job?.done_chars, entry.job?.total_chars);
   const status =
     entry.state === "waiting" ? entry.status ?? copy.make.waiting
-    : entry.state === "running" ? copy.make.making(progress ?? share(entry.job?.done_chars, entry.job?.total_chars))
+    : entry.state === "running" ? copy.make.making(made)
     : entry.state === "done" ? copy.make.ready
     : entry.state === "cancelled" ? copy.make.stopped
     : entry.error ?? copy.somethingWentWrong;
@@ -102,7 +103,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
       {live ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
           <div className="min-w-40 flex-1">
-            <Progress label={copy.make.making(null)} value={progress ?? undefined} />
+            <Progress label={copy.make.making(null)} value={made ?? undefined} />
           </div>
           <button type="button" aria-label={copy.make.cancel(entry.label)} className={button.secondarySmall}
             onClick={() => act(async () => onEntry(await api.cancelJob(entry.id)))}>
@@ -133,7 +134,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
           {entry.state === "error" || entry.state === "cancelled" ? (
             <TryAgain entry={entry} label={entry.label} paid={paid} act={act} onAgain={onAgain} onRemoved={onRemoved} />
           ) : null}
-          <button type="button" aria-label={copy.make.remove(entry.label)} className={`${button.quiet}`}
+          <button type="button" aria-label={copy.make.remove(entry.label)} className={button.quiet}
             onClick={() => act(async () => { await api.removeJob(entry.id); onRemoved(entry.id); })}>
             {copy.make.removeText}
           </button>

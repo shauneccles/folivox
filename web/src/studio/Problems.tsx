@@ -25,29 +25,29 @@ export function Problems({ problems, can, onFix }: Props) {
   const ordered = [...problems.filter((p) => p.blocking), ...problems.filter((p) => !p.blocking)];
   return (
     <>
-    <p id={heading} className="mt-3.5 mb-0 text-[0.8125rem] font-semibold tracking-wide">{copy.make.problems}</p>
-    <ul aria-labelledby={heading} aria-live="polite" className="m-0 mt-2 grid list-none gap-2 p-0">
-      {ordered.map((p) => {
-        const fix = p.fix !== null && isFix(p.fix) && can(p.fix) ? p.fix : null;
-        return (
-          <li key={`${p.code}:${p.message}`} data-blocking={p.blocking ? "" : undefined}
-            className={`flex items-start gap-2.5 rounded-lg border-l-[3px] p-3 ${p.blocking ? "border-destructive bg-destructive-soft" : "border-input bg-muted"}`}>
-            <Icon blocking={p.blocking} />
-            <div className="min-w-0 flex-1">
-              <p className="m-0">
-                {p.blocking ? null : <strong>{copy.make.note} </strong>}
-                <span>{p.message}</span>
-              </p>
-              {fix === "open_classic_keys" || fix === "open_classic" ? (
-                <a href={CLASSIC} className={`${button.destructive} mt-2 no-underline`}>{copy.make.fixes[fix]}</a>
-              ) : fix ? (
-                <button type="button" onClick={() => onFix(fix)} className={`${button.destructive} mt-2`}>{copy.make.fixes[fix]}</button>
-              ) : null}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+      <p id={heading} className="mt-3.5 mb-0 text-[0.8125rem] font-semibold tracking-wide">{copy.make.problems}</p>
+      <ul aria-labelledby={heading} aria-live="polite" className="m-0 mt-2 grid list-none gap-2 p-0">
+        {ordered.map((p) => {
+          const fix = p.fix !== null && isFix(p.fix) && can(p.fix) ? p.fix : null;
+          return (
+            <li key={`${p.code}:${p.message}`} data-blocking={p.blocking ? "" : undefined}
+              className={`flex items-start gap-2.5 rounded-lg border-l-[3px] p-3 ${p.blocking ? "border-destructive bg-destructive-soft" : "border-input bg-muted"}`}>
+              <Icon blocking={p.blocking} />
+              <div className="min-w-0 flex-1">
+                <p className="m-0">
+                  {p.blocking ? null : <strong>{copy.make.note} </strong>}
+                  <span>{p.message}</span>
+                </p>
+                {fix === "open_classic_keys" || fix === "open_classic" ? (
+                  <a href={CLASSIC} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2 no-underline`}>{copy.make.fixes[fix]}</a>
+                ) : fix ? (
+                  <button type="button" onClick={() => onFix(fix)} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2`}>{copy.make.fixes[fix]}</button>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </>
   );
 }

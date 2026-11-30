@@ -196,7 +196,6 @@ export const copy = {
     previewGone: "This preview is no longer there. Make another.",
     playPreview: (voice: string) => `Play the preview with ${voice}`,
     stopPreview: (voice: string) => `Stop the preview with ${voice}`,
-    play: "Play",
     clipFailed: "This clip couldn't be played.",
     audiobooks: "Your audiobooks",
     waiting: "Waiting",
