@@ -24,10 +24,10 @@ const TAKES = 3;
 
 /** The look of a text box and its box of rows, matching the page's cards. */
 const box = "rounded-lg border border-input bg-card-elevated px-3 font-sans text-sm text-foreground";
-const input = `h-11 w-full ${box}`;
+export const input = `h-11 w-full ${box}`;
 const textarea = `min-h-24 w-full py-2 ${box}`;
 /** A form's fields, stacked. */
-const stack = "flex flex-col gap-4";
+export const stack = "flex flex-col gap-4";
 
 type Tab = "record" | "upload" | "describe" | "yours";
 

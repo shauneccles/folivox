@@ -6,6 +6,8 @@ import { useApi } from "../api/client";
 import type { EngineCaps, Template, Voice } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
+import { button } from "../shell/buttons";
+import { input, stack } from "../studio/MakeVoice";
 import { failure } from "./Invite";
 
 interface Props {
@@ -100,9 +102,9 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
   const chosenEngines = engines.filter((e) => settings.engines.includes(e.name));
   const paidTicked = chosenEngines.some((e) => e.paid);
   return (
-    <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <fieldset>
-        <legend>{copy.people.editorEngines}</legend>
+    <form noValidate className={stack} onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+        <legend className="mb-2 p-0 font-medium">{copy.people.editorEngines}</legend>
         {engines.map((e) => (
           <Tick key={e.name} checked={settings.engines.includes(e.name)} onChange={(on) => toggle(e.name, on)} label={e.label} />
         ))}
@@ -141,6 +143,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
       <Field>
         <FieldLabel>{copy.people.editorAllowance}</FieldLabel>
         <Input
+          className={input}
           type="number"
           min={0}
           step="0.01"
@@ -163,9 +166,9 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
       </Field>
       <Tick checked={settings.deliver_abs} onChange={(deliver_abs) => change({ deliver_abs })} label={copy.people.editorDeliver} />
       {allowance.trim() !== "" && Number(allowance) === 0 && (settings.may_design || paidTicked) ? <p>{copy.people.noAllowance}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
-      {saved ? <p role="status">{copy.people.saved}</p> : null}
-      <button type="submit" disabled={!voicesReady}>{copy.people.save}</button>
+      {error ? <p role="alert" className="m-0 text-destructive">{error}</p> : null}
+      {saved ? <p role="status" className="m-0 text-muted-foreground">{copy.people.saved}</p> : null}
+      <button type="submit" className={`${button.primary} self-start`} disabled={!voicesReady}>{copy.people.save}</button>
     </form>
   );
 }

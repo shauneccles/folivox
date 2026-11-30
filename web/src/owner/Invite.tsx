@@ -5,6 +5,8 @@ import { Input } from "@ui-sdk/react/input";
 import { ApiFailure, useApi } from "../api/client";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
+import { button } from "../shell/buttons";
+import { input, stack } from "../studio/MakeVoice";
 
 /** The server's refusal in the owner's words; a message that names a field is never shown as it is. */
 export function failure(e: unknown): string {
@@ -22,22 +24,23 @@ export function failure(e: unknown): string {
 export function LinkShown({ link }: { link: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <>
+    <div className={stack}>
       <Field>
         <FieldLabel>{copy.people.link}</FieldLabel>
-        <Input value={link} readOnly onFocus={(e) => e.currentTarget.select()} />
+        <Input className={input} value={link} readOnly onFocus={(e) => e.currentTarget.select()} />
       </Field>
       {navigator.clipboard ? (
         <button
           type="button"
+          className={`${button.secondary} self-start`}
           onClick={() => navigator.clipboard.writeText(link).then(() => setCopied(true), () => setCopied(false))}
         >
           {copy.people.copy}
         </button>
       ) : null}
-      {copied ? <span role="status">{copy.people.copied}</span> : null}
-      <p>{copy.people.linkNote}</p>
-    </>
+      {copied ? <span role="status" className="text-sm text-muted-foreground">{copy.people.copied}</span> : null}
+      <p className="m-0 text-muted-foreground">{copy.people.linkNote}</p>
+    </div>
   );
 }
 
@@ -70,18 +73,21 @@ export function Invite({ onInvited }: { onInvited: () => void }) {
 
   return (
     <Dialog onOpenChange={() => { session.current += 1; setName(""); setLink(null); setError(null); setBusy(false); }}>
-      <DialogTrigger>{copy.people.invite}</DialogTrigger>
+      <DialogTrigger className={`${button.primary} gap-2`}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" className="size-4 flex-none"><path d="M12 5v14M5 12h14" /></svg>
+        {copy.people.invite}
+      </DialogTrigger>
       <DialogBackdrop />
       <DialogContent>
         <DialogTitle>{copy.people.inviteHeading}</DialogTitle>
         {link === null ? (
-          <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
+          <form className={stack} onSubmit={(e) => { e.preventDefault(); void create(); }}>
             <Field>
               <FieldLabel>{copy.people.inviteName}</FieldLabel>
-              <Input value={name} onChange={(e) => setName(e.currentTarget.value)} />
+              <Input className={input} value={name} onChange={(e) => setName(e.currentTarget.value)} />
             </Field>
-            {error ? <p role="alert">{error}</p> : null}
-            <button type="submit" disabled={busy || !name.trim()} aria-describedby={name.trim() ? undefined : needs}>
+            {error ? <p role="alert" className="m-0 text-destructive">{error}</p> : null}
+            <button type="submit" className={button.primary} disabled={busy || !name.trim()} aria-describedby={name.trim() ? undefined : needs}>
               {copy.people.inviteCreate}
             </button>
             <Needs id={needs} text={name.trim() ? null : copy.needs([copy.people.needName])} />
@@ -89,7 +95,7 @@ export function Invite({ onInvited }: { onInvited: () => void }) {
         ) : (
           <LinkShown link={link} />
         )}
-        <DialogClose>{link === null ? copy.people.cancel : copy.people.done}</DialogClose>
+        <DialogClose className={`${button.quiet} mt-4`}>{link === null ? copy.people.cancel : copy.people.done}</DialogClose>
       </DialogContent>
     </Dialog>
   );

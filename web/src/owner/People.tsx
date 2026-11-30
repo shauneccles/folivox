@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { useApi } from "../api/client";
 import type { Person, Template } from "../api/types";
 import { copy } from "../copy";
+import { button } from "../shell/buttons";
+import { Avatar } from "../shell/status";
 import { useMe } from "../shell/useMe";
 import { Invite, LinkShown, failure } from "./Invite";
 import { PersonEditor } from "./PersonEditor";
@@ -16,6 +18,16 @@ const settingsOf = (p: Template): Template => ({
   engines: p.engines, default_engine: p.default_engine, default_voice: p.default_voice, may_design: p.may_design,
   allowance_usd: p.allowance_usd, allowance_period: p.allowance_period, deliver_abs: p.deliver_abs,
 });
+
+/** One value of a person's row, with its small column name above (the column header already names it for screen readers). */
+function Cell({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <td role="cell" className="flex min-w-24 flex-col text-sm">
+      <span aria-hidden="true" className="text-xs font-medium text-muted-foreground">{label}</span>
+      {children}
+    </td>
+  );
+}
 
 export function People() {
   const api = useApi();
@@ -90,43 +102,48 @@ export function People() {
     engines.length > 0 && engines.every((e) => p.engines.includes(e.name)) ? copy.people.allReaders : p.engines.map(labelOf).join(", ");
 
   return (
-    <>
-      <h1>{copy.menu.people}</h1>
-      {error ? <p role="alert">{error}</p> : null}
-      {removedName ? <p role="status">{copy.people.removed(removedName)}</p> : null}
-      <Invite onInvited={() => { acting(); void load(); }} />
+    <div className="mx-auto max-w-[1040px] px-4 pb-10">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="m-0 font-serif text-3xl font-medium">{copy.menu.people}</h1>
+        <Invite onInvited={() => { acting(); void load(); }} />
+      </div>
+      {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+      {removedName ? <p role="status" className="text-muted-foreground">{copy.people.removed(removedName)}</p> : null}
       {people === null ? (
         <p>{copy.loading}</p>
       ) : people.length === 0 ? (
         <p>{copy.people.empty}</p>
       ) : (
-        <div className="table-scroll people" role="region" aria-label={copy.people.list} tabIndex={0}>
+        <div role="region" aria-label={copy.people.list} tabIndex={0} className="rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
           <p id="new-link-note" className="sr-only">{copy.people.newLinkNote}</p>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{copy.people.name}</th>
-                <th scope="col">{copy.people.readers}</th>
-                <th scope="col">{copy.people.canDescribe}</th>
-                <th scope="col">{copy.people.allowance}</th>
-                <th scope="col">{copy.people.deliver}</th>
-                <th scope="col">{copy.people.actions}</th>
+          <table role="table" className="block w-full">
+            <thead role="rowgroup" className="sr-only">
+              <tr role="row">
+                <th role="columnheader" scope="col">{copy.people.name}</th>
+                <th role="columnheader" scope="col">{copy.people.readers}</th>
+                <th role="columnheader" scope="col">{copy.people.canDescribe}</th>
+                <th role="columnheader" scope="col">{copy.people.allowance}</th>
+                <th role="columnheader" scope="col">{copy.people.deliver}</th>
+                <th role="columnheader" scope="col">{copy.people.actions}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup" className="grid gap-3">
               {people.map((p) => (
-                <tr key={p.id}>
-                  <th scope="row">{p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}</th>
-                  <td data-label={copy.people.readers}>{readersOf(p)}</td>
-                  <td data-label={copy.people.canDescribe}>{yesNo(p.may_design)}</td>
-                  <td data-label={copy.people.allowance}>{p.role === "owner" ? copy.people.noLimit : copy.people.allowanceLine(p.allowance_usd, p.allowance_period, p.spent)}</td>
-                  <td data-label={copy.people.deliver}>{yesNo(p.deliver_abs)}</td>
-                  <td data-label={copy.people.actions}>
+                <tr role="row" key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl bg-card-elevated p-4 shadow-elevated">
+                  <th role="rowheader" scope="row" className="flex min-w-40 flex-1 basis-48 items-center gap-3 text-left font-normal">
+                    <Avatar name={p.name} />
+                    <span className="font-semibold">{p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}</span>
+                  </th>
+                  <Cell label={copy.people.readers}>{readersOf(p)}</Cell>
+                  <Cell label={copy.people.canDescribe}>{yesNo(p.may_design)}</Cell>
+                  <Cell label={copy.people.allowance}>{p.role === "owner" ? copy.people.noLimit : copy.people.allowanceLine(p.allowance_usd, p.allowance_period, p.spent)}</Cell>
+                  <Cell label={copy.people.deliver}>{yesNo(p.deliver_abs)}</Cell>
+                  <td role="cell" className="flex flex-wrap items-center gap-2">
                     {p.role === "owner" ? null : (
                       <>
-                        <button type="button" aria-label={copy.people.editFor(p.name)} onClick={() => { acting(); setEditing(p); }}>{copy.people.edit}</button>
-                        <button type="button" aria-label={copy.people.newLinkFor(p.name)} aria-describedby="new-link-note" title={copy.people.newLinkNote} onClick={() => void relink(p)}>{copy.people.newLink}</button>
-                        <button type="button" aria-label={copy.people.removeFor(p.name)} onClick={() => { acting(); setRemoving(p); }}>{copy.people.remove}</button>
+                        <button type="button" className={button.secondarySmall} aria-label={copy.people.editFor(p.name)} onClick={() => { acting(); setEditing(p); }}>{copy.people.edit}</button>
+                        <button type="button" className={button.secondarySmall} aria-label={copy.people.newLinkFor(p.name)} aria-describedby="new-link-note" title={copy.people.newLinkNote} onClick={() => void relink(p)}>{copy.people.newLink}</button>
+                        <button type="button" className={`${button.quiet} text-destructive enabled:hover:bg-destructive-soft`} aria-label={copy.people.removeFor(p.name)} onClick={() => { acting(); setRemoving(p); }}>{copy.people.remove}</button>
                       </>
                     )}
                   </td>
@@ -137,9 +154,9 @@ export function People() {
         </div>
       )}
 
-      <section aria-labelledby="template-heading">
-        <h2 id="template-heading">{copy.people.templateHeading}</h2>
-        <p>{copy.people.templateNote}</p>
+      <section aria-labelledby="template-heading" className="mt-6 rounded-xl border border-border bg-card p-4">
+        <h2 id="template-heading" className="m-0 font-serif text-lg font-medium text-muted-foreground">{copy.people.templateHeading}</h2>
+        <p className="mb-4 mt-1 text-sm text-muted-foreground">{copy.people.templateNote}</p>
         {template ? (
           <PersonEditor engines={engines} personId={null} value={template} onSave={async (s) => { setTemplate(await api.putTemplate(s)); }} />
         ) : null}
@@ -162,7 +179,7 @@ export function People() {
               }}
             />
           ) : null}
-          <DialogClose>{copy.people.cancel}</DialogClose>
+          <DialogClose className={`${button.quiet} mt-4`}>{copy.people.cancel}</DialogClose>
         </DialogContent>
       </Dialog>
 
@@ -170,11 +187,11 @@ export function People() {
         <DialogBackdrop />
         <DialogContent>
           <DialogTitle>{copy.people.removeHeading}</DialogTitle>
-          <p>{removing ? copy.people.removeSure(removing.name) : ""}</p>
-          <button type="button" disabled={revoking} onClick={() => removing && void revoke(removing)}>
+          <p className="mb-4 mt-2">{removing ? copy.people.removeSure(removing.name) : ""}</p>
+          <button type="button" className={button.destructive} disabled={revoking} onClick={() => removing && void revoke(removing)}>
             {removing ? copy.people.removeConfirm(removing.name) : ""}
           </button>
-          <DialogClose>{copy.people.cancel}</DialogClose>
+          <DialogClose className={`${button.quiet} mt-4`}>{copy.people.cancel}</DialogClose>
         </DialogContent>
       </Dialog>
 
@@ -183,9 +200,9 @@ export function People() {
         <DialogContent>
           <DialogTitle>{link ? copy.people.linkHeading(link.name) : ""}</DialogTitle>
           {link ? <LinkShown link={link.link} /> : null}
-          <DialogClose>{copy.people.done}</DialogClose>
+          <DialogClose className={`${button.quiet} mt-4`}>{copy.people.done}</DialogClose>
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   );
 }

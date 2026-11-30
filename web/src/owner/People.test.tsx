@@ -80,6 +80,18 @@ describe("People", () => {
     expect(within(owner).queryByRole("button")).toBeNull();
   });
 
+  it("each person row shows initials, hidden from screen readers", async () => {
+    page(fake());
+    const row = await screen.findByRole("row", { name: /Olly/ });
+    expect(within(row).getByText("O").getAttribute("aria-hidden")).toBe("true");
+    expect(within(screen.getByRole("row", { name: /Gina/ })).getByText("G").getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("keeps its column headers for screen readers", async () => {
+    page(fake());
+    expect(await screen.findByRole("columnheader", { name: copy.people.readers })).toBeTruthy();
+  });
+
   it("invite shows link once with copy", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -406,6 +418,27 @@ describe("links are not kept", () => {
 });
 
 describe("Queue", () => {
+  it("each queue entry shows the person's initials, hidden from screen readers", async () => {
+    page(fake({ queue: async () => [entry({ person: { id: "g1", name: "Gina Rossi" } })] }), <Queue pollMs={20} />);
+    const row = await screen.findByRole("row", { name: /Gina Rossi/ });
+    const initials = within(row).getByText("GR");
+    expect(initials.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("a running queue entry has a progress bar, determinate when the job's counts are known", async () => {
+    const job = { done_chars: 50, total_chars: 200 } as Entry["job"];
+    page(fake({ queue: async () => [entry({ state: "running", job })] }), <Queue pollMs={20} />);
+    const row = await screen.findByRole("row", { name: /Gina/ });
+    expect(within(row).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
+  });
+
+  it("a running entry with no counts has an indeterminate bar, and a done one none", async () => {
+    page(fake({ queue: async () => [entry({ id: "a", state: "running" }), entry({ id: "b", state: "done", person: { id: "o", name: "Olly" } })] }), <Queue pollMs={20} />);
+    const bars = await screen.findAllByRole("progressbar");
+    expect(bars).toHaveLength(1);
+    expect(bars[0]?.hasAttribute("aria-valuenow")).toBe(false);
+  });
+
   it("queue lists everyone's entries with cancel", async () => {
     const entries = [
       entry({ id: "e1", label: "Moby", state: "running", person: { id: "g1", name: "Gina" } }),

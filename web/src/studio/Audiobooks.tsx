@@ -5,6 +5,7 @@ import type { Entry } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { Progress } from "../shell/Progress";
+import { PILL, pillColours, share } from "../shell/status";
 
 interface Props {
   /** This person's entries, as the queue last listed them. */
@@ -34,12 +35,6 @@ export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain,
       </ul>
     </section>
   );
-}
-
-function share(done: unknown, total: unknown): number | null {
-  const d = Number(done);
-  const t = Number(total);
-  return Number.isFinite(d) && Number.isFinite(t) && t > 0 ? Math.min(100, Math.round((100 * d) / t)) : null;
 }
 
 function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
@@ -87,7 +82,6 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
     : entry.state === "cancelled" ? copy.make.stopped
     : entry.error ?? copy.somethingWentWrong;
   const failed = entry.state === "error";
-  const pill = failed ? "bg-destructive-soft text-destructive" : live || entry.state === "done" ? "bg-accent-soft text-primary" : "bg-muted text-muted-foreground";
   return (
     <li ref={row} tabIndex={-1}
       className={`rounded-lg border bg-card p-3.5 ${failed ? "border-destructive/40" : "border-border"}`}>
@@ -96,7 +90,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, focus }: {
           <strong className="font-serif text-base font-medium">{entry.label}</strong>
           <small className="text-[0.8125rem] text-muted-foreground">{copy.make.madeAt(entry.created)}</small>
         </div>
-        <span role={failed ? undefined : "status"} className={`mt-px flex-none rounded-full px-2.5 py-0.5 text-xs font-semibold ${pill}`}>
+        <span role={failed ? undefined : "status"} className={`mt-px ${PILL} ${pillColours(entry.state)}`}>
           {failed ? copy.make.failed : status}
         </span>
       </div>

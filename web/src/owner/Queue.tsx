@@ -5,6 +5,9 @@ import type { Entry } from "../api/types";
 import { copy } from "../copy";
 import { useMe } from "../shell/useMe";
 import { usePoll } from "../shell/usePoll";
+import { button } from "../shell/buttons";
+import { Progress } from "../shell/Progress";
+import { Avatar, PILL, pillColours, share } from "../shell/status";
 import { failureText, TryAgain } from "../studio/Audiobooks";
 
 /** Everyone's jobs, asked for every couple of seconds. The owner may try their own failed or stopped entries again. */
@@ -40,55 +43,66 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
   });
 
   return (
-    <>
-      <h1>{copy.menu.queue}</h1>
-      {error ? <p role="alert">{error}</p> : null}
+    <div className="mx-auto max-w-[1040px] px-4 pb-10">
+      <h1 className="mb-5 mt-0 font-serif text-3xl font-medium">{copy.menu.queue}</h1>
+      {error ? <p role="alert" className="text-destructive">{error}</p> : null}
       {entries === null ? (
         <p>{copy.loading}</p>
       ) : entries.length === 0 ? (
         <p>{copy.queue.empty}</p>
       ) : (
-        <div className="table-scroll" role="region" aria-label={copy.queue.heading} tabIndex={0}>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{copy.queue.person}</th>
-                <th scope="col">{copy.queue.job}</th>
-                <th scope="col">{copy.queue.made}</th>
-                <th scope="col">{copy.queue.state}</th>
-                <th scope="col">{copy.queue.actions}</th>
+        <div role="region" aria-label={copy.queue.heading} tabIndex={0} className="rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
+          <table role="table" className="block w-full">
+            <thead role="rowgroup" className="sr-only">
+              <tr role="row">
+                <th role="columnheader" scope="col">{copy.queue.person}</th>
+                <th role="columnheader" scope="col">{copy.queue.job}</th>
+                <th role="columnheader" scope="col">{copy.queue.made}</th>
+                <th role="columnheader" scope="col">{copy.queue.state}</th>
+                <th role="columnheader" scope="col">{copy.queue.actions}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup" className="grid gap-3">
               {entries.map((e) => {
                 const live = e.state === "waiting" || e.state === "running";
                 const named = `${e.person.name}: ${e.label}`;
                 return (
-                  <tr key={e.id}>
-                    <th scope="row">{e.person.name}</th>
-                    <td>{e.label}</td>
-                    <td>{copy.make.madeAt(e.created)}</td>
-                    <td>
-                      {copy.queue.states[e.state]}
-                      {e.state === "error" && e.error ? <><br /><span>{e.error}</span></> : null}
+                  <tr role="row" key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl bg-card-elevated p-4 shadow-elevated">
+                    <td role="cell" className="flex"><Avatar name={e.person.name} /></td>
+                    <th role="rowheader" scope="row" className="flex min-w-0 flex-1 basis-48 flex-col text-left font-normal">
+                      <span className="font-serif text-base font-medium">{e.label}</span>
+                      <small className="text-[0.8125rem] text-muted-foreground">
+                        {e.person.name} · <span>{live && e.status ? e.status : copy.make.madeAt(e.created)}</span>
+                      </small>
+                    </th>
+                    <td role="cell" className="flex">
+                      <span className={`${PILL} ${pillColours(e.state)}`}>{copy.queue.states[e.state]}</span>
                     </td>
-                    <td>
+                    <td role="cell" className="flex flex-wrap items-center gap-2">
                       {(e.state === "error" || e.state === "cancelled") && me && e.pid === me.id ? (
                         <TryAgain entry={e} label={named} paid={paid} act={act}
                           onAgain={(made) => setEntries((list) => (list ? [...list, made] : list))}
                           onRemoved={(id) => setEntries((list) => (list ? list.filter((x) => x.id !== id) : list))} />
-                      ) : null}{" "}
+                      ) : null}
                       {live ? (
-                        <button type="button" aria-label={copy.queue.cancel(named)} onClick={() => void cancel(e.id)}>
+                        <button type="button" className={button.secondarySmall} aria-label={copy.queue.cancel(named)} onClick={() => void cancel(e.id)}>
                           {copy.queue.cancelText}
                         </button>
                       ) : (
-                        <button type="button" aria-label={copy.queue.remove(named)}
+                        <button type="button" className={button.quiet} aria-label={copy.queue.remove(named)}
                           onClick={() => (e.kind === "voice" && e.state === "done" && e.kept === null ? setUnkept(e) : void remove(e.id))}>
                           {copy.queue.removeText}
                         </button>
                       )}
                     </td>
+                    {e.state === "error" && e.error ? (
+                      <td role="cell" className="basis-full text-sm text-destructive">{e.error}</td>
+                    ) : null}
+                    {e.state === "running" ? (
+                      <td role="cell" className="basis-full">
+                        <Progress label={copy.make.making(null)} value={share(e.job?.done_chars, e.job?.total_chars) ?? undefined} />
+                      </td>
+                    ) : null}
                   </tr>
                 );
               })}
@@ -105,6 +119,6 @@ export function Queue({ pollMs = 2000 }: { pollMs?: number }) {
           <DialogClose>{copy.queue.cancelText}</DialogClose>
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   );
 }
