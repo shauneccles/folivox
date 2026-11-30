@@ -109,7 +109,8 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
   const chosen = voices.find((v) => v.id === voice && v.usable);
   const reasons = new Map<string | null, number>(); // why the reader can't use a voice -> how many
   for (const v of unusable) reasons.set(v.reason, (reasons.get(v.reason) ?? 0) + 1);
-  const languages = [...new Set(other.map((v) => v.lang))];
+  // the other languages, the chosen voice's among them, so the choice stays put when a voice in it is picked
+  const languages = [...new Set(voices.filter((v) => v.usable && !v.mine && lang && v.lang !== lang).map((v) => v.lang))];
   const [picked, setPicked] = useState<string | null>(null);
   const otherLang = picked !== null && languages.includes(picked) ? picked : languages[0];
 
@@ -151,7 +152,7 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
         stopLabel={chosen ? copy.voice.stopSample(label.get(chosen.id) ?? chosen.name) : undefined}
         text={chosen ? copy.voice.hear(label.get(chosen.id) ?? chosen.name) : copy.voice.sampleNone}
       />
-      {other.length > 0 || unusable.length > 0 ? (
+      {languages.length > 0 || unusable.length > 0 ? (
         <Collapsible className="more-voices">
           <CollapsibleTrigger>{copy.voice.more}</CollapsibleTrigger>
           <CollapsiblePanel>

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { ApiProvider, type Api } from "../api/client";
 import type { Voice } from "../api/types";
@@ -21,7 +22,28 @@ function show(voices: Voice[], lang?: string, viewerId?: string, chosen = "", gu
 /** The radios shown before More voices is opened. */
 const shown = () => screen.getAllByRole("radio").filter((r) => !r.closest("[hidden]")).map((r) => r.closest("li")!.textContent!.split(" ")[0]);
 
+function Picking({ voices, lang }: { voices: Voice[]; lang: string }) {
+  const [chosen, setChosen] = useState("");
+  return (
+    <ApiProvider api={{ voiceSample: (id: string) => "/s/" + id } as unknown as Api}>
+      <VoiceList voices={voices} voice={chosen} onVoice={setChosen} lang={lang} />
+    </ApiProvider>
+  );
+}
+
 describe("VoiceList", () => {
+  it("the other languages' choice keeps the language picked after a voice in it is chosen", async () => {
+    render(<Picking voices={[voice("b", "Ben", "en"), voice("a", "Anna", "de"), voice("i", "Ivan", "ru")]} lang="en" />);
+    expect(screen.getByRole("button", { name: "Voices in other languages…" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.more }));
+    fireEvent.click(screen.getByRole("combobox", { name: copy.voice.language }));
+    fireEvent.click(await screen.findByRole("option", { name: "Russian", hidden: true }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Ivan/ }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: /Ivan/ }).getAttribute("aria-checked")).toBe("true"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole("combobox", { name: copy.voice.language }).textContent).toBe("Russian");
+  });
+
   it("names a voice once: a name that starts with its language and gender is shortened", () => {
     const rows = show([
       voice("a", "Russian female · RussLib (LibriVox)", "ru"),

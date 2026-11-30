@@ -6,7 +6,7 @@ import { CLASSIC } from "../routes";
 import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
-import { VoiceList, voiceLabels } from "./VoiceList";
+import { languageName, VoiceList, voiceLabels } from "./VoiceList";
 
 /** What the voice step shows about the plan (see Props.onShown). */
 export interface VoiceArea {
@@ -28,7 +28,8 @@ interface Props {
   voice: string;
   onEngine: (engine: string) => void;
   onVoice: (voice: string) => void;
-  /** The chosen voice's name as the list shows it, reported as it becomes known; empty while it isn't. */
+  /** The chosen voice's name as the list shows it, reported as it becomes known; empty while it isn't, or while the
+   *  reader can't use it. */
   onVoiceName?: (name: string) => void;
   /** What this step shows, so the make step need not say it again: its messages (a voice list that failed, why the
    *  chosen voice can't be used), and `failed` while the voice list couldn't be loaded (no voice can be picked). */
@@ -39,15 +40,23 @@ interface Props {
   lang?: string;
 }
 
+/** Whether no usable voice reads the book's language (false while no book is open). */
+function noneIn(voices: Voice[], lang: string | undefined): boolean {
+  return lang !== undefined && !voices.some((v) => v.usable && v.lang === lang);
+}
+
 /**
  * The voice the page picks for the person: their start voice when it is usable and reads the book's language, else
- * their own voice in it, else any usable voice in it, else any usable voice. Null: the reader can use none.
+ * their own voice in it, else any usable voice in it. When no usable voice reads that language: their start voice,
+ * else an English one, else any usable voice. Null: the reader can use none.
  */
 export function autoPick(voices: Voice[], lang: string | undefined, preferred: string): string | null {
   const usable = voices.filter((v) => v.usable);
+  if (noneIn(voices, lang)) {
+    return (usable.find((v) => v.id === preferred) ?? usable.find((v) => v.lang === "en") ?? usable[0])?.id ?? null;
+  }
   const inLang = usable.filter((v) => !lang || v.lang === lang);
-  const pick = inLang.find((v) => v.id === preferred) ?? inLang.find((v) => v.mine) ?? inLang[0] ?? usable[0];
-  return pick?.id ?? null;
+  return (inLang.find((v) => v.id === preferred) ?? inLang.find((v) => v.mine) ?? inLang[0])?.id ?? null;
 }
 
 /** A failed voice list in the server's own words (status null: no answer from it). */
@@ -99,7 +108,11 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
     pickedFor.current = lang;
     const current = voices.find((v) => v.id === voice);
     const next = autoPick(voices, lang, me?.default_voice ?? "");
-    const say = (words: (name: string) => string) => setAnnounced(words(voiceLabels(voices, lang, next!, guest).get(next!)!));
+    const elsewhere = noneIn(voices, lang); // the pick is in another language: the line says why
+    const say = (words: (name: string) => string) => {
+      const name = voiceLabels(voices, lang, next!, guest).get(next!)!;
+      setAnnounced(elsewhere ? copy.voice.noneInLanguage(languageName(lang!), name) : words(name));
+    };
     setAnnounced(""); // a line about the last reader or book is stale now
     if (voice && !current?.usable) {
       if (next === null) return; // nothing to change to: the step says no voice is ready
@@ -113,7 +126,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
     const own = voice === "" || (bookChanged && voice === autoPicked.current);
     if (lang === undefined || picked.current || !own || next === null || next === voice) return;
     autoPicked.current = next;
-    if (voice) say(copy.voice.changedForBook);
+    if (voice || elsewhere) say(copy.voice.changedForBook);
     onVoice(next);
   }, [voices, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -123,7 +136,9 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
 
   const chosen = voices?.find((v) => v.id === voice);
   const chosenName = chosen && voices ? voiceLabels(voices, lang, voice, guest).get(chosen.id) ?? chosen.name : "";
-  useEffect(() => { onVoiceName?.(chosenName); }, [chosenName]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the summary's "read by" names only a voice this reader can use
+  const readerName = chosen?.usable ? chosenName : "";
+  useEffect(() => { onVoiceName?.(readerName); }, [readerName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cantUse = chosen && !chosen.usable && chosen.reason && !none && lang !== undefined ? chosen.reason : null;
   const shownKey = JSON.stringify({ messages: [failed?.message ?? null, cantUse].filter((m) => m !== null), failed: !!failed });

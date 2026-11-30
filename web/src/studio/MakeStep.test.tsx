@@ -832,6 +832,23 @@ describe("Studio", () => {
     expect(within(card).queryByRole("button", { name: copy.voice.more })).toBeNull();
   });
 
+  it("the summary names no voice the reader can't use: Bella, chosen on CosyVoice, on Fish", async () => {
+    const api = studio({ ...GUEST, engines: [COSY, FISH], default_voice: "bella" });
+    (api as unknown as { voices: (e: string) => Promise<Voice[]> }).voices = async (engine: string) => (engine === "fish-s2"
+      ? [{ ...voice("bella", "Bella"), usable: false, reason: "These built-in voices are recordings of real readers." }]
+      : [voice("bella", "Bella")]);
+    render(<ApiProvider api={api}><App /></ApiProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    expect(await screen.findByText("2 chapters · about 34 min · free · read by Bella")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: copy.voice.change }));
+    fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
+    fireEvent.click(await screen.findByRole("option", { name: "Fish S2 Pro", hidden: true }));
+    await screen.findByText(copy.voice.none); // Fish's list is in: none of its voices can be used
+    await pause(100);
+    expect(screen.getByText("2 chapters · about 34 min · free")).toBeTruthy();
+    expect(screen.queryByText(/read by/)).toBeNull();
+  });
+
   it("the summary names the voice as the list shows it", async () => {
     const api = studio({ ...GUEST, default_voice: "k" });
     (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [voice("k", "English female · Kalynda (LibriVox)")];

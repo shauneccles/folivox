@@ -258,6 +258,28 @@ describe("VoiceStep", () => {
     await waitFor(() => expect(onVoiceName).toHaveBeenLastCalledWith("Kalynda"));
   });
 
+  it("names no voice the reader can't use", async () => {
+    const onVoiceName = vi.fn();
+    render(<Harness api={fake({ voices: async () => [voice({ id: "bella", name: "Bella", usable: false, reason: "No." })] })} onVoiceName={onVoiceName} />);
+    await screen.findByText(copy.voice.none);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onVoiceName).not.toHaveBeenCalledWith("Bella");
+    expect(onVoiceName).toHaveBeenLastCalledWith("");
+  });
+
+  it("a book in a language no voice speaks falls back to the start voice, else English, and says why", async () => {
+    const ivan = voice({ id: "ivan", name: "Ivan", lang: "ru", gender: "m" });
+    const hans = voice({ id: "hans", name: "Hans", lang: "de", gender: "m" });
+    const onVoice = vi.fn();
+    const view = render(<Harness api={fake({ voices: async () => [ivan, BELLA, hans] }, { ...ME, default_voice: "" })} start="" onVoice={onVoice} lang="th" />);
+    await waitFor(() => expect(onVoice).toHaveBeenLastCalledWith("bella"));
+    expect(await screen.findByText("No Thai voices here; picked Bella.")).toBeTruthy();
+    view.unmount();
+    render(<Harness api={fake({ voices: async () => [ivan, BELLA, hans] }, { ...ME, default_voice: "hans" })} start="" onVoice={onVoice} lang="th" />);
+    await waitFor(() => expect(onVoice).toHaveBeenLastCalledWith("hans"));
+    expect(await screen.findByText(copy.voice.noneInLanguage("Thai", "Hans"))).toBeTruthy();
+  });
+
   it("says which messages it shows, so the make step need not repeat them", async () => {
     const said = "The online service isn't connected yet. Ask the studio's owner.";
     const onShown = vi.fn();

@@ -51,7 +51,7 @@ export const copy = {
     readerField: "Reader",
     yours: "Your voices",
     others: "Voices",
-    more: "More voices…",
+    more: "Voices in other languages…",
     noBook: "Choose a book first.",
     /** The voices a reader can't use, said once: "2 voices can't be used with this reader: <why>". */
     cantUseCount: (n: number, reason: string | null) =>
@@ -61,6 +61,8 @@ export const copy = {
     notSetUp: (label: string) => `${label} — not set up`,
     changedFor: (name: string) => `Voice changed to ${name} for this reader.`,
     changedForBook: (name: string) => `Voice changed to ${name} for this book.`,
+    /** The book's language has no usable voice, so the page picked another. */
+    noneInLanguage: (language: string, name: string) => `No ${language} voices here; picked ${name}.`,
     loadFailed: "The voices couldn't be loaded. Try again later.",
     loading: "Loading voices...",
     none: "No voices are ready for this reader.",
