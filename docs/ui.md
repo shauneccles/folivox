@@ -97,7 +97,9 @@ See [Custom pronunciations](pronunciation.md) for what a person writes and how a
 Routes, all on `/api/v2`: `GET /books/{id}/words` (`?all=1`, `?engine=` for the price of a clip), `PUT /books/{id}/words/{word}`
 (`say` empty removes; `scope` is `yours` or `book`), `POST /clips`, `GET|DELETE /clips/{id}`,
 `GET /clips/{id}/audio` (FLAC), `GET /words/export?format=csv|pls` and `POST /words/import` (a file, and `replace`).
-Export and import take `?person=` for the owner only.
+Export and import take `?person=` for the owner only. The words answer names whose list "yours" is (`person`, the
+book's owner): on a guest's book the owner saves, downloads and loads that guest's list, and the section says so
+("Used for all of Ann's books.", "Download Ann's words", "Load words into Ann's list"). A guest's view is unchanged.
 
 - **The clip lane** (`ui/cliplane.py`) makes a clip outside the job queue and one at a time. It speaks on the native
   server that already holds the model, or on its own server when the GPU is idle, or in a PyTorch child when the

@@ -68,7 +68,10 @@ def routes(ApiError, state) -> list[Route]:
         require(request, "book", bid)
         usd = clip_usd(request.query_params.get("engine", ""))
         out = await asyncio.to_thread(rows_of, bid, request.query_params.get("all") == "1")
-        return JSONResponse({**out, "clip_usd": usd})
+        owner = state.owners.owner_of("book", bid)
+        known = state.people.get(owner)
+        person = {"id": owner, "name": known.name if known else owner}  # whose list "yours" is: the book's owner's
+        return JSONResponse({**out, "clip_usd": usd, "person": person})
 
     def save(bid: str, word: str, say: str, scope: str) -> dict:
         state.book(bid)

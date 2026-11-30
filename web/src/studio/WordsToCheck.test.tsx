@@ -478,6 +478,41 @@ describe("WordsToCheck", () => {
       expect(screen.queryByText(/a=b/)).toBeNull();
     });
 
+    it("the owner on a guest's book downloads, loads and saves that guest's list, and says whose", async () => {
+      const words = vi.fn(async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0, person: { id: "g1", name: "Gina" } }));
+      const api = fake({ words });
+      await open(api, { me: OWNER });
+      expect(screen.getByRole("link", { name: "Download Gina's words" })).toBeTruthy();
+      expect(api.wordsExport).toHaveBeenLastCalledWith("csv", "b1", "g1");
+      expect(screen.queryByRole("link", { name: copy.words.download })).toBeNull();
+      expect(screen.getByRole("button", { name: "Load words into Gina's list" })).toBeTruthy();
+      const file = csv();
+      pick(file);
+      expect(api.importWords).toHaveBeenCalledWith(file, false, "g1");
+      type("Ahriman", "Ah-ree-mahn");
+      fireEvent.blur(box("Ahriman"));
+      expect(await within(row("Ahriman")).findByText("Saved. Used for all of Gina's books.")).toBeTruthy();
+      expect(api.putWord).toHaveBeenCalledWith("b1", "Ahriman", "Ah-ree-mahn", "yours");
+    });
+
+    it("a guest's own book, and the owner's own, keep the reader's own words", async () => {
+      for (const [me, person] of [[GUEST, { id: "g1", name: "Gina" }], [OWNER, { id: "o1", name: "Olly" }]] as const) {
+        const words = vi.fn(async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0, person }));
+        const api = fake({ words });
+        await open(api, { me });
+        expect(screen.getByRole("link", { name: "Download my words" })).toBeTruthy();
+        expect(api.wordsExport).toHaveBeenLastCalledWith("csv", "b1");
+        expect(screen.getByRole("button", { name: "Load words…" })).toBeTruthy();
+        const file = csv();
+        pick(file);
+        expect(api.importWords).toHaveBeenCalledWith(file, false);
+        type("Ahriman", "Ah-ree-mahn");
+        fireEvent.blur(box("Ahriman"));
+        expect(await within(row("Ahriman")).findByText("Saved. Used for all your books.")).toBeTruthy();
+        cleanup();
+      }
+    });
+
     it("says the words for a row with no word, and for several kept words", () => {
       expect(copy.words.refusedRow(6, "", "Type a word first.")).toBe("Row 6: Type a word first.");
       expect(copy.words.replaceKept(3)).toBe("Use the file's way for those 3 words");

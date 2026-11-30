@@ -66,6 +66,8 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
 
   const shown = [...added.filter((a) => !list?.words.some((w) => same(w.word, a.word))), ...(list?.words ?? [])];
   const n = shown.length + (list?.more ?? 0);
+  /** The person whose list the rows read, when that isn't the reader: the owner on a guest's book. */
+  const whose = me.role === "owner" && list?.person && list.person.id !== me.id ? list.person : null;
 
   useEffect(() => {
     if (focusWord === null) return;
@@ -95,7 +97,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   async function loadFile(file: File, replace: boolean) {
     setLoadError(null);
     try {
-      const result = await api.importWords(file, replace);
+      const result = await (whose ? api.importWords(file, replace, whose.id) : api.importWords(file, replace));
       setLoaded({ file, result });
       announce(copy.words.loaded(result));
       setReload((n) => n + 1);
@@ -120,7 +122,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
         <ul data-words="" ref={rows} className="m-0 list-none p-0">
           {shown.map((w) => (
             <WordRow key={`${bookId}:${w.word}`} item={w} bookId={bookId} engine={engine} voice={voice} pollMs={pollMs}
-              onSaved={saved} announce={announce} />
+              onSaved={saved} announce={announce} whose={whose?.name} />
           ))}
         </ul>
         {list && list.more > 0 ? (
@@ -142,31 +144,35 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
             </CollapsiblePanel>
           </Collapsible>
         ) : null}
-        <div data-words-portable="" className="mt-3">
-          <div className="flex flex-wrap gap-2">
-            <a href={api.wordsExport("csv", bookId)} download className={button.secondary}>{copy.words.download}</a>
-            <FileInput className="w-auto max-w-none" accept=".csv,.pls,.xml,text/csv,application/pls+xml" value={[]}
-              onValueChange={(f) => { if (f[0]) void loadFile(f[0], false); }} onReject={() => setLoadError(copy.words.loadFailed)}>
-              <FileInputTrigger className={button.secondary}>{copy.words.load}</FileInputTrigger>
-            </FileInput>
+        {me.role === "owner" && !list ? null : (
+          <div data-words-portable="" className="mt-3">
+            <div className="flex flex-wrap gap-2">
+              <a href={whose ? api.wordsExport("csv", bookId, whose.id) : api.wordsExport("csv", bookId)} download className={button.secondary}>
+                {whose ? copy.words.downloadFor(whose.name) : copy.words.download}
+              </a>
+              <FileInput className="w-auto max-w-none" accept=".csv,.pls,.xml,text/csv,application/pls+xml" value={[]}
+                onValueChange={(f) => { if (f[0]) void loadFile(f[0], false); }} onReject={() => setLoadError(copy.words.loadFailed)}>
+                <FileInputTrigger className={button.secondary}>{whose ? copy.words.loadFor(whose.name) : copy.words.load}</FileInputTrigger>
+              </FileInput>
+            </div>
+            {loaded ? (
+              <>
+                <p role="status" className="mb-0 mt-2 text-sm text-muted-foreground">{copy.words.loaded(loaded.result)}</p>
+                {loaded.result.refused.length > 0 ? (
+                  <ul className="m-0 mt-1 list-none p-0 text-sm">
+                    {loaded.result.refused.map((r) => <li key={`${r.row}:${r.word}`} className="text-destructive">{copy.words.refusedRow(r.row, r.word, r.reason)}</li>)}
+                  </ul>
+                ) : null}
+                {loaded.result.kept > 0 ? (
+                  <button type="button" className={`${button.quiet} mt-1`} onClick={() => void loadFile(loaded.file, true)}>
+                    {copy.words.replaceKept(loaded.result.kept)}
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            {loadError ? <p role="alert" className="mb-0 mt-2 text-sm text-destructive">{loadError}</p> : null}
           </div>
-          {loaded ? (
-            <>
-              <p role="status" className="mb-0 mt-2 text-sm text-muted-foreground">{copy.words.loaded(loaded.result)}</p>
-              {loaded.result.refused.length > 0 ? (
-                <ul className="m-0 mt-1 list-none p-0 text-sm">
-                  {loaded.result.refused.map((r) => <li key={`${r.row}:${r.word}`} className="text-destructive">{copy.words.refusedRow(r.row, r.word, r.reason)}</li>)}
-                </ul>
-              ) : null}
-              {loaded.result.kept > 0 ? (
-                <button type="button" className={`${button.quiet} mt-1`} onClick={() => void loadFile(loaded.file, true)}>
-                  {copy.words.replaceKept(loaded.result.kept)}
-                </button>
-              ) : null}
-            </>
-          ) : null}
-          {loadError ? <p role="alert" className="mb-0 mt-2 text-sm text-destructive">{loadError}</p> : null}
-        </div>
+        )}
         <p aria-live="polite" className="sr-only">{announced}</p>
       </CollapsiblePanel>
     </Collapsible>

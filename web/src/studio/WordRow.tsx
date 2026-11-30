@@ -49,9 +49,11 @@ export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }
   );
 }
 
-export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef }: {
+export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose }: {
   item: WordItem; bookId: string; engine: string; voice: string; pollMs: number;
   onSaved: (saved: WordSaved) => void; announce: (text: string) => void; boxRef?: Ref<HTMLInputElement>;
+  /** The name of the person whose list "yours" is, when that isn't the reader (the owner on a guest's book). */
+  whose?: string;
 }) {
   const api = useApi();
   const id = useId();
@@ -92,7 +94,8 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
         const out = await api.putWord(bookId, item.word, say, scope);
         stored.current = out.say;
         onSaved(out);
-        const words = [scope === "yours" ? `${copy.words.saved} ${copy.words.allBooks}` : copy.words.saved, ...out.warnings];
+        const books = whose ? copy.words.savedFor(whose) : copy.words.allBooks;
+        const words = [scope === "yours" ? `${copy.words.saved} ${books}` : copy.words.saved, ...out.warnings];
         setNotes(words);
         announce(words[0]!);
         return true;

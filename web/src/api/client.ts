@@ -62,10 +62,12 @@ export interface Api {
   words(bookId: string, engine: string, all?: boolean): Promise<WordList>;
   /** Keeps how a word is said ("" removes it), in the person's own list or the book's. */
   putWord(bookId: string, word: string, say: string, scope: "yours" | "book"): Promise<WordSaved>;
-  /** Where the person's own word list downloads from (an href); the book's language names a PLS file's. */
-  wordsExport(format: "csv" | "pls", bookId?: string): string;
-  /** Loads a CSV or PLS file into the person's list; `replace` takes the file's way for words already there. */
-  importWords(file: File, replace: boolean): Promise<ImportResult>;
+  /** Where the person's own word list downloads from (an href); the book's language names a PLS file's. `person`: the
+   *  owner asks for someone else's list. */
+  wordsExport(format: "csv" | "pls", bookId?: string, person?: string): string;
+  /** Loads a CSV or PLS file into the person's list (`person`: the owner loads into someone else's); `replace` takes
+   *  the file's way for words already there. */
+  importWords(file: File, replace: boolean, person?: string): Promise<ImportResult>;
   /** Asks for one word spoken. Throws Blocked, with the server's problems, when refused; any other refusal is an
    *  ApiFailure with its status (429 when asked too often). */
   clip(body: ClipBody): Promise<ClipState>;
@@ -162,12 +164,13 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     putPronounce: (bid, text) => call(`/books/${id(bid)}/pronounce`, send("PUT", { text })),
     words: (bid, engine, all) => call(`/books/${id(bid)}/words?engine=${id(engine)}${all ? "&all=1" : ""}`),
     putWord: (bid, word, say, scope) => call(`/books/${id(bid)}/words/${id(word)}`, send("PUT", { say, scope })),
-    wordsExport: (format, bid) => `${V2}/words/export?format=${format}${bid ? `&book_id=${id(bid)}` : ""}`,
-    importWords: (file, replace) => {
+    wordsExport: (format, bid, person) =>
+      `${V2}/words/export?format=${format}${bid ? `&book_id=${id(bid)}` : ""}${person ? `&person=${id(person)}` : ""}`,
+    importWords: (file, replace, person) => {
       const form = new FormData();
       form.append("file", file);
       form.append("replace", String(replace));
-      return call("/words/import", { method: "POST", body: form });
+      return call(person ? `/words/import?person=${id(person)}` : "/words/import", { method: "POST", body: form });
     },
     clip: (body) => call("/clips", send("POST", body)),
     clipState: (cid) => call(`/clips/${id(cid)}`),

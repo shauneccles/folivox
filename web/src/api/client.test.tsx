@@ -34,6 +34,13 @@ describe("httpApi word lists", () => {
     expect(form.get("file")).toBe(file);
     expect(form.get("replace")).toBe("true");
   });
+
+  it("the owner names whose list with person, on the download and the load", async () => {
+    const { api, seen } = answering(200, { added: 0, replaced: 0, kept: 0, refused: [] });
+    expect(api.wordsExport("csv", "b1", "p 1")).toBe("/api/v2/words/export?format=csv&book_id=b1&person=p%201");
+    await api.importWords(new File([""], "w.csv"), false, "p 1");
+    expect(seen[0]!.url).toBe("/api/v2/words/import?person=p%201");
+  });
 });
 
 describe("httpApi errors", () => {

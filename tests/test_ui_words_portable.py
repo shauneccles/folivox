@@ -221,6 +221,17 @@ def test_a_guest_has_only_their_own_list_and_the_owner_any(tmp_path):
     assert r.status_code == 400 and r.json() == {"error": words.FORMAT_BAD}
 
 
+def test_the_words_say_whose_list_they_read(tmp_path):
+    app, ann, ann_p = ann_with_list(tmp_path)
+    bid = paste(ann, "Then, as the dark came, we spoke of Ahriman. " * 40)
+    owner = ann.__class__(app, base_url=ann.base_url, follow_redirects=False)
+    want = {"id": ann_p.id, "name": "Ann"}
+    assert owner.get(f"/api/v2/books/{bid}/words", headers=OWNER).json()["person"] == want  # the book's owner
+    assert ann.get(f"/api/v2/books/{bid}/words").json()["person"] == want
+    mine = paste(owner, "Then, as the dark came, we spoke of Ahriman. " * 40, headers=OWNER)
+    assert owner.get(f"/api/v2/books/{mine}/words", headers=OWNER).json()["person"]["id"] == "owner"
+
+
 def test_an_empty_list_exports_a_header_alone_or_an_empty_lexicon(tmp_path):
     app, _ = make(tmp_path)
     bob, _ = guest_client(app, "Bob")

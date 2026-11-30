@@ -221,6 +221,8 @@ export interface WordList {
   lang: string;
   /** What a clip costs with this reader, in dollars; null when that is not known. */
   clip_usd: number | null;
+  /** Whose list a "yours" word is on: the book's owner. Absent from an older server, which counts as the reader's own. */
+  person?: PersonRef;
 }
 
 /** What loading a word list did: the words added, replaced and kept, and the rows that couldn't be read. */

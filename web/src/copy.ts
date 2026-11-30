@@ -183,6 +183,8 @@ export const copy = {
     sayFirst: "Type how to say it first.",
     saved: "Saved.",
     allBooks: "Used for all your books.",
+    /** The owner saving a word on someone else's book: it goes on that person's list. */
+    savedFor: (name: string) => `Used for all of ${name}'s books.`,
     making: "Making…",
     waitFragment: (s: number) => `Waiting for the reader, about ${s} s.`,
     waitLoading: (s: number) => `Getting the reader ready, about ${s} s.`,
@@ -200,7 +202,9 @@ export const copy = {
     showAll: (n: number) => `Show all ${n}`,
     asText: "Edit as text",
     download: "Download my words",
+    downloadFor: (name: string) => `Download ${name}'s words`,
     load: "Load words…",
+    loadFor: (name: string) => `Load words into ${name}'s list`,
     loaded: (r: { added: number; replaced: number; kept: number; refused: unknown[] }) => `Words loaded: ${[
       `${r.added} added`,
       ...(r.replaced ? [`${r.replaced} replaced`] : []),
