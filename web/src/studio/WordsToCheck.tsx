@@ -29,6 +29,8 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   const [reload, setReload] = useState(0);
   /** Words the person added that the server does not list yet (it keeps one only once it has a respelling). */
   const [added, setAdded] = useState<WordItem[]>([]);
+  /** Added words saved so far: a list fetched after the save counts them itself. */
+  const kept = useRef(new Set<string>());
   const [typed, setTyped] = useState("");
   const [announced, setAnnounced] = useState("");
   const [focusWord, setFocusWord] = useState<string | null>(null);
@@ -45,12 +47,18 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   }, []);
   useEffect(() => () => clearTimeout(speak.current), []);
 
-  useEffect(() => { setList(null); setAll(false); setAdded([]); setLoaded(null); setLoadError(null); }, [bookId]);
+  useEffect(() => { setList(null); setAll(false); setAdded([]); kept.current.clear(); setLoaded(null); setLoadError(null); }, [bookId]);
   useEffect(() => {
     let live = true;
     setFailed(false);
+    const saved = new Set(kept.current);
     (all ? api.words(bookId, engine, true) : api.words(bookId, engine)).then(
-      (l) => { if (live) setList(l); },
+      (l) => {
+        if (!live) return;
+        setList(l);
+        setAdded((a) => a.filter((w) => !saved.has(w.word)));
+        saved.forEach((w) => kept.current.delete(w));
+      },
       () => { if (live) setFailed(true); },
     );
     return () => { live = false; };
@@ -72,6 +80,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
     const { warnings: _, ...item } = out; // eslint-disable-line @typescript-eslint/no-unused-vars
     setList((l) => (l ? { ...l, words: l.words.map((w) => (w.word === item.word ? item : w)) } : l));
     setAdded((a) => a.map((w) => (w.word === item.word ? item : w)));
+    if (item.from !== null) kept.current.add(item.word); else kept.current.delete(item.word);
   }
 
   function add() {

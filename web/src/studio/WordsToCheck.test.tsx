@@ -315,6 +315,21 @@ describe("WordsToCheck", () => {
     expect((screen.getByLabelText(copy.words.add) as HTMLInputElement).value).toBe("");
   });
 
+  it("a saved added word is counted once when the server lists it beyond the rows shown", async () => {
+    const words = vi.fn(async () => ({ words: WORDS, more: words.mock.calls.length > 1 ? 14 : 13, lang: "en", clip_usd: 0 }));
+    const api = fake({ words });
+    const view = await open(api, {}, 16);
+    fireEvent.change(screen.getByLabelText(copy.words.add), { target: { value: "Steiner" } });
+    enter(screen.getByLabelText(copy.words.add));
+    type("Steiner", "STY-ner");
+    fireEvent.blur(box("Steiner"));
+    await waitFor(() => expect(api.putWord).toHaveBeenCalled());
+    expect(await screen.findByRole("button", { name: copy.words.headingCount(17) })).toBeTruthy();
+    view.rerender(ui(api, { engine: "openai" }));
+    await waitFor(() => expect(api.words.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Words to check/ }).textContent).toBe(copy.words.headingCount(17)));
+  });
+
   it("a word already there takes the focus to its box, and adds nothing", async () => {
     await open(fake());
     fireEvent.change(screen.getByLabelText(copy.words.add), { target: { value: "golgotha" } });
