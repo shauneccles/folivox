@@ -1,4 +1,5 @@
 import { fireEvent, render as plainRender, screen } from "@testing-library/react";
+import { createColorScheme, createLocalStorage } from "@ui-sdk/core";
 import { Preferences } from "@ui-sdk/react/preferences";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -48,7 +49,8 @@ describe("Header", () => {
     const { unmount } = render(<Header me={GUEST} />);
     fireEvent.click(screen.getByRole("button", { name: copy.scheme.toDark }));
     expect(colorScheme.get().value).toBe("dark");
-    expect(localStorage.getItem("folivox.color-scheme")).not.toBeNull();
+    const reloaded = createColorScheme({ global: true, storage: createLocalStorage("folivox.color-scheme") });
+    expect(reloaded.get().value).toBe("dark");
     unmount();
     render(<Header me={GUEST} />);
     expect(screen.getByRole("button", { name: copy.scheme.toLight })).toBeTruthy();
