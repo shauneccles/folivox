@@ -6,6 +6,7 @@ import type { Entry } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { Failure } from "../shell/Failure";
+import { useTabTitle } from "../shell/useTabTitle";
 import { Progress } from "../shell/Progress";
 import { PILL, pillColours, share } from "../shell/status";
 
@@ -99,6 +100,9 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   const ended = useEnded();
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The chapters being made (0-based indexes, from the layout event) and the one being read now (1-based). */
+  const [layout, setLayout] = useState<number[] | null>(null);
+  const [chapter, setChapter] = useState<number | null>(null);
   const [removing, setRemoving] = useState(false);
   const [started, setStarted] = useState(false);
   const undone = useRef(false);
@@ -119,7 +123,13 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   useEffect(() => {
     if (!running || ended) return;
     return api.events(entry.id, (ev) => {
+      if (ev.type === "layout") {
+        const list = Array.isArray(ev.chapters) ? (ev.chapters as { index?: unknown }[]).map((c) => Number(c.index)) : [];
+        if (list.length > 0 && list.every(Number.isFinite)) setLayout(list);
+        return;
+      }
       if (ev.type !== "progress") return;
+      if (Number.isFinite(Number(ev.chapter))) setChapter(Number(ev.chapter));
       const p = share(ev.done_chars, ev.total_chars);
       if (p !== null) setProgress(p);
     });
@@ -153,6 +163,13 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
     setRemoving(false);
   }
 
+  // Undo puts the row back; the focus was on the Undo button, so it goes to the row instead of dropping to the page.
+  useEffect(() => {
+    if (removing || !undone.current) return;
+    undone.current = false;
+    row.current?.focus();
+  }, [removing]);
+
   async function act(work: () => Promise<void>) {
     setError(null);
     try {
@@ -163,6 +180,8 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   }
 
   const made = progress ?? share(entry.job?.done_chars, entry.job?.total_chars);
+  const position = layout && chapter !== null ? layout.findIndex((i) => i + 1 === chapter) + 1 : 0;
+  useTabTitle(running ? copy.make.tabTitle(made, entry.label) : null);
   const status =
     entry.state === "waiting" ? entry.status ?? copy.make.waiting
     : entry.state === "running" ? copy.make.making(made)
@@ -192,6 +211,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
               {running ? (
                 <div className="min-w-40 flex-1">
                   <Progress label={copy.make.making(null)} value={made ?? undefined} />
+                  {position > 0 ? <p className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">{copy.make.chapterOf(position, layout!.length)}</p> : null}
                 </div>
               ) : null}
               <button type="button" aria-label={copy.make.cancel(entry.label)} className={button.secondarySmall}

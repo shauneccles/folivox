@@ -168,9 +168,9 @@ export const copy = {
     chapters: (n: number) => (n === 1 ? "1 chapter" : `${n} chapters`),
     about: (seconds: number) => {
       const minutes = Math.max(1, Math.round(seconds / 60));
-      if (minutes < 60) return `about ${minutes} min`;
+      if (minutes < 60) return `about ${minutes} min long`;
       const rest = minutes % 60;
-      return `about ${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
+      return `about ${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""} long`;
     },
     free: "free",
     readBy: (voice: string) => `read by ${voice}`,
@@ -182,6 +182,9 @@ export const copy = {
     render: "Make the audiobook",
     done: "Done. It's in Your audiobooks below.",
     makeAgain: "Make it again",
+    keepsGoing: "You can close this page; it keeps going.",
+    chapterOf: (n: number, of: number) => `Chapter ${n} of ${of}`,
+    tabTitle: (percent: number | null, label: string) => (percent === null ? `Making ${label} · Folivox` : `${percent}% · ${label} · Folivox`),
     /** The tick's words name what each paid action costs; undefined: not known yet, null: no price published. */
     confirmCost: (preview: number | null | undefined, render: number | null | undefined) => {
       const price = (usd: number | null) => (usd === null ? "an unknown amount" : `about $${usd.toFixed(2)}`);

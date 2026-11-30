@@ -57,7 +57,7 @@ function studio(extra: Partial<Api> = {}): Api {
   } as unknown as Partial<Api>);
 }
 
-const MAKE_FOLDED = "Make it: 2 chapters · about 1 min · free · read by Bella. Change";
+const MAKE_FOLDED = "Make it: 2 chapters · about 1 min long · free · read by Bella. Change";
 
 const job = (over: Partial<Entry>): Entry => ({
   id: "e1", pid: "g1", kind: "render", label: "Moby", book_id: "b1", created: 0, state: "done", job_id: null, error: null,

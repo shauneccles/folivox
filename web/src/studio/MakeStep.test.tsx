@@ -5,7 +5,7 @@ import { ApiFailure, ApiProvider, Blocked, Unauthorized, type Api } from "../api
 import type { Book, EngineCaps, Entry, JobEvent, Me, PlanBody, Problem, Voice } from "../api/types";
 import { copy } from "../copy";
 import { button as styles } from "../shell/buttons";
-import { MakeStep } from "./MakeStep";
+import { MakeStep, samePlan } from "./MakeStep";
 
 const COSY: EngineCaps = {
   name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded", "designed", "public"],
@@ -135,7 +135,7 @@ describe("MakeStep", () => {
 
   it("free local summary shows \"free\"; paid shows \"$\" and cost tick problem", async () => {
     const view = make(fake());
-    expect(await screen.findByText("2 chapters · about 34 min · free · read by Bella")).toBeTruthy();
+    expect(await screen.findByText("2 chapters · about 34 min long · free · read by Bella")).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: /pay/ })).toBeNull();
     view.unmount();
 
@@ -143,7 +143,7 @@ describe("MakeStep", () => {
     const paid = make(fake({ preflight: async () => ({ problems: [tick], estimate: { seconds: 2040, usd: 0.4 } }) }), {
       me: { ...GUEST, engines: [ONLINE] }, engine: "openai", voice: "alloy", voiceName: "Alloy",
     });
-    expect(await screen.findByText("2 chapters · about 34 min · about $0.40 · read by Alloy")).toBeTruthy();
+    expect(await screen.findByText("2 chapters · about 34 min long · about $0.40 · read by Alloy")).toBeTruthy();
     expect(screen.getByText(tick.message)).toBeTruthy(); // a blocker, listed with the rest
     expect(screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4, 0.4) }).getAttribute("aria-checked")).toBe("false");
     expect(button(copy.make.render).disabled).toBe(true);
@@ -153,7 +153,7 @@ describe("MakeStep", () => {
     make(fake({ preflight: async () => ({ problems: [unknown], estimate: { seconds: 2040, usd: null } }) }), {
       me: { ...GUEST, engines: [ONLINE] }, engine: "openai", voice: "alloy", voiceName: "Alloy",
     });
-    expect(await screen.findByText("2 chapters · about 34 min · price unknown · read by Alloy")).toBeTruthy();
+    expect(await screen.findByText("2 chapters · about 34 min long · price unknown · read by Alloy")).toBeTruthy();
     expect(screen.queryByText(/\$0\.00/)).toBeNull();
   });
 
@@ -217,25 +217,25 @@ describe("MakeStep", () => {
       ? Promise.resolve({ problems: [], estimate: FREE })
       : new Promise<{ problems: Problem[]; estimate: typeof FREE }>((r) => { releases.push(r); })));
     const view = make(fake({ preflight }), { chapters: [1, 2] });
-    expect(await screen.findByText("2 chapters · about 34 min · free · read by Bella")).toBeTruthy();
+    expect(await screen.findByText("2 chapters · about 34 min long · free · read by Bella")).toBeTruthy();
     view.again({ chapters: [1] });
     await waitFor(() => expect(calls).toBeGreaterThan(2));
     expect(screen.queryByText(/^1 chapter ·/)).toBeNull();
-    expect(screen.getByText("2 chapters · about 34 min · free · read by Bella")).toBeTruthy();
+    expect(screen.getByText("2 chapters · about 34 min long · free · read by Bella")).toBeTruthy();
     for (const release of releases) release({ problems: [], estimate: { seconds: 1000, usd: 0 } });
-    expect(await screen.findByText("1 chapter · about 17 min · free · read by Bella")).toBeTruthy();
+    expect(await screen.findByText("1 chapter · about 17 min long · free · read by Bella")).toBeTruthy();
   });
 
   it("queued entry shows position text", async () => {
     const jobs = async () => [
-      entry({ id: "e1", label: "Moby", position: 1, status: "Waiting for another job" }),
+      entry({ id: "e1", label: "Moby", position: 1, status: "Next in line" }),
       entry({ id: "e2", label: "Emma", position: 2, status: "2nd in line" }),
       entry({ id: "p9", kind: "preview", label: "Moby", position: 3, status: "3rd in line" }),
     ];
     const events = vi.fn(() => () => {});
     make(fake({ jobs, events }));
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });
-    expect(await within(list).findByText("Waiting for another job")).toBeTruthy();
+    expect(await within(list).findByText("Next in line")).toBeTruthy();
     expect(within(list).getByText("2nd in line")).toBeTruthy();
     expect(within(list).queryByText("3rd in line")).toBeNull(); // a preview is not an audiobook
     expect(events).not.toHaveBeenCalled(); // a waiting entry has no events yet
@@ -393,7 +393,7 @@ describe("MakeStep", () => {
   });
 
   it("preview player labels the voice it was made with after the voice changed", async () => {
-    let preview: Entry = entry({ id: "p1", kind: "preview", status: "Waiting for another job", position: 1 });
+    let preview: Entry = entry({ id: "p1", kind: "preview", status: "Next in line", position: 1 });
     let answer: (e: Entry) => void = () => {};
     const submitJob = vi.fn((_p: PlanBody) => new Promise<Entry>((r) => { answer = r; }));
     const listed: Entry[] = [];
@@ -536,7 +536,7 @@ describe("MakeStep", () => {
     await waitFor(() => expect(button(copy.make.preview).disabled).toBe(false));
     expect(button(copy.make.render).disabled).toBe(true);
     expect(preflight.mock.calls.map(([p]) => p.kind).sort()).toEqual(["preview", "render"]); // one each, after one change
-    expect(screen.getByText("2 chapters · about 34 min · about $3.00 · read by Alloy")).toBeTruthy(); // the render's
+    expect(screen.getByText("2 chapters · about 34 min long · about $3.00 · read by Alloy")).toBeTruthy(); // the render's
   });
 
   it("a preview's blocking problem is never shown as the render's note", async () => {
@@ -1030,13 +1030,13 @@ describe("Studio", () => {
       : [voice("bella", "Bella")]);
     render(<ApiProvider api={api}><App /></ApiProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
-    expect(await screen.findByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min · free · read by Bella") })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min long · free · read by Bella") })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: copy.voice.change }));
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
     fireEvent.click(await screen.findByRole("option", { name: "Fish S2 Pro", hidden: true }));
     await screen.findByText(copy.voice.noneOwnOnly("Fish S2 Pro")); // Fish's list is in: none of its voices can be used
     await pause(100);
-    expect(screen.getByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min · free") })).toBeTruthy();
+    expect(screen.getByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min long · free") })).toBeTruthy();
     expect(screen.queryByText(/read by/)).toBeNull();
   });
 
@@ -1045,7 +1045,7 @@ describe("Studio", () => {
     (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [voice("k", "English female · Kalynda (LibriVox)")];
     render(<ApiProvider api={api}><App /></ApiProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
-    expect(await screen.findByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min · free · read by Kalynda") })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min long · free · read by Kalynda") })).toBeTruthy();
   });
 
   it("the open book is remembered for this person and opened again on load", async () => {
@@ -1164,7 +1164,7 @@ describe("Studio", () => {
     // the theme, Book's summary, the voices with their samples, More voices…, Make your own voice, Make it's summary
     const names = reachable();
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
-    expect(names, names.join("\n")).toContain(`button "${copy.make.heading}: 2 chapters · about 34 min · free · read by Bella. Change"`);
+    expect(names, names.join("\n")).toContain(`button "${copy.make.heading}: 2 chapters · about 34 min long · free · read by Bella. Change"`);
     expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull(); // in the Book menu
   });
 
@@ -1367,5 +1367,152 @@ describe("MakeStep, once the render is done", () => {
     await waitFor(() => expect(button(copy.make.makeAgain).disabled).toBe(false));
     fireEvent.click(button(copy.make.makeAgain));
     await waitFor(() => expect(submitJob).toHaveBeenCalledWith(expect.objectContaining({ kind: "render" })));
+  });
+});
+
+describe("MakeStep, making and its status", () => {
+  const plan = { chapters: [1, 2], engine: "cosyvoice3", voice: "bella", options: {} };
+  const waiting = (over: Partial<Entry> = {}) => entry({ plan, status: "Next in line", position: 1, ...over });
+  const library = async () => screen.findByRole("region", { name: copy.make.audiobooks });
+
+  function stubScroll() {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    return () => { Element.prototype.scrollIntoView = original; };
+  }
+
+  it("a second Make while the same plan waits brings its row into view instead of queuing it", async () => {
+    const restore = stubScroll();
+    let listed: Entry[] = [];
+    const submitJob = vi.fn(async () => { listed = [waiting()]; return waiting(); });
+    make(fake({ submitJob, jobs: async () => listed }));
+    await enabled();
+    fireEvent.click(button(copy.make.render));
+    await waitFor(() => expect(submitJob).toHaveBeenCalledTimes(1));
+    const list = await library();
+    const row = (await within(list).findByText("Moby")).closest("li")!;
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    await pause(POLL * 3);
+    button(copy.make.render).focus();
+    expect(document.activeElement).not.toBe(row);
+    fireEvent.click(button(copy.make.render));
+    expect(document.activeElement).toBe(row);
+    expect(submitJob).toHaveBeenCalledTimes(1);
+    restore();
+  });
+
+  it("another plan is queued as usual", async () => {
+    const restore = stubScroll();
+    const submitJob = vi.fn(async () => waiting());
+    const view = make(fake({ submitJob, jobs: async () => [waiting()] }));
+    await within(await library()).findByText("Moby");
+    await enabled();
+    view.again({ voice: "adam", voiceName: "Adam" });
+    await enabled();
+    fireEvent.click(button(copy.make.render));
+    await waitFor(() => expect(submitJob).toHaveBeenCalledTimes(1));
+    restore();
+  });
+
+  it("a done render with the same plan is made again, not skipped", async () => {
+    const submitJob = vi.fn(async () => waiting({ id: "e2" }));
+    make(fake({ submitJob, jobs: async () => [waiting({ state: "done", job_id: "j1" })] }));
+    await screen.findByText(copy.make.done);
+    await waitFor(() => expect(button(copy.make.makeAgain).disabled).toBe(false));
+    fireEvent.click(button(copy.make.makeAgain));
+    await waitFor(() => expect(submitJob).toHaveBeenCalledTimes(1));
+  });
+
+  it("the plan line says how long the audiobook will be", async () => {
+    expect(copy.make.about(2040)).toBe("about 34 min long");
+    expect(copy.make.about(3900)).toBe("about 1 h 5 min long");
+    make(fake());
+    expect(await screen.findByText("2 chapters · about 34 min long · free · read by Bella")).toBeTruthy();
+  });
+
+  it("samePlan compares reader, voice, sorted chapters and key-sorted options", () => {
+    const now = { chapters: [2, 1], engine: "cosyvoice3", voice: "bella", options: { b: 1, a: 2 } };
+    expect(samePlan({ ...plan, options: { a: 2, b: 1 } }, now)).toBe(true);
+    expect(samePlan({ ...plan, options: { a: 2 } }, now)).toBe(false);
+    expect(samePlan({ ...plan, voice: "adam", options: { a: 2, b: 1 } }, now)).toBe(false);
+    expect(samePlan(null, now)).toBe(false);
+    expect(samePlan(undefined, now)).toBe(false);
+  });
+
+  it("while a book is being made, the page says it can be closed", async () => {
+    let listed: Entry[] = [waiting()];
+    make(fake({ jobs: async () => listed }));
+    expect(await screen.findByText(copy.make.keepsGoing)).toBeTruthy();
+    listed = [waiting({ state: "done", job_id: "j1" })];
+    await waitFor(() => expect(screen.queryByText(copy.make.keepsGoing)).toBeNull());
+  });
+
+  it("a running row says which chapter, from the layout and progress events", async () => {
+    let send: (e: JobEvent) => void = () => {};
+    make(fake({ jobs: async () => [entry({ state: "running", job_id: "j1" })], events: (_id: string, on: (e: JobEvent) => void) => { send = on; return () => {}; } }));
+    const list = await library();
+    await within(list).findByText(copy.make.making(null));
+    expect(within(list).queryByText(/^Chapter /)).toBeNull();
+    send({ type: "layout", chapters: [{ index: 0 }, { index: 3 }, { index: 4 }, { index: 7 }] });
+    expect(within(list).queryByText(/^Chapter /)).toBeNull(); // not until progress names the chapter
+    send({ type: "progress", chapter: 4, done_chars: 10, total_chars: 40 });
+    expect(await within(list).findByText(copy.make.chapterOf(2, 4))).toBeTruthy();
+  });
+
+  describe("the tab title", () => {
+    afterEach(() => { document.title = copy.title; });
+
+    function running() {
+      let state: Entry = entry({ state: "running", job_id: "j1" });
+      let send: (e: JobEvent) => void = () => {};
+      const view = make(fake({ jobs: async () => [state], events: (_id: string, on: (e: JobEvent) => void) => { send = on; return () => {}; } }));
+      return { view, send: (e: JobEvent) => send(e), end: (next: Partial<Entry>) => { state = { ...state, ...next }; } };
+    }
+
+    it("shows progress while a book is made, and goes back after it", async () => {
+      const r = running();
+      await waitFor(() => expect(document.title).toBe(copy.make.tabTitle(null, "Moby")));
+      r.send({ type: "progress", done_chars: 42, total_chars: 100 });
+      await waitFor(() => expect(document.title).toBe(copy.make.tabTitle(42, "Moby")));
+      r.end({ state: "done" });
+      await waitFor(() => expect(document.title).toBe(copy.title));
+    });
+
+    it("goes back when the render fails", async () => {
+      const r = running();
+      await waitFor(() => expect(document.title).toBe(copy.make.tabTitle(null, "Moby")));
+      r.end({ state: "error", error: "boom" });
+      await waitFor(() => expect(document.title).toBe(copy.title));
+    });
+
+    it("goes back when the page goes while it is running", async () => {
+      const r = running();
+      await waitFor(() => expect(document.title).toBe(copy.make.tabTitle(null, "Moby")));
+      r.send({ type: "progress", done_chars: 42, total_chars: 100 });
+      await waitFor(() => expect(document.title).toBe(copy.make.tabTitle(42, "Moby")));
+      r.view.unmount();
+      expect(document.title).toBe(copy.title);
+    });
+
+    it("is left alone when nothing is running", async () => {
+      document.title = "Somewhere else";
+      make(fake({ jobs: async () => [waiting({ state: "done", job_id: "j1" })] }));
+      await screen.findByText(copy.make.done);
+      await pause(POLL * 3);
+      expect(document.title).toBe("Somewhere else");
+    });
+  });
+
+  it("after Undo the focus returns to the row", async () => {
+    make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1" })] }), { undoMs: 60_000 });
+    const list = await library();
+    await within(list).findByRole("link", { name: copy.make.download("Moby", false) });
+    fireEvent.click(screen.getByRole("button", { name: copy.make.moreFor("Moby") }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.make.removeText, hidden: true }));
+    const undo = await within(list).findByRole("button", { name: copy.make.undoFor("Moby") });
+    await waitFor(() => expect(document.activeElement).toBe(undo));
+    fireEvent.click(undo);
+    await within(list).findByRole("link", { name: copy.make.download("Moby", false) });
+    expect(document.activeElement).toBe(within(list).getByRole("listitem"));
   });
 });

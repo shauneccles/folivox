@@ -50,6 +50,15 @@ function summary(chapters: number, estimate: Estimate, paid: boolean, voiceName:
     .join(" · ");
 }
 
+/** Whether a render asked as `asked` is the plan now on the page: same reader and voice, the same chapters and options. */
+export function samePlan(asked: Entry["plan"], now: { chapters: number[]; engine: string; voice: string; options: Record<string, unknown> }): boolean {
+  if (!asked) return false;
+  const sorted = (c: number[]) => JSON.stringify([...c].sort((a, b) => a - b));
+  const opts = (o: Record<string, unknown>) => JSON.stringify(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  return asked.engine === now.engine && asked.voice === now.voice && sorted(asked.chapters) === sorted(now.chapters)
+    && opts(asked.options ?? {}) === opts(now.options);
+}
+
 /** The checks' own words that a new check may change: one that couldn't run, a studio too busy for now. */
 const RECHECK = new Set(["preflight_failed", "memory"]);
 /** Problems about the voice, which the voice step says itself while its list couldn't be loaded. */
@@ -194,6 +203,14 @@ export function MakeStep({
   const made = latest?.state === "done" && !!asked && asked.engine === engine && asked.voice === voice
     && JSON.stringify([...asked.chapters].sort((a, b) => a - b)) === JSON.stringify([...chapters].sort((a, b) => a - b));
 
+  /** Make while this same plan is already waiting or running goes to its row instead of queuing it again. */
+  function make() {
+    const same = entries.find((e) => e.kind === "render" && LIVE.has(e.state) && e.book_id === bookId
+      && samePlan(e.plan, { chapters, engine, voice, options }));
+    if (same) focusOn(same.id);
+    else start("render");
+  }
+
   const line = plan !== null && estimate ? summary(renderCheck.asked?.chapters.length ?? chapters.length, estimate, !!caps?.paid, voiceName) : null;
   return (
     <>
@@ -214,8 +231,11 @@ export function MakeStep({
         {made ? <p role="status">{copy.make.done}</p> : null}
         <div className="mt-3.5 flex flex-wrap gap-2.5">
           <button type="button" className={`${button.secondary} flex-1 basis-48`} disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
-          <button type="button" className={`${made ? button.quiet : button.primary} flex-1 basis-48`} disabled={renderOff} onClick={() => start("render")}>{made ? copy.make.makeAgain : copy.make.render}</button>
+          <button type="button" className={`${made ? button.quiet : button.primary} flex-1 basis-48`} disabled={renderOff} onClick={make}>{made ? copy.make.makeAgain : copy.make.render}</button>
         </div>
+        {entries.some((e) => e.kind === "render" && LIVE.has(e.state)) ? (
+          <p className="text-sm text-muted-foreground">{copy.make.keepsGoing}</p>
+        ) : null}
         {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
       </StepCard>
       <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusRow} owner={owner} undoMs={undoMs}
