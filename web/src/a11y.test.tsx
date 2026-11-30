@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { App } from "./App";
 import { ApiProvider, type Api } from "./api/client";
 import type { Book, EngineCaps, Me, Template, Voice } from "./api/types";
@@ -101,6 +101,8 @@ async function studio(me: Me) {
   await screen.findByRole("checkbox", { name: copy.book.allChapters });
 }
 
+afterEach(() => { window.location.hash = ""; });
+
 const RAW_COLOUR = /#[0-9a-f]{3,6}|rgb\(/i;
 
 /** Every element whose inline style carries a hard-coded colour; colour comes from tokens. */
@@ -121,7 +123,6 @@ describe("colour comes from tokens", () => {
     render(<ApiProvider api={fake(OWNER)}><App /></ApiProvider>);
     await screen.findByRole("button", { name: copy.people.invite });
     expect(rawColours()).toEqual([]);
-    window.location.hash = "";
   });
 });
 
@@ -156,7 +157,6 @@ describe("accessibility", () => {
     const dialog = await openedDialog(copy.people.inviteHeading);
     everyInputIsNamed();
     await markedModalAndEscapeCloses(dialog);
-    window.location.hash = "";
   });
 
   it("PersonEditor names every input, keeps its engines in a named group, is modal and closes on Escape", async () => {
@@ -168,6 +168,5 @@ describe("accessibility", () => {
     expect(within(dialog).getByRole("group", { name: copy.people.editorEngines, hidden: true })).toBeTruthy();
     everyInputIsNamed();
     await markedModalAndEscapeCloses(dialog);
-    window.location.hash = "";
   });
 });
