@@ -121,6 +121,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--voice", help="a voice the owner recorded (see --list-voices)")
     ap.add_argument("--engines", default="fish-s2,cosyvoice3,fish-drama3")
+    ap.add_argument("--free-mib", type=int, default=FREE_MIB,
+                    help="the most GPU memory (MiB) that may be in use before the run, e.g. a busy desktop")
     ap.add_argument("--list-voices", action="store_true")
     a = ap.parse_args()
     if a.list_voices:
@@ -131,7 +133,7 @@ def main() -> None:
     print("audio.cpp", release, "·", native_setup.version_text(native_setup.server_path()))
     if release != "v0.9.4":
         raise SystemExit(f"The image pins {release}, not v0.9.4: this spike measures v0.9.4 only.")
-    if gpu_mib() > FREE_MIB:
+    if gpu_mib() > a.free_mib:
         raise SystemExit("The GPU is in use: stop the studio (or wait for its render) first.")
     v = catalog.find(a.voice or "")
     if v is None:
@@ -152,6 +154,7 @@ def main() -> None:
               f"server alive after: {'yes' if r['alive'] else 'no'} · verdict {r['verdict']}")
     share = max((r["verdict"] for r in results), key=RANK.__getitem__)
     print("\nSHARE", share)
+    print("SHARE_BY " + json.dumps({r["family"]: r["verdict"] for r in results}))
     print("RESULT " + json.dumps({"release": release, "share": share, "engines": results}))
 
 

@@ -2,9 +2,10 @@
 
 Measured 2026-12-01 on audio.cpp v0.9.4, an RTX 3080 Ti with 12 GB of which about 2.9 GB was in use by the desktop
 during the run. Fish S2 and CosyVoice 3 queue a clip behind a running fragment, in order, and the server stays up;
-Drama 3's memory peak (12,044 MiB) was too close to the card's 12 GB and its clips waited 80 to 235 s, so its clips never touch a
-render's server. Run the spike again after an audio.cpp upgrade (it prints SHARE_BY and RESULT lines) and replace
-SHARE_BY and TIMINGS from them. The run's output is in docs/superpowers/sdd/2026-11-30-words-to-check/.
+Drama 3's memory peak (12,044 MiB) was too close to the card's 12 GB and its clips waited 80 to 235 s, so its
+clips never touch a render's server. Run the spike again after an audio.cpp upgrade (it prints SHARE_BY and RESULT
+lines) and replace SHARE_BY and TIMINGS from them. The run's output is in
+docs/superpowers/sdd/2026-11-30-words-to-check/.
 """
 from dataclasses import dataclass
 from typing import Literal
