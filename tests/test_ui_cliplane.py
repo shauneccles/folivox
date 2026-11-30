@@ -675,3 +675,36 @@ def test_a_job_waiting_to_start_is_not_held_back_by_new_clips(studio, monkeypatc
     assert later[2].state == "waiting"
     studio.busy = False
     assert later[2].done.wait(5)
+
+
+# -- sharing is decided per reader family (clip_facts.SHARE_BY) -----------------------------------------------------
+
+def _item(family, spec=SPEC):
+    return types.SimpleNamespace(prep=types.SimpleNamespace(spec=spec, family=family), online=False)
+
+
+@pytest.mark.parametrize("family,expect", [("fish_audio", "render_server"), ("cosyvoice3", "render_server"),
+                                           ("fish_drama3", "wait_other"), ("unmeasured", "wait_other")])
+def test_a_clip_during_a_render_goes_by_its_family(studio, monkeypatch, family, expect):
+    monkeypatch.setattr(native, "lookup", lambda key: object())
+    lane = studio.lane(share=None)
+    studio.busy = True
+    assert lane._route_now(_item(family)) == expect
+
+
+def test_an_explicit_share_overrides_every_family(studio, monkeypatch):
+    monkeypatch.setattr(native, "lookup", lambda key: object())
+    lane = studio.lane(share="never")
+    studio.busy = True
+    assert lane._route_now(_item("fish_audio")) == "wait_other"
+
+
+def test_the_estimate_for_a_shared_render_uses_the_family_s_fragment_time(studio, monkeypatch):
+    monkeypatch.setattr(native, "lookup", lambda key: object())
+    lane = studio.lane(share=None, timings=cliplane.clip_facts.TIMINGS)
+    studio.busy = True
+    clip, prep = studio.make(lane, studio.req())
+    item = _item("fish_audio")
+    item.clip = types.SimpleNamespace(pid="p", reason=None, seconds=None)
+    lane._describe(item, "render_server", queued=False)
+    assert (item.clip.reason, item.clip.seconds) == ("fragment", round(15.3 + 0.6))

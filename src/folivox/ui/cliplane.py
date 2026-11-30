@@ -1,7 +1,7 @@
 """The clip lane: a word spoken on its own, outside the render queue.
 
 A clip is made on the native server that already holds the model: the render's server while a render runs (only
-when clip_facts.SHARE says that is safe), the lane's own server when the GPU is idle, a PyTorch child process when
+when clip_facts.share_for says that is safe), the lane's own server when the GPU is idle, a PyTorch child process when
 the reader has no server, or the provider for a paid reader. A clip never loads a second copy of a model beside a
 render's: it waits for the render instead. Before any job starts, ``ClipLane.handoff`` makes the local clips
 waiting at that moment (for HANDOFF_FOR seconds at most), then gives the GPU back.
@@ -160,11 +160,12 @@ def _message(e: Exception) -> str:
 
 
 class ClipLane:
-    def __init__(self, data_dir: Path, manager, *, share: str = clip_facts.SHARE,
+    def __init__(self, data_dir: Path, manager, *, share: str | None = None,
                  timings: dict = clip_facts.TIMINGS,
                  synth: Callable[[ClipRequest, ClipText], tuple[np.ndarray, int, float]] | None = None,
                  clock: Callable[[], float] = time.monotonic):
-        self.data_dir, self.manager, self.share, self.timings = Path(data_dir), manager, share, timings
+        self.data_dir, self.manager, self.timings = Path(data_dir), manager, timings
+        self.share = share  # None: each family's own (clip_facts.share_for); a value overrides every family (tests)
         self._synth, self._clock = synth, clock
         self.cache = ClipCache(self.data_dir / "clips")
         self.on_start: Callable[[Clip], None] = lambda clip: None
@@ -287,6 +288,9 @@ class ClipLane:
                 del self._clips[cid]
 
     # -- how long, and why -------------------------------------------------------------------------------------------
+    def _share(self, family: str | None) -> str:
+        return clip_facts.share_for(family) if self.share is None else self.share
+
     def _timing(self, family: str | None) -> clip_facts.Timing:
         return self.timings.get(family) or clip_facts.DEFAULT
 
@@ -335,9 +339,10 @@ class ClipLane:
     def _route_now(self, item: _Item) -> Route:
         spec = item.prep.spec
         busy = bool(self.manager.busy())
-        registered = (spec is not None and busy and not item.online and self.share != "never"
+        registered = (spec is not None and busy and not item.online
+                      and self._share(item.prep.family) != "never"
                       and native.lookup(native.spec_key(spec)) is not None)
-        return route(spec, item.online, busy, registered, self.share)
+        return route(spec, item.online, busy, registered, self._share(item.prep.family))
 
     # -- the worker -------------------------------------------------------------------------------------------------
     def _run(self) -> None:
@@ -511,7 +516,7 @@ class ClipLane:
             entry = native.lookup(native.spec_key(spec))
             if entry is None:
                 raise _Reroute
-            audio, sr = self._send_to_render(lambda: send(native.Remote(entry, spec.family)))
+            audio, sr = self._send_to_render(lambda: send(native.Remote(entry, spec.family)), spec.family)
             return audio, sr, 0.0
         for attempt in (0, 1):
             server = native.acquire(spec)
@@ -529,9 +534,9 @@ class ClipLane:
             return audio, sr, 0.0
         raise AssertionError("unreachable")
 
-    def _send_to_render(self, call):
+    def _send_to_render(self, call, family: str | None = None):
         """A request to the render's own server, which may be busy with a fragment: how that is handled is
-        clip_facts.SHARE (measured on the real server)."""
+        clip_facts.share_for(family) (measured on the real server)."""
         began = self._clock()
         while True:
             try:
@@ -539,7 +544,7 @@ class ClipLane:
             except native.ServerGone:
                 raise _Reroute from None
             except native.Refused as e:
-                if self.share != "retry" or e.status not in RETRYABLE:
+                if self._share(family) != "retry" or e.status not in RETRYABLE:
                     raise
                 if self._clock() - began >= BUSY_GIVE_UP:
                     raise ClipError(BUSY) from None
