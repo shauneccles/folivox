@@ -168,7 +168,7 @@ export function People() {
       )}
 
       <section aria-labelledby="template-heading" className="mt-6 rounded-xl border border-border bg-card p-4">
-        <h2 id="template-heading" className="m-0 font-serif text-lg font-medium text-muted-foreground">{copy.people.templateHeading}</h2>
+        <h2 id="template-heading" className="m-0 font-serif text-lg font-medium">{copy.people.templateHeading}</h2>
         <p className="mb-4 mt-1 text-sm text-muted-foreground">{copy.people.templateNote}</p>
         {template ? (
           <PersonEditor engines={engines} personId={null} value={template} onSave={async (s) => { setTemplate(await api.putTemplate(s)); }} />

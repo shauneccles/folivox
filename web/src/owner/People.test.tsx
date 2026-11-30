@@ -85,8 +85,15 @@ describe("People", () => {
   it("the heading counts everyone, the owner first, then the newest", async () => {
     page(fake({ people: async () => [person({ id: "a", name: "A", created: 5 }), person({ id: "b", name: "B", created: 9 }), { ...OWNER_ROW, created: 1 }] }));
     expect(await screen.findByRole("heading", { name: "People · 3" })).toBeTruthy();
-    const names = screen.getAllByRole("rowheader").map((h) => h.textContent);
-    expect(names.map((n) => n?.replace(/^[A-Z]/, "").split(" (")[0])).toEqual(["Olly", "B", "A"]);
+    const names = screen.getAllByRole("rowheader").map((h) => h.querySelector(":scope > span:last-child")?.textContent);
+    expect(names).toEqual([`Olly (${copy.people.owner})`, "B", "A"]);
+  });
+
+  it("both owner section headings are in the foreground colour", async () => {
+    page(fake());
+    for (const name of [copy.people.yourVoices, copy.people.templateHeading]) {
+      expect((await screen.findByRole("heading", { name })).className).not.toContain("text-muted-foreground");
+    }
   });
 
   it("the person just invited is highlighted", async () => {
@@ -115,7 +122,6 @@ describe("People", () => {
     const writeText = vi.fn(async () => {});
     const share = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    vi.stubGlobal("share", undefined);
     Object.defineProperty(navigator, "share", { value: share, configurable: true });
     const invite = vi.fn(async (name: string) => ({ person: person({ id: "g2", name }), link: "https://studio/in/abc" }));
     page(fake({ invite }));
