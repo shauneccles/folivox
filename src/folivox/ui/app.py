@@ -489,9 +489,14 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.manager.on_done = job_done
     state.queue = JobQueue(state.manager, state.data_dir / "queue.json")  # its worker starts with the server
     extra_done.append(state.queue.job_done)
-    # money held by a job that died with the server goes back; the restored entries (waiting, and the renders that
-    # were running and resume) keep theirs
-    state.ledger.reap(keep={e.payload["rid"] for e in state.queue.entries(None) if e.payload.get("rid")})
+    # money held by a job that died with the server goes back, and an ended render that never settled (the server
+    # died before, or the settle failed) settles now at what it recorded; only the waiting entries (the renders that
+    # were running come back waiting, and resume) keep theirs
+    for e in state.queue.entries(None):
+        if e.state != "waiting" and e.payload.get("rid") and e.spent_usd > 0:
+            state.ledger.settle(e.payload["rid"], e.spent_usd)
+    state.ledger.reap(keep={e.payload["rid"] for e in state.queue.entries(None)
+                            if e.state == "waiting" and e.payload.get("rid")})
 
     def audio_record(book_id: str) -> tuple[dict | None, Path | None]:
         rec = library_read().get(Path(book_id).name, {}).get("output")

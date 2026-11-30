@@ -722,3 +722,35 @@ def test_a_finished_render_is_not_called_missing_before_its_output_is_recorded(s
     entry.payload["output"] = rec
     job.result = result  # the record arrives: the next poll must not repeat the earlier answer
     assert studio.entry(ann, a["id"])["missing"] is False
+
+
+def test_an_ended_render_whose_money_never_settled_holds_nothing_after_a_restart(studio, monkeypatch):
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    studio.renders.spend = []  # the run reported no spend
+
+    def full_disk(rid, usd):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(studio.ui.ledger, "settle", full_disk)
+    studio.renders.go.set()
+    e = studio.queued(ann, **paid())
+    until(lambda: studio.state_of(ann, e["id"]) == "done")
+    assert [r["usd"] for r in studio.ui.ledger.open_reservations()] == [PAID_USD]
+    assert studio.ui.ledger.left(ann_p) == pytest.approx(4.5)
+    restarted(studio)
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.left(ann_p) == pytest.approx(5.0)
+    assert studio.ui.queue.get(e["id"]).state == "done"  # the book itself is kept
+
+
+def test_an_ended_render_left_unsettled_is_charged_what_it_recorded_at_the_next_start(studio, monkeypatch):
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    monkeypatch.setattr(studio.ui.ledger, "settle", lambda rid, usd: (_ for _ in ()).throw(OSError("disk full")))
+    studio.renders.go.set()
+    e = studio.queued(ann, **paid())
+    until(lambda: studio.state_of(ann, e["id"]) == "done")
+    assert studio.ui.ledger.open_reservations() != []
+    restarted(studio)
+    assert studio.ui.ledger.open_reservations() == []
+    assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.12)  # what the run spent, not the hold
+    assert studio.ui.ledger.left(ann_p) == pytest.approx(5.0 - 0.12)
