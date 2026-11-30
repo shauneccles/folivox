@@ -14,6 +14,15 @@ describe("Failure", () => {
     expect(plainFailure("boom")).toBe(copy.failure.unknown);
   });
 
+  it("a bad key is read from an HTTP status, not from any 401 or 403 in the text", () => {
+    for (const raw of ["HTTP 401 Unauthorized", "Error code: 401 - invalid api key", "status 403", "HTTP/1.1 403", "status code 401"]) {
+      expect(plainFailure(raw)).toBe(copy.failure.noKey);
+    }
+    for (const raw of ["Syntax error on line 401", "Wrote 403 chunks before the disk filled"]) {
+      expect(plainFailure(raw)).toBe(copy.failure.unknown);
+    }
+  });
+
   it("the owner gets the raw text only under Details", () => {
     const { container } = render(<Failure raw={SHOT_06} owner />);
     expect(screen.getByText(copy.failure.nativeMissing)).toBeTruthy();

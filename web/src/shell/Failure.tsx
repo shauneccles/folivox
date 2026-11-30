@@ -4,7 +4,8 @@ import { copy } from "../copy";
 const CAUSES: [RegExp, string][] = [
   [/native (runtime|engine).*not installed/i, copy.failure.nativeMissing],
   [/out of memory|OutOfMemoryError/i, copy.failure.outOfMemory],
-  [/api key|\b40[13]\b|unauthori[sz]ed|forbidden/i, copy.failure.noKey],
+  // a status only after HTTP, status or code: "line 401" or "403 chunks" is no key trouble
+  [/api key|\b(?:HTTP(?:\/[\d.]+)?|status(?: code)?|code)[\s:=]*40[13]\b|unauthori[sz]ed|forbidden/i, copy.failure.noKey],
   [/rate limit|quota|credits|\b429\b|too many requests/i, copy.failure.busy],
 ];
 
