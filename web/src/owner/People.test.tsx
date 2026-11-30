@@ -96,6 +96,13 @@ describe("People", () => {
     }
   });
 
+  it("the heading has no count while the list loads", async () => {
+    page(fake({ people: () => new Promise<Person[]>(() => {}) }));
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe(copy.people.heading(null));
+    expect(copy.people.heading(null)).toBe("People");
+    expect(copy.people.heading(2)).toBe("People · 2");
+  });
+
   it("the person just invited is highlighted", async () => {
     let all = [OWNER_ROW, GINA];
     const invite = vi.fn(async (name: string) => {
@@ -110,6 +117,11 @@ describe("People", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: copy.people.inviteCreate, hidden: true }));
     await waitFor(() => expect(screen.getByRole("row", { name: /Hal/ }).hasAttribute("data-new")).toBe(true));
     expect(screen.getByRole("row", { name: /Gina/ }).hasAttribute("data-new")).toBe(false);
+    // said, not only coloured: the row header reads "Hal (new)"
+    const header = within(screen.getByRole("row", { name: /Hal/ })).getByRole("rowheader");
+    expect(header.textContent).toContain(`Hal ${copy.people.isNew}`);
+    expect(within(header).getByText(copy.people.isNew).className).toContain("sr-only");
+    expect(within(screen.getByRole("row", { name: /Gina/ })).getByRole("rowheader").textContent).not.toContain(copy.people.isNew);
   });
 
   it("Readers are named short", async () => {

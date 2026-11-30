@@ -110,7 +110,7 @@ export function People() {
   return (
     <div className="mx-auto max-w-[1040px] px-4 pb-10">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="m-0 font-serif text-3xl font-medium">{copy.people.heading(people?.length ?? 0)}</h1>
+        <h1 className="m-0 font-serif text-3xl font-medium">{copy.people.heading(people?.length ?? null)}</h1>
         <Invite onInvited={(made) => { acting(); setInvitedId(made.id); void load(); }} />
       </div>
       {error ? <p role="alert" className="text-destructive">{error}</p> : null}
@@ -144,7 +144,10 @@ export function People() {
                 <tr role="row" key={p.id} data-new={p.id === invitedId ? "" : undefined} className={`grid grid-cols-1 items-start gap-x-6 gap-y-3 rounded-xl ${p.id === invitedId ? "bg-accent-soft" : "bg-card-elevated"} p-4 shadow-elevated sm:grid-cols-2 lg:grid-cols-5`}>
                   <th role="rowheader" scope="row" className="flex min-h-9 min-w-0 items-center gap-3 text-left font-normal sm:row-start-1 lg:col-span-3">
                     <Avatar name={p.name} />
-                    <span className="min-w-0 font-semibold">{p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}</span>
+                    <span className="min-w-0 font-semibold">
+                      {p.name}{p.role === "owner" ? ` (${copy.people.owner})` : ""}
+                      {p.id === invitedId ? <span className="sr-only"> {copy.people.isNew}</span> : null}
+                    </span>
                   </th>
                   <Cell label={copy.people.readers}>{readersOf(p)}</Cell>
                   <Cell label={copy.people.canDescribe}>{yesNo(p.may_design)}</Cell>

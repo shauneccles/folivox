@@ -329,7 +329,10 @@ export const copy = {
     link: "Link",
     linkNote: "This link works once. Send it to them privately.",
     copy: "Copy",
-    heading: (n: number) => `People · ${n}`,
+    /** No count (null) while the list loads. */
+    heading: (n: number | null) => (n === null ? "People" : `People · ${n}`),
+    /** Said after the name of the person just invited; their row is also tinted. */
+    isNew: "(new)",
     copied: "Copied.",
     copiedShort: "Copied",
     send: "Send…",
