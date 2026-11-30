@@ -136,6 +136,18 @@ def test_one_bad_guest_record_keeps_the_rest(people, tmp_path, clock):
     assert again.redeem(code) == again.get(p.id)
 
 
+def test_valid_reads_a_code_without_spending_it(people, clock):
+    p, code = people.invite("Ann")
+    assert people.valid(code) and people.valid(code)
+    assert people.redeem(code) == p and not people.valid(code)
+    _, late = people.invite("Bob")
+    clock.t[0] += INVITE_TTL + 1
+    assert not people.valid(late) and not people.valid("nonsense")
+    c, gone = people.invite("Cy")
+    people.revoke(c.id)
+    assert not people.valid(gone)
+
+
 def test_owner_cannot_be_updated(people):
     with pytest.raises(ValueError):
         people.update("owner", revoked=True)

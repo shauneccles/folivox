@@ -21,7 +21,7 @@ from folivox.tts.cloud import generator_class  # noqa: E402
 from folivox.ui import preflight, v2_routes  # noqa: E402
 from folivox.ui.app import NO_SPEECH, create_app  # noqa: E402
 from folivox.ui.capabilities import BUNDLED_ON_FISH  # noqa: E402
-from folivox.ui.plain import BUSY, DESCRIBE, FAILED  # noqa: E402
+from folivox.ui.plain import ASR_OFF, BUSY, DESCRIBE, FAILED  # noqa: E402
 from folivox.voicegen.cloud import CloudError, cloud_providers  # noqa: E402
 from folivox.voicegen.cloud_apis import ElevenLabs, Gemini  # noqa: E402
 from folivox.voices.design import safe_texts  # noqa: E402
@@ -170,7 +170,7 @@ def test_fish_list_marks_bundled_unusable_with_reason(studio):
 def test_list_refuses_an_engine_not_offered(studio):
     ann, _ = studio.guest()
     r = ann.get("/api/v2/voices?engine=fish-s2")
-    assert r.status_code == 403 and r.json() == {"error": "This engine isn't available to you."}
+    assert r.status_code == 403 and r.json() == {"error": "This reader isn't available to you."}
     assert set(listed(ann, "")) >= BUILT_IN  # no engine: the person's default one
 
 
@@ -562,6 +562,29 @@ def test_no_speech_recognition_asks_for_the_words(studio, monkeypatch):
     assert catalog.user() == [] and studio.ui.owners.ids_of("voice", ann_p.id) == set()
     r = record(studio.owner, "Narrator", transcript="")
     assert r.status_code == 400 and "faster-whisper" in r.json()["error"]  # the owner reads what to install
+
+
+def test_a_recogniser_that_fails_to_load_asks_for_the_words(studio, monkeypatch):
+    def offline(lang):
+        raise OSError("couldn't download the speech-recognition model large-v3-turbo")
+
+    monkeypatch.setattr("folivox.qa.asr.Transcriber", not_this_one)
+    studio.asr = offline
+    ann, ann_p = studio.guest()
+    r = record(ann, transcript="")
+    assert r.status_code == 400 and r.json() == {"error": ASR_OFF}
+    assert catalog.user() == [] and studio.ui.owners.ids_of("voice", ann_p.id) == set()
+    r = record(studio.owner, "Narrator", transcript="")
+    assert r.status_code == 400 and "speech-recognition model" in r.json()["error"]
+
+
+def test_me_says_whether_the_studio_can_hear_a_recording(studio, monkeypatch, tmp_path):
+    ann, _ = studio.guest()
+    assert ann.get("/api/v2/me").json()["transcriber"] is True  # a recogniser is wired in
+    monkeypatch.setattr("folivox.qa.asr.installed", lambda: False)
+    bare = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "bare", network=True)
+    me = TestClient(bare, base_url=BASE).get("/api/v2/me", headers=OWNER)
+    assert me.json()["transcriber"] is False
 
 
 def test_unreadable_audio_names_no_server_path(studio):

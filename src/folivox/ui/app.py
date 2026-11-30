@@ -235,6 +235,15 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state = State(data_dir or Path(user_data_dir("folivox", appauthor=False)) / "ui", render)
     state.network = network  # invitation links and cookies follow the proxy only in network mode
     state.people = People(state.data_dir / "people.json")
+    if "asr" in (services or {}):
+        state.transcriber = lambda: True
+    else:
+        def _can_hear() -> bool:  # read at request time: the answer follows what is installed now
+            from folivox.qa import asr
+
+            return asr.installed()
+
+        state.transcriber = _can_hear
     state.owners = Owners(state.data_dir / "owners.json")
     state.sessions = Sessions(state.data_dir / "sessions.json")
     state.ledger = Ledger(state.data_dir / "spend.json")
@@ -310,17 +319,26 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         """For container health checks: no token, and nothing but "the server answers"."""
         return JSONResponse({"ok": True})
 
+    def signed_in(request: Request) -> bool:
+        """Token mode, and this browser already holds a session (the owner's included)."""
+        return bool(token) and request.scope.get("folivox.person") is not None
+
     async def join_page(request: Request):
         """What an invitation link opens. It redeems nothing: link previews and scanners fetch links too."""
-        action = "/join/" + urllib.parse.quote(request.path_params["code"], safe="")
-        return HTMLResponse(JOIN_PAGE.replace("{action}", action))
+        code = request.path_params["code"]
+        if signed_in(request):  # a link opened again in a browser that is already in
+            return RedirectResponse("/", status_code=303)
+        if not state.people.valid(code):
+            return HTMLResponse(USED_PAGE, status_code=410)
+        return HTMLResponse(JOIN_PAGE.replace("{action}", "/join/" + urllib.parse.quote(code, safe="")))
 
     async def join(request: Request):
         """The invited person's button: trade the single-use code for a session cookie."""
         person = state.people.redeem(request.path_params["code"])
         if person is None:
-            return HTMLResponse(LOGIN_PAGE.replace("<!--error-->", '<p class="err">This invitation link has already '
-                                                   'been used or has expired. Ask for a new one.</p>'), status_code=410)
+            if signed_in(request):  # pressed again after the link was spent: they are already in
+                return RedirectResponse("/", status_code=303)
+            return HTMLResponse(USED_PAGE, status_code=410)
         return start_session(request, state.sessions.create(person.id), SESSION_TTL)
 
     def access_ended(request: Request) -> bool:
@@ -1012,8 +1030,15 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 def heard(path):  # ASRUnavailable when this server has no recogniser
                     import soundfile as sf
 
+                    from folivox.qa.asr import ASRUnavailable
+
                     samples, sr = sf.read(str(path), dtype="float32", always_2d=True)
-                    said = asr_factory(code).transcribe(samples.mean(axis=1), sr)
+                    try:
+                        said = asr_factory(code).transcribe(samples.mean(axis=1), sr)
+                    except ASRUnavailable:
+                        raise
+                    except Exception as e:  # a model that will not load or run: the person types what they said
+                        raise ASRUnavailable(str(e) or type(e).__name__) from e
                     if not (said or "").strip():
                         raise ApiError(NO_SPEECH)
                     return said
@@ -2215,42 +2240,44 @@ def _client_key(request: Request) -> str:
     return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "")
 
 
-LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
-content="width=device-width"><title>Folivox</title><style>
-body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}
+# The small pages (sign in, invitation, ended, owner-only, being set up) follow the device's light or dark scheme and
+# load nothing from another host: no web fonts, no scripts
+PAGE_HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
+content="width=device-width"><meta name="color-scheme" content="light dark"><title>Folivox</title><style>
+:root{color-scheme:light dark}
+body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem;
+background:light-dark(#faf7f0,#262320);color:light-dark(#2b2620,#ece8e1)}
+h1{font-family:Georgia,serif}
+a{color:light-dark(#1f6f73,#6fc3c3)}
 input,button{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0}
-.err{color:#b00020}</style></head>
-<body><h1>Folivox</h1><p>Enter your access token.</p><!--error-->
+button{background:light-dark(#1f6f73,#6fc3c3);color:light-dark(#fff,#12211f);border:0;border-radius:.3rem}
+.err{color:light-dark(#b00020,#ff8a80)}</style></head>
+"""
+
+
+LOGIN_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1><p>Enter your access token.</p><!--error-->
 <form method="post" action="/login"><input type="password" name="token" autocomplete="current-password" autofocus
 required><button>Open the studio</button></form>
-<p>Have an invite? Open your invite link again, or ask the studio's owner for a new one.</p></body></html>"""
+<p>Have an invite? Ask the studio's owner for a new link.</p></body></html>"""
 
 
-JOIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
-content="width=device-width"><title>Folivox</title><style>
-body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}
-button{font:inherit;padding:.5rem;width:100%;box-sizing:border-box;margin:.4rem 0}</style></head>
-<body><h1>Folivox</h1><p>You've been invited to the narration studio.</p>
+JOIN_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1><p>You've been invited to the narration studio.</p>
 <form method="post" action="{action}"><button>Open the studio</button></form></body></html>"""
 
 
-ENDED_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
-content="width=device-width"><title>Folivox</title><style>
-body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}</style></head>
-<body><h1>Folivox</h1><p>Your access to this studio has ended. Ask the studio's owner for a new link.</p></body></html>"""
+USED_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1><p>This invitation link has already been used, or it has expired.</p>
+<p>Ask the studio's owner for a new link.</p></body></html>"""
 
 
-OWNERS_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
-content="width=device-width"><title>Folivox</title><style>
-body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}</style></head>
-<body><h1>Folivox</h1><p>This part of the studio is for its owner.</p><p><a href="/">Open the studio</a></p>
-</body></html>"""
+ENDED_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1>
+<p>Your access to this studio has ended. Ask the studio's owner for a new link.</p></body></html>"""
 
 
-GUEST_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"
-content="width=device-width"><title>Folivox</title><style>
-body{font:16px system-ui,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}</style></head>
-<body><h1>Folivox</h1><p>Your studio is being set up.</p></body></html>"""
+OWNERS_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1><p>This part of the studio is for its owner.</p>
+<p><a href="/">Open the studio</a></p></body></html>"""
+
+
+GUEST_PAGE = PAGE_HEAD + """<body><h1>Folivox</h1><p>Your studio is being set up.</p></body></html>"""
 
 
 LOCAL_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".localhost")

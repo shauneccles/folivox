@@ -15,12 +15,16 @@ from folivox.ui.sessions import SESSION_TTL, Sessions  # noqa: E402
 
 TOKEN = "network-token-0123456789"
 BASE = "http://192.168.1.20:8765"
-USED = "This invitation link has already been used or has expired. Ask for a new one."
+USED = "This invitation link has already been used, or it has expired."
 
 
 def make(tmp_path):
     app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True)
     return app, TestClient(app, base_url=BASE, follow_redirects=False)
+
+
+def fresh(app):
+    return TestClient(app, base_url=BASE, follow_redirects=False)
 
 
 def guest(tmp_path):
@@ -60,10 +64,47 @@ def test_join_sets_cookie_once(tmp_path):
     assert "HttpOnly" in cookie and "SameSite=lax" in cookie.replace("samesite", "SameSite")
     me = c.get("/api/v2/me").json()
     assert (me["id"], me["name"], me["role"]) == (person.id, "Ann", "guest")
-    second = c.post(f"/join/{code}")
-    assert second.status_code == 410 and "folivox_session_8765" not in second.headers.get("set-cookie", "")
-    assert USED in second.text and "Enter your access token." in second.text
-    assert c.post("/join/not-a-code").text.count(USED) == 1
+    second = c.post(f"/join/{code}")  # signed in now: straight to the studio
+    assert second.status_code == 303 and second.headers["location"] == "/" and "set-cookie" not in second.headers
+    for page in (fresh(app).post(f"/join/{code}"), fresh(app).post("/join/not-a-code")):
+        assert page.status_code == 410 and page.text.count(USED) == 1 and "Enter your access token." not in page.text
+
+
+def test_a_reused_link_in_a_signed_in_browser_opens_the_studio(tmp_path):
+    app, c, ann = guest(tmp_path)
+    _, code = app.state.ui.people.invite("Bob")
+    r = c.get(f"/join/{code}")
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert app.state.ui.people.valid(code)  # opening it spent nothing
+    assert fresh(app).post(f"/join/{code}").status_code == 303  # Bob uses it elsewhere
+    r = c.post(f"/join/{code}")  # Ann's browser presses a spent link's button
+    assert r.status_code == 303 and r.headers["location"] == "/" and "set-cookie" not in r.headers
+    assert c.get("/api/v2/me").json()["id"] == ann.id
+
+
+def test_a_spent_link_says_so_and_asks_for_no_token(tmp_path):
+    app, c = make(tmp_path)
+    _, code = app.state.ui.people.invite("Ann")
+    assert c.post(f"/join/{code}").status_code == 303
+    for page in (fresh(app).get(f"/join/{code}"), fresh(app).post(f"/join/{code}")):
+        assert page.status_code == 410 and USED in page.text and 'name="token"' not in page.text
+
+
+def test_the_owner_opening_a_guests_link_keeps_it_unspent(tmp_path):
+    app, c = make(tmp_path)
+    assert c.get(f"/?token={TOKEN}").status_code == 303  # the owner's own browser
+    _, code = app.state.ui.people.invite("Ann")
+    r = c.get(f"/join/{code}")
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert fresh(app).post(f"/join/{code}").status_code == 303  # the guest can still use it
+
+
+def test_the_small_pages_follow_the_device_scheme(tmp_path):
+    app, c = make(tmp_path)
+    _, code = app.state.ui.people.invite("Ann")
+    for page in (c.get(f"/join/{code}"), c.get("/"), c.get("/join/spent-or-unknown")):
+        head = page.text.split("<body")[0]
+        assert '<meta name="color-scheme" content="light dark">' in head and "http" not in head
 
 
 def test_a_guest_following_a_link_from_another_site_stays_signed_in(tmp_path):
@@ -73,10 +114,10 @@ def test_a_guest_following_a_link_from_another_site_stays_signed_in(tmp_path):
     assert c.get("/api/v2/me", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403  # never the API
 
 
-def test_login_page_tells_a_guest_to_open_their_invite_again(tmp_path):
+def test_login_page_tells_a_guest_to_ask_for_a_new_link(tmp_path):
     _, c = make(tmp_path)
     page = c.get("/").text
-    hint = "Have an invite? Open your invite link again, or ask the studio's owner for a new one."
+    hint = "Have an invite? Ask the studio's owner for a new link."
     assert hint in page and page.index(hint) > page.index('name="token"')
 
 

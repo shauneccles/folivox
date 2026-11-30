@@ -102,7 +102,7 @@ def test_no_chapters(owners):
 
 
 def test_engine_not_allowed(owners):
-    want = [Problem("engine_not_allowed", "This engine isn't available to you.", True, "pick_engine")]
+    want = [Problem("engine_not_allowed", "This reader isn't available to you.", True, "pick_engine")]
     assert problems(plan(person(engines=["cosyvoice3"]), engine="fish-s2"), fake_env(owners)) == want
     assert problems(plan(engine="no-such-engine"), fake_env(owners)) == want  # the owner too
 
@@ -110,7 +110,7 @@ def test_engine_not_allowed(owners):
 def test_engine_not_installed(owners):
     env = fake_env(owners, installed=lambda e: False)
     assert problems(plan(GUEST, engine="fish-s2", voice="mine"), env) == [
-        Problem("engine_not_installed", "This engine isn't set up on the server yet. Ask the studio's owner.", True)]
+        Problem("engine_not_installed", "This reader isn't ready yet. Ask the studio's owner.", True)]
     # the owner is the one who sets it up: told where, never to ask themselves
     assert problems(plan(OWNER, engine="fish-s2"), env) == [
         Problem("engine_not_installed", preflight.ENGINE_NOT_INSTALLED_OWNER, True, "open_classic")]
@@ -140,7 +140,7 @@ def test_licence_needed_tells_the_owner_where(owners):
 def test_guest_never_starts_a_model_download(owners):
     env = fake_env(owners, weights_ready=lambda e: e != "cosyvoice3")
     assert problems(plan(GUEST, engine="cosyvoice3"), env) == [
-        Problem("engine_not_installed", "This engine isn't set up on the server yet. Ask the studio's owner.", True)]
+        Problem("engine_not_installed", "This reader isn't ready yet. Ask the studio's owner.", True)]
     assert problems(plan(OWNER, engine="cosyvoice3"), env) == []  # the owner's render may download, as it always did
 
 
@@ -160,7 +160,7 @@ def test_readiness_says_why_a_reader_cannot_run(owners, over, engine, guest_why,
 
 def test_licence_needed(owners):
     assert problems(plan(GUEST, engine="fish-s2"), fake_env(owners, licence_accepted=lambda e: False)) == [
-        Problem("licence_needed", "This engine's licence hasn't been accepted on the server yet. "
+        Problem("licence_needed", "This reader's licence hasn't been accepted yet. "
                 "Ask the studio's owner.", True)]
 
 

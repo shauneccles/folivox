@@ -26,6 +26,15 @@ class ASRUnavailable(RuntimeError):
     pass
 
 
+def installed() -> bool:
+    """Whether a recogniser could load here: its package is present. Imports neither and downloads nothing."""
+    from importlib.util import find_spec
+
+    if find_spec("faster_whisper") is not None:
+        return True
+    return sys.platform == "darwin" and platform.machine() == "arm64" and find_spec("mlx_whisper") is not None
+
+
 def _resample(audio: np.ndarray, sr: int, target: int = 16000) -> np.ndarray:
     if sr == target:
         return audio.astype(np.float32)

@@ -163,6 +163,15 @@ class People:
                 return None
             return p
 
+    def valid(self, code: str) -> bool:
+        """Whether :meth:`redeem` would accept this code now. Spends nothing and writes nothing."""
+        with self._lock:
+            entry = self._codes.get(_hash(code))
+            if entry is None or self.clock() > entry["expires"]:
+                return False
+            p = self._guests.get(entry["pid"])
+            return p is not None and not p.revoked
+
     def reissue(self, pid: str) -> str:
         with self._lock:
             if pid not in self._guests:

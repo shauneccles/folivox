@@ -124,6 +124,7 @@ def routes(ApiError, state) -> list[Route]:
                              "default_engine": p.default_engine, "default_voice": p.default_voice,
                              "may_design": p.may_design, "deliver_abs": p.deliver_abs,
                              # Describe is offered: turned on, something left to pay with, and a provider to ask
+                             "transcriber": state.transcriber(),
                              "can_describe": p.may_design and (left is None or left > 0) and design_keyed(),
                              "allowance": {"usd": p.allowance_usd, "period": p.allowance_period, "left": left}})
 

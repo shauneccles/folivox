@@ -18,10 +18,10 @@ from folivox.ui.people import Person
 from folivox.voices import VoiceEntry
 
 NO_CHAPTERS = "Pick at least one chapter."
-ENGINE_NOT_ALLOWED = "This engine isn't available to you."
-ENGINE_NOT_INSTALLED = "This engine isn't set up on the server yet. Ask the studio's owner."
+ENGINE_NOT_ALLOWED = "This reader isn't available to you."
+ENGINE_NOT_INSTALLED = "This reader isn't ready yet. Ask the studio's owner."
 ENGINE_NOT_INSTALLED_OWNER = "This engine isn't set up yet. Choose it in the classic studio to install it."
-LICENCE_NEEDED = "This engine's licence hasn't been accepted on the server yet. Ask the studio's owner."
+LICENCE_NEEDED = "This reader's licence hasn't been accepted yet. Ask the studio's owner."
 LICENCE_NEEDED_OWNER = "This engine's licence hasn't been accepted yet. Choose it in the classic studio to accept it."
 # A book in a language the reader cannot read is blocked only when detection over at least this many letters of its text
 # agrees with the book's language; a short text ("Ann's own tale." reads as Czech) or a language from the file's
