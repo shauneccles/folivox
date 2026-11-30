@@ -185,8 +185,8 @@ export function TryAgain({ entry, label, paid, act, onAgain, onRemoved }: {
         <DialogBackdrop />
         <DialogContent>
           <DialogTitle>{asking ? copy.make.againAsk(asking.usd) : ""}</DialogTitle>
-          <DialogClose action={() => act(() => make(true))}>{copy.make.againYes}</DialogClose>
-          <DialogClose>{copy.make.againNo}</DialogClose>
+          <DialogClose className={`${button.primary} mt-4 w-full`} action={() => act(() => make(true))}>{copy.make.againYes}</DialogClose>
+          <DialogClose className={`${button.quiet} mt-2 w-full`}>{copy.make.againNo}</DialogClose>
         </DialogContent>
       </Dialog>
     </>

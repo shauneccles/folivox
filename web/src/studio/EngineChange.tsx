@@ -3,6 +3,7 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import type { EngineCaps } from "../api/types";
 import { copy } from "../copy";
+import { button } from "../shell/buttons";
 
 export interface EngineChangeHandle {
   /** Opens the choice of reader and puts the focus on it. */
@@ -60,10 +61,10 @@ export function EngineChange({ ref, engines: all, left, owner = false, engine, o
 
   return (
     <div>
-      <p>
+      <p className="my-2 text-sm">
         {caps ? copy.voice.reader(readerLabel(caps, owner)) : null}{" "}
         {another ? (
-          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}>{copy.voice.change}</button>
+          <button type="button" className={button.quiet} onClick={() => setOpen(!open)} aria-expanded={open}>{copy.voice.change}</button>
         ) : null}
       </p>
       {open && another ? (

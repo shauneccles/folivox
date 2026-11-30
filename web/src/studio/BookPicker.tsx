@@ -4,6 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useApi } from "../api/client";
 import type { Book, PersonRef } from "../api/types";
 import { copy } from "../copy";
+import { button } from "../shell/buttons";
 
 interface Props {
   /** The open book, left out of the list. */
@@ -32,7 +33,7 @@ export function BookPicker({ current, onPick, showPerson }: Props) {
   const choices = [{ value: EVERYONE, label: copy.book.everyone }, ...people.map((p) => ({ value: p.id, label: p.name }))];
   return (
     <section aria-label={heading}>
-      <h2>{heading}</h2>
+      <h2 className="mb-2.5 mt-6 border-t border-border pt-4 font-serif text-[1.0625rem] font-medium">{heading}</h2>
       {showPerson ? (
         <Field>
           <FieldLabel>{copy.book.whose}</FieldLabel>
@@ -44,10 +45,10 @@ export function BookPicker({ current, onPick, showPerson }: Props) {
           </Select>
         </Field>
       ) : null}
-      <ul>
+      <ul className="m-0 grid list-none gap-2 p-0">
         {shown.map((b) => (
-          <li key={b.book_id}>
-            <button type="button" onClick={() => onPick(b)}>{b.title}</button>
+          <li key={b.book_id} className="flex flex-wrap items-center gap-x-1 rounded-lg bg-muted px-2 py-1 text-sm text-muted-foreground">
+            <button type="button" className={`${button.quiet} font-serif text-base`} onClick={() => onPick(b)}>{b.title}</button>
             {b.author ? ` ${copy.book.by} ${b.author}` : ""}
             {showPerson ? ` (${b.person.name})` : ""}
           </li>

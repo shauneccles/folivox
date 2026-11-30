@@ -2,6 +2,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "reac
 import { ApiFailure, useApi } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
+import { button } from "../shell/buttons";
 import { CLASSIC } from "../routes";
 import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
@@ -175,27 +176,27 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       state={lang === undefined ? "waiting" : card.state} headingRef={heading}>
       <div ref={body}>
         {me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
-        <p role="status" aria-live="polite">{announced}</p>
+        <p role="status" aria-live="polite" className="my-2 text-sm text-muted-foreground">{announced}</p>
         {failed ? (
-          <p role="alert">
+          <p role="alert" className="my-2 text-sm text-destructive">
             {failed.message}
-            {owner && failed.status === 412 ? <>{" "}<a href={CLASSIC}>{copy.make.fixes.open_classic_keys}</a></> : null}
+            {owner && failed.status === 412 ? <>{" "}<a href={CLASSIC} className="text-primary underline">{copy.make.fixes.open_classic_keys}</a></> : null}
           </p>
         ) : null}
         {none && lang !== undefined ? (
-          <p>
+          <p className="my-2 text-sm">
             {copy.voice.none}
-            {another ? <>{" "}<button type="button" onClick={() => engineChange.current?.open()}>{copy.make.fixes.pick_engine}</button></> : null}
+            {another ? <>{" "}<button type="button" className={button.quiet} onClick={() => engineChange.current?.open()}>{copy.make.fixes.pick_engine}</button></> : null}
           </p>
         ) : null}
-        {cantUse ? <p role="alert">{copy.voice.cantUse(chosenName, cantUse)}</p> : null}
+        {cantUse ? <p role="alert" className="my-2 text-sm text-destructive">{copy.voice.cantUse(chosenName, cantUse)}</p> : null}
         {lang === undefined ? null : voices === null ? (
-          failed ? null : <p role="status">{copy.voice.loading}</p>
+          failed ? null : <p role="status" className="my-2 text-sm text-muted-foreground">{copy.voice.loading}</p>
         ) : (
           <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id} guest={guest}
             onVoice={(id, pressed) => { picked.current = true; setAnnounced(""); onVoice(id, { manual: pressed }); }} />
         )}
-        {warnings.map((w) => <p key={w} role="status">{w}</p>)}
+        {warnings.map((w) => <p key={w} role="status" className="my-2 text-sm text-muted-foreground">{w}</p>)}
         {me && caps?.local !== false ? (
           <MakeVoice
             me={me}

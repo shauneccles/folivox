@@ -7,6 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ApiFailure, useApi } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
+import { button } from "../shell/buttons";
+import { input } from "../shell/fields";
 import { nowPlaying, usePlaying } from "./nowPlaying";
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -220,8 +222,8 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
 /** Rename and delete for a person's own voices (the "Your voices" tab of the dialog). */
 export function ManageVoices({ voices, onChanged }: { voices: Voice[]; onChanged: (goneId: string | null) => void }) {
   return (
-    <ul>
-      {voices.map((v) => <li key={v.id}><Manage voice={v} onChanged={(gone) => onChanged(gone ? v.id : null)} /></li>)}
+    <ul className="m-0 grid list-none gap-3 p-0">
+      {voices.map((v) => <li key={v.id} className="rounded-lg bg-muted p-3"><Manage voice={v} onChanged={(gone) => onChanged(gone ? v.id : null)} /></li>)}
     </ul>
   );
 }
@@ -241,18 +243,18 @@ function Manage({ voice, onChanged }: { voice: Voice; onChanged: (gone: boolean)
     }
   }
   return (
-    <div>
+    <div className="grid gap-3">
       <Field>
         <FieldLabel>{copy.voice.renameField(voice.name)}</FieldLabel>
-        <Input value={name} onChange={(e) => setName(e.currentTarget.value)} />
+        <Input className={input} value={name} onChange={(e) => setName(e.currentTarget.value)} />
       </Field>
-      <button type="button" disabled={!name.trim() || name.trim() === voice.name} onClick={() => run(() => api.renameVoice(voice.id, name.trim()), false)}>
+      <button type="button" className={button.secondarySmall} disabled={!name.trim() || name.trim() === voice.name} onClick={() => run(() => api.renameVoice(voice.id, name.trim()), false)}>
         {copy.voice.rename}
       </button>
-      <button type="button" onClick={() => (sure ? void run(() => api.deleteVoice(voice.id), true) : setSure(true))}>
+      <button type="button" className={sure ? button.destructive : button.quiet} onClick={() => (sure ? void run(() => api.deleteVoice(voice.id), true) : setSure(true))}>
         {sure ? copy.voice.removeSure : copy.voice.remove}
       </button>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p role="alert" className="m-0 text-destructive">{error}</p> : null}
     </div>
   );
 }

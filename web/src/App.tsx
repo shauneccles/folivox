@@ -117,7 +117,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
 
   const card = (step: StepId): StepView => ({ state: step === openStep ? "open" : "folded", onOpen: () => show(step), headingRef: headings[step] });
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
+    <div className="mx-auto grid max-w-[712px] grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-10">
       <BookStep ref={bookStep} book={book} onBook={open} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
       <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={voicePicked} onVoiceName={setVoiceName}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} card={card("voice")} />

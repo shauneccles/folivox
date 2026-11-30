@@ -169,7 +169,7 @@ describe("BookStep", () => {
     expect(screen.getByText(copy.book.selected(0, 300))).toBeTruthy();
     fireEvent.click(allBox());
     expect(screen.getByText(copy.book.selected(300, 300))).toBeTruthy();
-    const list = document.querySelector(".chapter-list") as HTMLElement;
+    const list = screen.getByRole("listbox", { name: copy.book.chapters });
     list.scrollTop = 36 * 200;
     fireEvent.scroll(list);
     expect(screen.getByText("201. Chapter 201")).toBeTruthy();
@@ -250,7 +250,7 @@ describe("BookStep", () => {
     expect(screen.queryByRole("button", { name: copy.book.change })).toBeNull();
     expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull();
     const menu = screen.getByRole("button", { name: copy.book.menu });
-    expect(menu.closest(".book-title")!.textContent).toContain(BOOK.title);
+    expect(menu.parentElement!.textContent).toContain(BOOK.title);
     fireEvent.click(menu);
     const items = (await screen.findAllByRole("menuitem", { hidden: true })).map((i) => i.textContent);
     expect(items).toEqual([copy.book.changeItem, copy.book.renameItem]);

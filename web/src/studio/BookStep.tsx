@@ -12,6 +12,8 @@ import { ApiFailure, useApi } from "../api/client";
 import type { Book, Chapter } from "../api/types";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
+import { button } from "../shell/buttons";
+import { input, stack, textarea } from "../shell/fields";
 import { BookPicker } from "./BookPicker";
 import { ChapterList } from "./ChapterList";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
@@ -103,16 +105,19 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
 
   const notes = (
     <>
-      {busy ? <p role="status">{copy.book.reading}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {busy ? <p role="status" className="my-2 text-sm text-muted-foreground">{copy.book.reading}</p> : null}
+      {error ? <p role="alert" className="my-2 text-sm text-destructive">{error}</p> : null}
     </>
   );
   const bringing = (
     <>
       <FileInput accept=".epub,.fb2,.docx,.pdf,.txt,.zip" value={[]} onValueChange={(f) => upload(f)} onReject={() => setError(copy.book.badType)}>
-        <FileInputDropzone>
-          <p>{copy.book.drop}</p>
-          <FileInputTrigger>{copy.book.choose}</FileInputTrigger>
+        <FileInputDropzone className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-input bg-transparent p-6 text-center">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="size-7 text-muted-foreground">
+            <path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
+          </svg>
+          <p className="m-0 text-muted-foreground">{copy.book.drop}</p>
+          <FileInputTrigger className={button.secondarySmall}>{copy.book.choose}</FileInputTrigger>
         </FileInputDropzone>
       </FileInput>
       <PasteDialog
@@ -144,11 +149,13 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
   }
   return step(
     <>
-      <div className="book-title">
-        <strong>{book.title}</strong>
-        {book.author ? ` ${copy.book.by} ${book.author}` : ""}{" "}
+      <div className="mb-3 flex items-start gap-3">
+        <p className="m-0 min-w-0 flex-1 text-sm text-muted-foreground">
+          <strong className="font-serif text-xl font-medium text-foreground">{book.title}</strong>
+          {book.author ? ` ${copy.book.by} ${book.author}` : ""}
+        </p>
         <Menu>
-          <MenuTrigger>{copy.book.menu}</MenuTrigger>
+          <MenuTrigger className={button.quiet}>{copy.book.menu}</MenuTrigger>
           <MenuContent>
             <MenuItem value="change" onSelect={() => { void changeDialog.open(); }}>{copy.book.changeItem}</MenuItem>
             <MenuItem value="rename" onSelect={() => { void renameDialog.open(); }}>{copy.book.renameItem}</MenuItem>
@@ -163,7 +170,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
           <BookPicker current={bookId} onPick={(b) => { onBook(b); changeDialog.close(); }} showPerson={owner} />
           {bringing}
           {notes}
-          <DialogClose>{copy.book.close}</DialogClose>
+          <DialogClose className={`${button.quiet} mt-3 w-full`}>{copy.book.close}</DialogClose>
         </DialogContent>
       </Dialog>
       {changing ? null : notes}
@@ -178,19 +185,22 @@ function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => Pr
   const needs = useId();
   return (
     <Dialog>
-      <DialogTrigger>{copy.book.paste}</DialogTrigger>
+      <DialogTrigger className={`${button.quiet} mt-2 w-full`}>{copy.book.paste}</DialogTrigger>
       <DialogBackdrop />
       <DialogContent>
         <DialogTitle>{copy.book.paste}</DialogTitle>
-        <Field>
-          <FieldLabel>{copy.book.pasteTitle}</FieldLabel>
-          <Input value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
-        </Field>
-        <Field>
-          <FieldLabel>{copy.book.pasteText}</FieldLabel>
-          <Textarea value={text} onChange={(e) => setText(e.currentTarget.value)} />
-        </Field>
+        <div className={`${stack} my-4`}>
+          <Field>
+            <FieldLabel>{copy.book.pasteTitle}</FieldLabel>
+            <Input className={input} value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
+          </Field>
+          <Field>
+            <FieldLabel>{copy.book.pasteText}</FieldLabel>
+            <Textarea className={textarea} value={text} onChange={(e) => setText(e.currentTarget.value)} />
+          </Field>
+        </div>
         <DialogClose
+          className={`${button.primary} w-full`}
           action={async () => {
             if (await onPaste(title.trim(), text)) {
               setTitle("");
@@ -199,7 +209,7 @@ function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => Pr
           }}
           disabled={!text.trim()} aria-describedby={text.trim() ? undefined : needs}>{copy.book.pasteUse}</DialogClose>
         <Needs id={needs} text={text.trim() ? null : copy.needs([copy.book.needText])} />
-        <DialogClose>{copy.book.cancel}</DialogClose>
+        <DialogClose className={`${button.quiet} mt-3 w-full`}>{copy.book.cancel}</DialogClose>
       </DialogContent>
     </Dialog>
   );
@@ -226,18 +236,20 @@ function EditDialog({ book, onBook, controller }: { book: Book; onBook: (book: B
       <DialogBackdrop />
       <DialogContent>
         <DialogTitle>{copy.book.editHeading}</DialogTitle>
-        <Field>
-          <FieldLabel>{copy.book.title}</FieldLabel>
-          <Input value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
-        </Field>
-        <Field>
-          <FieldLabel>{copy.book.author}</FieldLabel>
-          <Input value={author} onChange={(e) => setAuthor(e.currentTarget.value)} />
-        </Field>
-        {failed ? <p role="alert">{copy.somethingWentWrong}</p> : null}
-        <DialogClose action={save} disabled={!title.trim()} aria-describedby={title.trim() ? undefined : needs}>{copy.book.save}</DialogClose>
+        <div className={`${stack} my-4`}>
+          <Field>
+            <FieldLabel>{copy.book.title}</FieldLabel>
+            <Input className={input} value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
+          </Field>
+          <Field>
+            <FieldLabel>{copy.book.author}</FieldLabel>
+            <Input className={input} value={author} onChange={(e) => setAuthor(e.currentTarget.value)} />
+          </Field>
+        </div>
+        {failed ? <p role="alert" className="text-destructive">{copy.somethingWentWrong}</p> : null}
+        <DialogClose className={`${button.primary} w-full`} action={save} disabled={!title.trim()} aria-describedby={title.trim() ? undefined : needs}>{copy.book.save}</DialogClose>
         <Needs id={needs} text={title.trim() ? null : copy.needs([copy.book.needTitle])} />
-        <DialogClose action={() => { setTitle(book.title); setAuthor(book.author); setFailed(false); }}>{copy.book.cancel}</DialogClose>
+        <DialogClose className={`${button.quiet} mt-3 w-full`} action={() => { setTitle(book.title); setAuthor(book.author); setFailed(false); }}>{copy.book.cancel}</DialogClose>
       </DialogContent>
     </Dialog>
   );

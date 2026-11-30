@@ -101,6 +101,30 @@ async function studio(me: Me) {
   await screen.findByRole("checkbox", { name: copy.book.allChapters });
 }
 
+const RAW_COLOUR = /#[0-9a-f]{3,6}|rgb\(/i;
+
+/** Every element whose inline style carries a hard-coded colour; colour comes from tokens. */
+function rawColours(): string[] {
+  return Array.from(document.body.querySelectorAll("[style]"))
+    .filter((el) => RAW_COLOUR.test(el.getAttribute("style") ?? ""))
+    .map((el) => el.outerHTML.slice(0, 160));
+}
+
+describe("colour comes from tokens", () => {
+  it("the guest's studio with a book open has no inline colour", async () => {
+    await studio(GUEST);
+    expect(rawColours()).toEqual([]);
+  });
+
+  it("the owner's People page has no inline colour", async () => {
+    window.location.hash = "#/people";
+    render(<ApiProvider api={fake(OWNER)}><App /></ApiProvider>);
+    await screen.findByRole("button", { name: copy.people.invite });
+    expect(rawColours()).toEqual([]);
+    window.location.hash = "";
+  });
+});
+
 describe("accessibility", () => {
   it("every input in the studio has an accessible name, for a guest and for the owner", async () => {
     await studio(GUEST);

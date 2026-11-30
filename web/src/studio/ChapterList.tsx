@@ -88,22 +88,22 @@ export function ChapterList({ chapters, selected, onChange, allRef }: Props) {
     }
   }
 
-  if (chapters.length === 0) return <p>{copy.book.noChapters}</p>;
+  if (chapters.length === 0) return <p className="text-sm text-muted-foreground">{copy.book.noChapters}</p>;
   const rowId = (i: number) => `chapter-row-${chapters[i]!.n}`;
   return (
-    <section aria-label={copy.book.chapters}>
-      <div className="chapter-bar">
+    <section aria-label={copy.book.chapters} className="overflow-hidden rounded-lg border border-border">
+      <div className="flex items-center justify-between gap-3 bg-muted px-3 py-2 text-sm">
         <Tick
           ref={allRef}
           checked={chosen.size === chapters.length ? true : chosen.size === 0 ? false : "indeterminate"}
           onChange={(on) => onChange(on ? chapters.map((c) => c.n) : [])}
           label={copy.book.allChapters}
         />
-        <span aria-live="polite">{copy.book.selected(chosen.size, chapters.length)}</span>
+        <span aria-live="polite" className="text-muted-foreground">{copy.book.selected(chosen.size, chapters.length)}</span>
       </div>
       <div
         ref={scroller}
-        className="chapter-list"
+        className="overflow-y-auto focus-visible:outline-offset-[-2px]"
         role="listbox"
         aria-label={copy.book.chapters}
         aria-multiselectable="true"
@@ -123,12 +123,20 @@ export function ChapterList({ chapters, selected, onChange, allRef }: Props) {
                 id={rowId(index)}
                 role="option"
                 aria-selected={on}
-                className="chapter-row"
+                className="flex cursor-pointer items-center gap-2.5 border-t border-border px-3 text-[0.9375rem] hover:bg-muted data-[current]:bg-muted aria-selected:bg-accent-soft"
                 data-current={index === current ? "" : undefined}
                 style={{ position: "absolute", top: index * ROW, height: ROW, left: 0, right: 0 }}
                 onClick={(e) => { setCursor(index); select(index, !on, e.shiftKey); }}
               >
-                <span aria-hidden="true">{on ? "☑" : "☐"}</span> {c.n}. {c.title}
+                <span
+                  aria-hidden="true"
+                  className={`inline-grid size-[18px] flex-none place-items-center rounded-[5px] border-[1.5px] ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card-elevated"}`}
+                >
+                  {on ? (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" className="size-3"><path d="m5 12 5 5 9-10" /></svg>
+                  ) : null}
+                </span>
+                <span className="min-w-0 truncate">{c.n}. {c.title}</span>
               </div>
             );
           })}
