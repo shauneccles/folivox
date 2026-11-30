@@ -171,6 +171,8 @@ export const copy = {
     checkFailed: "The checks couldn't run. Please try again.",
     preview: "▶ Preview a minute",
     render: "Make the audiobook",
+    done: "Done. It's in Your audiobooks below.",
+    makeAgain: "Make it again",
     /** The tick's words name what each paid action costs; undefined: not known yet, null: no price published. */
     confirmCost: (preview: number | null | undefined, render: number | null | undefined) => {
       const price = (usd: number | null) => (usd === null ? "an unknown amount" : `about $${usd.toFixed(2)}`);

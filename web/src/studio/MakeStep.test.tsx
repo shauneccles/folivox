@@ -4,6 +4,7 @@ import { App } from "../App";
 import { ApiFailure, ApiProvider, Blocked, Unauthorized, type Api } from "../api/client";
 import type { Book, EngineCaps, Entry, JobEvent, Me, PlanBody, Problem, Voice } from "../api/types";
 import { copy } from "../copy";
+import { button as styles } from "../shell/buttons";
 import { MakeStep } from "./MakeStep";
 
 const COSY: EngineCaps = {
@@ -906,7 +907,7 @@ describe("Studio", () => {
     fireEvent.click(await screen.findByRole("button", { name: copy.voice.change }));
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
     fireEvent.click(await screen.findByRole("option", { name: "Fish S2 Pro", hidden: true }));
-    await screen.findByText(copy.voice.none); // Fish's list is in: none of its voices can be used
+    await screen.findByText(copy.voice.noneOwnOnly("Fish S2 Pro")); // Fish's list is in: none of its voices can be used
     await pause(100);
     expect(screen.getByRole("button", { name: copy.step.reopen(copy.make.heading, "2 chapters · about 34 min · free") })).toBeTruthy();
     expect(screen.queryByText(/read by/)).toBeNull();
@@ -1146,5 +1147,74 @@ describe("Studio", () => {
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
     expect(names, names.join("\n")).toContain(`button "${copy.make.render}"`);
     expect(names.some((n) => n.startsWith("radiogroup")), names.join("\n")).toBe(false); // folded with Voice
+  });
+});
+
+describe("MakeStep, once the render is done", () => {
+  const quietStyle = styles.quiet;
+  const primaryStyle = styles.primary;
+  const plan = { chapters: [1, 2], engine: "cosyvoice3", voice: "bella", options: {} };
+  const rendered = (over: Partial<Entry> = {}) => entry({ state: "done", job_id: "j1", plan, ...over });
+
+  it("says it is done and turns the button quiet and relabelled, with the same buttons", async () => {
+    const other = make(fake({ jobs: async () => [rendered({ plan: { ...plan, voice: "adam" } })] }));
+    await enabled();
+    await pause(POLL * 4);
+    const before = screen.getAllByRole("button").length;
+    other.unmount();
+    make(fake({ jobs: async () => [rendered()] }));
+    expect(await screen.findByText(copy.make.done)).toBeTruthy();
+    expect(copy.make.done).toBe("Done. It's in Your audiobooks below.");
+    expect(copy.make.makeAgain).toBe("Make it again");
+    expect(screen.queryByRole("button", { name: copy.make.render })).toBeNull();
+    const again = button(copy.make.makeAgain);
+    expect(again.className).toContain(quietStyle);
+    expect(again.className).not.toContain(primaryStyle);
+    expect(screen.getAllByRole("button").length).toBe(before);
+  });
+
+  it("changing the voice, reader or chapters brings back Make the audiobook", async () => {
+    const view = make(fake({ jobs: async () => [rendered()] }));
+    await screen.findByText(copy.make.done);
+    view.again({ voice: "adam" });
+    expect(await screen.findByRole("button", { name: copy.make.render })).toBeTruthy();
+    expect(screen.queryByText(copy.make.done)).toBeNull();
+    view.again({ voice: "bella", chapters: [1] });
+    expect(await screen.findByRole("button", { name: copy.make.render })).toBeTruthy();
+    view.again({ chapters: [1, 2], engine: "fish-s2" });
+    expect(await screen.findByRole("button", { name: copy.make.render })).toBeTruthy();
+    view.again({ engine: "cosyvoice3" });
+    expect(await screen.findByText(copy.make.done)).toBeTruthy();
+  });
+
+  it("a waiting, running, preview, other-book or other-plan job leaves it as it was", async () => {
+    for (const other of [
+      rendered({ state: "waiting", job_id: null }), rendered({ state: "running" }), rendered({ kind: "preview" }),
+      rendered({ book_id: "b2" }), rendered({ plan: { ...plan, voice: "adam" } }),
+    ]) {
+      const view = make(fake({ jobs: async () => [other] }));
+      await enabled();
+      await pause(POLL * 4);
+      expect(screen.queryByText(copy.make.done)).toBeNull();
+      expect(screen.getByRole("button", { name: copy.make.render })).toBeTruthy();
+      view.unmount();
+    }
+  });
+
+  it("only the most recent render counts", async () => {
+    make(fake({ jobs: async () => [rendered({ id: "old", created: 1 }), rendered({ id: "new", created: 2, state: "running" })] }));
+    await enabled();
+    await pause(POLL * 4);
+    expect(screen.queryByText(copy.make.done)).toBeNull();
+    expect(screen.getByRole("button", { name: copy.make.render })).toBeTruthy();
+  });
+
+  it("Make it again starts another render", async () => {
+    const submitJob = vi.fn(async (p: PlanBody) => entry({ id: "e2", kind: p.kind ?? "render", state: "waiting" }));
+    make(fake({ jobs: async () => [rendered()], submitJob }));
+    await screen.findByText(copy.make.done);
+    await waitFor(() => expect(button(copy.make.makeAgain).disabled).toBe(false));
+    fireEvent.click(button(copy.make.makeAgain));
+    await waitFor(() => expect(submitJob).toHaveBeenCalledWith(expect.objectContaining({ kind: "render" })));
   });
 });

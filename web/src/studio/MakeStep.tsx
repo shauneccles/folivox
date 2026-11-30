@@ -184,6 +184,13 @@ export function MakeStep({
     }
   }
 
+  // the person's latest render of this book, when it is done and was asked as the choices now stand
+  const latest = entries.filter((e) => e.kind === "render" && e.book_id === bookId).reduce<Entry | null>(
+    (best, e) => (best === null || e.created >= best.created ? e : best), null);
+  const asked = latest?.plan;
+  const made = latest?.state === "done" && !!asked && asked.engine === engine && asked.voice === voice
+    && JSON.stringify([...asked.chapters].sort((a, b) => a - b)) === JSON.stringify([...chapters].sort((a, b) => a - b));
+
   const line = plan !== null && estimate ? summary(renderCheck.asked?.chapters.length ?? chapters.length, estimate, !!caps?.paid, voiceName) : null;
   return (
     <>
@@ -201,9 +208,10 @@ export function MakeStep({
         ) : null}
         <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
         {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+        {made ? <p role="status">{copy.make.done}</p> : null}
         <div className="mt-3.5 flex flex-wrap gap-2.5">
           <button type="button" className={`${button.secondary} flex-1 basis-48`} disabled={previewOff} onClick={() => start("preview")}>{copy.make.preview}</button>
-          <button type="button" className={`${button.primary} flex-1 basis-48`} disabled={renderOff} onClick={() => start("render")}>{copy.make.render}</button>
+          <button type="button" className={`${made ? button.quiet : button.primary} flex-1 basis-48`} disabled={renderOff} onClick={() => start("render")}>{made ? copy.make.makeAgain : copy.make.render}</button>
         </div>
         {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
       </StepCard>
