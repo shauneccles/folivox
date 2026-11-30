@@ -104,7 +104,13 @@ def routes(ApiError, state) -> list[Route]:
                     caps = engine_caps(name)
                 except ProviderError:  # a guest's engine that is no longer installed
                     continue
-                why = preflight.readiness(p, caps, env)
+                try:
+                    why = preflight.readiness(p, caps, env)
+                except Exception:  # noqa: BLE001 — one reader's check failing must not fail /me
+                    from folivox import diag
+
+                    diag.event("reader check failed", level=40, exc_info=True, engine=name)
+                    why = preflight.READINESS_UNKNOWN
                 fields = asdict(caps)
                 out.append({**fields, "voice_kinds": sorted(fields["voice_kinds"]), "ready": why is None, "why": why})
         return out
@@ -535,7 +541,7 @@ def routes(ApiError, state) -> list[Route]:
         return await submit(request, plan)
 
     async def download_job(request: Request):
-        """This entry's own audio, whichever render of the book is newest: the m4b, or a zip of the mp3s."""
+        """The entry's own output, as its render wrote it: the m4b, or a zip of the mp3s (not the book's newest)."""
         from folivox.ui.app import audio_download
 
         entry = rendered(request)

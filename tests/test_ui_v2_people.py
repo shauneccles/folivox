@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -263,6 +264,25 @@ def test_me_says_which_readers_can_run_and_why_not(tmp_path, monkeypatch):
                             "elevenlabs": (False, preflight.NO_KEY)}
     app.state.ui.queue.stop()
     config.load.cache_clear()
+
+
+def test_a_reader_that_cannot_be_checked_is_not_ready_and_me_still_answers(studio, owner, monkeypatch):
+    real = preflight.studio_env
+
+    def installed(engine):
+        if engine == "fish-s2":
+            raise OSError("the build catalogue can't be read")
+        return True
+
+    monkeypatch.setattr(preflight, "studio_env", lambda state: replace(real(state), installed=installed))
+    logged = []
+    monkeypatch.setattr("folivox.diag.event", lambda msg, **kw: logged.append((msg, kw)))
+    r = owner.get("/api/v2/me")
+    assert r.status_code == 200, r.text
+    readers = {e["name"]: (e["ready"], e["why"]) for e in r.json()["engines"]}
+    assert readers["fish-s2"] == (False, "This reader can't be checked right now.")
+    assert readers["cosyvoice3"][1] != "This reader can't be checked right now."  # the others are checked as ever
+    assert [(m, kw.get("engine"), kw.get("exc_info")) for m, kw in logged] == [("reader check failed", "fish-s2", True)]
 
 
 def test_me_has_no_secrets(studio, owner):

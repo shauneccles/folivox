@@ -41,6 +41,7 @@ SPEED_OPTIONS = frozenset({"speed"})
 DEVICE_OPTIONS = frozenset({"device"})
 QUALITY_OPTIONS = frozenset({"qa", "qa_level", "takes"})
 PAID_OPTIONS = frozenset({"tts_model", "max_cost"})
+READINESS_UNKNOWN = "This reader can't be checked right now."  # a readiness lookup failed (see readiness)
 PRICE_UNKNOWN = "The price of this service isn't known, so it can't be used from here. Ask the studio's owner."
 COST_UNKNOWN_UNCONFIRMED = "The cost of this isn't known. Tick to confirm."
 
