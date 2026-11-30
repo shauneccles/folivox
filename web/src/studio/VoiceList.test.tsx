@@ -11,7 +11,7 @@ import { nowPlaying } from "./nowPlaying";
 const sampleAny = new RegExp("^" + copy.voice.sample("\u0000").split("\u0000").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+") + "$");
 
 const voice = (id: string, name: string, lang: string, gender = "f", over: Partial<Voice> = {}): Voice => ({
-  id, name, gender, lang, kind: "bundled", mine: false, usable: true, reason: null, person: null, peaks: [], seconds: 3, ...over,
+  id, name, gender, lang, kind: "bundled", mine: false, shared: false, usable: true, reason: null, person: null, peaks: [], seconds: 3, ...over,
 });
 
 function show(voices: Voice[], lang?: string, viewerId?: string, chosen = "", guest = false) {
@@ -198,5 +198,44 @@ describe("VoiceList", () => {
     fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Anna") }));
     fireEvent.error(document.querySelector("audio")!);
     expect(screen.getByText(copy.make.clipFailed)).toBeTruthy();
+  });
+});
+
+describe("VoiceList studio voices", () => {
+  const narrator = voice("narr", "Narrator", "en", "f", { kind: "recorded", shared: true });
+  const mine = voice("m", "Mina", "en", "f", { mine: true, kind: "recorded" });
+  const library = [voice("b", "Ben", "en"), voice("a", "Anna", "en")];
+
+  it("sets the studio's voices under their own heading, below Your voices and above the library", () => {
+    show([...library, narrator, mine], "en");
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(
+      [copy.voice.yours, copy.voice.studioVoices, copy.voice.others]);
+    expect(copy.voice.studioVoices).toBe("The studio's voices");
+    const group = screen.getByRole("heading", { name: copy.voice.studioVoices }).nextElementSibling as HTMLElement;
+    expect(within(group).getAllByRole("radio")).toHaveLength(1);
+    expect(within(group).getByRole("button", { name: copy.voice.sample("Narrator") })).toBeTruthy();
+  });
+
+  it("a studio voice is picked like any other", () => {
+    const picked: string[] = [];
+    render(
+      <ApiProvider api={{ voiceSample: (id: string) => "/s/" + id } as unknown as Api}>
+        <VoiceList voices={[...library, narrator]} voice="b" onVoice={(id) => picked.push(id)} lang="en" guest />
+      </ApiProvider>,
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Narrator/ }));
+    expect(picked).toEqual(["narr"]);
+  });
+
+  it("is in view whatever its language, and the owner's own shared voice stays under Your voices", () => {
+    show([...library, { ...narrator, lang: "de" }, { ...mine, shared: true }], "en");
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(
+      [copy.voice.yours, copy.voice.studioVoices, copy.voice.others]);
+    expect(within(screen.getByRole("heading", { name: copy.voice.yours }).nextElementSibling as HTMLElement).getAllByRole("radio")).toHaveLength(1);
+  });
+
+  it("has no studio heading when nothing is shared", () => {
+    show(library, "en");
+    expect(screen.queryByRole("heading", { name: copy.voice.studioVoices })).toBeNull();
   });
 });

@@ -165,6 +165,18 @@ describe("VoiceStep", () => {
     expect(screen.queryByRole("button", { name: copy.voice.sample("Bella") })).toBeNull();
   });
 
+  it("a reader that can use only a shared studio voice lists it, and does not say it has no voices", async () => {
+    const fishVoices = [voice({ id: "bella", name: "Bella", usable: false, reason: "No." }),
+      voice({ id: "narr", name: "Narrator", kind: "recorded", shared: true })];
+    const api = fake({ voices: async (engine?: string) => (engine === "fish-s2" ? fishVoices : [BELLA]) }, { ...ME, engines: [COSY, FISH] });
+    render(<Harness api={api} lang="en" />);
+    await changeReader("Fish S2");
+    expect(await screen.findByRole("radio", { name: /Narrator/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: copy.voice.studioVoices })).toBeTruthy();
+    expect(screen.queryByText(copy.voice.noneOwnOnly("Fish S2"))).toBeNull();
+    expect(screen.queryByText(copy.voice.none)).toBeNull();
+  });
+
   it("a reader with no built-in voices and none of the person's own says so, by its short name, with Make your own voice below", async () => {
     const fishVoices = [voice({ id: "bella", name: "Bella", usable: false, reason: "No." })];
     const api = fake({ voices: async (engine?: string) => (engine === "fish-s2" ? fishVoices : [BELLA]) },

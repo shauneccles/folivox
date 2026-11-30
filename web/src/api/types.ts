@@ -78,6 +78,8 @@ export interface Voice {
   /** "preset" is an online engine's own voice. */
   kind: VoiceKind | "preset";
   mine: boolean;
+  /** The owner has shared this voice with every guest. */
+  shared?: boolean;
   usable: boolean;
   /** Why the engine cannot use it; null when it can. */
   reason: string | null;

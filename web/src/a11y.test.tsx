@@ -46,6 +46,7 @@ function fake(me: Me): Api {
     jobs: async () => [],
     people: async () => [person({ id: "o", name: "Olly", role: "owner" }), person({})],
     template: async () => TEMPLATE,
+    ownVoices: async () => [],
     preflight: async () => ({ problems: [], estimate: { seconds: 60, usd: 0.5 } }),
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     events: () => () => {},

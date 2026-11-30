@@ -29,7 +29,7 @@ const OWNER_ROW = person({ id: "o", name: "Olly", role: "owner", engines: ["cosy
 const GINA = person({});
 
 const voice = (over: Partial<Voice>): Voice => ({
-  id: "x", name: "X", gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null,
+  id: "x", name: "X", gender: "f", lang: "en", kind: "bundled", mine: false, shared: false, usable: true, reason: null, person: null,
   peaks: [], seconds: 3, ...over,
 });
 const BELLA = voice({ id: "bella", name: "Bella" });
@@ -41,6 +41,7 @@ function fake(extra: Partial<Api> = {}): Api {
     people: async () => [OWNER_ROW, GINA],
     template: async () => TEMPLATE,
     voices: async () => [BELLA, ADAM],
+    ownVoices: async () => [],
     ...extra,
   } as unknown as Api;
 }
@@ -279,6 +280,52 @@ describe("People", () => {
       deliver_abs: true, allowance_usd: 8, engines: ["cosyvoice3"], default_engine: "cosyvoice3", default_voice: "bella",
     })));
     expect((await within(section).findByRole("status")).textContent).toBe(copy.people.saved);
+  });
+});
+
+describe("Your voices", () => {
+  const NARR = voice({ id: "narr", name: "Narrator", kind: "recorded", mine: true, shared: false });
+  const DESIGNED = voice({ id: "warm", name: "Warm", lang: "de", kind: "designed", mine: true, shared: true });
+  const section = async () => (await screen.findByRole("heading", { name: copy.people.yourVoices })).closest("section")!;
+
+  it("lists the owner's own voices with their language, kind and a switch each", async () => {
+    page(fake({ ownVoices: async () => [NARR, DESIGNED] }));
+    const rows = await within(await section()).findAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]!).getByText("Narrator")).toBeTruthy();
+    expect(within(rows[0]!).getByText(/English/)).toBeTruthy();
+    expect(within(rows[1]!).getByText(/German/)).toBeTruthy();
+    expect(copy.people.sharedWithGuests).toBe("Shared with guests");
+    const on = within(rows[1]!).getByRole("switch");
+    expect(on.getAttribute("aria-checked")).toBe("true");
+    expect(within(rows[0]!).getByRole("switch").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("turning the switch on asks the server to share the voice", async () => {
+    const shareVoice = vi.fn(async (_id: string, shared: boolean) => ({ ...NARR, shared }));
+    page(fake({ ownVoices: async () => [NARR], shareVoice }));
+    const sw = await within(await section()).findByRole("switch", { name: copy.people.sharedFor("Narrator") });
+    fireEvent.click(sw);
+    await waitFor(() => expect(shareVoice).toHaveBeenCalledWith("narr", true));
+    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("true"));
+    expect(within(await section()).queryByRole("alert")).toBeNull();
+  });
+
+  it("puts the switch back and says why when the server refuses", async () => {
+    const shareVoice = vi.fn(async () => { throw new ApiFailure("Only your own voices can be shared", 400); });
+    page(fake({ ownVoices: async () => [NARR], shareVoice }));
+    const sw = await within(await section()).findByRole("switch", { name: copy.people.sharedFor("Narrator") });
+    fireEvent.click(sw);
+    expect((await within(await section()).findByRole("alert")).textContent).toBe("Only your own voices can be shared");
+    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("says so when the owner has made no voices", async () => {
+    page(fake());
+    const s = await section();
+    expect(await within(s).findByText(copy.people.noVoices)).toBeTruthy();
+    expect(copy.people.noVoices).toBe("You haven't made any voices yet.");
+    expect(within(s).queryByRole("switch")).toBeNull();
   });
 });
 

@@ -7,6 +7,7 @@ import { button } from "../shell/buttons";
 import { Avatar } from "../shell/status";
 import { useMe } from "../shell/useMe";
 import { Invite, LinkShown, failure } from "./Invite";
+import { OwnVoices } from "./OwnVoices";
 import { PersonEditor } from "./PersonEditor";
 
 /** How long "Removed <name>." stays, unless the next action clears it first. */
@@ -159,6 +160,8 @@ export function People() {
           </table>
         </div>
       )}
+
+      <OwnVoices />
 
       <section aria-labelledby="template-heading" className="mt-6 rounded-xl border border-border bg-card p-4">
         <h2 id="template-heading" className="m-0 font-serif text-lg font-medium text-muted-foreground">{copy.people.templateHeading}</h2>

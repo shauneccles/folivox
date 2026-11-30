@@ -101,6 +101,14 @@ describe("httpApi requests", () => {
     expect(seen.map((s) => s.url)).toEqual(["/api/v2/voices?engine=fish-s2", "/api/v2/voices/a%20b"]);
   });
 
+  it("lists the owner's own voices and shares one", async () => {
+    const { api, seen } = answering(200, { voices: [] });
+    await api.ownVoices();
+    await api.shareVoice("a b", true);
+    expect(seen.map((s) => [s.url, s.init?.method, s.init?.body])).toEqual([
+      ["/api/v2/voices?own=1", undefined, undefined], ["/api/v2/voices/a%20b", "PATCH", '{"shared":true}']]);
+  });
+
   it("gives audio addresses for an audio element", () => {
     const { api } = answering(200, {});
     expect(api.jobChapter("e1", 3)).toBe("/api/v2/jobs/e1/chapters/3");

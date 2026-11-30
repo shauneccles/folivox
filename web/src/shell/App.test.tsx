@@ -19,7 +19,7 @@ const TEMPLATE: Template = {
 function fake(me: Me | Error, extra: Partial<Api> = {}): Api {
   return {
     me: async () => { if (me instanceof Error) throw me; return me; }, books: async () => [], voices: async () => [], jobs: async () => [],
-    people: async () => [], template: async () => TEMPLATE, queue: async () => [],
+    people: async () => [], ownVoices: async () => [], template: async () => TEMPLATE, queue: async () => [],
     ...extra,
   } as unknown as Api;
 }

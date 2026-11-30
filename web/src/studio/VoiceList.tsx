@@ -100,16 +100,18 @@ function numbered(order: Voice[], guest: boolean): Map<string, string> {
 }
 
 /**
- * The voices in the order they are listed: the person's own usable voices, the usable ones in the book's language
+ * The voices in the order they are listed: the person's own usable voices, the voices the owner shares with every
+ * guest, the usable ones in the book's language
  * (every usable one while no book is open), then under "More voices…" the usable ones in other languages and the
  * ones the reader cannot use. A chosen voice from another language stays with the first group, in view.
  */
 export function voiceGroups(voices: Voice[], lang: string | undefined, chosen: string) {
   const usable = voices.filter((v) => v.usable);
-  const near = (v: Voice) => v.mine || !lang || v.lang === lang || v.id === chosen;
+  const near = (v: Voice) => v.mine || v.shared || !lang || v.lang === lang || v.id === chosen;
   return {
     mine: languageFirst(usable.filter((v) => v.mine), lang),
-    main: usable.filter((v) => !v.mine && near(v)),
+    studio: languageFirst(usable.filter((v) => v.shared && !v.mine), lang),
+    main: usable.filter((v) => !v.mine && !v.shared && near(v)),
     other: usable.filter((v) => !near(v)),
     unusable: voices.filter((v) => !v.usable),
   };
@@ -118,8 +120,8 @@ export function voiceGroups(voices: Voice[], lang: string | undefined, chosen: s
 /** Each voice's name as the list shows it (the speaker, numbered; a guest's without "(LibriVox)"), with `chosen` the
  *  voice picked. */
 export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: string, guest = false): Map<string, string> {
-  const { mine, main, other, unusable } = voiceGroups(voices, lang, chosen);
-  return numbered([...mine, ...main, ...other, ...unusable], guest);
+  const { mine, studio, main, other, unusable } = voiceGroups(voices, lang, chosen);
+  return numbered([...mine, ...studio, ...main, ...other, ...unusable], guest);
 }
 
 const CARD = "border-border bg-card has-[[role=radio][aria-checked=true]]:border-primary has-[[role=radio][aria-checked=true]]:bg-accent-soft";
@@ -146,12 +148,12 @@ interface Props {
  */
 export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = false }: Props) {
   const api = useApi();
-  const { mine, main, other, unusable } = voiceGroups(voices, lang, voice);
+  const { mine, studio, main, other, unusable } = voiceGroups(voices, lang, voice);
   const label = voiceLabels(voices, lang, voice, guest);
   const reasons = new Map<string | null, number>(); // why the reader can't use a voice -> how many
   for (const v of unusable) reasons.set(v.reason, (reasons.get(v.reason) ?? 0) + 1);
   // the other languages, the chosen voice's among them, so the choice stays put when a voice in it is picked
-  const languages = [...new Set(voices.filter((v) => v.usable && !v.mine && lang && v.lang !== lang).map((v) => v.lang))];
+  const languages = [...new Set(voices.filter((v) => v.usable && !v.mine && !v.shared && lang && v.lang !== lang).map((v) => v.lang))];
   const [picked, setPicked] = useState<string | null>(null);
   const otherLang = picked !== null && languages.includes(picked) ? picked : languages[0];
 
@@ -184,9 +186,15 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
           <ul className={GRID}>{mine.map(row)}</ul>
         </>
       ) : null}
+      {studio.length > 0 ? (
+        <>
+          <h3 className={HEADING}>{copy.voice.studioVoices}</h3>
+          <ul className={GRID}>{studio.map(row)}</ul>
+        </>
+      ) : null}
       {main.length > 0 ? (
         <>
-          {mine.length > 0 ? <h3 className={HEADING}>{copy.voice.others}</h3> : null}
+          {mine.length > 0 || studio.length > 0 ? <h3 className={HEADING}>{copy.voice.others}</h3> : null}
           <ul className={GRID}>{main.map(row)}</ul>
         </>
       ) : null}

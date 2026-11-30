@@ -81,6 +81,10 @@ export interface Api {
   // voices
   voices(engine?: string): Promise<Voice[]>;
   createVoice(form: FormData): Promise<Voice & { warnings: string[] }>;
+  /** The owner's own voices (recorded or designed), the ones that can be shared. */
+  ownVoices(): Promise<Voice[]>;
+  /** The owner shares a voice with every guest, or stops. */
+  shareVoice(voiceId: string, shared: boolean): Promise<Voice>;
   renameVoice(voiceId: string, name: string): Promise<Voice>;
   deleteVoice(voiceId: string): Promise<void>;
   /** A voice's sample, as an audio element's src. */
@@ -171,6 +175,8 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     },
     voices: async (engine) =>
       (await call<{ voices: Voice[] }>(engine ? `/voices?engine=${id(engine)}` : "/voices")).voices,
+    ownVoices: async () => (await call<{ voices: Voice[] }>("/voices?own=1")).voices,
+    shareVoice: (vid, shared) => call(`/voices/${id(vid)}`, send("PATCH", { shared })),
     createVoice: (form) => call("/voices", { method: "POST", body: form }),
     renameVoice: (vid, name) => call(`/voices/${id(vid)}`, send("PATCH", { name })),
     deleteVoice: async (vid) => {
