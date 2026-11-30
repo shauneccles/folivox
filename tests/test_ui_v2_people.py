@@ -179,7 +179,7 @@ def test_revoke_ends_sessions_and_drops_jobs(studio, owner):
     assert r.status_code == 200
     assert guest.get("/api/v2/me").status_code == 401  # the session is gone, not just refused
     assert ui.sessions.end_all(pid) == 0
-    assert ui.queue.get(waiting.id).state == "cancelled"
+    assert ui.queue.get(waiting.id) is None  # cancelled, then forgotten as a revoked guest's ended entry
     assert ui.queue.get(kept.id).state == "waiting" and other.get("/api/v2/me").status_code == 200
     rows = {p["id"]: p for p in owner.get("/api/v2/people").json()}
     assert rows[pid]["revoked"] is True

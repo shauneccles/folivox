@@ -216,7 +216,9 @@ def routes(ApiError, state) -> list[Route]:
         person = guest_of(request)
         state.people.revoke(person.id)
         state.sessions.end_all(person.id)
-        state.queue.drop_person(person.id)
+        state.queue.drop_person(person.id)  # what is live ends, and forget_revoked forgets it then
+        for entry in state.queue.entries(person.id):
+            forget(entry)  # their finished books leave the queue; the files stay where they are
         return JSONResponse(person_row(person))
 
     async def get_template(request: Request):
@@ -490,6 +492,22 @@ def routes(ApiError, state) -> list[Route]:
     state.queue.ended.append(settle)
     state.queue.ended.append(keep_output)
 
+    def forget(entry: Entry) -> bool:
+        """An ended entry leaves the queue (and queue.json); its files stay. False when it is still live."""
+        if not state.queue.remove(entry.id):
+            return False
+        state.owners.drop("job", entry.id)
+        missing_cache.pop(entry.id, None)
+        return True
+
+    def forget_revoked(entry: Entry, job: Job | None) -> None:
+        """A revoked guest's entry that was live when their access ended is forgotten as it ends."""
+        person = state.people.get(entry.pid)
+        if person is not None and person.revoked:
+            forget(entry)
+
+    state.queue.ended.append(forget_revoked)
+
     def plan_asked(entry: Entry) -> dict | None:
         """A render's or preview's plan as it was asked (a page checks it before it tries again), without the render
         settings the studio added to it; None for another kind."""
@@ -579,11 +597,8 @@ def routes(ApiError, state) -> list[Route]:
 
     async def remove_job(request: Request):
         """An ended entry (done, failed or stopped) leaves its person's list; a live one is stopped first."""
-        entry = entry_of(request)
-        if not state.queue.remove(entry.id):
+        if not forget(entry_of(request)):
             raise ApiError(STOP_FIRST, 409)
-        state.owners.drop("job", entry.id)
-        missing_cache.pop(entry.id, None)
         return JSONResponse({"ok": True})
 
     async def job_events(request: Request):
@@ -895,7 +910,8 @@ def routes(ApiError, state) -> list[Route]:
         except BaseException:
             state.owners.drop("voice", vid)
             raise
-        state.queue.update_payload(entry, kept=vid)  # voice entries are not kept, so the mark lives as long as the entry does
+        # voice entries are not kept, so the mark lives as long as the entry does
+        state.queue.update_payload(entry, kept=vid)
         person = person_of(request)
         return JSONResponse(voice_item(v, person.default_engine, person.id))
 

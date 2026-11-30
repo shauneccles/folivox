@@ -801,3 +801,22 @@ def test_the_file_check_runs_off_the_event_loop(studio, monkeypatch):
     ann.get(f"/api/v2/jobs/{a['id']}")
     studio.owner.get("/api/v2/queue", headers=OWNER)
     assert loops and set(loops) == {"worker"}
+
+
+def test_revoking_a_guest_forgets_their_finished_renders_but_keeps_the_files(studio):
+    ann, ann_p = studio.guest()
+    bob, _ = studio.guest("Bob")
+    studio.renders.go.set()
+    a, b = studio.queued(ann), studio.queued(bob)
+    until(lambda: studio.state_of(ann, a["id"]) == "done" and studio.state_of(bob, b["id"]) == "done")
+    until(lambda: "output" in studio.ui.queue.get(a["id"]).payload)
+    made = studio.ui.queue.get(a["id"]).payload["output"]["path"]
+    studio.renders.go.clear()
+    live = studio.queued(ann)  # waiting behind nothing: it starts, and waits for go
+    assert studio.owner.delete(f"/api/v2/people/{ann_p.id}", headers=OWNER).status_code == 200
+    studio.renders.go.set()
+    until(lambda: studio.ui.queue.get(live["id"]) is None)
+    assert [e.id for e in studio.ui.queue.entries(None)] == [b["id"]]
+    saved = json.loads((studio.ui.data_dir / "queue.json").read_text(encoding="utf-8"))
+    assert [e["id"] for e in saved["ended"]] == [b["id"]] and saved["waiting"] == saved["running"] == []
+    assert os.path.exists(made)  # forgetting never deletes the audio

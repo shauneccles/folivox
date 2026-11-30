@@ -98,7 +98,8 @@ def test_the_choice_page_escapes_names_and_shows_the_owner_by_name(tmp_path):
     _, code = app.state.ui.people.invite('<b>Bob & "Co"</b>')
     r = c.get(f"/join/{code}")
     assert r.status_code == 200 and "<b>Bob" not in r.text
-    assert "You're signed in as Owner. Continue as Owner, or join as &lt;b&gt;Bob &amp; &quot;Co&quot;&lt;/b&gt;?" in r.text
+    shown = "&lt;b&gt;Bob &amp; &quot;Co&quot;&lt;/b&gt;"
+    assert f"You're signed in as Owner. Continue as Owner, or join as {shown}?" in r.text
     assert TOKEN not in r.text
 
 
