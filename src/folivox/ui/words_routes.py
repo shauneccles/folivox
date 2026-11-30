@@ -33,7 +33,6 @@ INLINE_WAIT = 15.0  # seconds a request waits for its clip before answering 202
 CLIP_PREFIX = "Clip: "  # what a clip's ledger entry starts with
 MIN_CLIP_USD = 0.0001  # a paid clip is never free in the books: the provider's price rounds a word down to nothing
 TOO_MANY = "That's a lot of clips. Try again in a minute."
-CLIP_FAILED = "Couldn't make this clip. Try again."
 CLIP_CAP_REACHED = "You've used this month's $0.25 for hearing words with paid readers."
 clock = time.monotonic  # tests move it
 
@@ -296,7 +295,7 @@ def routes(ApiError, state) -> list[Route]:
         if clip.state == "done":
             out.update(url=f"/api/v2/clips/{clip.id}/audio", cached=clip.id in cached)
         elif clip.state == "error":
-            out["error"] = clip.error if clip.error == cliplane.BUSY or person.id == OWNER_ID else CLIP_FAILED
+            out["error"] = clip.error or cliplane.FAILED  # always one of the lane's own strings, for everyone
         elif clip.state in ("waiting", "making"):
             out["wait"] = {"reason": clip.reason, "seconds": clip.seconds}
         return out

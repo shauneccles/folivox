@@ -126,7 +126,8 @@ Export and import take `?person=` for the owner only.
 - **Paid clips** reserve their price from the allowance and settle at what the provider charged, like a job. A guest
   may spend up to $0.25 a calendar month on clips; at the cap the answer is 422 with a problem in the preflight's
   shape. The section shows the price before the first clip, and cached clips cost nothing. There is no confirmation per clip: the price shown beforehand and the $0.25 monthly cap are the guard. The owner holds nothing.
-- **Failures** read as one plain line ("Couldn't make this clip. Try again."); the cause goes to the log only. A
+- **Failures** read as one plain line, the same for the owner and guests ("Couldn't say this word. Try again."); the
+  cause goes to the log only. A
   reader that is busy says so ("The reader is busy; try again in a minute.").
 - **Export and import** write and read the person's own list (`<data>/pronounce/people/<pid>.txt`) as CSV or PLS;
   an import is capped at 100,000 characters of list and merges as described in the pronunciation guide.

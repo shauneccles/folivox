@@ -266,7 +266,7 @@ describe("WordsToCheck", () => {
       const message = "You've used this month's $0.25 for hearing words with paid readers.";
       return refuse(new Blocked([{ code: "clip_cap", message, blocking: true, fix: null }]), message);
     });
-    it("an unsaid failure says failed", () => refuse(new ApiFailure(copy.somethingWentWrong, 502, false), copy.words.failed));
+    it("an unsaid failure says the one failure sentence", () => refuse(new ApiFailure(copy.somethingWentWrong, 502, false), "Couldn't say this word. Try again."));
     it("a said failure says the server's words", () => refuse(new ApiFailure("Choose a voice for the reader first.", 409), "Choose a voice for the reader first."));
     it("a clip that ends in error says its words", async () => {
       await open(fake({ clip: vi.fn(async () => ({ clip_id: "c1", state: "error" as const, error: "Couldn't say this word. Try again." })) }));

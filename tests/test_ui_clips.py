@@ -289,9 +289,10 @@ def test_a_guest_reads_a_failure_plainly(clips, synth):
     synth.fail = RuntimeError("CUDA error: out of memory")
     cid = post(ann, bid).json()["clip_id"]
     got = ann.get(f"/api/v2/clips/{cid}").json()
-    assert got["state"] == "error" and got["error"] == words_routes.CLIP_FAILED and "url" not in got
-    # the lane keeps only its own strings (the cause is in the log), and the owner reads the lane's
+    assert got["state"] == "error" and got["error"] == "Couldn't say this word. Try again." and "url" not in got
+    # the lane keeps only its own strings (the cause is in the log): the owner and the guest read the same one
     assert clips.owner.get(f"/api/v2/clips/{cid}", headers=OWNER).json()["error"] == cliplane.FAILED
+    assert not hasattr(words_routes, "CLIP_FAILED")
     synth.fail = native.Refused(503, "busy")
     cid = post(ann, bid, "Another").json()["clip_id"]
     assert ann.get(f"/api/v2/clips/{cid}").json()["error"] == cliplane.BUSY
