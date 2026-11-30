@@ -1976,7 +1976,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 diag.event("voice generation failed", level=30, job=j.id, error=str(e))
                 raise RuntimeError(plain(e)) from e
 
-        state.manager.start_task(job, task, local=bool(getattr(gen, "local", False)))
+        # a ranked generation runs the recogniser (Whisper) on this computer's GPU, whatever made the takes
+        state.manager.start_task(job, task, local=bool(getattr(gen, "local", False)) or prm["rank"])
         state.gen_jobs[job.id] = job
         return job
 

@@ -1,4 +1,5 @@
 """Cloud voice generation endpoints of the web UI, with fake provider, LLM and ASR."""
+import contextlib
 import json
 import threading
 import time
@@ -322,3 +323,24 @@ def test_unranked_generation_leaves_the_choice_to_the_listener(env, monkeypatch)
     takes = next(e for e in events(c, j["id"]) if e["type"] == "takes")["takes"]
     assert [t["name"] for t in takes] == ["take_t1_0.wav", "take_t1_1.wav", "take_t1_2.wav"]
     assert all(t["score"] is None and t["duration"] > 6 for t in takes)
+
+
+def test_ranking_on_this_computer_starts_inside_the_hand_over(env, monkeypatch):
+    holder, make, _ = env
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    from folivox.voicegen.cloud import cloud_providers
+
+    holder["gen"] = FakeGen(cloud_providers()["gemini"])
+    c = make()
+    handed = []
+
+    @contextlib.contextmanager
+    def hand_over():
+        handed.append(1)
+        yield
+    c.app.state.ui.manager.before_start = hand_over
+    b = book(c)
+    ranked = c.post("/api/gen/start", json=start_body(book_id=b)).json()["id"]
+    assert wait(c, ranked)["state"] == "done" and handed == [1]  # the recogniser runs on this computer's GPU
+    chosen = c.post("/api/gen/start", json=start_body(book_id=b, rank=False)).json()["id"]
+    assert wait(c, chosen)["state"] == "done" and handed == [1]  # only the provider works: nothing to hand over
