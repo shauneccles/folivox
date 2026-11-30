@@ -89,7 +89,8 @@ export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: s
 interface Props {
   voices: Voice[];
   voice: string;
-  /** `pressed`: chosen by a click or Space, not by the arrow keys moving through the list. */
+  /** `pressed`: chosen by a click or Space, not by the arrow keys moving through the list. Pressing the chosen voice
+   *  reports it again, pressed (the group's own change skips a value that didn't change). */
   onVoice: (id: string, pressed: boolean) => void;
   /** The open book's language: voices in it are listed first, the others wait under "More voices…". */
   lang?: string;
@@ -125,7 +126,10 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
   const row = (v: Voice, withSample: boolean) => (
     <li key={v.id}>
       <label>
-        <Radio value={v.id}><RadioIndicator /></Radio>
+        <Radio value={v.id} onClick={() => { if (v.id === voice) onVoice(v.id, true); }}
+          onKeyDown={(e) => { if (e.key === " " && v.id === voice) onVoice(v.id, true); }}>
+          <RadioIndicator />
+        </Radio>
         {details(v)}
       </label>
       {withSample ? <Sample src={api.voiceSample(v.id)} label={copy.voice.sample(label.get(v.id) ?? v.name)} stopLabel={copy.voice.stopSample(label.get(v.id) ?? v.name)} /> : null}

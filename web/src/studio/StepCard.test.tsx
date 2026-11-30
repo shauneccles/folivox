@@ -26,6 +26,7 @@ describe("StepCard", () => {
     }
     await user.click(summary);
     expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("region", { name: "Your book" })).toBeTruthy(); // the step's title, not the button's words
   });
 
   it("a long summary is cut to one line on screen, and the button's name keeps all of it", () => {

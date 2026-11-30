@@ -161,6 +161,18 @@ describe("the steps unfold in turn", () => {
     expect(screen.getByRole("button", { name: "Voice: Bella · English · CosyVoice 3. Change" })).toBeTruthy();
   });
 
+  it("pressing the voice the page already chose, by click or Space, opens Make it with the focus on its heading", async () => {
+    await openBook();
+    await screen.findByRole("button", { name: MAKE_FOLDED }); // the page picked Bella
+    fireEvent.click(screen.getByRole("radio", { name: /Bella/ }));
+    const heading = await screen.findByRole("heading", { name: copy.make.heading });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    fireEvent.click(screen.getByRole("button", { name: /^Voice: / }));
+    await screen.findByRole("heading", { name: copy.voice.heading });
+    fireEvent.keyDown(screen.getByRole("radio", { name: /Bella/ }), { key: " " });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: copy.make.heading })));
+  });
+
   it("a summary reopens its step and folds the open one; with no chapters chosen, Pick all chapters reopens Book on All chapters, ticked", async () => {
     await openBook();
     fireEvent.click(screen.getByRole("button", { name: /^Your book: / }));

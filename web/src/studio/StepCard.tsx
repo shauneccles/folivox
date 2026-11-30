@@ -46,12 +46,12 @@ export function StepCard({ id, n, title, state, summary, onOpen, headingRef, chi
     <section aria-labelledby={heading} data-state={state}
       className={`rounded-xl border border-border motion-safe:transition-[background-color,box-shadow] duration-200 ${look}`}>
       {state === "folded" ? (
-        <h2 id={heading} ref={headingRef} className="m-0 text-base font-normal">
+        <h2 ref={headingRef} className="m-0 text-base font-normal">
           <button type="button" aria-label={copy.step.reopen(title, summary)} onClick={onOpen}
             className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left">
             {mark}
             <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
-              <span className="flex-none font-serif text-[1.0625rem] font-medium">{title}</span>
+              <span id={heading} className="flex-none font-serif text-[1.0625rem] font-medium">{title}</span>
               <span className="truncate font-sans text-sm text-muted-foreground">{summary}</span>
             </span>
             <span className="flex-none font-sans text-[0.8125rem] font-medium text-muted-foreground">{copy.step.change}</span>
