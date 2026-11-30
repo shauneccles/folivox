@@ -14,13 +14,14 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from folivox.book import Block, BlockKind, Book, Section, one_line
+from folivox.book import _INVISIBLE, Block, BlockKind, Book, Section, clean_title, one_line
 from folivox.readers.headings import split_by_headings
 
 MARGIN = 0.08  # share of page height treated as header / footer zone
 _PAGE_NUM = re.compile(r"^[\s\-–—]*(?:стр\.?|page|с\.)?\s*\d{1,4}(?:\s*(?:/|из|of)\s*\d{1,4})?[\s\-–—]*$",
                        re.IGNORECASE)
-_SENTENCE_END = re.compile(r"[.!?…»\"”)\]:]$")
+# a sentence ends at . ! ? … : ; (or a closing quote / bracket right after one); a bare closing bracket does not
+_SENTENCE_END = re.compile(r"[.!?…:;][»\"”’')\]]*$")
 
 
 @dataclass
@@ -41,7 +42,9 @@ def _lines(page) -> list[tuple[float, float, float, str, int]]:
     d = page.get_text("dict", flags=0)
     for bi, b in enumerate(d.get("blocks", [])):
         for ln in b.get("lines", []):
-            spans = [s for s in ln.get("spans", []) if s.get("text", "").strip()]
+            # zero-width-only spans (Google Docs leaves them in any size) are not text: they would set the
+            # line's size and make a mid-sentence page break look like a change of paragraph
+            spans = [s for s in ln.get("spans", []) if _INVISIBLE.sub("", s.get("text", "")).strip()]
             if not spans:
                 continue
             text = "".join(s["text"] for s in ln["spans"])
@@ -82,7 +85,7 @@ def read_pdf(path: Path) -> Book:
 def _read(doc) -> Book:
     book = Book()
     meta = doc.metadata or {}
-    book.title = one_line(meta.get("title") or "")
+    book.title = clean_title(one_line(meta.get("title") or ""))
     if meta.get("author"):
         book.authors = [a.strip() for a in re.split(r"[;,]", meta["author"]) if a.strip()]
     if (meta.get("creationDate") or "").startswith("D:"):

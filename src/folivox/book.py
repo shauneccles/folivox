@@ -166,13 +166,28 @@ def _flatten_blocks(sec: Section) -> list[Block]:
 
 _WS = re.compile(r"[ \t\r\f\v\u00a0\u2000-\u200a\u202f\u205f\u3000]+")
 _INVISIBLE = re.compile(r"[\u00ad\u200b-\u200d\u2060\ufeff]")
+# Google Docs wraps every styled run in U+200B, so "two\u200b\u200bwords" is a run boundary where a space stood.
+# Two or more between word characters are that space; a single one (after a hyphen, say) is only dropped.
+_ZWSP_GAP = re.compile(r"(?<=\w)\u200b{2,}(?=\w)")
 
 
 def clean_text(s: str) -> str:
-    """Collapse whitespace, drop soft hyphens / zero-width chars. Keeps "\\n" (poem lines)."""
+    """Collapse whitespace, drop soft hyphens / zero-width chars. Keeps "\\n" (poem lines).
+
+    A run of two or more U+200B between word characters becomes a space (a styled-run boundary).
+    """
+    s = _ZWSP_GAP.sub(" ", s)
     s = _INVISIBLE.sub("", s)
     lines = [_WS.sub(" ", ln).strip() for ln in s.split("\n")]
     return "\n".join(ln for ln in lines if ln)
+
+
+_PRINT_TITLE = re.compile(r"\s+[-\u2010-\u2015\u2212]\s+Google (?:Docs|Sheets|Slides)\s*$")
+
+
+def clean_title(s: str) -> str:
+    """Drop the " - Google Docs" (or Sheets / Slides) Chrome adds to the title of a page printed to PDF."""
+    return _PRINT_TITLE.sub("", s.strip())
 
 
 def one_line(s: str) -> str:
