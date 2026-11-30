@@ -120,7 +120,7 @@ export function voiceLabels(voices: Voice[], lang: string | undefined, chosen: s
 }
 
 const CARD = "border-border bg-card has-[[role=radio][aria-checked=true]]:border-primary has-[[role=radio][aria-checked=true]]:bg-accent-soft";
-const GRID = "m-0 grid list-none grid-cols-1 gap-2 p-0 @[40rem]:grid-cols-2";
+const GRID = "m-0 grid list-none grid-cols-1 gap-2 p-0 @[34rem]:grid-cols-2";
 const HEADING = "mb-2 mt-4 font-sans text-sm font-medium text-muted-foreground";
 
 interface Props {
@@ -188,7 +188,7 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
         </>
       ) : null}
       {languages.length > 0 || unusable.length > 0 ? (
-        <Collapsible className="more-voices">
+        <Collapsible>
           <CollapsibleTrigger className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 font-sans text-sm font-medium text-muted-foreground hover:text-foreground">
             <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round">
               <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z" />

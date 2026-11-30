@@ -43,7 +43,8 @@ export function Player({ made, entry }: { made: PreviewMade; entry: Entry | unde
           id={`preview-${made.entryId}`}
           src={api.jobChapter(made.entryId, PREVIEW_FILE)}
           label={copy.make.playPreview(made.voiceName)}
-          stopLabel={copy.make.stopPreview(made.voiceName)}        />
+          stopLabel={copy.make.stopPreview(made.voiceName)}
+        />
       ) : null}
       {state === "cancelled" ? <p role="status" className="m-0">{copy.make.stopped}</p> : null}
       {state === "error" ? <p role="alert" className="m-0 text-destructive">{entry?.error ?? copy.somethingWentWrong}</p> : null}
