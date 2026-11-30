@@ -1,5 +1,5 @@
 const BASE =
-  "inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border font-sans text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border font-sans text-sm font-medium disabled:cursor-not-allowed disabled:opacity-(--disabled-opacity)";
 
 /** The page's buttons. A disabled one keeps its shape and fades; it is never dashed. */
 export const button = {

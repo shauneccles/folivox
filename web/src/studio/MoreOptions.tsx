@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
+import { selectTrigger } from "../shell/fields";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import type { EngineCaps } from "../api/types";
 import { copy } from "../copy";
@@ -52,7 +53,7 @@ function Choice({ label, value, labels, onChange }: {
     <Field>
       <FieldLabel>{label}</FieldLabel>
       <Select items={entries.map(([v, l]) => ({ value: v, label: l }))} value={value} onValueChange={(next) => { if (next) onChange(next); }}>
-        <SelectTrigger><SelectValue /></SelectTrigger>
+        <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
         <SelectContent>
           {entries.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
         </SelectContent>

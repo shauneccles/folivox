@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "./App";
 import { ApiProvider, type Api } from "./api/client";
@@ -124,6 +124,51 @@ describe("colour comes from tokens", () => {
     render(<ApiProvider api={fake(OWNER)}><App /></ApiProvider>);
     await screen.findByRole("button", { name: copy.people.invite });
     expect(rawColours()).toEqual([]);
+  });
+});
+
+const TOO_SMALL = /(^|\s)text-(xs|\[(0?\.[0-7]\d*rem|1[0-2]px)\])(\s|$)/;
+
+/** Every element in the page, dialogs included, whose class sets text under 13 px. */
+function smallText(): string[] {
+  return Array.from(document.body.querySelectorAll("[class]"))
+    .filter((el) => TOO_SMALL.test(el.getAttribute("class") ?? ""))
+    .map((el) => el.outerHTML.slice(0, 160));
+}
+
+describe("targets and text size", () => {
+  it("no secondary text is under 13 px, in the studio, the voice dialog, People and the queue", async () => {
+    await studio(GUEST);
+    expect(smallText()).toEqual([]);
+    cleanup();
+    await studio(OWNER);
+    fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
+    const dialog = await openedDialog(copy.voice.makeHeading);
+    fireEvent.click(within(dialog).getByRole("tab", { name: copy.voice.record, hidden: true }));
+    expect(smallText()).toEqual([]);
+    cleanup();
+    for (const route of ["#/people", "#/queue"]) {
+      window.location.hash = route;
+      render(<ApiProvider api={fake(OWNER)}><App /></ApiProvider>);
+      await screen.findByText(OWNER.name);
+      await waitFor(() => expect(smallText()).toEqual([]));
+      cleanup();
+    }
+  });
+
+  it("the theme toggle, the voice play buttons and the switches give a 44 px target", async () => {
+    window.location.hash = "#/people";
+    const api = { ...fake(OWNER), ownVoices: async () => [{ ...BELLA, id: "mine", name: "Mine", mine: true, shared: false }] } as Api;
+    render(<ApiProvider api={api}><App /></ApiProvider>);
+    const guard = await screen.findAllByRole("switch");
+    for (const s of guard) expect(s.closest("label")?.className).toContain("min-h-11");
+    cleanup();
+    window.location.hash = "";
+    await studio(GUEST);
+    expect(screen.getByRole("button", { name: /^Switch to (dark|light)$/ }).className).toContain("size-11");
+    const samples = screen.getAllByRole("button", { name: /^Hear a sample of / });
+    expect(samples.length).toBeGreaterThan(0);
+    for (const b of samples) expect(b.className).toMatch(/(^|\s)(size-11|h-11)(\s|$)/);
   });
 });
 

@@ -8,7 +8,7 @@ import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
 import { shortReader } from "../shell/readers";
-import { input, stack } from "../shell/fields";
+import { input, selectTrigger, stack } from "../shell/fields";
 import { failure } from "./Invite";
 
 interface Props {
@@ -118,7 +118,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
           placeholder={copy.people.editorEnginePlaceholder}
           onValueChange={(next) => { if (next) change({ default_engine: next }); }}
         >
-          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
           <SelectContent>
             {chosenEngines.map((e) => <SelectItem key={e.name} value={e.name}>{shortReader(e.label)}</SelectItem>)}
           </SelectContent>
@@ -132,7 +132,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
           placeholder={voices === null && engine ? copy.people.editorVoicesLoading : copy.people.editorVoicePlaceholder}
           onValueChange={(next) => { if (next) change({ default_voice: next }); }}
         >
-          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
           <SelectContent>
             {(voices ?? []).map((v) => <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}
           </SelectContent>
@@ -159,7 +159,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
           value={settings.allowance_period}
           onValueChange={(next) => { if (next === "once" || next === "month") change({ allowance_period: next }); }}
         >
-          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
           <SelectContent>
             {Object.entries(copy.people.periods).map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}
           </SelectContent>

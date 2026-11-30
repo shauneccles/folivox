@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { selectTrigger } from "../shell/fields";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { useApi } from "../api/client";
 import type { Book, PersonRef } from "../api/types";
@@ -38,7 +39,7 @@ export function BookPicker({ current, onPick, showPerson }: Props) {
         <Field>
           <FieldLabel>{copy.book.whose}</FieldLabel>
           <Select items={choices} value={whose} onValueChange={(next) => setWhose(String(next ?? EVERYONE))}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
             <SelectContent>
               {choices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
             </SelectContent>

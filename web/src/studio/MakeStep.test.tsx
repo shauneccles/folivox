@@ -327,7 +327,7 @@ describe("MakeStep", () => {
     const make_ = button(copy.make.render);
     expect(make_.disabled).toBe(true);
     expect(make_.className).not.toContain("border-dashed");
-    expect(make_.className).toContain("disabled:opacity-50");
+    expect(make_.className).toContain("disabled:opacity-(--disabled-opacity)");
   });
 
   it("a blocker shows its fix inside its box", async () => {

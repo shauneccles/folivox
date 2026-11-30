@@ -8,7 +8,7 @@ import { ApiFailure, useApi } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
-import { input } from "../shell/fields";
+import { input, selectTrigger } from "../shell/fields";
 import { nowPlaying, usePlaying } from "./nowPlaying";
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -32,7 +32,7 @@ export function Sample({ id, src, label, stopLabel, text, disabled }: {
     <>
       <button type="button" aria-label={on ? stopLabel ?? label : label} aria-pressed={on} disabled={disabled}
         onClick={() => { setFailed(false); if (on) nowPlaying.stop(id); else nowPlaying.play(id); }}
-        className={`flex h-10 flex-none cursor-pointer items-center justify-center gap-1.5 border border-border font-sans text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 rounded-full ${text ? "px-4" : "w-10"} ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-primary"}`}>
+        className={`flex flex-none cursor-pointer items-center justify-center gap-1.5 border border-border font-sans text-sm font-medium disabled:cursor-not-allowed disabled:opacity-(--disabled-opacity) rounded-full ${text ? "h-11 px-4 sm:h-10" : "size-11 sm:size-10"} ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-primary"}`}>
         <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor">
           {on ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 5.5v13l11-6.5z" />}
         </svg>
@@ -51,7 +51,7 @@ export function Sample({ id, src, label, stopLabel, text, disabled }: {
             className="h-1 flex-1 overflow-hidden rounded-full bg-border">
             <div className="h-full bg-primary" style={{ width: `${share}%` }} />
           </div>
-          {known ? <span className="font-sans text-xs tabular-nums text-muted-foreground">{clock(at)} / {clock(length)}</span> : null}
+          {known ? <span className="font-sans text-[0.8125rem] tabular-nums text-muted-foreground">{clock(at)} / {clock(length)}</span> : null}
         </div>
       ) : null}
       {failed ? <span role="alert" className="order-last basis-full text-sm text-destructive">{copy.make.clipFailed}</span> : null}
@@ -221,7 +221,7 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
                   <FieldLabel>{copy.voice.language}</FieldLabel>
                   <Select items={languages.map((l) => ({ value: l, label: languageName(l) }))} value={otherLang}
                     onValueChange={(next) => { if (next) setPicked(String(next)); }}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
                     <SelectContent>
                       {languages.map((l) => <SelectItem key={l} value={l}>{languageName(l)}</SelectItem>)}
                     </SelectContent>

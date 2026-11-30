@@ -8,7 +8,7 @@ export function ThemeToggle() {
   return (
     <Button
       aria-label={next === "dark" ? copy.scheme.toDark : copy.scheme.toLight}
-      className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+      className="inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
       onClick={(event) => colorScheme.set(next, { reason: "press", event: event.nativeEvent })}
     >
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

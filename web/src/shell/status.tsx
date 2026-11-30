@@ -14,7 +14,7 @@ export function pillColours(state: EntryState): string {
     : "bg-muted text-muted-foreground";
 }
 
-export const PILL = "flex-none rounded-full px-2.5 py-0.5 text-xs font-semibold";
+export const PILL = "flex-none rounded-full px-2.5 py-0.5 text-[0.8125rem] font-semibold";
 
 /** The first letter of the first two words that start with one: "Gwen (G1)" is "G", "[A1] Guest" is "G". */
 export function initials(name: string): string {

@@ -26,7 +26,7 @@ const settingsOf = (p: Template): Template => ({
 function Cell({ label, children }: { label?: string; children: ReactNode }) {
   return (
     <td role="cell" className="flex min-w-0 flex-col text-sm">
-      <span aria-hidden="true" className="min-h-4 text-xs font-medium text-muted-foreground">{label}</span>
+      <span aria-hidden="true" className="min-h-4 text-[0.8125rem] font-medium text-muted-foreground">{label}</span>
       {children}
     </td>
   );

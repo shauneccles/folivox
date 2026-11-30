@@ -1,5 +1,6 @@
 import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
+import { selectTrigger } from "../shell/fields";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import type { EngineCaps } from "../api/types";
 import { copy } from "../copy";
@@ -71,7 +72,7 @@ export function EngineChange({ ref, engines: all, left, owner = false, engine, o
           onOpenChange={setOpen}
           onValueChange={(next) => { if (next) onEngine(next); }}
         >
-          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
           <SelectContent>
             {engines.map((e) => <SelectItem key={e.name} value={e.name}>{readerLabel(e, owner)}</SelectItem>)}
           </SelectContent>

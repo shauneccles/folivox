@@ -13,7 +13,7 @@ import { copy } from "../copy";
 import { Needs } from "../Needs";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
-import { input, stack, textarea } from "../shell/fields";
+import { input, selectTrigger, stack, textarea } from "../shell/fields";
 import { usePoll } from "../shell/usePoll";
 import { useLevel } from "./useLevel";
 import { ManageVoices, Sample } from "./VoiceList";
@@ -256,7 +256,7 @@ function LanguageField({ value, onChange, only }: { value: string; onChange: (l:
         value={value}
         onValueChange={(next) => { if (next) onChange(next); }}
       >
-        <SelectTrigger><SelectValue /></SelectTrigger>
+        <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
         <SelectContent>
           {entries.map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}
         </SelectContent>
@@ -338,7 +338,7 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
   return (
     <div className="flex flex-col gap-5">
       <div className="rounded-xl border border-border bg-muted p-4">
-        <p className="m-0 font-sans text-xs font-medium text-muted-foreground">{copy.voice.script}</p>
+        <p className="m-0 font-sans text-[0.8125rem] font-medium text-muted-foreground">{copy.voice.script}</p>
         <blockquote className="m-0 mt-2 font-serif text-lg leading-relaxed">{copy.voice.scriptText}</blockquote>
       </div>
       <div className="flex flex-col items-center gap-2">
@@ -347,7 +347,7 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
             <RecordRing level={level}>
               <button type="button" aria-label={copy.voice.stopRecording} disabled={seconds < MIN_SECONDS}
                 onClick={() => recorder.current?.stop()}
-                className="grid size-16 cursor-pointer place-items-center rounded-full border-0 bg-primary text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
+                className="grid size-16 cursor-pointer place-items-center rounded-full border-0 bg-primary text-primary-foreground disabled:cursor-not-allowed disabled:opacity-(--disabled-opacity)">
                 <span aria-hidden="true" className="size-4 rounded-sm bg-current" />
               </button>
             </RecordRing>

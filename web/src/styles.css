@@ -61,6 +61,8 @@
   /* light-dark() takes colours only, so a shadow is declared once per scheme below */
   --ui-shadow: 0 1px 2px oklch(0.3 0.03 60 / 0.06), 0 8px 24px -8px oklch(0.3 0.03 60 / 0.14);
   --shadow-elevated-scheme: 0 1px 2px oklch(0.3 0.03 60 / 0.05), 0 12px 32px -12px oklch(0.3 0.03 60 / 0.22);
+  /* a disabled button stays solid; dark needs more fade or it passes for an enabled one */
+  --disabled-opacity: 0.5;
 }
 
 :root[data-color-scheme="light"] { color-scheme: light; }
@@ -69,12 +71,14 @@
   color-scheme: dark;
   --ui-shadow: 0 1px 2px oklch(0 0 0 / 0.3), 0 8px 24px -8px oklch(0 0 0 / 0.5);
   --shadow-elevated-scheme: 0 1px 2px oklch(0 0 0 / 0.35), 0 14px 36px -12px oklch(0 0 0 / 0.65);
+  --disabled-opacity: 0.35;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-color-scheme="light"]) {
     --ui-shadow: 0 1px 2px oklch(0 0 0 / 0.3), 0 8px 24px -8px oklch(0 0 0 / 0.5);
     --shadow-elevated-scheme: 0 1px 2px oklch(0 0 0 / 0.35), 0 14px 36px -12px oklch(0 0 0 / 0.65);
+    --disabled-opacity: 0.35;
   }
 }
 
