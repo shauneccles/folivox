@@ -176,14 +176,14 @@ describe("targets and text size", () => {
   it("Words to check: its trigger, its play buttons and Show all give a 44 px target", async () => {
     const api = {
       ...fake(GUEST),
-      words: async () => ({ words: [{ word: "Ahriman", count: 3, say: "", from: null, heard: false }], more: 4, lang: "en", clip_usd: 0 }),
+      words: async () => ({ words: [{ word: "Zarathustra", count: 3, say: "", from: null, heard: false }], more: 4, lang: "en", clip_usd: 0 }),
     } as Api;
     render(<ApiProvider api={api}><App /></ApiProvider>);
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(BOOK.title) }));
     const trigger = await screen.findByRole("button", { name: copy.words.headingCount(5) });
     expect(trigger.className).toMatch(/(^|\s)min-h-11(\s|$)/);
     fireEvent.click(trigger);
-    for (const name of [copy.words.hear("Ahriman"), copy.words.hearMine("Ahriman")]) {
+    for (const name of [copy.words.hear("Zarathustra"), copy.words.hearMine("Zarathustra")]) {
       expect(screen.getByRole("button", { name }).className).toMatch(/(^|\s)size-11(\s|$)/);
       expect(screen.getByRole("button", { name }).className).not.toMatch(/sm:size-10/);
     }

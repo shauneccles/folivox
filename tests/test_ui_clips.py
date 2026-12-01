@@ -56,7 +56,7 @@ def clips(studio, synth, monkeypatch):  # noqa: F811 — the jobs studio, whose 
     return studio
 
 
-def post(c, bid, word="Ahriman", say=None, engine="cosyvoice3", voice=EN_VOICE, headers=None):
+def post(c, bid, word="Zarathustra", say=None, engine="cosyvoice3", voice=EN_VOICE, headers=None):
     return c.post("/api/v2/clips", json={"book_id": bid, "word": word, "say": say, "engine": engine, "voice": voice},
                   headers=headers or {})
 
@@ -73,7 +73,7 @@ def letters(n):
 def test_a_guest_hears_a_word_and_it_is_marked_heard(clips):
     ann, _ = clips.guest()
     bid = clips.book(ann, text=lecture(MYSTERY))
-    assert row(ann, bid, "Ahriman")["heard"] is False
+    assert row(ann, bid, "Zarathustra")["heard"] is False
     r = post(ann, bid)
     assert r.status_code == 200, r.text
     got = r.json()
@@ -81,7 +81,7 @@ def test_a_guest_hears_a_word_and_it_is_marked_heard(clips):
     audio = ann.get(got["url"])
     assert audio.status_code == 200 and audio.headers["content-type"] == "audio/flac"
     assert audio.headers["cache-control"] == "private, max-age=86400" and audio.content[:4] == b"fLaC"
-    assert row(ann, bid, "Ahriman")["heard"] is True
+    assert row(ann, bid, "Zarathustra")["heard"] is True
     again = post(ann, bid).json()
     assert again["state"] == "done" and again["cached"] is True
 
@@ -89,9 +89,9 @@ def test_a_guest_hears_a_word_and_it_is_marked_heard(clips):
 def test_a_clip_with_say_it_like_is_not_marked_heard(clips, synth):
     ann, _ = clips.guest()
     bid = clips.book(ann, text=lecture(MYSTERY))
-    assert post(ann, bid, say="Ahrimun").status_code == 200
-    assert synth.seen[0][1] == "Ahrimun"
-    assert row(ann, bid, "Ahriman")["heard"] is False
+    assert post(ann, bid, say="Zarathoostra").status_code == 200
+    assert synth.seen[0][1] == "Zarathoostra"
+    assert row(ann, bid, "Zarathustra")["heard"] is False
 
 
 def test_a_slow_clip_answers_202_with_why_then_finishes(clips, synth, monkeypatch):

@@ -16,7 +16,7 @@ from tests.test_ui_words import OWNER, guest_client, make, paste  # noqa: E402
 
 PLS = "{http://www.w3.org/2005/01/pronunciation-lexicon}"
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
-ANN_LIST = ("# mine\nAhriman = Ah-ree-mahn  # from the Golgotha lecture\nKvothe = /K W OW1 TH/ | Quothe\n"
+ANN_LIST = ("# mine\nZarathustra = Zah-rah-thoos-trah  # from the Golgotha lecture\nKvothe = /K W OW1 TH/ | Quothe\n"
             "Tolkien* = Tolkeen\n")
 GERMAN = "Der alte Mann ging langsam durch den dunklen Wald und dachte an die Zeit, die verging. " * 400
 
@@ -61,7 +61,7 @@ def test_a_csv_round_trip_keeps_words_says_and_notes(tmp_path):
     assert r.headers["content-disposition"] == 'attachment; filename="folivox-words-ann.csv"'
     assert r.content.startswith(b"\xef\xbb\xbf")
     assert list(csv.reader(io.StringIO(r.content.decode("utf-8-sig")))) == [
-        ["word", "say", "note"], ["Ahriman", "Ah-ree-mahn", "from the Golgotha lecture"],
+        ["word", "say", "note"], ["Zarathustra", "Zah-rah-thoos-trah", "from the Golgotha lecture"],
         ["Kvothe", "/K W OW1 TH/ | Quothe", ""], ["Tolkien*", "Tolkeen", ""]]
     got = load(bob, r.content)
     assert got.status_code == 200 and got.json() == {"added": 3, "replaced": 0, "kept": 0, "refused": []}
@@ -79,8 +79,8 @@ def test_pls_puts_respellings_in_alias_and_phonemes_in_x_arpabet(tmp_path):
     root = ET.fromstring(r.content)
     assert root.tag == PLS + "lexicon" and root.get("version") == "1.0" and root.get(XML_LANG) == "en"
     lexemes = {x.find(PLS + "grapheme").text: x for x in root.findall(PLS + "lexeme")}
-    assert lexemes["Ahriman"].find(PLS + "alias").text == "Ah-ree-mahn"
-    assert lexemes["Ahriman"].find(PLS + "phoneme") is None
+    assert lexemes["Zarathustra"].find(PLS + "alias").text == "Zah-rah-thoos-trah"
+    assert lexemes["Zarathustra"].find(PLS + "phoneme") is None
     kvothe = lexemes["Kvothe"]
     assert kvothe.find(PLS + "phoneme").text == "K W OW1 TH"
     assert kvothe.find(PLS + "phoneme").get("alphabet") == "x-arpabet"
@@ -99,21 +99,21 @@ def test_pls_puts_respellings_in_alias_and_phonemes_in_x_arpabet(tmp_path):
 def test_a_load_adds_new_words_and_keeps_yours_unless_you_replace(tmp_path):
     app, _ = make(tmp_path)
     bob, bob_p = guest_client(app, "Bob")
-    f = write_list(app, bob_p.id, "Ahriman = A\n")
-    data = csv_of([["word", "say"], ["Ahriman", "B"], ["Golgotha", "Gol-go-tha"]])
+    f = write_list(app, bob_p.id, "Zarathustra = A\n")
+    data = csv_of([["word", "say"], ["Zarathustra", "B"], ["Golgotha", "Gol-go-tha"]])
     assert load(bob, data).json() == {"added": 1, "replaced": 0, "kept": 1, "refused": []}
-    assert f.read_text(encoding="utf-8") == "Ahriman = A\nGolgotha = Gol-go-tha\n"
+    assert f.read_text(encoding="utf-8") == "Zarathustra = A\nGolgotha = Gol-go-tha\n"
     assert load(bob, data, replace=True).json() == {"added": 0, "replaced": 1, "kept": 1, "refused": []}
-    assert f.read_text(encoding="utf-8") == "Ahriman = B\nGolgotha = Gol-go-tha\n"
+    assert f.read_text(encoding="utf-8") == "Zarathustra = B\nGolgotha = Gol-go-tha\n"
 
 
 def test_a_load_keeps_other_lines_and_notes_a_new_word_carries(tmp_path):
     app, _ = make(tmp_path)
     bob, bob_p = guest_client(app, "Bob")
-    f = write_list(app, bob_p.id, "# mine\nAhriman = A  # old\n")
+    f = write_list(app, bob_p.id, "# mine\nZarathustra = A  # old\n")
     data = csv_of([["word", "say", "note"], ["Golgotha", "Gol-go-tha", "the hill"]])
     assert load(bob, data).json()["added"] == 1
-    assert f.read_text(encoding="utf-8") == "# mine\nAhriman = A  # old\nGolgotha = Gol-go-tha  # the hill\n"
+    assert f.read_text(encoding="utf-8") == "# mine\nZarathustra = A  # old\nGolgotha = Gol-go-tha  # the hill\n"
 
 
 def test_refused_rows_say_why_and_the_rest_still_loads(tmp_path):
@@ -134,7 +134,7 @@ def test_refused_rows_say_why_and_the_rest_still_loads(tmp_path):
 def test_an_xxe_payload_is_refused(tmp_path):
     app, _ = make(tmp_path)
     bob, bob_p = guest_client(app, "Bob")
-    f = write_list(app, bob_p.id, "Ahriman = A\n")
+    f = write_list(app, bob_p.id, "Zarathustra = A\n")
     xxe = (b'<?xml version="1.0"?><!DOCTYPE lexicon [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
            b'<lexicon version="1.0" xmlns="http://www.w3.org/2005/01/pronunciation-lexicon" alphabet="x-arpabet" '
            b'xml:lang="en"><lexeme><grapheme>Foo</grapheme><alias>&x;</alias></lexeme></lexicon>')
@@ -145,13 +145,13 @@ def test_an_xxe_payload_is_refused(tmp_path):
         r = load(bob, payload, name="words.pls")
         assert r.status_code == 400 and r.json() == {"error": words.FILE_DOCTYPE}
         assert "root:" not in r.text
-    assert f.read_text(encoding="utf-8") == "Ahriman = A\n"
+    assert f.read_text(encoding="utf-8") == "Zarathustra = A\n"
 
 
 def test_a_file_that_is_too_big_or_not_a_list_is_refused_whole(tmp_path):
     app, _ = make(tmp_path)
     bob, bob_p = guest_client(app, "Bob")
-    f = write_list(app, bob_p.id, "Ahriman = A\n")
+    f = write_list(app, bob_p.id, "Zarathustra = A\n")
     before = f.read_bytes()
     cases = [
         (b"a" * 100_001, words.FILE_TOO_BIG),
@@ -182,22 +182,22 @@ def test_a_phoneme_in_another_alphabet(tmp_path):
     app, _ = make(tmp_path)
     bob, bob_p = guest_client(app, "Bob")
     data = pls_of('<lexeme><grapheme>Kvothe</grapheme><phoneme alphabet="ipa">kvo\u028a\u03b8</phoneme></lexeme>',
-                  '<lexeme><grapheme>Ahriman</grapheme><phoneme alphabet="ipa">\u0251\u02d0</phoneme>'
-                  '<alias>Ah-ree-mahn</alias></lexeme>')
+                  '<lexeme><grapheme>Zarathustra</grapheme><phoneme alphabet="ipa">\u0251\u02d0</phoneme>'
+                  '<alias>Zah-rah-thoos-trah</alias></lexeme>')
     r = load(bob, data, name="words.pls")
     assert r.json() == {"added": 1, "replaced": 0, "kept": 0, "refused": [
         {"row": 1, "word": "Kvothe", "reason": words.PHONEME_ALPHABET}]}
-    assert words.person_file(app.state.ui.data_dir, bob_p.id).read_text(encoding="utf-8") == "Ahriman = Ah-ree-mahn\n"
+    assert words.person_file(app.state.ui.data_dir, bob_p.id).read_text(encoding="utf-8") == "Zarathustra = Zah-rah-thoos-trah\n"
 
 
 def test_spreadsheet_formulas_are_neutralised_and_come_back(tmp_path):
     app, _ = make(tmp_path)
     ann, ann_p = guest_client(app, "Ann")
     bob, bob_p = guest_client(app, "Bob")
-    write_list(app, ann_p.id, 'Ahriman = Ah-ree-mahn  # =HYPERLINK("x")\n')
+    write_list(app, ann_p.id, 'Zarathustra = Zah-rah-thoos-trah  # =HYPERLINK("x")\n')
     r = ann.get("/api/v2/words/export?format=csv")
     assert list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))[1] == [
-        "Ahriman", "Ah-ree-mahn", "'=HYPERLINK(\"x\")"]
+        "Zarathustra", "Zah-rah-thoos-trah", "'=HYPERLINK(\"x\")"]
     assert load(bob, r.content).json()["added"] == 1
     assert words.listed(words.person_file(app.state.ui.data_dir, bob_p.id))[0].note == '=HYPERLINK("x")'
 
@@ -211,7 +211,7 @@ def test_a_guest_has_only_their_own_list_and_the_owner_any(tmp_path):
     assert ann.get(f"/api/v2/words/export?format=csv&person={ann_p.id}").status_code == 200  # themselves
     owner = ann.__class__(app, base_url=ann.base_url, follow_redirects=False)
     r = owner.get(f"/api/v2/words/export?format=csv&person={ann_p.id}", headers=OWNER)
-    assert r.status_code == 200 and b"Ahriman" in r.content
+    assert r.status_code == 200 and b"Zarathustra" in r.content
     assert r.headers["content-disposition"].endswith('folivox-words-ann.csv"')
     assert load(owner, b"word,say\r\nFoo,bar\r\n", query=f"?person={ann_p.id}", headers=OWNER).json()["added"] == 1
     assert "Foo = bar" in words.person_file(app.state.ui.data_dir, ann_p.id).read_text(encoding="utf-8")
@@ -223,12 +223,12 @@ def test_a_guest_has_only_their_own_list_and_the_owner_any(tmp_path):
 
 def test_the_words_say_whose_list_they_read(tmp_path):
     app, ann, ann_p = ann_with_list(tmp_path)
-    bid = paste(ann, "Then, as the dark came, we spoke of Ahriman. " * 40)
+    bid = paste(ann, "Then, as the dark came, we spoke of Zarathustra. " * 40)
     owner = ann.__class__(app, base_url=ann.base_url, follow_redirects=False)
     want = {"id": ann_p.id, "name": "Ann"}
     assert owner.get(f"/api/v2/books/{bid}/words", headers=OWNER).json()["person"] == want  # the book's owner
     assert ann.get(f"/api/v2/books/{bid}/words").json()["person"] == want
-    mine = paste(owner, "Then, as the dark came, we spoke of Ahriman. " * 40, headers=OWNER)
+    mine = paste(owner, "Then, as the dark came, we spoke of Zarathustra. " * 40, headers=OWNER)
     assert owner.get(f"/api/v2/books/{mine}/words", headers=OWNER).json()["person"]["id"] == "owner"
 
 

@@ -70,13 +70,13 @@ def test_double_zwsp_between_cyrillic_words():
 
 # --- title suffix ----------------------------------------------------------------------------
 @pytest.mark.parametrize("raw", [
-    "Lucifer and Ahriman Lecture 1 - Google Docs",
-    "Lucifer and Ahriman Lecture 1 – Google Docs",
-    "Lucifer and Ahriman Lecture 1 — Google Docs",
-    "Lucifer and Ahriman Lecture 1 - Google Docs  ",
+    "Thus Spoke Zarathustra Part 1 - Google Docs",
+    "Thus Spoke Zarathustra Part 1 – Google Docs",
+    "Thus Spoke Zarathustra Part 1 — Google Docs",
+    "Thus Spoke Zarathustra Part 1 - Google Docs  ",
 ])
 def test_clean_title_strips_docs(raw):
-    assert clean_title(raw) == "Lucifer and Ahriman Lecture 1"
+    assert clean_title(raw) == "Thus Spoke Zarathustra Part 1"
 
 
 @pytest.mark.parametrize("kind", ["Sheets", "Slides"])
