@@ -67,8 +67,8 @@ def places_of(journal: Journal | None, ok: set[tuple[str, str]]) -> list[dict]:
     """A render's places to listen to, in reading order, less those in ``ok`` ((key, word) said to sound right).
 
     Each is ``{kind: "name" | "word", key, chapter (from 1), minute, before, word, after, say, heard, book_word, tries,
-    gone, parts}``; ``parts``: how many parts of the render read the word: ``minute`` is the kept takes' length before the part in its chapter; for a word place, ``heard`` and
-    ``book_word`` are the first word the check found wrong; ``gone``: the take's file was cleaned away."""
+    gone, parts}``. ``parts``: how many parts of the render read the word; ``minute``: the kept takes' length
+    before the part in its chapter; for a word place, ``heard`` and ``book_word`` are the first word the check found wrong; ``gone``: the take's file was cleaned away."""
     from folivox.qa import words as qa_words
 
     if journal is None:

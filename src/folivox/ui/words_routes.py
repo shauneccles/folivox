@@ -75,7 +75,15 @@ def routes(ApiError, state) -> list[Route]:
         found = names.of(book_id, entry["path"], entry["book"])
         stamp = entry["path"].stat().st_mtime_ns
         listen = words.listen_of(works_of(book_id))
-        return words.words_of(state.data_dir, book_id, owner, entry["book"], stamp, found, show_all, keep, listen)
+        out = words.words_of(state.data_dir, book_id, owner, entry["book"], stamp, found, show_all, keep, listen)
+        if any(r.get("listen") for r in out["words"]):
+            # each place names its render's entry and title, so the row's Listen pill opens that render's places
+            renders = {e.job_id: e for e in state.queue.entries(None) if e.job_id and e.book_id == book_id}
+            for r in out["words"]:
+                for item in r.get("listen", ()):
+                    e = renders.get(item["job"])
+                    item["entry"], item["title"] = (e.id, e.label) if e is not None else (None, None)
+        return out
 
     async def get_words(request: Request):
         bid = request.path_params["book_id"]

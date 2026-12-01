@@ -5,6 +5,7 @@ import { ApiFailure, useApi } from "../api/client";
 import type { Remake, WordItem, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { input } from "../shell/fields";
+import { EAR_SMALL } from "./Marked";
 import { RemakeStrip } from "./RemakeStrip";
 import { useClip, type Clip } from "./useClip";
 
@@ -155,17 +156,20 @@ export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved
   );
 }
 
-export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose, canListen, remake = null }: {
+export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose, onListen, remake = null }: {
   item: WordItem; bookId: string; engine: string; voice: string; pollMs: number;
   onSaved: (saved: WordSaved) => void; announce: (text: string) => void; boxRef?: Ref<HTMLInputElement>;
   /** The name of the person whose list "yours" is, when that isn't the reader (the owner on a guest's book). */
   whose?: string;
-  /** The reader may open a render's fragments (the owner): each flagged fragment links to its take. */
-  canListen?: boolean;
+  /** Opens the places to listen to of the word's latest render (its entry and title), from the row's Listen pill. */
+  onListen?: (entry: string, title: string) => void;
   /** The automatic re-make of this word, shown under the row (Wave 2). */
   remake?: Remake | null;
 }) {
   const id = useId();
+  // the latest render's places where the name check heard the word otherwise (the server lists it first)
+  const first = item.listen?.find((l) => l.entry);
+  const places = first ? item.listen!.filter((l) => l.entry === first.entry).length : 0;
   const written = useClip(`clip:${item.word}:written`, { book_id: bookId, word: item.word, engine, voice }, pollMs);
   return (
     <li role="group" aria-labelledby={id} data-word={item.word}
@@ -175,24 +179,17 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
           onStart={() => written.start(null)} />
         <span id={id} className="min-w-0 break-words font-serif text-lg">{item.word}</span>
         {item.count > 0 ? <span className="flex-none text-sm text-muted-foreground">{copy.words.count(item.count)}</span> : null}
+        {places > 0 && onListen ? (
+          <button type="button" aria-label={copy.listen.pillLabel(item.word, places)} onClick={() => onListen(first!.entry!, first!.title ?? "")}
+            className="inline-flex min-h-8 flex-none cursor-pointer items-center gap-1.5 rounded-full border border-primary bg-transparent px-3 font-sans text-[0.8125rem] font-medium text-primary max-sm:min-h-11">
+            {EAR_SMALL}{copy.listen.pill(places)}
+          </button>
+        ) : null}
       </div>
       <SayBox bookId={bookId} word={item.word} say={item.say} from={item.from} engine={engine} voice={voice} pollMs={pollMs}
         onSaved={onSaved} announce={announce} boxRef={boxRef} whose={whose} others={[written]} />
       {remake ? <div className="basis-full"><RemakeStrip item={remake} compact /></div> : null}
-      {item.listen?.map((l) => (
-        <p key={`${l.job}:${l.key}`} data-listen="" className="m-0 basis-full text-sm text-foreground">
-          <span>{copy.words.listen(l.chapter, l.fragment)}</span>
-          {canListen ? (
-            <>
-              {" "}
-              <a href={`/api/v2/books/${encodeURIComponent(bookId)}/words/takes/${l.key}`} target="_blank" rel="noopener"
-                aria-label={copy.words.listenPlay(item.word, l.chapter, l.fragment)} className="text-primary underline">
-                {copy.words.listenLink}
-              </a>
-            </>
-          ) : null}
-        </p>
-      ))}
+      {places > 0 && first?.title ? <p data-listen="" className="m-0 basis-full text-sm text-muted-foreground">{copy.listen.pillLine(first.title, places)}</p> : null}
     </li>
   );
 }

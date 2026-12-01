@@ -23,9 +23,12 @@ function noteOf(p: Place): string {
   return p.heard && p.book_word ? copy.listen.word(p.heard, p.book_word, p.tries) : copy.listen.wordUnsure(p.tries);
 }
 
+/** What the sheet reads of a render's entry: Words to check opens it knowing only these. */
+export type ListenEntry = Pick<Entry, "id" | "label" | "book_id" | "plan">;
+
 /** One place: where it is, its sentence with the word marked, the note, ▶ the part, the fix and Sounds right. */
 function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, announce, pollMs }: {
-  entry: Entry; place: Place; details: string | null; where: (el: HTMLParagraphElement | null) => void;
+  entry: ListenEntry; place: Place; details: string | null; where: (el: HTMLParagraphElement | null) => void;
   onRight: () => void; onRetake: () => Promise<void>; onSaved: (saved: WordSaved) => void; announce: (text: string) => void;
   pollMs: number;
 }) {
@@ -92,7 +95,7 @@ function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, a
  * footer holds the re-make strip, when one is given.
  */
 export function ListenSheet({ entry, word, open, onOpenChange, footer, onSaved, pollMs = 1000 }: {
-  entry: Entry; word?: string; open: boolean; onOpenChange: (open: boolean) => void;
+  entry: ListenEntry; word?: string; open: boolean; onOpenChange: (open: boolean) => void;
   footer?: ReactNode; onSaved?: (saved: WordSaved) => void; pollMs?: number;
 }) {
   const api = useApi();

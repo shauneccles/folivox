@@ -342,8 +342,17 @@ def test_a_listed_word_the_phoneme_check_flagged_comes_first_with_its_fragments(
     ui.manager.jobs[job.id] = job
     got = listed(c, bid, "", OWNER)["words"]
     assert got[0]["word"] == "Golgotha"
-    assert got[0]["listen"] == [{"job": job.id, "key": key, "chapter": 1, "fragment": 1, "score": -1.6}]
+    assert got[0]["listen"] == [{"job": job.id, "key": key, "chapter": 1, "fragment": 1, "score": -1.6,
+                                  "entry": None, "title": None}]
     assert all("listen" not in r for r in got[1:])
+    # the render's queue entry names it: the row's Listen pill opens that render's places (Wave 2)
+    from types import SimpleNamespace
+    kept = SimpleNamespace(id="e1", job_id=job.id, label="The Mystery", book_id=bid, created=0.0, payload={})
+    entries = ui.queue.entries
+    ui.queue.entries = lambda pid=None: [kept, *entries(pid)]
+    got = listed(c, bid, "", OWNER)["words"]
+    assert got[0]["listen"][0]["entry"] == "e1" and got[0]["listen"][0]["title"] == "The Mystery"
+    ui.queue.entries = entries
     j = Journal(opts.work_dir)
     j.flag_words(key, [])  # the fragment rendered again and heard right
     j.close()

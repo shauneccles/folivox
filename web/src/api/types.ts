@@ -372,6 +372,9 @@ export interface WordListen {
   chapter: number;
   fragment: number;
   score: number;
+  /** The render's entry and title, to open its places to listen to; null when the queue no longer keeps it. */
+  entry?: string | null;
+  title?: string | null;
 }
 
 /** A name from the book, with the way the person says it (empty: as written) and where that is kept. */

@@ -372,9 +372,6 @@ export const copy = {
     replaceKept: (n: number) => (n === 1 ? "Use the file's way for that word" : `Use the file's way for those ${n} words`),
     loadFailed: "Couldn't load that file.",
     /** The phoneme check heard a listed word otherwise in a render: a warning, the take was kept. */
-    listen: (chapter: number, fragment: number) => `May sound different in chapter ${chapter}, fragment ${fragment}.`,
-    listenPlay: (word: string, chapter: number, fragment: number) => `Listen to ${word} in chapter ${chapter}, fragment ${fragment}`,
-    listenLink: "Listen",
   },
   tones: {
     heading: "Tone tags",

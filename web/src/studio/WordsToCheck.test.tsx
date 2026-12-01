@@ -78,19 +78,34 @@ describe("WordsToCheck", () => {
     expect(api.words).toHaveBeenCalledWith("b1", "cosyvoice3");
   });
 
-  it("a word the phoneme check flagged names each fragment to listen to, with a link for the owner only", async () => {
-    const flagged = [word({ word: "Golgotha", count: 12, say: "Gol-go-tha", from: "book",
-      listen: [{ job: "j1", key: "k1", chapter: 3, fragment: 12, score: -1.6 }] }), ...WORDS.slice(0, 1)];
-    const api = fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })) });
-    await open(api, { me: OWNER }, 2);
-    expect(within(row("Golgotha")).getByText(copy.words.listen(3, 12))).toBeTruthy();
-    const link = within(row("Golgotha")).getByRole("link", { name: copy.words.listenPlay("Golgotha", 3, 12) });
-    expect(link.getAttribute("href")).toBe("/api/v2/books/b1/words/takes/k1");
-    expect(within(row("Zarathustra")).queryByText(/May sound different/)).toBeNull();
-    cleanup();
-    await open(fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })) }), {}, 2);
-    expect(within(row("Golgotha")).getByText(copy.words.listen(3, 12))).toBeTruthy();
-    expect(within(row("Golgotha")).queryByRole("link")).toBeNull();
+  it("a flagged word shows its Listen pill and opens the sheet at it", async () => {
+    const flagged = [word({ word: "Telemachus", count: 14, say: "tel-EM-a-kus", from: "yours",
+      listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "The Odyssey · Book I" },
+        { job: "j1", key: "k2", chapter: 2, fragment: 9, score: -1.2, entry: "e1", title: "The Odyssey · Book I" }] }), ...WORDS.slice(0, 1)];
+    const listen = vi.fn(async () => ({ places: [{ kind: "name" as const, key: "k1", chapter: 1, minute: 4, before: "Then ", word: "Telemachus",
+      after: " rose.", say: "tel-EM-a-kus", heard: null, book_word: null, tries: 1, gone: false, parts: 14 }], owner_details: null }));
+    const api = fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })), listen,
+      listenAudio: (e: string, k: string) => `/api/v2/jobs/${e}/listen/${k}/audio` });
+    await open(api, {}, 2);
+    expect(within(row("Telemachus")).getByText(copy.listen.pillLine("The Odyssey · Book I", 2))).toBeTruthy();
+    expect(within(row("Telemachus")).queryByText(/fragment/)).toBeNull();
+    fireEvent.click(within(row("Telemachus")).getByRole("button", { name: copy.listen.pillLabel("Telemachus", 2) }));
+    await waitFor(() => expect(listen).toHaveBeenCalledWith("e1"));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    expect(within(dialog).getByText("Telemachus", { selector: "mark" })).toBeTruthy();
+  });
+
+  it("an unflagged word has no pill", async () => {
+    await open(fake(), {}, 3);
+    expect(screen.queryByRole("button", { name: /^Listen to .+ in \d+ place/ })).toBeNull();
+  });
+
+  it("the pill's name says the count", async () => {
+    const flagged = [word({ word: "Golgotha", count: 2, say: "", from: null,
+      listen: [{ job: "j1", key: "k1", chapter: 3, fragment: 12, score: -1.6, entry: "e1", title: "Alice" }] })];
+    await open(fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })) }), {}, 1);
+    const pill = within(row("Golgotha")).getByRole("button", { name: "Listen to Golgotha in 1 place" });
+    expect(pill.textContent).toBe(copy.listen.pill(1));
   });
 
   it("with no names the trigger is just the heading", async () => {
