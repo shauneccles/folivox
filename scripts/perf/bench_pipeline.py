@@ -227,11 +227,11 @@ def free_gpu(name: str) -> None:
         print(f"  stopped what the render left running: {left}", file=sys.stderr, flush=True)
 
 
-def ensure_pyspy(name: str) -> str:
-    r = sh(["docker", "exec", name, "sh", "-c", "test -x /sb/tools/bin/py-spy"], check=False)
-    if r.returncode != 0:
-        sh(["docker", "exec", name, "python", "-m", "pip", "install", "-q", "--target", "/sb/tools", "py-spy"],
-           capture_output=True)
+def ensure_pyspy(sb: Path) -> str:
+    """py-spy in the sandbox's tools folder, installed from the host: the studio's image has no pip. Its binary is
+    static, so the host's wheel runs in the container."""
+    if not (sb / "tools" / "bin" / "py-spy").exists():
+        sh(["uv", "pip", "install", "-q", "--target", str(sb / "tools"), "py-spy"], capture_output=True)
     return "/sb/tools/bin/py-spy"
 
 
@@ -407,7 +407,7 @@ def main() -> int:
     name = a.container or f"perf-observe-{a.src.name}"
     prepare(a.sandbox)
     ensure_container(name, a.image, a.sandbox, a.src)
-    pyspy = ensure_pyspy(name) if a.profile else None
+    pyspy = ensure_pyspy(a.sandbox) if a.profile else None
     results = {"label": label, "rev": rev, "src": str(a.src), "qa": a.qa, "chapters": a.chapters,
                "when": dt.datetime.now().isoformat(timespec="seconds"), "engines": {}}
     root = a.sandbox / "runs" / label

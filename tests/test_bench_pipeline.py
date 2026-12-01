@@ -187,3 +187,15 @@ def test_the_default_locks_put_homelabs_test_gate_first(monkeypatch, tmp_path):
     monkeypatch.setattr(bench.argparse.ArgumentParser, "parse_args", capture)
     bench.main()
     assert seen["lock"].split(",") == [str(bench.HOMELAB_LOCK), str(tmp_path / "perf-gpu.lock")]
+
+
+def test_py_spy_is_installed_from_the_host_since_the_image_has_no_pip(tmp_path, monkeypatch):
+    bench = load()
+    seen = []
+    monkeypatch.setattr(bench, "sh", lambda cmd, check=True, **kw: seen.append(cmd))
+    assert bench.ensure_pyspy(tmp_path) == "/sb/tools/bin/py-spy"
+    assert seen == [["uv", "pip", "install", "-q", "--target", str(tmp_path / "tools"), "py-spy"]]
+    (tmp_path / "tools" / "bin").mkdir(parents=True)
+    (tmp_path / "tools" / "bin" / "py-spy").write_text("")
+    bench.ensure_pyspy(tmp_path)
+    assert len(seen) == 1  # already there: nothing installed
