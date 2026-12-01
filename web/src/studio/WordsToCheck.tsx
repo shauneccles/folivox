@@ -122,7 +122,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
         <ul data-words="" ref={rows} className="m-0 list-none p-0">
           {shown.map((w) => (
             <WordRow key={`${bookId}:${w.word}`} item={w} bookId={bookId} engine={engine} voice={voice} pollMs={pollMs}
-              onSaved={saved} announce={announce} whose={whose?.name} />
+              onSaved={saved} announce={announce} whose={whose?.name} canListen={me.role === "owner"} />
           ))}
         </ul>
         {list && list.more > 0 ? (

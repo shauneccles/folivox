@@ -505,10 +505,11 @@ _books = _Books()
 # ---------------------------------------------------------------- the rows
 
 def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, found: list[Found], show_all: bool,
-             keep: tuple[str, ...] = ()) -> dict:
+             keep: tuple[str, ...] = (), listen: dict[str, list[dict]] | None = None) -> dict:
     """Every name found, and every word on either list that the book uses, each with how it is said now and whether it
     was heard. A listed word the book never uses is left out (it still applies when the book is made), unless it is
-    in `keep`. `stamp`: the book file's version."""
+    in `keep`. `stamp`: the book file's version. `listen` (:func:`listen_of`): the fragments where a listed word may
+    not sound as listed, by lower-case word; those rows come first, each with its `listen` list."""
     mine, own = person_file(data_dir, owner_pid), book_file(data_dir, book_id)
     yours = {e.word.lower(): e for e in Lexicon.load([mine]).entries} if mine.is_file() else {}
     books = {e.word.lower(): e for e in Lexicon.load([own]).entries} if own.is_file() else {}
@@ -528,7 +529,34 @@ def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, 
         row["say"] = entry.raw if entry else ""
         row["from"] = origin
         row["heard"] = key in seen
-    ordered = sorted(rows.values(), key=lambda r: (0 if r["from"] is None and not r["heard"] else 1, -r["count"],
+        if listen and key in listen:
+            row["listen"] = listen[key]
+    ordered = sorted(rows.values(), key=lambda r: ("listen" not in r,
+                                                   0 if r["from"] is None and not r["heard"] else 1, -r["count"],
                                                    r["word"].casefold()))
     shown = ordered if show_all else ordered[:LIMIT]
     return {"words": shown, "more": len(ordered) - len(shown), "lang": book.lang}
+
+
+def listen_of(works: list[tuple[str, Path]]) -> dict[str, list[dict]]:
+    """The fragments of a book's renders (`(job id, work folder)`) where the phoneme check heard a listed word
+    otherwise than its entry (folivox.qa.phonemes): `{word: [{job, key, chapter, fragment, score}]}`, chapter and
+    fragment counted from 1, the latest render's first."""
+    from folivox.journal import Journal
+
+    out: dict[str, list[dict]] = {}
+    for job, work in works:
+        if not (work / "journal.sqlite").exists():
+            continue
+        j = Journal(work)
+        try:
+            flags = j.word_flags()
+        finally:
+            j.close()
+        for f in flags:
+            item = {"job": job, "key": f["key"], "chapter": f["chapter"] + 1, "fragment": f["idx"] + 1,
+                    "score": round(f["score"], 2)}
+            rows = out.setdefault(f["word"].lower(), [])
+            if not any(x["key"] == item["key"] for x in rows):
+                rows.append(item)
+    return out

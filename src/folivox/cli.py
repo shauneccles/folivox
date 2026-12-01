@@ -345,6 +345,9 @@ def render(
                             help="Check every fragment with speech recognition and retake mismatches (on)."),
     qa_level: str = typer.Option("standard", "--qa-level", rich_help_panel=P_QA,
                                  help="How strict QA is: low | standard | high (stricter means more retakes)."),
+    qa_phonemes: str = typer.Option("auto", "--qa-phonemes", rich_help_panel=P_QA,
+                                    help="Listen to Words to check entries by phonemes and warn (English): "
+                                         "auto | cpu | cuda | off."),
     takes: int | None = typer.Option(None, "--takes", rich_help_panel=P_QA, show_default="3 local, 2 cloud",
                                      help="Max takes per fragment when QA finds a mismatch (cloud takes are billed)."),
     tts: str | None = typer.Option(None, "--tts", rich_help_panel=P_PROVIDERS,
@@ -482,6 +485,7 @@ def render(
                          model_dir=str(model_dir) if model_dir else None, qa=qa,
         qa_threshold=QA_LEVELS.get(qa_level, QA_LEVELS["standard"]),
         qa_level=qa_level if qa_level in QA_LEVELS else "standard",
+        qa_phonemes=qa_phonemes if qa_phonemes in ("auto", "cpu", "cuda", "off") else "auto",
                          max_takes=takes or (2 if cloud else 3), mp3=mp3,
                          bitrate=bitrate, llm=llm.value, tts=tts_name, runtime=runtime_name, tts_build=tts_build,
                          tts_model=tts_model, tts_voice=tts_voice,

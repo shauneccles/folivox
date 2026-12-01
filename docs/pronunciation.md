@@ -142,7 +142,16 @@ recogniser's word has to sound like the spelling or the respelling (`Ahriman` or
 again. A misreading that only moves the stress cannot be heard this way.
 
 Quality control compares the recording with the respelled text, never with phoneme markup, so a respelling does
-not cause pointless retakes.
+not cause pointless retakes; at every level a listed word also passes when the recogniser writes its spelling.
+
+In English books each listed word in a finished fragment is also checked by ear: a phoneme recogniser
+(wav2vec2-xlsr-53-espeak-cv-ft, Apache-2.0, a 1.26 GB download on first use) compares the sounds around the word
+with the respelling's (or the entry's phonemes, which are the safest way to write a name espeak-ng would misread).
+It catches misreadings Whisper writes as the real name ("Persy-phone" for Persephone). It only warns: the render
+says which chapter and fragment to listen to, and Words to check lists the word first with those fragments. The
+take is kept. It needs the `espeak-ng` program (in the Docker image; `apt install espeak-ng`, `brew install
+espeak-ng` elsewhere; without it the check is skipped with a warning) and runs on the GPU when there is one
+(about 0.6 GB; `--qa-phonemes cpu` keeps it off the card, `off` turns it off).
 
 ## Limits
 

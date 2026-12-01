@@ -312,3 +312,87 @@ def test_a_misread_name_is_retaken_at_high_only():
         opts = RenderOptions(output=Path("x.m4b"), voice_wav=Path("v.wav"), max_takes=3, qa_level=level,
                              qa_threshold=QA_LEVELS[level], lang="en")
         assert len(_best_take(synth, _Echo(synth), opts, "k", ref, ref)[3]) == takes, level
+
+
+# ---------------------------------------------------------------- the owner's decisions of 2026-12-01
+# Word-set takes (qa_word_evalset.json, Fish S2 and CosyVoice 3, stock LibriVox voices), live Whisper transcripts.
+TIRESIAS = ("The blind prophet Tie-ree-see-us raised his staff and told the king, in a voice that carried to every "
+            "corner of the hall, that the man he was seeking stood before him.")
+MEPHISTO = ("In the old play, Meffi-stoffe-leez bows politely to the scholar and offers him youth, wealth and "
+            "knowledge, asking only for a small signature written at the bottom of a page.")
+
+
+def _listed(word, say, text):
+    from folivox.text.pronounce import Lexicon
+
+    return W.listed(text, "en", Lexicon().with_entry(word, say))
+
+
+@pytest.mark.parametrize("ref,hyp,dur,word,say", [
+    # n07-B, read right: Whisper writes the name, the check text holds the respelling
+    (MEPHISTO, "In the old play, Mephistopheles bows politely to the scholar and offers him youth, wealth and "
+               "knowledge, asking only for a small signature written at the bottom of a page.", 12.36,
+     "Mephistopheles", "Meffi-stoffe-leez"),
+    # n06-B, read right
+    (TIRESIAS, "The blind prophet Tiresias raised his staff and told the king, in a voice that carried to every "
+               "corner of the hall, that the man he was seeking stood before him.", 10.2, "Tiresias",
+     "Tie-ree-see-us"),
+])
+def test_a_listed_word_written_as_its_spelling_costs_nothing(ref, hyp, dur, word, say):
+    """Decision 2: a listed word passes the text check whether Whisper writes its spelling or its respelling."""
+    must = _listed(word, say, ref)
+    for level in ("low", "standard", "high"):
+        assert score(ref, hyp, dur, "en", level, must) == score(ref.replace(say, word), hyp, dur, "en", level)
+    assert score(ref, hyp, dur, "en", "standard", must) == 0
+
+
+def test_a_listed_word_written_otherwise_is_judged_as_before():
+    """mname-n07-B: the engine read a wrong respelling; Whisper wrote neither form, so nothing is forgiven."""
+    hyp = ("In the old play, Mephisto feels Bose politely to the scholar, and offers him youth, wealth and knowledge, "
+           "asking only for a small signature written at the bottom of a page.")
+    must = _listed("Mephistopheles", "Meffi-stoffe-leez", MEPHISTO)
+    assert score(MEPHISTO, hyp, 11.59, "en", "standard", must) == score(MEPHISTO, hyp, 11.59, "en", "standard")
+    assert score(MEPHISTO, hyp, 11.59, "en", "standard", must) > threshold_for(MEPHISTO, STANDARD, "en")
+
+
+def test_a_swapped_word_still_fails_beside_a_listed_word_written_as_its_spelling():
+    """swap-n06-A: the name is forgiven, the swapped word is not."""
+    hyp = ("The blind prophet Tiresias raised his sword and told the king, in a voice that carried to every corner "
+           "of the hall, that the man he was seeking stood before him.")
+    must = _listed("Tiresias", "Tie-ree-see-us", TIRESIAS)
+    assert score(TIRESIAS, hyp, 9.01, "en", "standard", must) > threshold_for(TIRESIAS, STANDARD, "en")
+
+
+def test_a_short_fragment_has_no_rate_penalty_but_keeps_the_text_check():
+    """Decision 4, t01-s11: a good title read slowly (22 letters in 4.23 s) failed on its rate alone."""
+    title = "The Wolf and the Lamb."
+    for level in ("low", "standard", "high"):
+        assert score(title, "the wolf and the lamb", 4.23, "en", level) == 0
+        assert score(title, "the wolf and the lamp", 4.23, "en", level) > 0  # the text still counts
+    assert score(title, "the wolf", 4.23, "en", "standard") > threshold_for(title, STANDARD, "en")
+    long = SWAPPED["swap-f09"][0]
+    assert score(long, long, 60.0, "en", "standard") > threshold_for(long, STANDARD, "en")  # 40+ letters: judged
+
+
+def test_best_take_keeps_the_word_times_of_the_take_it_keeps(tmp_path):
+    """A fragment with a listed word is recognised with word times, for the phoneme check of the kept take."""
+    from folivox.pipeline import RenderOptions, _best_take
+
+    lex = tmp_path / "book.txt"
+    lex.write_text("Tiresias = Tie-ree-see-us\n", encoding="utf-8")
+    synth = _SaysWrongFirst(("staff", "sword"))
+
+    class Timed(_Echo):
+        def transcribe_words(self, audio, sr, language=None):
+            return self.synth.last, [(w, i * 0.5, i * 0.5 + 0.4) for i, w in enumerate(self.synth.last.split())]
+
+    opts = RenderOptions(output=Path("x.m4b"), voice_wav=Path("v.wav"), max_takes=3, lang="en", pronounce=(lex,))
+    kept: dict = {}
+    _, _, hyp, attempts = _best_take(synth, Timed(synth), opts, "k", TIRESIAS, TIRESIAS, kept=kept)
+    assert len(attempts) == 2 and "staff" in hyp
+    assert [w for w, _, _ in kept["words"]] == TIRESIAS.split()
+    opts.qa_phonemes = "off"
+    kept = {}
+    other = _SaysWrongFirst(("staff", "sword"))
+    _best_take(other, Timed(other), opts, "k", TIRESIAS, TIRESIAS, kept=kept)
+    assert kept["words"] is None

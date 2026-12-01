@@ -61,7 +61,12 @@ def routes(ApiError, state) -> list[Route]:
         owner = state.owners.owner_of("book", book_id)
         found = names.of(book_id, entry["path"], entry["book"])
         stamp = entry["path"].stat().st_mtime_ns
-        return words.words_of(state.data_dir, book_id, owner, entry["book"], stamp, found, show_all, keep)
+        works: dict[Path, str] = {}  # each work folder once, with its latest job (the jobs are kept in start order)
+        for j in reversed(list(state.manager.jobs.values())):
+            if j.book_id == book_id and j.opts is not None:
+                works.setdefault(j.opts.resolved_work_dir(), j.id)
+        listen = words.listen_of([(jid, work) for work, jid in works.items()])
+        return words.words_of(state.data_dir, book_id, owner, entry["book"], stamp, found, show_all, keep, listen)
 
     async def get_words(request: Request):
         bid = request.path_params["book_id"]

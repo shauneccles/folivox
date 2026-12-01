@@ -49,11 +49,13 @@ export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }
   );
 }
 
-export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose }: {
+export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose, canListen }: {
   item: WordItem; bookId: string; engine: string; voice: string; pollMs: number;
   onSaved: (saved: WordSaved) => void; announce: (text: string) => void; boxRef?: Ref<HTMLInputElement>;
   /** The name of the person whose list "yours" is, when that isn't the reader (the owner on a guest's book). */
   whose?: string;
+  /** The reader may open a render's fragments (the owner): each flagged fragment links to its take. */
+  canListen?: boolean;
 }) {
   const api = useApi();
   const id = useId();
@@ -149,6 +151,20 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
         </p>
       ) : null}
       {CAPITALS.test(draft) ? <p className="m-0 basis-full text-sm text-muted-foreground">{copy.words.capsNote}</p> : null}
+      {item.listen?.map((l) => (
+        <p key={`${l.job}:${l.key}`} data-listen="" className="m-0 basis-full text-sm text-foreground">
+          <span>{copy.words.listen(l.chapter, l.fragment)}</span>
+          {canListen ? (
+            <>
+              {" "}
+              <a href={`/api/jobs/${l.job}/fragments/${l.key}`} target="_blank" rel="noopener"
+                aria-label={copy.words.listenPlay(item.word, l.chapter, l.fragment)} className="text-primary underline">
+                {copy.words.listenLink}
+              </a>
+            </>
+          ) : null}
+        </p>
+      ))}
     </li>
   );
 }

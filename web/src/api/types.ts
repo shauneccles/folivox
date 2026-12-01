@@ -205,6 +205,15 @@ export interface Invited {
   link: string;
 }
 
+/** A fragment of a render where the phoneme check heard the word otherwise than its entry: one to listen to. */
+export interface WordListen {
+  job: string;
+  key: string;
+  chapter: number;
+  fragment: number;
+  score: number;
+}
+
 /** A name from the book, with the way the person says it (empty: as written) and where that is kept. */
 export interface WordItem {
   word: string;
@@ -212,6 +221,8 @@ export interface WordItem {
   say: string;
   from: "yours" | "book" | null;
   heard: boolean;
+  /** Fragments a render made where the word may not sound as listed; absent when there are none. */
+  listen?: WordListen[];
 }
 
 export interface WordList {

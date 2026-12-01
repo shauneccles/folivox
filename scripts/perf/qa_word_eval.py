@@ -68,12 +68,17 @@ def judge(take: dict, hyp: str, names, lexicon=None, second=None):
 
     text, lang = take["text"], take["lang"]
     sc = score(text, hyp, take["dur"], lang)
-    must = W.must_hear(text, lang, lexicon_of(take.get("lexicon")) if lexicon is None else lexicon, names)
+    lex = lexicon_of(take.get("lexicon")) if lexicon is None else lexicon
+    must = W.must_hear(text, lang, lex, names)
+    listed = W.listed(text, lang, lex)
     rep = W.check(text, hyp, lang, must)
     out = {}
     for lvl, base in LEVELS.items():
-        ok_before = sc <= threshold_for(text, base, lang)
-        out[lvl] = {"before": ok_before, "after": ok_before and rep.count(lvl) == 0}
+        # before: the CER and rate score alone; after: the score a render gives at this level (word check, listed
+        # words as their spelling or respelling, must-hear words at high)
+        limit = threshold_for(text, base, lang)
+        after = score(text, hyp, take["dur"], lang, lvl, must if lvl == "high" else listed)
+        out[lvl] = {"before": sc <= limit, "after": after <= limit}
     out["high"]["second"] = False
     if second and out["high"]["before"] and not out["high"]["after"] and not rep.errors and rep.missed:
         how, data = second
