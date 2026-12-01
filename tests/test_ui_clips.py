@@ -315,6 +315,27 @@ def test_a_clip_asked_ahead_counts_toward_twenty_while_it_is_made(clips, synth, 
     synth.gate.set()
 
 
+def test_a_clip_asked_ahead_that_joins_a_pressed_one_counts_once(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "clock", lambda: 1000.0)
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    use = a_use(clips, bid).id
+    synth.hold()
+    pressed = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": "zar-uh-thoo", "use": use,
+                                               "engine": "cosyvoice3", "voice": EN_VOICE}).json()
+    assert synth.started.wait(5)
+    joined = ahead(ann, bid, use, say="zar-uh-thoo").json()  # the sheet reopened while its press is made
+    assert joined["clip_id"] == pressed["clip_id"]
+    synth.gate.set()
+    until(lambda: ann.get(f"/api/v2/clips/{pressed['clip_id']}").json()["state"] == "done")
+    assert ann.get(f"/api/v2/clips/{pressed['clip_id']}/audio").status_code == 200
+    names = letters(words_routes.RATE)
+    for w in names[:words_routes.RATE - 1]:  # the press counted once, at its start
+        assert post(ann, bid, w).status_code == 200, w
+    assert post(ann, bid, names[-1]).status_code == 429
+
+
 def test_a_press_on_a_sentence_asked_ahead_joins_it(clips, synth, monkeypatch):
     monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
     ann, _ = clips.guest()

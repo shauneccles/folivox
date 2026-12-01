@@ -102,7 +102,11 @@ def routes(ApiError, state) -> list[Route]:
             written = readings.espeak_reading(word, "en", run=RUN)  # espeak-ng is needed: its reading, the rhymes
             if not _fits(written):
                 raise ApiError(TOO_LONG, 409)  # before any clip: a pick by ear of it couldn't be saved
-            saved = reading(now, word) if now else None
+            # sounds a words file takes need not be a reading (no vowel: "Hmm = /HH M/"): then nothing is left out
+            try:
+                saved = readings.from_arpabet(now) if now and len(now) <= words.SOUNDS_LIMIT else None
+            except ValueError:
+                saved = None
             got = candidates.first_round(word, "en", run=RUN, n=4 if saved else 3)
             if saved is not None:
                 got = [r for r in got if r.key() != saved.key() and candidates.label(r) != candidates.label(saved)]

@@ -68,7 +68,10 @@ def test_the_first_round_never_offers_the_way_saved_now(inbook):
     label = candidates.label(readings.from_arpabet(saved))
     assert saved not in {c["phonemes"] for c in again}
     assert label not in {(c["say"], c["loud"]) for c in again} and len(again) == 3
-    assert ann.get(base(bid) + "/choices", params={"now": "HH XX"}).status_code == 400
+    # sounds a words file takes that aren't a reading (no vowel: "Hmm = /HH M/"): as if nothing were saved
+    for odd in ("HH M", "HH XX"):
+        got = ann.get(base(bid) + "/choices", params={"now": odd})
+        assert got.status_code == 200 and len(got.json()["choices"]) == 3, got.text
 
 
 def test_no_choice_is_offered_that_could_not_be_saved(inbook, monkeypatch):

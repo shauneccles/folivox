@@ -405,14 +405,15 @@ def routes(ApiError, state) -> list[Route]:
         try:
             with book_lock:
                 clip = lane.submit(req, prep)
-                if clip.cached or clip.id in infos:  # made before, or joined to the same clip: nothing new is held
+                new = not clip.cached and clip.id not in infos  # not made before, not joined to a clip already asked
+                if not new:  # made before, or joined to the same clip: nothing new is held
                     if rid:
                         state.ledger.release(rid)
                 else:
                     infos[clip.id] = {"rid": rid, "limited": limited}
                 # asked ahead: owed from now, before its audio can be fetched; a hit on an owed sound joins it
                 if guest:
-                    owe(clip.id, person.id, prep.key, fresh=limited == "play" and clip.id in infos)
+                    owe(clip.id, person.id, prep.key, fresh=limited == "play" and new)
         except cliplane.AheadSkipped:
             if rid:
                 state.ledger.release(rid)
