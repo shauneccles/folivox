@@ -1,0 +1,129 @@
+"""The routes behind "Hear it in the book" in Words to check: the sentences of a book that use a word (each named by
+an id the clip route takes, so the browser never sends book text), the readings to choose from by ear, more like a
+pick, and the syllable chips of Fine-tune. A reading travels as ARPAbet ("HH IH0 F IY1 S T AH0 S"); a person only
+ever sees its respelling.
+"""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from folivox.qa.phonemes import Unavailable
+from folivox.text import candidates, readings
+from folivox.text.uses import uses
+from folivox.ui import words
+from folivox.ui.ownership import require
+
+ENGLISH_ONLY = "Choosing by ear works for English words for now."
+ONE_WORD = "Choosing by ear works for one word at a time."
+NO_ESPEAK = "This needs espeak-ng on the studio's computer."
+RUN: Callable[[str], str] | None = None  # espeak-ng's output for a word; None runs the program (tests record it)
+HEARD_LIMIT = 200
+
+
+def _choice(r: readings.Reading) -> dict:
+    return {"say": readings.respell(r), "phonemes": readings.to_arpabet(r), "hint": readings.hint(r, RUN)}
+
+
+def routes(ApiError, state) -> list[Route]:
+    def word_of(request: Request) -> tuple[str, object]:
+        bid = request.path_params["book_id"]
+        require(request, "book", bid)
+        try:
+            word = words.check_word(request.path_params["word"])
+        except words.WordError as e:
+            raise ApiError(str(e), 400) from None
+        return word, state.book(bid)["book"]
+
+    def english(request: Request) -> str:
+        """The word, when it can be chosen by ear: one English word (raises ApiError otherwise)."""
+        word, book = word_of(request)
+        if not (book.lang or "en").lower().startswith("en"):
+            raise ApiError(ENGLISH_ONLY, 409)
+        if len(word.rstrip("*").split()) != 1:
+            raise ApiError(ONE_WORD, 409)
+        return word.rstrip("*")
+
+    def reading(value, word: str) -> readings.Reading:
+        """A reading the browser sent back (ARPAbet), or espeak-ng's for None."""
+        if value is None:
+            return readings.espeak_reading(word, "en", run=RUN)
+        if not isinstance(value, str):
+            raise ApiError("phonemes must be text", 400)
+        try:
+            return readings.from_arpabet(value)
+        except ValueError as e:
+            raise ApiError(str(e), 400) from None
+
+    async def body_of(request: Request) -> dict:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ApiError("Expected an object", 400)
+        return body
+
+    async def run(fn):
+        try:
+            return await asyncio.to_thread(fn)
+        except Unavailable:
+            raise ApiError(NO_ESPEAK, 503) from None
+
+    async def get_uses(request: Request):
+        word, book = word_of(request)
+        found, total = await asyncio.to_thread(uses, book, word.rstrip("*"))
+        return JSONResponse({"uses": [{"id": u.id, "chapter": u.chapter, "lead": u.lead, "before": u.before,
+                                       "word": u.word, "after": u.after} for u in found], "total": total})
+
+    async def get_choices(request: Request):
+        word = english(request)
+
+        def offered():
+            readings.espeak_reading(word, "en", run=RUN)  # espeak-ng is needed: its reading, and the rhymes
+            return [_choice(r) for r in candidates.first_round(word, "en", run=RUN)]
+        return JSONResponse({"choices": await run(offered)})
+
+    async def post_more(request: Request):
+        word = english(request)
+        body = await body_of(request)
+        heard = body.get("heard", [])
+        if not isinstance(heard, list) or len(heard) > HEARD_LIMIT:
+            raise ApiError("heard must be a list", 400)
+
+        def offered():
+            pick = reading(body.get("pick"), word)
+            keys = {reading(h, word).key() for h in heard}
+            return [_choice(r) for r in candidates.more_like(pick, keys, word=word, run=RUN)]
+        return JSONResponse({"choices": await run(offered)})
+
+    async def post_chips(request: Request):
+        word = english(request)
+        body = await body_of(request)
+        return JSONResponse(await run(lambda: readings.chips(reading(body.get("phonemes"), word), RUN)))
+
+    async def post_build(request: Request):
+        word = english(request)
+        body = await body_of(request)
+        stress, vowels, consonants = body.get("stress"), body.get("vowels") or {}, body.get("consonants") or {}
+        if not (stress is None or isinstance(stress, int)) or not isinstance(vowels, dict) \
+                or not isinstance(consonants, dict):
+            raise ApiError("Unexpected chips", 400)
+
+        def built():
+            try:
+                r = readings.build(reading(body.get("phonemes"), word), stress,
+                                   {int(k): str(v) for k, v in vowels.items()},
+                                   {str(k): str(v) for k, v in consonants.items()})
+            except ValueError as e:
+                raise ApiError(str(e), 400) from None
+            return readings.chips(r, RUN)
+        return JSONResponse(await run(built))
+
+    at = "/api/v2/books/{book_id}/words/{word}"
+    return [Route(f"{at}/uses", get_uses, methods=["GET"]),
+            Route(f"{at}/choices", get_choices, methods=["GET"]),
+            Route(f"{at}/more", post_more, methods=["POST"]),
+            Route(f"{at}/chips", post_chips, methods=["POST"]),
+            Route(f"{at}/build", post_build, methods=["POST"])]

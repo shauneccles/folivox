@@ -34,6 +34,7 @@ from folivox.text import pronounce as pronunciations
 from folivox.ui import (
     PRIVATE_NETS,
     fish_routes,
+    inbook_routes,
     lifecycle,
     listen,
     markup_routes,
@@ -2219,6 +2220,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         *markup_routes.routes(ApiError, state, services),
         *v2_routes.routes(ApiError, state),
         *words_routes.routes(ApiError, state),
+        *inbook_routes.routes(ApiError, state),
         *tags_routes.routes(ApiError, state, services),
         *listen.routes(ApiError, state),
         *remake.routes(ApiError, state),

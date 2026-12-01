@@ -102,7 +102,10 @@ ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/meta"), ("PUT", "/meta"), ("GET
           ("PUT", "/words/Zarathustra"), ("GET", "/words/takes/0123456789abcdef"), ("GET", "/tags"),
           ("POST", "/tags/suggest"), ("POST", "/tags/add"), ("POST", "/tags/accept"), ("POST", "/tags/dismiss"),
           ("POST", "/tags/remove"), ("GET", "/tags/lines"), ("GET", "/tags/model"), ("POST", "/tags/model"),
-          ("GET", "/tags/model/state"), ("POST", "/tags/model/cancel")]
+          ("GET", "/tags/model/state"), ("POST", "/tags/model/cancel"), ("GET", "/words/Zarathustra/uses"),
+          ("GET", "/words/Zarathustra/choices"), ("POST", "/words/Zarathustra/more"),
+          ("POST", "/words/Zarathustra/chips"), ("POST", "/words/Zarathustra/build")]
+BY_EAR = ("/choices", "/more", "/chips", "/build")  # need espeak-ng: tests/test_ui_inbook.py runs them with its output
 NOTHING_YET = ("/cover", "/audio", "/tags/accept", "/tags/dismiss", "/tags/remove")  # a 404 of their own until made
 MODEL = "/tags/model"  # the book's own model: tests/test_ui_tags.py runs it with a fake, never the real one
 
@@ -119,7 +122,8 @@ def test_route_matrix_hides_other_peoples_books(tmp_path, method, suffix):
     for bid in (theirs, owners):
         r = ann.request(method, f"/api/v2/books/{bid}{suffix}", **send)
         assert r.status_code == 404 and r.json() == {"error": "Not found"}, (bid, r.text)
-    if suffix not in NOTHING_YET and "/takes/" not in suffix and not suffix.startswith(MODEL):  # a 404 of their own
+    if suffix not in NOTHING_YET and "/takes/" not in suffix and not suffix.startswith(MODEL) \
+            and not suffix.endswith(BY_EAR):  # a 404 of their own
         own = upload(ann)["book_id"]
         r = ann.request(method, f"/api/v2/books/{own}{suffix}", **send)
         assert r.status_code == 200, r.text
