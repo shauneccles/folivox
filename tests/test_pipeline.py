@@ -111,6 +111,71 @@ def test_assemble_m4b(tmp_path):
     assert 5.5 < float(info["format"]["duration"]) < 7.5
 
 
+def _ebur128(path) -> tuple[float, float]:
+    """Integrated loudness (LUFS) and true peak (dBTP) of a file, as ffmpeg's ebur128 meter reads them."""
+    import re
+
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af",
+                          "ebur128=peak=true:framelog=quiet", "-f", "null", "-"],
+                         capture_output=True, text=True, check=True).stderr
+    tail = err[err.rfind("Summary:"):]
+    return (float(re.search(r"I:\s+(-?[\d.]+) LUFS", tail).group(1)),
+            float(re.search(r"Peak:\s+(-?[\d.]+) dBFS", tail).group(1)))
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_chapter_loudness_is_loudnorms_without_its_second_pass(tmp_path):
+    """2026-12-01: one gain to -18 LUFS and a peak limiter replaced ffmpeg's loudnorm (a dynamic gain, its own measuring
+    pass). On real speech (the bundled English voices, LibriVox readers) the chapter is as loud as loudnorm made it,
+    within 0.1 LU, and its true peak stays under loudnorm's -1.5 dBTP."""
+    import soundfile as sf
+
+    from folivox import voices
+    from folivox.audio import load
+    from folivox.audio.assemble import build_chapter
+
+    sr = 24000
+    takes = sorted(Path(voices.__file__).parent.glob("en-*.flac"))
+    assert len(takes) >= 5 and all(load(p)[1] == sr for p in takes)
+    parts = [(p, 0.6) for p in takes]
+    new = tmp_path / "new.flac"
+    build_chapter(parts, new, sr)
+    joined = [np.zeros(int(sr * 0.3), np.float32)]
+    for p, pause in parts:
+        joined += [load(p)[0], np.zeros(int(sr * pause), np.float32)]
+    raw, old = tmp_path / "raw.wav", tmp_path / "old.flac"
+    sf.write(str(raw), np.concatenate(joined), sr, subtype="PCM_16")
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw), "-af",
+                    "loudnorm=I=-18:TP=-1.5:LRA=11", "-ar", str(sr), "-ac", "1", "-c:a", "flac", str(old)], check=True)
+    (new_i, new_tp), (old_i, _) = _ebur128(new), _ebur128(old)
+    assert round(abs(new_i - old_i), 1) <= 0.1, (new_i, old_i)  # the meter reads to 0.1 LU
+    assert new_tp <= -1.5
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_chapter_true_peak_never_passes_the_limit(tmp_path):
+    """Takes whose peaks a gain to -18 LUFS lifts far over full scale (here 21 dB of crest: a buzzy voice at varied
+    levels). The limiter holds the samples at -2 dBFS, and the peaks between them still reached 0 dBTP until the whole
+    chapter came down by the difference; ffmpeg's loudnorm left -1.2 dBTP on the same takes."""
+    import soundfile as sf
+
+    from folivox.audio.assemble import build_chapter
+
+    sr, rng = 24000, np.random.default_rng(7)
+    t = np.arange(8 * sr) / sr
+    parts = []
+    for i, level in enumerate([0.05, 0.02, 0.08, 0.03, 0.06, 0.04]):
+        phase = 2 * np.pi * np.cumsum(110 + 25 * np.sin(2 * np.pi * 0.7 * t + i)) / sr
+        buzz = sum(np.sin(k * phase) / k ** 1.2 for k in range(1, 30)) * 0.12 + rng.standard_normal(len(t)) * 0.05
+        x = buzz * np.clip(np.sin(2 * np.pi * 4.0 * t + i), 0, None) ** 1.5
+        p = tmp_path / f"t{i}.wav"
+        sf.write(str(p), (x / np.sqrt(np.mean(x ** 2)) * level).astype(np.float32), sr)
+        parts.append((p, 0.6))
+    out = tmp_path / "c.flac"
+    build_chapter(parts, out, sr)
+    assert _ebur128(out)[1] <= -1.5
+
+
 def test_whisper_hallucinations_ignored():
     from folivox.qa import strip_hallucinations
 

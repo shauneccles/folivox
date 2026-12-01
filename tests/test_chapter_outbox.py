@@ -347,8 +347,8 @@ def test_the_m4b_is_the_outbox_chapters_joined_not_a_second_encode(tmp_path, out
     encodes = []
     for module in (assemble, box):
         real = module.run
-        monkeypatch.setattr(module, "run", lambda args, real=real: (encodes.append(args[-1]) if "aac" in args else None,
-                                                                   real(args))[1])
+        monkeypatch.setattr(module, "run", lambda args, real=real, **kw: (
+            encodes.append(args[-1]) if "aac" in args else None, real(args, **kw))[1])
     out = render(make_book(), options(tmp_path))
     folder = outbox / "Ann Writer - The Book"
     assert [os.path.basename(p) for p in encodes] == [f".{FIRST}.part", f".{SECOND}.part"]  # each chapter once

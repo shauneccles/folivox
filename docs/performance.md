@@ -17,7 +17,7 @@ Every render and preview records where its wall time went (`src/folivox/timing.p
 | `post` | trimming, peak limit and fades of each take |
 | `qa` | Whisper and the score, every take |
 | `save` | the take's FLAC (fsynced) and its journal row |
-| `loudness` | building a chapter: concatenation and ffmpeg loudnorm |
+| `loudness` | building a chapter: concatenation, its loudness measured, one gain and peak limiter pass (ffmpeg) |
 | `encode` | a chapter's AAC for the delivery outbox |
 | `mux` | the m4b (its own AAC encode) or the MP3s |
 | `deliver` | marking the outbox's book.json done |
