@@ -2,9 +2,10 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { ApiFailure, useApi } from "../api/client";
-import type { WordItem, WordSaved } from "../api/types";
+import type { Remake, WordItem, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { input } from "../shell/fields";
+import { RemakeStrip } from "./RemakeStrip";
 import { useClip, type Clip } from "./useClip";
 
 const CAPITALS = /[A-Z]{2}/;
@@ -154,13 +155,15 @@ export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved
   );
 }
 
-export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose, canListen }: {
+export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose, canListen, remake = null }: {
   item: WordItem; bookId: string; engine: string; voice: string; pollMs: number;
   onSaved: (saved: WordSaved) => void; announce: (text: string) => void; boxRef?: Ref<HTMLInputElement>;
   /** The name of the person whose list "yours" is, when that isn't the reader (the owner on a guest's book). */
   whose?: string;
   /** The reader may open a render's fragments (the owner): each flagged fragment links to its take. */
   canListen?: boolean;
+  /** The automatic re-make of this word, shown under the row (Wave 2). */
+  remake?: Remake | null;
 }) {
   const id = useId();
   const written = useClip(`clip:${item.word}:written`, { book_id: bookId, word: item.word, engine, voice }, pollMs);
@@ -175,6 +178,7 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
       </div>
       <SayBox bookId={bookId} word={item.word} say={item.say} from={item.from} engine={engine} voice={voice} pollMs={pollMs}
         onSaved={onSaved} announce={announce} boxRef={boxRef} whose={whose} others={[written]} />
+      {remake ? <div className="basis-full"><RemakeStrip item={remake} compact /></div> : null}
       {item.listen?.map((l) => (
         <p key={`${l.job}:${l.key}`} data-listen="" className="m-0 basis-full text-sm text-foreground">
           <span>{copy.words.listen(l.chapter, l.fragment)}</span>

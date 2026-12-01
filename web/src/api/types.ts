@@ -297,6 +297,9 @@ export interface Remake {
   say: string;
   before: string;
   state: "soon" | "ask" | "waiting" | "running" | "done" | "cancelled" | "error";
+  /** The book the respelling was saved on, and the list it went to: Put back the old way saves there. */
+  book_id: string;
+  scope: "yours" | "book";
   books: { title: string; parts: number; entry_id: string }[];
   /** When the settle ends (seconds since the epoch), and how long it is. */
   due: number;

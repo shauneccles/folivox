@@ -11,6 +11,7 @@ import { input } from "../shell/fields";
 import { shortReader } from "../shell/readers";
 import { PronunciationText } from "./Pronunciations";
 import { WordRow } from "./WordRow";
+import { useRemakes } from "./useRemakes";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -38,6 +39,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   const [loaded, setLoaded] = useState<{ file: File; result: ImportResult } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const rows = useRef<HTMLUListElement>(null);
+  const remakes = useRemakes(pollMs);
   const speak = useRef<number | undefined>(undefined);
   // cleared first, so a message said twice in a row is announced twice
   const announce = useCallback((text: string) => {
@@ -79,7 +81,8 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   }, [focusWord, shown.length]);
 
   function saved(out: WordSaved) {
-    const { warnings: _, ...item } = out; // eslint-disable-line @typescript-eslint/no-unused-vars
+    const { warnings: _, remake, ...item } = out; // eslint-disable-line @typescript-eslint/no-unused-vars
+    remakes.add(remake);
     setList((l) => (l ? { ...l, words: l.words.map((w) => (w.word === item.word ? item : w)) } : l));
     setAdded((a) => a.map((w) => (w.word === item.word ? item : w)));
     if (item.from !== null) kept.current.add(item.word); else kept.current.delete(item.word);
@@ -122,7 +125,8 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
         <ul data-words="" ref={rows} className="m-0 list-none p-0">
           {shown.map((w) => (
             <WordRow key={`${bookId}:${w.word}`} item={w} bookId={bookId} engine={engine} voice={voice} pollMs={pollMs}
-              onSaved={saved} announce={announce} whose={whose?.name} canListen={me.role === "owner"} />
+              onSaved={saved} announce={announce} whose={whose?.name} canListen={me.role === "owner"}
+              remake={remakes.items.filter((r) => same(r.word, w.word)).at(-1) ?? null} />
           ))}
         </ul>
         {list && list.more > 0 ? (

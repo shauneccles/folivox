@@ -1,0 +1,124 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiProvider, type Api } from "../api/client";
+import type { Entry, Remake } from "../api/types";
+import { copy } from "../copy";
+import { Audiobooks } from "./Audiobooks";
+import { RemakeStrip } from "./RemakeStrip";
+import { remakeStore, useRemakes } from "./useRemakes";
+
+const base: Remake = {
+  id: "r1", word: "Telemachus", say: "tel-EM-uh-kus", before: "", state: "soon", book_id: "b1", scope: "yours",
+  books: [{ title: "The Odyssey · Book I", parts: 14, entry_id: "e1" }], due: Date.now() / 1000 + 10, settle: 10, usd: null,
+  reader: "CosyVoice 3", done: 0, total: 14, position: null, again: false, set_aside: 0, entries: [],
+};
+const r = (over: Partial<Remake>): Remake => ({ ...base, ...over });
+const plain = (text: string) => text.replace(/\*\*/g, "");
+
+function fake(sequence: Remake[][]) {
+  let n = 0;
+  const spies = {
+    remakes: vi.fn(async () => sequence[Math.min(n++, sequence.length - 1)]!),
+    remakeAction: vi.fn(async () => undefined),
+    putWord: vi.fn(async (_b: string, word: string, say: string) => ({ word, say, count: 14, from: "yours" as const, heard: true, warnings: [], remake: r({ id: "r2", say, before: "tel-EM-uh-kus" }) })),
+    cancelJob: vi.fn(async (id: string) => ({ id, state: "cancelled" })),
+    jobDownload: (id: string) => `/api/v2/jobs/${id}/download`,
+    events: () => () => {},
+  };
+  return spies as unknown as Api & typeof spies;
+}
+
+function Strips() {
+  const { items } = useRemakes(10);
+  return <>{items.map((i) => <RemakeStrip key={i.id} item={i} />)}</>;
+}
+const strips = (api: Api) => render(<ApiProvider api={api}><Strips /></ApiProvider>);
+
+afterEach(() => remakeStore.reset());
+
+describe("RemakeStrip", () => {
+  it("a save shows soon with Undo, then running with Cancel", async () => {
+    const api = fake([[base], [r({ state: "running", done: 4, entries: ["e2"] })]]);
+    remakeStore.add(base);
+    strips(api);
+    expect(screen.getByRole("status").textContent).toBe(plain(copy.remake.soon("Telemachus", 14)));
+    expect(screen.getByText(copy.remake.only)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: copy.remake.undo }));
+    await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "undo"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(copy.remake.running("Telemachus", "tel-EM-uh-kus", 4, 14)));
+    fireEvent.click(screen.getByRole("button", { name: copy.remake.cancel }));
+    await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "cancel"));
+  });
+
+  it("a second edit while running says re-making with the new way", async () => {
+    remakeStore.add(r({ again: true, set_aside: 4, say: "tel-uh-MAH-kus" }));
+    strips(fake([[r({ again: true, set_aside: 4, say: "tel-uh-MAH-kus" })]]));
+    expect(screen.getByRole("status").textContent).toBe("You changed Telemachus again. Re-making with tel-uh-MAH-kus instead.");
+    expect(screen.getByText(copy.remake.setAside(4))).toBeTruthy();
+  });
+
+  it("done offers put back the old way", async () => {
+    const done = r({ state: "done", done: 14, before: "tel-EM-a-kus" });
+    const api = fake([[done]]);
+    remakeStore.add(done);
+    strips(api);
+    expect(screen.getByRole("status").textContent).toBe(plain(copy.remake.done(14, "tel-EM-uh-kus")));
+    fireEvent.click(screen.getByRole("button", { name: copy.remake.putBack }));
+    await waitFor(() => expect(api.putWord).toHaveBeenCalledWith("b1", "Telemachus", "tel-EM-a-kus", "yours"));
+  });
+
+  it("a paid reader is asked with the price", async () => {
+    const ask = r({ state: "ask", usd: 0.04, reader: "ElevenLabs" });
+    const api = fake([[ask]]);
+    remakeStore.add(ask);
+    strips(api);
+    expect(screen.getByRole("status").textContent).toBe(copy.remake.paid("Telemachus", 14, 0.04, "ElevenLabs"));
+    expect(screen.getByRole("status").textContent).toContain("costs about $0.04 with ElevenLabs");
+    fireEvent.click(screen.getByRole("button", { name: "Re-make for $0.04" }));
+    await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "confirm"));
+    fireEvent.click(screen.getByRole("button", { name: copy.remake.notNow }));
+    await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "cancel"));
+  });
+
+  it("the strip is one polite live region, not an alert; only a failure is", async () => {
+    remakeStore.add(base);
+    const { unmount } = strips(fake([[base]]));
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status").getAttribute("aria-live")).toBe("polite");
+    expect(screen.queryByRole("alert")).toBeNull();
+    unmount();
+    remakeStore.reset();
+    const failed = r({ state: "error" });
+    remakeStore.add(failed);
+    const api = fake([[failed]]);
+    strips(api);
+    expect(screen.getByRole("alert").textContent).toBe(copy.remake.failed("Telemachus"));
+    fireEvent.click(screen.getByRole("button", { name: copy.remake.tryAgain }));
+    await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "confirm"));
+  });
+
+  it("a re-make shows inside its book's row and keeps Download", async () => {
+    const original: Entry = {
+      id: "e1", pid: "g1", kind: "render", label: "The Odyssey · Book I", book_id: "b1", created: 0, state: "done", job_id: "j1",
+      error: null, person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, kept: null, listen: 2,
+    };
+    const child: Entry = { ...original, id: "e2", state: "running", job_id: "j2", listen: 0, remake_of: "e1",
+      remake: { word: "Telemachus", say: "tel-EM-uh-kus", parts: 14 } };
+    const running = r({ state: "running", done: 4, entries: ["e2"] });
+    remakeStore.add(running);
+    const api = fake([[running]]);
+    render(<ApiProvider api={api}><Audiobooks entries={[original, child]} onEntry={() => {}} onRemoved={() => {}} onAgain={() => {}} paid={() => false} owner={false} /></ApiProvider>);
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    const row = rows[0]!;
+    expect(within(row).getByText(copy.remake.pill)).toBeTruthy();
+    expect(within(row).getByText(copy.remake.running("Telemachus", "tel-EM-uh-kus", 4, 14))).toBeTruthy();
+    expect(within(row).getByRole("link", { name: copy.make.download(original.label, false) })).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: copy.listen.rowButton(2) })).toBeNull(); // the parts can still change
+    const named = [...within(row).queryAllByRole("button"), ...within(row).queryAllByRole("link")]
+      .map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "");
+    expect(named.filter((n) => !n.startsWith("More for ")).length, named.join("\n")).toBeLessThanOrEqual(2);
+    fireEvent.click(within(row).getByRole("button", { name: copy.remake.cancel }));
+    await waitFor(() => expect(api.cancelJob).toHaveBeenCalledWith("e2"));
+  });
+});

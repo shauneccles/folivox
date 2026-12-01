@@ -194,12 +194,14 @@ class Remakes:
                 self.state.queue.cancel(eid)
 
     def confirm(self, pid: str | None, rid: str) -> None:
-        """A paid reader's re-make, agreed to: queued now, its price held from the allowance."""
+        """A paid reader's re-make, agreed to: queued now, its price held from the allowance. Also Try again, for one
+        that failed or was stopped (a paid one is then paid for again: Try again is its consent)."""
         with self._lock:
             r = self._mine(pid, rid)
-            if r["state"] != "ask":
+            if r["state"] not in ("ask", "error", "cancelled"):
                 raise LookupError(rid)
-            self._queue(r, paid=True)
+            r["entries"], r["ended_at"] = {}, None
+            self._queue(r, paid=r["usd"] is not None)
 
     def listing(self, pid: str | None) -> list[dict]:
         """The person's re-makes as their strip shows them (None: everyone's, for the owner)."""
@@ -309,6 +311,7 @@ class Remakes:
         if not r["entries"]:
             total = sum(len(b["keys"]) for b in r["books"])
         return {"id": r["id"], "word": r["word"], "say": r["say"], "before": r["before"], "state": state,
+                "book_id": r["book_id"], "scope": r["scope"],
                 "books": [{"title": b["title"], "parts": len(b["keys"]), "entry_id": b["entry_id"]}
                           for b in r["books"]],
                 "due": r["due"], "settle": SETTLE_SECONDS, "usd": r["usd"], "reader": r["reader"], "done": done,

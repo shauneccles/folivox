@@ -235,6 +235,8 @@ def test_cancel_leaves_the_book_as_it_was(studio, clock):  # noqa: F811
     words = ann.get(f"/api/v2/books/{bid}/words?engine=cosyvoice3").json()["words"]
     assert next(w for w in words if w["word"] == "Telemachus")["say"] == "tel-EM-uh-kus"
     studio.renders.go.set()
+    assert ann.post(f"/api/v2/remakes/{pending['id']}/confirm").status_code == 200  # Try again
+    until(lambda: strip(ann, pending["id"])["state"] == "done")
 
 
 def test_done_replaces_the_download(studio, clock):  # noqa: F811
