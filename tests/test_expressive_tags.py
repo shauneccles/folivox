@@ -110,3 +110,29 @@ def test_a_tag_longer_than_eighty_characters_is_still_refused():
 
     with pytest.raises(mk.MarkupError):
         mk.parse_block(f"[{'x' * 81}] {ALICE}", ALICE)
+
+
+# ---- bracketed book text ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("lang", ["en", "ru", "de", "pl"])
+def test_bracketed_notes_are_dropped_and_other_bracketed_text_is_read(lang):
+    from folivox.lang import get
+
+    out = get(lang).normalize("[Illustration: The White Rabbit checks his watch] Alice opened the little door. "
+                              "He paused [sic] and went on. [Figure 3] [Plate II] [footnote 2: see above] [1]")
+    assert "[" not in out and "]" not in out
+    assert "Illustration" not in out and "Rabbit" not in out and "Figure" not in out and "Plate" not in out
+    assert "footnote" not in out.lower() and "see above" not in out
+    assert "He paused sic and went on." in out
+    assert out.startswith("Alice opened the little door.")
+
+
+def test_a_fish_fragment_no_longer_carries_book_brackets_as_a_direction():
+    from folivox.book import Block, BlockKind, Chapter
+    from folivox.text.chunk import ChunkOptions, plan_chapter
+
+    door = "Alice opened the little door and looked along the passage."
+    ch = Chapter("", [Block(BlockKind.PARAGRAPH, "[Illustration] " + door)])
+    chunks = plan_chapter(ch, ChunkOptions(lang="en", local_engine=False, speak_headings=False))
+    assert [c.text for c in chunks] == [door]
