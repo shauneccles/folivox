@@ -38,6 +38,7 @@ from folivox.ui import (
     listen,
     markup_routes,
     outputs,
+    remake,
     runtime_routes,
     tags_routes,
     v2_routes,
@@ -2200,6 +2201,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         *words_routes.routes(ApiError, state),
         *tags_routes.routes(ApiError, state, services),
         *listen.routes(ApiError, state),
+        *remake.routes(ApiError, state),
     ]
     app = Starlette(routes=routes, exception_handlers={ApiError: api_error, ValueError: bad_request,
                                                       TypeError: bad_request, KeyError: bad_request})
@@ -2214,6 +2216,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     app.state.request_exit = None  # set by `folivox ui`: asks uvicorn to stop
     app.state.watchdog = lifecycle.Watchdog(state, presence)
     app.state.batch_sweeper = markup_routes.BatchSweeper(state, services)  # started with the server (`folivox ui`)
+    state.remakes = remake.Remakes(state)  # its settle thread starts with the server (`folivox ui`)
 
     def cancel_all() -> None:
         """Non-blocking: ask every running job to stop (called from the signal handler)."""
@@ -2230,6 +2233,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         """Stop everything the server started: render children, markup threads (and their model), generation."""
         app.state.watchdog.stop()
         app.state.batch_sweeper.stop()
+        state.remakes.stop()
         state.queue.stop()  # before the jobs are cancelled: no waiting entry starts in their place
         cancel_all()
         state.manager.stop_all()

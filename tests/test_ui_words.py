@@ -156,7 +156,8 @@ def test_removing_a_word_that_was_never_listed_answers_a_zero_row(tmp_path):
     bid = paste(ann, lecture(MYSTERY))
     r = put(ann, bid, "Zorblat", "", "yours")
     assert r.status_code == 200
-    assert r.json() == {"word": "Zorblat", "count": 0, "say": "", "from": None, "heard": False, "warnings": []}
+    assert r.json() == {"word": "Zorblat", "count": 0, "say": "", "from": None, "heard": False, "warnings": [],
+                        "remake": None}  # no book of hers reads it: nothing to make again
 
 
 def test_a_listed_word_the_finder_missed_counts_its_matches(tmp_path):

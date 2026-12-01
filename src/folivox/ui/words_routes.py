@@ -93,12 +93,15 @@ def routes(ApiError, state) -> list[Route]:
         path = words.person_file(state.data_dir, owner) if scope == "yours" else words.book_file(state.data_dir, bid)
         if say:
             words.check_say(word, say)
+        before = next((r.say for r in words.listed(path) if r.word.lower() == word.lower()), "")
         warnings = words.set_entry(path, word, say)
+        # the automatic re-make (Wave 2, Q3): a changed respelling makes the parts that read it again, after a settle
+        pending = state.remakes.saved(owner, word, before, say, scope, bid) if before != say else None
         row = next((r for r in rows_of(bid, True, (word,))["words"] if r["word"].lower() == word.lower()), None)
         if row is None:  # a word taken off that was never listed
             heard = word.lower() in words.heard(state.data_dir, bid)
             row = {"word": word, "count": 0, "say": "", "from": None, "heard": heard}
-        return {**row, "warnings": warnings}
+        return {**row, "warnings": warnings, "remake": pending}
 
     async def put_word(request: Request):
         bid = request.path_params["book_id"]
