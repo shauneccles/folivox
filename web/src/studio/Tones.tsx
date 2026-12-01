@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { ApiFailure, Blocked, useApi } from "../api/client";
-import type { Me, ToneList, ToneModel, ToneTag } from "../api/types";
+import type { Me, TagVocabulary, ToneList, ToneModel, ToneTag } from "../api/types";
 import { copy, price } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
 import { shortReader } from "../shell/readers";
+import { AddTag } from "./AddTag";
 import { ClipButton } from "./WordRow";
 import { useClip } from "./useClip";
+
+/** The readers that take any words as a tag (tts/tags.py FISH_FREE): no note about what they act on. */
+const FISH = ["fish-s2", "fish"];
+
+const EAR = (
+  <svg aria-hidden="true" viewBox="0 0 24 24" className="mt-0.5 size-5 flex-none text-primary" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 15v-3a8 8 0 0 1 16 0v3" /><rect x="3" y="14" width="4.5" height="6.5" rx="1.5" /><rect x="16.5" y="14" width="4.5" height="6.5" rx="1.5" />
+  </svg>
+);
 
 const placeOf = (t: ToneTag) => ({ chapter: t.chapter, b: t.b, at: t.at, tag: t.tag });
 
@@ -59,13 +69,14 @@ function ToneRow({ item, bookId, engine, voice, reader, pollMs, modelLabel, onAc
       <p className="m-0 text-sm">
         {item.before}{item.before ? " " : null}
         <span aria-label={copy.tones.chip(item.tag)}
-          className={`mx-0.5 inline-flex items-center rounded-full border px-2 text-xs font-medium ${suggested ? "border-dashed border-primary/60 text-primary" : "border-primary bg-primary text-primary-foreground"}`}>
+          className={`mx-0.5 inline-flex items-center rounded-full border px-2 text-xs font-medium ${!item.used_here ? "border-input text-muted-foreground line-through" : suggested ? "border-dashed border-primary/60 text-primary" : "border-primary bg-primary text-primary-foreground"}`}>
           {item.tag}
         </span>{" "}
         {item.after}
       </p>
       {suggested ? <p className="m-0 mt-1 text-xs text-muted-foreground">{suggestedBy(item, modelLabel)}</p> : null}
       {!item.used_here ? <p className="m-0 mt-1 text-xs text-muted-foreground">{copy.tones.notUsed(reader)}</p> : null}
+      {item.used_here && item.own_sound ? <p className="m-0 mt-1 text-xs text-muted-foreground">{copy.tones.ownSound(reader, item.own_sound)}</p> : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <ClipButton clip={withTag} label={copy.tones.hearWith(item.tag)} stopLabel={copy.tones.stop} onStart={() => withTag.start(null)} />
         <ClipButton clip={without} label={copy.tones.hearWithout} stopLabel={copy.tones.stop} onStart={() => without.start(null)} />
@@ -188,6 +199,13 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
     }
   }
 
+  const [vocab, setVocab] = useState<TagVocabulary | null>(null);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve().then(() => api.tagVocabulary(engine)).then((v) => { if (live) setVocab(v); }, () => { if (live) setVocab(null); });
+    return () => { live = false; };
+  }, [api, engine]);
+
   const caps = me.engines.find((e) => e.name === engine);
   const reader = caps ? shortReader(caps.label) : engine;
   const items = list?.items ?? [];
@@ -225,6 +243,8 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
             )
           ) : null}
         </div>
+        <AddTag bookId={bookId} chapter={chapter} engine={engine} voice={voice} pollMs={pollMs} disabled={!list || list.stale}
+          onAdded={(tag, word) => { announce(copy.tones.added(tag, word)); setReload((n) => n + 1); }} />
         {own && model ? <p className="my-2 text-sm text-muted-foreground">{modelLine(model)}</p> : null}
         {modelNote ? <p className="my-2 text-sm text-muted-foreground">{modelNote}</p> : null}
         {failed ? <p role="alert" className="my-2 text-sm text-destructive">{failed}</p> : null}
@@ -236,6 +256,12 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
               reader={reader} pollMs={pollMs} modelLabel={model?.label ?? null} onAction={(i, a) => void act(i, a)} announce={announce} />
           ))}
         </ul>
+        {!FISH.includes(engine) && items.some((t) => !t.used_here) ? (
+          <div role="note" className="mt-3 flex items-start gap-2.5 rounded-xl bg-accent-soft px-3 py-2.5 text-sm text-foreground">
+            {EAR}
+            <p className="m-0">{engine === "cosyvoice3" ? copy.tones.readerNoteCosy : copy.tones.readerNote(reader, vocab?.groups.flatMap((g) => g.tags) ?? [])}</p>
+          </div>
+        ) : null}
         <p aria-live="polite" className="sr-only">{announced}</p>
       </CollapsiblePanel>
     </Collapsible>

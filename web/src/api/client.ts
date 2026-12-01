@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
   Audit, Book, BookChapters, CheckReport, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
-  Invited, JobEvent, Me, Person, PlanBody, ImportResult, Problem, Pronounce, Rerender, Template, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
+  Invited, JobEvent, Me, Person, PlanBody, ImportResult, Problem, Pronounce, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
   Voice, WordList, WordSaved,
 } from "./types";
 import { copy } from "../copy";
@@ -82,8 +82,12 @@ export interface Api {
   startTonesModel(bookId: string, chapter: number): Promise<void>;
   tonesModelState(bookId: string): Promise<ToneModelState>;
   cancelTonesModel(bookId: string): Promise<void>;
-  /** Uses a suggestion, turns one down, puts a tag in, or takes one out. */
-  toneAction(bookId: string, action: "accept" | "dismiss" | "add" | "remove", place: TonePlace): Promise<{ ok: boolean }>;
+  /** Uses a suggestion, turns one down, puts a tag in (for `engine`, which must take it), or takes one out. */
+  toneAction(bookId: string, action: "accept" | "dismiss" | "add" | "remove", place: TonePlace & { engine?: string }): Promise<{ ok: boolean }>;
+  /** The tags a reader acts on, grouped, and whether it takes free words. */
+  tagVocabulary(engine: string): Promise<TagVocabulary>;
+  /** Sentences of a chapter with every word of `q`, at most 8. */
+  tagLines(bookId: string, chapter: number, q: string): Promise<{ lines: TagLine[] }>;
   clipState(clipId: string): Promise<ClipState>;
   cancelClip(clipId: string): Promise<ClipState>;
   // jobs
@@ -220,6 +224,8 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     cancelTonesModel: async (bid) => {
       await call(`/books/${id(bid)}/tags/model/cancel`, send("POST"));
     },
+    tagVocabulary: (engine) => call(`/tags/vocabulary?engine=${id(engine)}`),
+    tagLines: (bid, chapter, q) => call(`/books/${id(bid)}/tags/lines?chapter=${chapter}&q=${id(q)}`),
     toneAction: (bid, action, place) => call(`/books/${id(bid)}/tags/${action}`, send("POST", place)),
     clipState: (cid) => call(`/clips/${id(cid)}`),
     cancelClip: (cid) => call(`/clips/${id(cid)}`, send("DELETE")),

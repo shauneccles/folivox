@@ -22,7 +22,7 @@ const list = (items: ToneTag[], over: Partial<ToneList> = {}): ToneList =>
 const MODEL: ToneModel = { label: "Claude Sonnet 5.5", usd: 0.004, left: 0.42, why: null };
 const DONE: ClipState = { clip_id: "c1", state: "done", url: "/api/v2/clips/c1/audio" };
 
-function fake(items: ToneTag[], over: Partial<ToneList> = {}) {
+function fake(items: ToneTag[], over: Partial<ToneList> = {}, engine = "fish-s2") {
   let now = items;
   const spies = {
     tones: vi.fn(async () => list(now, over)),
@@ -38,6 +38,8 @@ function fake(items: ToneTag[], over: Partial<ToneList> = {}) {
     startTonesModel: vi.fn(async () => undefined),
     tonesModelState: vi.fn(async (): Promise<ToneModelState> => ({ state: "done", message: "", stats: { suggested: 2 } })),
     cancelTonesModel: vi.fn(async () => undefined),
+    tagVocabulary: vi.fn(async () => (engine === "cosyvoice3" ? { groups: [{ name: "sounds", tags: ["laugh", "sigh", "breath", "stress"] }], free: false } : { groups: [], free: true })),
+    tagLines: vi.fn(async () => ({ lines: [] })),
   };
   return spies as unknown as Api & typeof spies;
 }
@@ -156,6 +158,39 @@ describe("Tones", () => {
       await open(fake([tag({ by: "model", why: "half thrilled", b: 1 }), tag({ by: "rules", why: "“to itself”", b: 2, tag: "sad", word: "Oh" })]), 2);
       expect(await screen.findByText("Suggested by Claude: half thrilled")).toBeTruthy();
       expect(screen.getByText("Suggested by the rules: “to itself”.")).toBeTruthy();
+    });
+  });
+
+  describe("rows that follow the reader", () => {
+    const COSY: EngineCaps = { ...FISH, name: "cosyvoice3", label: "CosyVoice 3" };
+    const ui3 = (api: Api) => <ApiProvider api={api}><Tones bookId="b1" engine="cosyvoice3" voice="bella" me={{ ...ME, engines: [FISH, COSY] }} ownBook={false} pollMs={10} /></ApiProvider>;
+
+    it("a dropped tag is struck through and says why", async () => {
+      render(ui3(fake([tag({ state: "used", tag: "whisper", used_here: false })], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      const r = row("whisper", "I'm");
+      expect(within(r).getByLabelText(copy.tones.chip("whisper")).className).toContain("line-through");
+      expect(within(r).getByText(copy.tones.notUsed("CosyVoice 3"))).toBeTruthy();
+    });
+
+    it("a CosyVoice 3 sound says it is the reader's own", async () => {
+      render(ui3(fake([tag({ state: "used", tag: "laughing", used_here: true, own_sound: "laughter" })], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      expect(within(row("laughing", "I'm")).getByText("CosyVoice 3 reads this as its own laughter sound.")).toBeTruthy();
+      expect(within(row("laughing", "I'm")).getByLabelText(copy.tones.chip("laughing")).className).not.toContain("line-through");
+    });
+
+    it("the reader note shows only when a tag is dropped", async () => {
+      render(ui3(fake([tag({ state: "used", tag: "laughing", used_here: true })], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      expect(screen.queryByRole("note")).toBeNull();
+      cleanup();
+      render(ui3(fake([tag({ state: "used", tag: "whisper", used_here: false })], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      expect(screen.getByRole("note").textContent).toBe(copy.tones.readerNoteCosy);
+      cleanup();
+      await open(fake([tag({ used_here: false })]), 1, "fish-s2");
+      expect(screen.queryByRole("note")).toBeNull(); // Fish S2 takes any words: nothing to say about the reader
     });
   });
 });

@@ -379,6 +379,8 @@ export interface ToneTag extends TonePlace {
   word: string;
   /** Whether the chosen reader acts on this tag; one that doesn't reads the sentence plain. */
   used_here: boolean;
+  /** The reader's own sound the tag becomes (CosyVoice 3: "laughter", "sigh", "breath"); null or absent otherwise. */
+  own_sound?: string | null;
 }
 
 export interface ToneList {
@@ -399,6 +401,20 @@ export interface ToneModel {
   usd: number | null;
   left: number | null;
   why: string | null;
+}
+
+/** The tags a reader acts on, as Add a tag offers them; `free`: it also takes a person's own words (Fish S2). */
+export interface TagVocabulary {
+  groups: { name: string; tags: string[] }[];
+  free: boolean;
+}
+
+/** A sentence that has the searched words, with each word's place in its paragraph (where a tag can go). */
+export interface TagLine {
+  b: number;
+  start: number;
+  text: string;
+  words: { at: number; word: string }[];
 }
 
 /** The model's run over a chapter: running, done, cancelled or error, with how many tags it suggested. */

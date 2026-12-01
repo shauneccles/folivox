@@ -141,6 +141,11 @@ def test_a_tag_the_reader_does_not_use_says_so(studio):  # noqa: F811
     ann.post(f"/api/v2/books/{bid}/tags/suggest", json={"chapter": 0})
     assert tags_of(ann, bid, engine="cosyvoice3")["items"][0]["used_here"] is False  # CosyVoice 3 has no "angry"
     assert tags_of(ann, bid, engine="fish-s2")["items"][0]["used_here"] is True
+    item = tags_of(ann, bid)["items"][0]
+    ann.post(f"/api/v2/books/{bid}/tags/add", json={"chapter": 0, "b": item["b"], "at": 5, "tag": "laughing"})
+    laugh = next(i for i in tags_of(ann, bid, engine="cosyvoice3")["items"] if i["tag"] == "laughing")
+    assert laugh["own_sound"] == "laughter"  # "CosyVoice 3 reads this as its own laughter sound."
+    assert all(i["own_sound"] is None for i in tags_of(ann, bid, engine="fish-s2")["items"])
 
 
 def test_tags_are_the_books_owners(studio):  # noqa: F811

@@ -102,9 +102,12 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
         text = ch.blocks[d["b"]].text
         a, e = ts.sentence_of(text, d["at"])
         word = text[d["at"]:].split(maxsplit=1)[0].strip(".,;:!?\"“”‘’()") if text[d["at"]:].strip() else ""
+        given = tags.render(engine, d["tag"]) if engine else ""
+        # CosyVoice 3 reads laughter, a sigh or a breath as its own sound token: the row says so
+        own_sound = given[1:-1] if engine == "cosyvoice3" and given.startswith("[") else None
         return {"chapter": n, "b": d["b"], "at": d["at"], "tag": d["tag"], "state": state_name, "by": d.get("by", ""),
                 "why": d.get("why", ""), "before": text[a:d["at"]].lstrip(), "after": text[d["at"]:e].rstrip(),
-                "word": word, "used_here": bool(tags.render(engine, d["tag"])) if engine else True}
+                "word": word, "used_here": bool(given) if engine else True, "own_sound": own_sound}
 
     async def get_tags(request: Request):
         bid = request.path_params["book_id"]
