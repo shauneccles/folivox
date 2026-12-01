@@ -29,6 +29,8 @@ OVER_CAP = ("This chapter would cost about {usd}, and the markup spending cap ha
 NO_PRICE = "The price of this language model isn't known, so it can't be paid for from your allowance."
 NO_SPEECH = "This chapter has no lines of speech for the model to read."
 BUSY = "The language model is already working on this book."
+NOT_FREE = "This reader only takes the tags in its list."
+MAX_LINES = 8  # sentences Add a tag lists for a search
 TAGS_SPEND = "tags:"  # a ledger entry's ``what`` for a model run's spend
 
 
@@ -172,7 +174,12 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
         return {"ok": True}
 
     def add(markup, ch, body, _lang):
+        from folivox.tts import tags
+
         b, at, tag = _place(body, ch, ApiError)
+        engine = body.get("engine")
+        if engine is not None and not tags.takes(str(engine), tag):  # free words on Fish S2 and Fish online only
+            raise ApiError(NOT_FREE, 400)
         markup.add_mark(body["chapter"], b, at, tag)
         return {"ok": True}
 
@@ -185,6 +192,49 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
         cm.marks.remove(mark)
         return {"ok": True}
 
+
+    # ---- Add a tag: each reader's list, and finding a line (Wave 2) -------------------------------------------------
+
+    async def vocabulary(request: Request):
+        from folivox.tts import tags
+
+        return JSONResponse(tags.vocabulary(request.query_params.get("engine", "")))
+
+    async def lines(request: Request):
+        bid = request.path_params["book_id"]
+        require(request, "book", bid)
+        n = chapter_q(request)
+        wanted = [w for w in (x.strip(".,;:!?\"“”‘’()").lower() for x in request.query_params.get("q", "").split())
+                  if len(w) >= 2]
+
+        def find() -> dict:
+            import re
+
+            markup = _load(state, bid)
+            _, ch, _ = _chapter(state, bid, markup, n, ApiError)
+            out: list[dict] = []
+            if not wanted:
+                return {"lines": out}
+            for b, block in enumerate(ch.blocks):
+                text = block.text
+                if "\n" in text:
+                    continue
+                at = 0
+                while at < len(text) and len(out) < MAX_LINES:
+                    a, e = ts.sentence_of(text, at)
+                    e = min(e, len(text))
+                    sentence = text[a:e]
+                    if all(w in sentence.lower() for w in wanted):
+                        lead = len(sentence) - len(sentence.lstrip())
+                        out.append({"b": b, "start": a + lead, "text": sentence.strip(),
+                                    "words": [{"at": a + m.start(), "word": m.group(0)}
+                                              for m in re.finditer(r"\w[\w'’-]*", sentence)]})
+                    at = e if e > at else at + 1
+                if len(out) >= MAX_LINES:
+                    break
+            return {"lines": out}
+
+        return JSONResponse(await asyncio.to_thread(find))
 
     # ---- the book's markup model, for the book's owner (Wave 2, owner decision Q4) ---------------------------------
 
@@ -312,6 +362,8 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
         return JSONResponse({"ok": True})
 
     return [Route("/api/v2/books/{book_id}/tags", get_tags),
+            Route("/api/v2/tags/vocabulary", vocabulary),
+            Route("/api/v2/books/{book_id}/tags/lines", lines),
             Route("/api/v2/books/{book_id}/tags/model", model_get),
             Route("/api/v2/books/{book_id}/tags/model", model_start, methods=["POST"]),
             Route("/api/v2/books/{book_id}/tags/model/state", model_state),

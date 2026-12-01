@@ -297,3 +297,70 @@ def test_route_matrix_model_tags(mstudio, method, suffix):
     r = bob.request(method, f"/api/v2/books/{bid}/tags/model{suffix}", json=body)
     assert r.status_code == 404, r.text
     assert mstudio.holder["asked"] == []
+
+
+# ---- v2: finding a line, each reader's tag list (Wave 2, A3) -------------------------------------------------------
+
+ALICE = ("Chapter 1\n\nAlice was beginning to get very tired of sitting by her sister on the bank, and of having "
+         "nothing to do: once or twice she had peeped into the book her sister was reading, but it had no pictures "
+         "or conversations in it, \u201cand what is the use of a book,\u201d thought Alice \u201cwithout pictures or "
+         "conversations?\u201d\n\nSo she was considering in her own mind (as well as she could, for the hot day "
+         "made her feel very sleepy and stupid), whether the pleasure of making a daisy-chain would be worth the "
+         "trouble of getting up and picking the daisies, when suddenly a White Rabbit with pink eyes ran close by "
+         "her.\n")
+
+
+def test_vocabulary_route(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    r = ann.get("/api/v2/tags/vocabulary?engine=cosyvoice3")
+    assert r.status_code == 200 and r.json()["free"] is False
+    assert ann.get("/api/v2/tags/vocabulary?engine=fish-s2").json()["free"] is True
+
+
+def test_lines_find_a_sentence_and_its_word_offsets(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=ALICE)
+    r = ann.get(f"/api/v2/books/{bid}/tags/lines", params={"chapter": 0, "q": "Very  SLEEPY"})
+    assert r.status_code == 200, r.text
+    [line] = r.json()["lines"]
+    assert line["text"].startswith("So she was considering") and "made her feel very sleepy and stupid" in line["text"]
+    block = ALICE.split("\n\n")[1:][line["b"]]
+    assert block[line["start"]:].startswith("So she was")
+    hers = [w for w in line["words"] if w["word"] == "her"]
+    assert len(hers) == 3
+    at = next(w["at"] for w in hers if block[w["at"]:].startswith("her feel"))
+    r = ann.post(f"/api/v2/books/{bid}/tags/add", json={"chapter": 0, "b": line["b"], "at": at, "tag": "sad",
+                                                         "engine": "fish-s2"})
+    assert r.status_code == 200, r.text
+    [item] = tags_of(ann, bid)["items"]
+    assert item["word"] == "her" and item["after"].startswith("her feel very sleepy")
+    assert ann.get(f"/api/v2/books/{bid}/tags/lines", params={"chapter": 0, "q": "a"}).json() == {"lines": []}
+    assert len(ann.get(f"/api/v2/books/{bid}/tags/lines", params={"chapter": 0, "q": "her"}).json()["lines"]) == 2
+
+
+def test_lines_are_the_books_owners(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bob, _ = studio.guest("Bob")
+    bid = studio.book(ann, text=ALICE)
+    assert bob.get(f"/api/v2/books/{bid}/tags/lines", params={"chapter": 0, "q": "sleepy"}).status_code == 404
+
+
+def test_free_words_only_on_fish_s2(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=V2_TALE)
+    b = next(i for i, x in enumerate(V2_TALE.split("\n\n")[1:]) if x.startswith('"I'))
+    place = {"chapter": 0, "b": b, "at": 1, "tag": "speaking slowly, half asleep"}
+    r = ann.post(f"/api/v2/books/{bid}/tags/add", json={**place, "engine": "cosyvoice3"})
+    assert r.status_code == 400 and r.json()["error"] == tags_routes.NOT_FREE
+    assert ann.post(f"/api/v2/books/{bid}/tags/add", json={**place, "engine": "fish-s2"}).status_code == 200
+    assert ann.post(f"/api/v2/books/{bid}/tags/add", json={**place, "tag": "sigh", "at": 5,
+                                                            "engine": "cosyvoice3"}).status_code == 200
+
+
+def test_a_tag_over_80_characters_is_refused(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=V2_TALE)
+    b = next(i for i, x in enumerate(V2_TALE.split("\n\n")[1:]) if x.startswith('"I'))
+    r = ann.post(f"/api/v2/books/{bid}/tags/add", json={"chapter": 0, "b": b, "at": 1, "tag": "x" * 81,
+                                                         "engine": "fish-s2"})
+    assert r.status_code == 400

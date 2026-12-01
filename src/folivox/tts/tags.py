@@ -61,6 +61,28 @@ def takes_any(engine: str) -> bool:
     return engine in (*FISH_FREE, "fish-drama3", "cosyvoice3")
 
 
+# Each reader's own list, as Add a tag offers it (Wave 2, owner decision Q5): "said" (how a line is said) and "sounds".
+_VOCABULARY: dict[str, list[tuple[str, tuple[str, ...]]]] = {
+    "fish-s2": [("said", ("whisper", "excited", "shouting", "sad")), ("sounds", ("sigh", "laughing", "chuckle"))],
+    "fish-drama3": [("said", ("whisper", "pause")), ("sounds", ("sighs", "laughs"))],
+    "cosyvoice3": [("sounds", ("laugh", "sigh", "breath", "stress"))],
+}
+
+
+def vocabulary(engine: str) -> dict:
+    """The tags ``engine`` acts on, grouped as Add a tag shows them, and whether it also takes free words (Fish S2
+    and Fish online only): ``{"groups": [{"name": "said" | "sounds", "tags": [...]}], "free": bool}``."""
+    key = "fish-s2" if engine in FISH_FREE else engine
+    groups = [{"name": name, "tags": list(tags)} for name, tags in _VOCABULARY.get(key, [])]
+    return {"groups": groups, "free": engine in FISH_FREE}
+
+
+def takes(engine: str, tag: str) -> bool:
+    """Whether a person may put ``tag`` in for ``engine``: any words on Fish S2 and Fish online, else a tag the
+    reader acts on (its list, or a word it reads the same way, such as "deep breath" for CosyVoice 3)."""
+    return engine in FISH_FREE or bool(render(engine, tag))
+
+
 def dropped(engine: str, used: set[str]) -> set[str]:
     """The tags of ``used`` that ``engine`` does not take."""
     return {t for t in used if not render(engine, t)}
