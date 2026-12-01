@@ -243,13 +243,16 @@ class Journal:
             self.db.executemany("INSERT INTO word_flags VALUES (?, ?, ?, ?, ?, ?)",
                                 [(key, f.word, f.say, f.score, f.start, f.end) for f in flags])
 
-    def word_flags(self) -> list[dict]:
+    def word_flags(self, gone: bool = False) -> list[dict]:
         """The flags of the planned fragments' kept takes, in reading order: ``{word, say, score, start, end,
-        chapter, idx, key}`` (chapter and idx 0-based)."""
+        chapter, idx, key}`` (chapter and idx 0-based). ``gone``: also those whose take file was cleaned away (its
+        row is kept), for the places to listen to, which say so."""
         rows = self.db.execute("SELECT key, word, say, score, start, \"end\" FROM word_flags").fetchall()
         if not rows:
             return []
         at = {c.key: c for c in self.chunks()}
+        kept = {k for (k,) in self.db.execute("SELECT key FROM takes")}
         out = [{"word": w, "say": s, "score": sc, "start": a, "end": b, "chapter": at[k].chapter, "idx": at[k].idx,
-                "key": k} for k, w, s, sc, a, b in rows if k in at and self.is_done(k)]
+                "key": k} for k, w, s, sc, a, b in rows
+               if k in at and (self.is_done(k) or (gone and k in kept))]
         return sorted(out, key=lambda r: (r["chapter"], r["idx"], r["start"]))

@@ -35,6 +35,7 @@ from folivox.ui import (
     PRIVATE_NETS,
     fish_routes,
     lifecycle,
+    listen,
     markup_routes,
     outputs,
     runtime_routes,
@@ -2198,6 +2199,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         *v2_routes.routes(ApiError, state),
         *words_routes.routes(ApiError, state),
         *tags_routes.routes(ApiError, state, services),
+        *listen.routes(ApiError, state),
     ]
     app = Starlette(routes=routes, exception_handlers={ApiError: api_error, ValueError: bad_request,
                                                       TypeError: bad_request, KeyError: bad_request})

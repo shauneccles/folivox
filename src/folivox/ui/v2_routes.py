@@ -26,7 +26,7 @@ from folivox.pipeline import RenderOptions
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES
 from folivox.tts.consent import is_public
-from folivox.ui import outputs, plain, preflight, voice_checks
+from folivox.ui import listen, outputs, plain, preflight, voice_checks
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_shared, voice_visible
 from folivox.ui.jobs import Job, new_job_id
@@ -548,13 +548,54 @@ def routes(ApiError, state) -> list[Route]:
         item = {**entry.public(), "person": named(entry.pid), "job": summary, "position": position,
                 "status": status(position), "kept": entry.payload.get("kept"),  # kept: the voice a design became
                 "mp3": bool((entry.payload.get("options") or {}).get("mp3")),  # its download is a zip of mp3s
-                "plan": plan_asked(entry), "missing": output_missing(entry)}
+                "plan": plan_asked(entry), "missing": output_missing(entry),
+                "listen": listen.count(state, entry),  # places to listen to (Wave 2)
+                "remake_of": entry.payload.get("remake_of"), "remake": entry.payload.get("remake")}
         if for_guest:
             item["error"] = plain.job_error(entry.error, entry.state)
             item["job"] = plain.job(summary) if summary else None
         else:  # where the time went (folivox.timing): the owner's diagnostics
             item["timings"] = entry.payload.get("timings") or (summary or {}).get("timings")
         return item
+
+    state.job_item = job_item
+
+    def requeue(entry: Entry, extra: dict, usd: float = 0.0) -> Entry:
+        """An ended render's plan queued again, as it was asked, tied to it by ``extra`` (``remake_of``, ``remake``):
+        Make this part again and the automatic re-make (Wave 2). Its journal makes only the parts whose takes are not
+        kept. ``usd``: a paid re-make's price, held from the allowance (OverAllowance when it is not there)."""
+        p = entry.payload
+        rid = None
+        if usd > 0:
+            person = state.people.get(entry.pid)
+            if person is None:
+                raise ValueError("This person can no longer render")
+            rid = state.ledger.reserve(person, usd, entry.label)
+        payload = {"engine": p["engine"], "voice": p["voice"], "chapters": list(p["chapters"]),
+                   "options": dict(p["options"]), "confirm_cost": usd > 0, "rid": rid, "usd": usd, **extra}
+        return enqueue(entry.pid, "render", entry.label, entry.book_id, payload)
+
+    state.requeue = requeue
+
+    def fold(entry: Entry, job: Job | None) -> None:
+        """A re-make or a retake has ended: when done, its book's own entry takes its output (the download is the new
+        version); either way it leaves the list, so the book keeps one row. Cancelled or failed, the book is as it
+        was."""
+        original = entry.payload.get("remake_of")
+        if not original or entry.state not in ("done", "error", "cancelled"):
+            return
+        target = state.queue.get(original)
+        if entry.state == "done" and target is not None:
+            p = entry.payload
+            state.queue.update_payload(target, **{k: p[k] for k in ("output", "work_dir", "timings") if k in p})
+            with state.queue._lock:
+                target.job_id = entry.job_id or target.job_id
+            missing_cache.pop(target.id, None)
+        for hook in getattr(state, "remake_ended", []):
+            hook(entry)
+        forget(entry)
+
+    state.queue.ended.append(fold)
 
     async def job_items(entries: list[Entry], for_guest: bool) -> list[dict]:
         """:func:`job_item` of each entry, off the event loop: a done render's file check reads the disk."""

@@ -418,3 +418,38 @@ def test_a_local_engine_joins_paragraphs_only_when_asked(tmp_path):
                                            "Nobody in the village slept again."]
         assert len(joined) == 1 and joined[0].text == "\n\n".join(c.text for c in apart)
         assert joined[0].pause_after == apart[-1].pause_after
+
+
+class _SeedEngine:
+    """Notes the seed of each part it is asked for; says nothing."""
+
+    sample_rate = 1000
+    local = True
+    parallel = 1
+    max_chars = 300
+
+    def __init__(self):
+        self.seeds = []
+
+    def prepare(self, text, voice, seed=0, **kw):
+        self.seeds.append(seed)
+        return None, 0.0
+
+    def finish(self, prepared, voice, speed=1.0):
+        return np.ones(100, np.float32), 0.0
+
+
+def test_a_part_made_again_starts_at_its_recorded_seed(tmp_path):
+    """Make this part again (Wave 2) records retake_<key>: the new take skips the seeds the earlier takes used."""
+    from folivox.pipeline import Events, RenderOptions, _seed, synthesize_pending
+
+    j = Journal(tmp_path)
+    j.set_plan([("Ch", _chunks(["Telemachus sat among the suitors.", "The swineherd answered him."]))], "v", "s")
+    first, second = j.chunks()
+    j.set_meta(**{f"retake_{second.key}": 3})
+    opts = RenderOptions.__new__(RenderOptions)
+    opts.__dict__.update(qa_threshold=0.2, max_takes=1, lang="en", speed=1.0)
+    engine = _SeedEngine()
+    synthesize_pending(j, engine, object(), None, opts, Events())
+    assert sorted(engine.seeds) == sorted([_seed(first.key, 0), _seed(second.key, 3)])
+    j.close()

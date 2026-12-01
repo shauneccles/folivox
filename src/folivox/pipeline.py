@@ -400,6 +400,15 @@ def _seed(key: str, attempt: int) -> int:
     return zlib.crc32(key.encode()) + attempt * 7919
 
 
+def retake_base(journal: Journal, key: str) -> int:
+    """The first attempt of a part someone asked to make again (Wave 2's Make this part again): the seeds its earlier
+    takes used are skipped, so the new take is not the old one again. 0 for any other part."""
+    try:
+        return int(journal.meta(f"retake_{key}", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _prose_start(chunks) -> int:
     """Index of the first fragment that reads like running text, so a preview skips the title and
     copyright page (names, years, publishers) that synthesise slowly and say nothing about the voice."""
@@ -488,7 +497,8 @@ SPLIT_PAUSE = 0.25  # seconds between the halves of a fragment split after faile
 
 
 def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: str, depth: int = 0,
-               events: Events | None = None, voice=None, fragment_lang: str = "", kept: dict | None = None):
+               events: Events | None = None, voice=None, fragment_lang: str = "", kept: dict | None = None,
+               first: int = 0):
     """Synthesise ``text`` up to ``opts.max_takes`` times, keep the best take by QA score.
 
     If every take fails QA and the fragment has several sentences, split it in two at a
@@ -526,7 +536,7 @@ def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: 
         if fragment_lang:
             extra["lang"] = fragment_lang
         with timing.stage("synth"):
-            syn = prefetch.synthesize(key, text, _seed(key, attempt), speed=opts.speed, **extra)
+            syn = prefetch.synthesize(key, text, _seed(key, first + attempt), speed=opts.speed, **extra)
         with timing.stage("post"):
             audio = postprocess(syn.audio, syn.sample_rate)
         dur = len(audio) / syn.sample_rate
@@ -574,7 +584,7 @@ def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: 
     # a half's check text is rebuilt from the model input: expression tags and the phoneme markup of custom
     # pronunciations are dropped
     results = [_best_take(prefetch, asr, opts, f"{key}/{i}", h, _PHONEMES.sub("", strip_marks(without_tags(h))),
-                          depth + 1, events, voice, fragment_lang)
+                          depth + 1, events, voice, fragment_lang, first=first)
                for i, h in enumerate(halves)]
     sr = prefetch.engine.sample_rate
     audio = np.concatenate([results[0][1], np.zeros(int(sr * SPLIT_PAUSE), np.float32), results[1][1]])
@@ -695,6 +705,7 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
     from folivox.tts.cloud import CostCapReached as CapHit
 
     prefetch = Prefetcher(engine, voice)
+    firsts = {c.key: retake_base(journal, c.key) for c in todo}
     try:
         clock = time.time()
         for pos, chunk in enumerate(todo):
@@ -702,14 +713,15 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
                 raise Cancelled
             _check_cap(engine, len(chunk.text))
             for nxt in todo[pos: pos + 1 + max(getattr(engine, "lookahead", LOOKAHEAD), engine.parallel)]:
-                prefetch.submit(nxt.key, nxt.text, _seed(nxt.key, 0), (voices or {}).get(nxt.speaker), nxt.lang)
+                prefetch.submit(nxt.key, nxt.text, _seed(nxt.key, firsts.get(nxt.key, 0)),
+                                (voices or {}).get(nxt.speaker), nxt.lang)
             events.chunk_started(chunk)
             tm = timing.current()
             before = (tm.total("synth") + tm.total("post"), tm.total("qa")) if tm is not None else None
             kept: dict = {}
             sc, audio, hyp, attempts = _best_take(prefetch, asr, opts, chunk.key, chunk.text, chunk.source,
                                                   events=events, voice=(voices or {}).get(chunk.speaker),
-                                                  fragment_lang=chunk.lang, kept=kept)
+                                                  fragment_lang=chunk.lang, kept=kept, first=firsts.get(chunk.key, 0))
             sr = engine.sample_rate
             if not len(audio):
                 # an empty take (the model or the trimmer left nothing) would be written as a 0-byte file that
