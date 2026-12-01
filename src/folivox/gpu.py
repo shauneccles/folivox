@@ -8,13 +8,26 @@ the TTS model and Whisper side by side. So "auto" uses CUDA only after a probe i
 from __future__ import annotations
 
 import glob
+import hashlib
+import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
+import time
 from functools import lru_cache
+from pathlib import Path
 
 MIN_TTS_VRAM_GB = 4.0  # the TTS model alone (Whisper stays on the CPU below 8 GB); `folivox bench` measures it
 MIN_WHISPER_VRAM_GB = 8.0  # the speech-recognition model also lives on the GPU next to the TTS model
+
+# A passing self-test is kept on disk for a day, keyed on everything that could change its answer (selftest_key); a CUDA
+# failure in a render drops it (selftest_failed). A failing one is never kept: it runs again next time.
+SELFTEST_MAX_AGE = 24 * 3600.0
+SELFTEST_FILE = "gpu-selftest.json"
+DRIVER_FILE = Path("/proc/driver/nvidia/version")  # native Linux; WSL and Windows have none (NVML then)
+IMAGE_ENV = "FOLIVOX_IMAGE_ID"  # set by a container build or deployment that knows its image; else the install's files
 
 _PROBE = ("from folivox.gpu import pin_cudnn;pin_cudnn();"
           "import torch;x=torch.randn(1,3,16,16,device='cuda');c=torch.nn.Conv2d(3,4,3).cuda();"
@@ -93,7 +106,9 @@ def missing_arch() -> str | None:
 
 @lru_cache(maxsize=1)
 def cuda_skip_reason() -> str | None:
-    """None when CUDA is absent or fine to use; otherwise why "auto" should stay on the CPU."""
+    """None when CUDA is absent or fine to use; otherwise why "auto" should stay on the CPU. The self-test runs in a
+    child process; a pass is kept on disk for SELFTEST_MAX_AGE (see :func:`selftest_key`), so a render does not start
+    one more CUDA process to learn what the last one learnt."""
     mem = vram_gb()
     if mem is None:
         return None
@@ -103,14 +118,173 @@ def cuda_skip_reason() -> str | None:
                 "to install the build that supports it")
     if mem < MIN_TTS_VRAM_GB:
         return f"the GPU has only {mem:.1f} GB of memory (at least {MIN_TTS_VRAM_GB:.0f} GB needed)"
+    key = selftest_key()
+    if key is not None and _passed_before(key):
+        return None
     try:
         r = subprocess.run([sys.executable, "-c", _PROBE], capture_output=True, text=True, timeout=180)
     except Exception as e:  # noqa: BLE001
+        _drop_pass()
         return f"the CUDA self-test could not run ({e})"
     if r.returncode != 0:
+        _drop_pass()
         tail = (r.stderr or r.stdout).strip().splitlines()
         return f"the CUDA self-test failed (exit {r.returncode}{': ' + tail[-1][:160] if tail else ''})"
+    if key is not None:
+        _keep_pass(key)
     return None
+
+
+def selftest_failed() -> None:
+    """A CUDA failure in a render (Whisper or an engine failed to start or run on the GPU, or a render process died
+    before it gave the GPU back): the kept pass is dropped, so the next check runs the self-test again, then falls back
+    to the CPU if it fails, as without the cache."""
+    _drop_pass()
+    cuda_skip_reason.cache_clear()
+
+
+def selftest_cache_path() -> Path:
+    """Where the studio keeps its state (/data/share/folivox in the container)."""
+    from platformdirs import user_data_dir
+
+    return Path(user_data_dir("folivox", appauthor=False)) / SELFTEST_FILE
+
+
+def selftest_key() -> dict | None:
+    """What the self-test's answer depends on: the driver, the GPU, the CUDA runtime and torch, the audio.cpp build,
+    Folivox and the image. None when the driver or the GPU cannot be told (the test then runs every time, as before)."""
+    driver, uuid, runtime = driver_version(), gpu_uuid(), torch_versions()
+    if not driver or not uuid or runtime is None:
+        return None
+    from folivox import __version__
+
+    return {"driver": driver, "gpu": uuid, "cuda": runtime[0], "torch": runtime[1], "audiocpp": _audiocpp_build(),
+            "folivox": __version__, "image": _image_id()}
+
+
+def torch_versions() -> tuple[str, str] | None:
+    """(CUDA runtime, torch) of this PyTorch build."""
+    try:
+        import torch
+
+        return str(torch.version.cuda), str(torch.__version__)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def driver_version() -> str | None:
+    """The NVIDIA driver's version, without starting a process: /proc/driver/nvidia/version (native Linux), else NVML
+    loaded in this process (Windows, WSL). Never nvidia-smi."""
+    try:
+        text = DRIVER_FILE.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"Kernel Module(?: for \S+)?\s+(\d+(?:\.\d+)+)", text)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return _nvml_driver()
+
+
+def _nvml_driver() -> str | None:
+    import ctypes
+
+    names = ["nvml.dll"] if os.name == "nt" else ["libnvidia-ml.so.1", "/usr/lib/wsl/lib/libnvidia-ml.so.1"]
+    lib = None
+    for name in names:
+        try:
+            lib = ctypes.CDLL(name)
+            break
+        except OSError:
+            continue
+    if lib is None:
+        return None
+    try:
+        init = getattr(lib, "nvmlInit_v2", None) or lib.nvmlInit
+        if init() != 0:
+            return None
+        try:
+            buf = ctypes.create_string_buffer(96)
+            if lib.nvmlSystemGetDriverVersion(buf, ctypes.c_uint(len(buf))) != 0:
+                return None
+            return buf.value.decode("ascii", "replace").strip() or None
+        finally:
+            lib.nvmlShutdown()
+    except (AttributeError, OSError):
+        return None
+
+
+def gpu_uuid() -> str | None:
+    """The UUID of CUDA device 0, the one the self-test runs on (torch's view: CUDA_VISIBLE_DEVICES applied)."""
+    try:
+        import torch
+
+        uuid = getattr(torch.cuda.get_device_properties(0), "uuid", None)
+        return str(uuid) if uuid else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _audiocpp_build() -> str:
+    try:
+        from folivox.tts import native_setup
+
+        found = native_setup.installed_binary()
+        return ":".join([native_setup.load().release, found[0].id if found else "",
+                         os.environ.get(native_setup.SERVER_ENV, "")])
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _image_id() -> str:
+    """FOLIVOX_IMAGE_ID when the deployment sets it. A container does not know its image otherwise, so the identity of
+    the installed files stands in: a new image (or a reinstall) brings new files."""
+    explicit = os.environ.get(IMAGE_ENV, "").strip()
+    if explicit:
+        return explicit
+    parts = [sys.prefix]
+    for mod in ("folivox", "torch"):
+        try:
+            st = os.stat(sys.modules[mod].__file__)  # type: ignore[arg-type]
+            parts.append(f"{mod}:{st.st_ino}:{st.st_mtime_ns}:{st.st_size}")
+        except (KeyError, TypeError, OSError):
+            parts.append(f"{mod}:?")
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def _passed_before(key: dict) -> bool:
+    try:
+        d = json.loads(selftest_cache_path().read_text(encoding="utf-8"))
+        age = time.time() - float(d["passed"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return d.get("key") == key and 0 <= age < SELFTEST_MAX_AGE
+
+
+def _keep_pass(key: dict) -> None:
+    """Written atomically (a temporary file renamed over it): a reader never sees half a record."""
+    path = selftest_cache_path()
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".part")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"key": key, "passed": time.time()}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        tmp = None
+    except OSError:
+        pass  # not kept: the next render runs the test again
+    finally:
+        if tmp is not None:
+            Path(tmp).unlink(missing_ok=True)
+
+
+def _drop_pass() -> None:
+    try:
+        selftest_cache_path().unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def whisper_device() -> str:

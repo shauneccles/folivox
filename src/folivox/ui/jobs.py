@@ -334,6 +334,10 @@ class JobManager:
                          f"The render process crashed (exit code {code}).")
             diag.event("job crashed", level=40, job=job.id, exitcode=code, tail=tail, seconds=secs,
                        finishing=job.gpu_released)
+            if not job.gpu_released:  # it may have died of the GPU (a cuDNN or driver fault): test CUDA again next time
+                from folivox import gpu
+
+                gpu.selftest_failed()
             print(f"folivox: {job.error}", file=sys.stderr)
             job.finish("error", "error", message=job.error)
             return

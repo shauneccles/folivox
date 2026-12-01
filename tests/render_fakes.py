@@ -109,6 +109,14 @@ def overlap_render(book, opts, events):
     return opts.output
 
 
+def crash_after_gpu_free(book, opts, events):
+    """A render that gave the GPU back, then dies in its CPU part (chapters, the m4b)."""
+    events.plan(10, 0, 1, 1)
+    events.gpu_free()
+    print("ffmpeg: Segmentation fault", file=sys.stderr, flush=True)
+    os._exit(3)
+
+
 def fail(book, opts, events):
     raise RuntimeError("no voice")
 

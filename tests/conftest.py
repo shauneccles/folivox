@@ -30,6 +30,15 @@ def _close_clip_lanes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _private_gpu_selftest(tmp_path_factory, monkeypatch):
+    """Tests never read or write the real kept CUDA self-test result (folivox.gpu)."""
+    from folivox import gpu
+
+    path = tmp_path_factory.mktemp("gpu") / "gpu-selftest.json"
+    monkeypatch.setattr(gpu, "selftest_cache_path", lambda: path, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _private_log_dir(tmp_path_factory, monkeypatch):
     """Tests never write to the real per-user log file."""
     from folivox import diag
