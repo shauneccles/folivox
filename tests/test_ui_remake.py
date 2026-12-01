@@ -856,7 +856,7 @@ def test_a_crash_right_after_the_new_file_lands_keeps_the_book(studio, clock, tm
     until(lambda: strip(ann, pending["id"])["state"] in ("done", "error"))
     until(lambda: remakes_of(studio, eid) == [])
     (ann,) = _restart_from(studio, snap["q"], ann)
-    assert [j["id"] for j in ann.get("/api/v2/jobs").json()["jobs"]] == [eid]
+    until(lambda: [j["id"] for j in ann.get("/api/v2/jobs").json()["jobs"]] == [eid])  # finished in the background (T5)
     assert studio.entry(ann, eid)["missing"] is False
     r = ann.get(f"/api/v2/jobs/{eid}/download")
     assert r.status_code == 200 and r.content == b"m4b"
@@ -1052,3 +1052,204 @@ def test_a_retake_waits_for_one_on_another_entry_of_the_same_journal(studio):  #
     assert len(live) == 1
     studio.renders.go.set()
     until(lambda: remakes_of(studio, eid) == [] and remakes_of(studio, eid2) == [])
+
+
+# ---- the 2026-12-02 re-review, round 3 ----------------------------------------------------------------------------
+
+def test_a_crash_after_the_book_took_the_remake_keeps_it_done(studio, clock, tmp_path, monkeypatch):  # noqa: F811
+    """T1: killed after the book took the re-make's file (saved) and before the re-make's end was saved, the restart
+    knows it was taken: the re-make stays done, its plan is kept, and the book keeps one row."""
+    import json
+    import shutil
+    import sqlite3
+    from pathlib import Path
+
+    from folivox.journal import Journal
+    from folivox.ui import listen
+
+    ann, _ = studio.guest()
+    eid, _ = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    where = studio.ui.queue.get(eid).payload["output"]["path"]
+    Path(where).write_bytes(b"old book")
+    studio.ui.queue.update_payload(studio.ui.queue.get(eid), output=_rec(where))
+    studio.ui.queue.save()
+    work = Path(work_of(studio, eid))
+    saved = studio.ui.data_dir / "queue.json"
+    snap = {}
+    real = listen.journal_of
+    jsnap = tmp_path / "jsnap"
+
+    def spy(w):  # put_plan_back opens the journal: adopt's save is on disk, the re-make's end not yet
+        if "q" not in snap and saved.is_file():
+            q = json.loads(saved.read_text(encoding="utf-8"))
+            book = [e for e in q.get("ended", []) if e["id"] == eid]
+            rem = [e for e in q.get("ended", []) if e["payload"].get("remake_of") == eid]
+            if book and book[0]["payload"]["output"]["bytes"] == len(b"m4b") and rem:
+                snap["q"] = saved.read_text(encoding="utf-8")
+                jsnap.mkdir()
+                for f in work.iterdir():
+                    if f.is_file() and f.name.startswith("journal"):
+                        shutil.copy2(f, jsnap / f.name)
+                db = sqlite3.connect(work / "journal.sqlite")
+                snap["meta"] = [k for (k,) in db.execute("SELECT key FROM meta WHERE key LIKE 'plan_before_%'")]
+                db.close()
+        return real(w)
+
+    monkeypatch.setattr(listen, "journal_of", spy)
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: strip(ann, pending["id"])["state"] in ("done", "error"))
+    until(lambda: remakes_of(studio, eid) == [])
+    monkeypatch.setattr(listen, "journal_of", real)
+    assert "q" in snap and snap["meta"]
+    restored = []
+    real_restore = Journal.restore_plan
+    monkeypatch.setattr(Journal, "restore_plan",
+                        lambda self, rows: (restored.append(len(rows)), real_restore(self, rows)))
+    studio.ui.queue.stop()
+    for f in jsnap.iterdir():
+        shutil.copy2(f, work / f.name)
+    (ann,) = _restart_from(studio, snap["q"], ann)
+    until(lambda: [j["id"] for j in ann.get("/api/v2/jobs").json()["jobs"]] == [eid])
+    got = studio.entry(ann, eid)
+    assert got["missing"] is False and got["last_remake"] is None and restored == []
+    assert ann.get(f"/api/v2/jobs/{eid}/download").content == b"m4b"
+    studio.renders.go.set()
+
+
+def test_a_whole_remake_left_beside_the_book_lands_at_the_restart(studio, clock, monkeypatch):  # noqa: F811
+    """T2: on one volume the re-make is moved beside the book as .<name>.new, then renamed; a crash between the two
+    leaves its one copy there. The restart lands it, not sweeps it."""
+    from pathlib import Path
+
+    from folivox.ui import outputs
+
+    ann, _ = studio.guest()
+    eid, _ = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    where = Path(studio.ui.queue.get(eid).payload["output"]["path"])
+    where.write_bytes(b"old book")
+    studio.ui.queue.update_payload(studio.ui.queue.get(eid), output=_rec(where))
+    studio.ui.queue.save()
+    saved = studio.ui.data_dir / "queue.json"
+    snap = {}
+    real_replace = os_replace = __import__("os").replace
+
+    def moved_then_crash(new, dest):
+        os_replace(new, dest.with_name(f".{dest.name}.new"))  # the first rename ...
+        snap["q"] = saved.read_text(encoding="utf-8")  # ... and the power goes
+        raise OSError("the power went")
+
+    monkeypatch.setattr(outputs, "replace", moved_then_crash)
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: strip(ann, pending["id"])["state"] in ("done", "error"))
+    until(lambda: remakes_of(studio, eid) == [])
+    monkeypatch.undo()
+    assert real_replace is os_replace
+    where.with_name(f".{where.name}.new").write_bytes(b"m4b")  # as the crash left it: the re-make's one copy
+    where.write_bytes(b"old book")
+    (ann,) = _restart_from(studio, snap["q"], ann)
+    until(lambda: [j["id"] for j in ann.get("/api/v2/jobs").json()["jobs"]] == [eid])
+    assert where.read_bytes() == b"m4b" and not where.with_name(f".{where.name}.new").exists()
+    assert studio.entry(ann, eid)["last_remake"] is None and studio.entry(ann, eid)["missing"] is False
+    studio.renders.go.set()
+
+
+def test_the_sweep_covers_a_book_an_uploader_moved(tmp_path, monkeypatch):
+    """T3: a book moved by an uploader (FOLIVOX_MOVED_OUTPUTS) has its temps swept where it now is."""
+    import os
+
+    from folivox.ui import outputs
+
+    work, books, new, dest = _pair(tmp_path, False)
+    rec = outputs.record(dest, None, None, 0.0)
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    os.replace(dest, moved / dest.name)
+    (moved / f".{dest.name}.new").write_bytes(b"ha")
+    monkeypatch.setenv(outputs.MOVED_ENV, str(moved))
+    outputs.sweep_record(rec)
+    assert sorted(p.name for p in moved.iterdir()) == [dest.name]
+
+
+def test_a_cancel_too_late_for_one_book_reads_cancelled(studio, clock, monkeypatch):  # noqa: F811
+    """T4: Cancel re-making came too late for the live book, which finished; the held one was never made again, so
+    the re-make reads cancelled, never done."""
+    from types import SimpleNamespace
+
+    ann, _ = studio.guest()
+    eid_a, _ = made(studio, ann)
+    eid_b, keys_b = made(studio, ann, text=TALE.replace("Tell me", "Sing to me"), name="Tale2.txt")
+    bid_a = studio.ui.queue.get(eid_a).book_id
+    studio.renders.go.clear()
+    assert ann.post(f"/api/v2/jobs/{eid_b}/retake", json={"keys": [keys_b[ODYSSEY[1][0]]]}).status_code == 202
+    pending = respell(ann, bid_a, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    r = studio.ui.remakes._items[pending["id"]]
+    [live] = list(r["entries"])
+    monkeypatch.setattr(studio.ui.queue, "cancel", lambda i: None)  # A's stop arrives after its last stop point
+    assert ann.post(f"/api/v2/remakes/{pending['id']}/cancel").status_code == 200
+    monkeypatch.undo()
+    studio.ui.remakes._entry_ended(SimpleNamespace(id=live, state="done"), "done")
+    assert r["state"] == "cancelled"
+    studio.renders.go.set()
+
+
+def test_the_restart_answers_before_it_finishes_a_remake(studio, clock, monkeypatch):  # noqa: F811
+    """T5: a re-make left unfinished by a crash is finished in the background: the studio answers at once, and the
+    book says it is finishing a re-make until it is done."""
+    import threading
+    from pathlib import Path
+
+    from folivox.ui import outputs
+
+    ann, _ = studio.guest()
+    eid, _ = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    where = Path(studio.ui.queue.get(eid).payload["output"]["path"])
+    where.write_bytes(b"old book")
+    studio.ui.queue.update_payload(studio.ui.queue.get(eid), output=_rec(where))
+    studio.ui.queue.save()
+    saved = studio.ui.data_dir / "queue.json"
+    snap = {}
+    real = outputs.replace
+
+    def crash(new, dest):
+        snap["q"] = saved.read_text(encoding="utf-8")
+        raise OSError("the power went before the file moved")
+
+    monkeypatch.setattr(outputs, "replace", crash)
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: strip(ann, pending["id"])["state"] in ("done", "error"))
+    until(lambda: remakes_of(studio, eid) == [])
+    work_file = Path(work_of(studio, eid)) / "remake" / where.name
+    work_file.parent.mkdir(parents=True, exist_ok=True)
+    work_file.write_bytes(b"m4b")  # as the crash left it: the re-make whole in the work dir
+    gate = threading.Event()
+
+    def slow(new, dest):  # a copy across volumes takes its time
+        gate.wait(10)
+        real(new, dest)
+
+    monkeypatch.setattr(outputs, "replace", slow)
+    started = {}
+    t = threading.Thread(target=lambda: started.setdefault("c", _restart_from(studio, snap["q"], ann)))
+    t.start()
+    t.join(3)
+    try:
+        assert not t.is_alive(), "the studio waited for the re-make to finish"
+        (ann,) = started["c"]
+        assert studio.entry(ann, eid)["finishing_remake"] is True
+    finally:
+        gate.set()
+        t.join(10)
+    until(lambda: studio.entry(ann, eid)["finishing_remake"] is False)
+    assert where.read_bytes() == b"m4b" and studio.entry(ann, eid)["last_remake"] is None
+    studio.renders.go.set()

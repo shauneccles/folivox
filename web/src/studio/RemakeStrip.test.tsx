@@ -254,4 +254,9 @@ describe("RemakeStrip", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: copy.remake.cancel, hidden: true }));
     await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "cancel"));
   });
+
+  it("a book whose re-make a restart is still finishing says so (re-review T5)", () => {
+    row(fake([[]]), [{ ...BOOK, finishing_remake: true }]);
+    expect(within(screen.getByRole("listitem")).getByText(copy.remake.finishing)).toBeTruthy();
+  });
 });

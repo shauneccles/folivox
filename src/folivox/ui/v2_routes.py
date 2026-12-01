@@ -578,6 +578,7 @@ def routes(ApiError, state) -> list[Route]:
                 # chapters' putting together is left ("Putting the chapters together…"); never stage timings
                 "prestarted": entry.state == "waiting" and state.queue.prestarted == entry.id,
                 # a re-make counts the parts it reuses as done from its start: never "putting together" from there
+                "finishing_remake": entry.id in finishing_remakes,  # a restart finishing its re-make (T5)
                 "finishing": entry.state == "running" and summary is not None and not entry.payload.get("remake_of")
                 and summary["total_chars"] > 0 and summary["done_chars"] >= summary["total_chars"],
                 # the last re-make or part made again that failed or was stopped, until one ends well (review I7)
@@ -624,6 +625,7 @@ def routes(ApiError, state) -> list[Route]:
     book_lock = threading.RLock()
     after_book: dict[str, list] = {}  # a journal's key -> [(entry id, work, note)] waiting for it to be free
     starting: set[str] = set()  # journals whose change is being queued right now (outside the lock)
+    finishing_remakes: dict[str, int] = {}  # a book's entry id -> its re-makes a restart is still finishing (T5)
 
     def key_of(eid: str) -> str:
         """The journal a finished render's entry uses: its work dir, or the entry itself when it has none."""
@@ -632,7 +634,9 @@ def routes(ApiError, state) -> list[Route]:
         return str(Path(work).expanduser().resolve()) if work else f"entry:{eid}"
 
     def live_on(key: str) -> bool:
-        """Something that changes this journal is waiting or running."""
+        """Something that changes this journal is waiting or running, or a restart is finishing a re-make of it."""
+        if any(key_of(eid) == key for eid in list(finishing_remakes)):
+            return True
         owners = [e for e in state.queue.entries(None) if e.kind == "render" and e.state == "done"
                   and not e.payload.get("remake_of") and key_of(e.id) == key]
         for e in state.queue.entries(None):
@@ -745,6 +749,8 @@ def routes(ApiError, state) -> list[Route]:
         """A finished re-make becomes its book's download: only when every part of the book is in the journal; its
         file then replaces the book's where that was. False: the book stays as it was."""
         p = entry.payload
+        if p.get("adopted"):  # the book took it before a restart; what is left of its end runs again (T1)
+            return True
         rec = p.get("output")
         old = target.payload.get("output")
         if not rec and old and p.get("work_dir"):  # it ended, then a crash came before its record was saved (R1)
@@ -763,13 +769,17 @@ def routes(ApiError, state) -> list[Route]:
         new = Path(rec["path"])
         dest = (outputs.locate(old, outputs.moved_dirs()) or Path(old["path"])) if old else new
         if new != dest:
-            if not new.exists() and dest.exists() and outputs.locate(old, outputs.moved_dirs()) is None:
+            if not new.exists() and outputs.land(dest):
+                pass  # its one copy was beside the book when the crash came between the two renames (T2)
+            elif not new.exists() and dest.exists() and outputs.locate(old, outputs.moved_dirs()) is None:
                 pass  # it landed before a restart (R1): the file at the book's place is this re-make's
             else:
                 outputs.replace(new, dest)
             rec = outputs.record(dest, seconds=rec.get("seconds"), chapters=rec.get("chapters"), now=time.time())
         state.queue.update_payload(target, output=rec, **{k: p[k] for k in ("work_dir", "timings") if k in p})
-        state.queue.save()  # at once: a crash now must not leave the old record against the new file (R1)
+        state.queue.update_payload(entry, adopted=True)
+        state.queue.save()  # at once, both: a crash now must not leave the old record against the new file (R1), nor
+        # a re-make that a restart would take again and fail (T1)
         with state.queue._lock:
             target.job_id = entry.job_id or target.job_id
         missing_cache.pop(target.id, None)
@@ -844,15 +854,40 @@ def routes(ApiError, state) -> list[Route]:
 
     state.queue.ended.append(fold)
 
-    # what a crash left (re-review R1, R4, R9): temps beside each book swept, and re-makes that ended but were not
-    # folded (killed between their end and the save) folded now, a file that had already landed included
+    # what a crash left (re-review R1, R4, R9, T2, T5): re-makes that ended but were not folded (killed between their
+    # end and the save) are folded in the background, so the studio answers at once, and their books say so until
+    # then; the temps beside each book are swept once nothing can still land from them
+    leftovers = [e for e in state.queue.entries(None)
+                 if e.payload.get("remake_of") and e.state in ("done", "error", "cancelled")]
+    for e in leftovers:
+        finishing_remakes[e.payload["remake_of"]] = finishing_remakes.get(e.payload["remake_of"], 0) + 1
     for e in state.queue.entries(None):
         rec = e.payload.get("output")
-        if rec and not e.payload.get("remake_of") and rec.get("path"):
-            outputs.sweep(Path(rec["path"]))
-    for e in list(state.queue.entries(None)):
-        if e.payload.get("remake_of") and e.state in ("done", "error", "cancelled"):
-            fold(e, None)
+        if rec and rec.get("path") and not e.payload.get("remake_of") and e.id not in finishing_remakes:
+            outputs.sweep_record(rec)
+
+    def finish_leftovers() -> None:
+        for e in leftovers:
+            original = e.payload["remake_of"]
+            try:
+                fold(e, None)
+            except Exception:  # noqa: BLE001 — the next one still finishes
+                diag.event("left over re-make not finished", level=40, exc_info=True, entry=e.id)
+            finally:
+                with book_lock:
+                    finishing_remakes[original] -= 1
+                    done = finishing_remakes[original] <= 0
+                    if done:
+                        finishing_remakes.pop(original, None)
+                if done:
+                    target = state.queue.get(original)
+                    rec = target.payload.get("output") if target is not None else None
+                    if rec and rec.get("path"):
+                        outputs.sweep_record(rec)
+                    run_waiting(original)
+
+    if leftovers:
+        threading.Thread(target=finish_leftovers, daemon=True, name="folivox-remake-finish").start()
 
     async def job_items(entries: list[Entry], for_guest: bool) -> list[dict]:
         """:func:`job_item` of each entry, off the event loop: a done render's file check reads the disk."""

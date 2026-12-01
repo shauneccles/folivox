@@ -319,7 +319,8 @@ class Remakes:
                     or any(x["state"] in ("waiting", "running") for x in r["entries"].values()):
                 return
             ends = {x["state"] for x in r["entries"].values()}
-            r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends else "done"
+            r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends or r.get("stopping") \
+                else "done"  # stopped: a book it dropped was never made again, so never "done" (re-review T4)
             r["ended_at"] = self.clock()
 
     def _settle(self, r: dict) -> None:
@@ -328,7 +329,8 @@ class Remakes:
                 or any(x["state"] in ("waiting", "running") for x in r["entries"].values()):
             return
         ends = {x["state"] for x in r["entries"].values()}
-        r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends else "done"
+        r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends or r.get("stopping") \
+            else "done"
         r["ended_at"] = self.clock()
 
     def _made(self, r: dict) -> int:

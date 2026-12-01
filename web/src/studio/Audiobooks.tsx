@@ -318,6 +318,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
           ) : null}
           {error ? <p role="alert" className="mb-0 mt-2 text-destructive">{error}</p> : null}
           {rowStrip ? <div className="mt-2.5"><RemakeStrip item={rowStrip} compact /></div> : null}
+          {entry.finishing_remake ? <p role="status" className="mb-0 mt-2.5 text-sm text-muted-foreground">{copy.remake.finishing}</p> : null}
           {lastLine && !rowStrip ? <p className="mb-0 mt-2.5 text-sm text-muted-foreground">{lastLine}</p> : null}
           {/* kept while open: the last Sounds right leaves "Nothing left to listen to" on screen (review I8) */}
           {places > 0 || listening ? (

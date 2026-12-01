@@ -99,17 +99,7 @@ def replace(new: Path, dest: Path) -> None:
                 shutil.copyfile(new, tmp)
                 _sync(tmp)
             copied = True
-        if tmp.is_dir() and dest.exists():
-            old = dest.with_name(f".{dest.name}.old")
-            os.replace(dest, old)
-            try:
-                os.replace(tmp, dest)
-            except BaseException:
-                os.replace(old, dest)
-                raise
-            _clear(old)
-        else:
-            os.replace(tmp, dest)
+        _swap(tmp, dest)
     except BaseException:
         _clear(tmp)
         raise
@@ -119,6 +109,48 @@ def replace(new: Path, dest: Path) -> None:
         _sync(dest.parent)
     except OSError:
         pass  # the rename is done and can't be taken back; the folder's entry is written when the system flushes it
+
+
+def _swap(tmp: Path, dest: Path) -> None:
+    """The last step: ``tmp``, beside the book, becomes it. A folder goes in two renames, the old one kept as
+    ``.<name>.old`` between them (put back if the second fails, or by :func:`sweep` after a crash)."""
+    old = dest.with_name(f".{dest.name}.old")
+    if tmp.is_dir() and dest.exists():
+        os.replace(dest, old)
+        try:
+            os.replace(tmp, dest)
+        except BaseException:
+            os.replace(old, dest)
+            raise
+    else:
+        os.replace(tmp, dest)
+    _clear(old)
+
+
+def land(dest: Path) -> bool:
+    """A re-make's whole ``.<name>.new`` left beside the book by a crash between its two renames becomes the book
+    (re-review T2). Whole: the caller knows the re-make's own file is gone, which happens only once it is all here
+    (a move is atomic; a copy keeps the re-make's file until it lands). False: there is none."""
+    tmp = dest.with_name(f".{dest.name}.new")
+    if not tmp.exists():
+        return False
+    old = dest.with_name(f".{dest.name}.old")
+    if old.exists() and not dest.exists():  # the crash came between the folder's two renames
+        os.replace(tmp, dest)
+        _clear(old)
+        return True
+    _swap(tmp, dest)
+    return True
+
+
+def sweep_record(rec: dict) -> None:
+    """:func:`sweep` beside a book where its record says it is and where an uploader moved it (re-review T3)."""
+    places = {Path(rec["path"])}
+    found = locate(rec, moved_dirs())
+    if found is not None:
+        places.add(found)
+    for place in places:
+        sweep(place)
 
 
 def sweep(dest: Path) -> None:

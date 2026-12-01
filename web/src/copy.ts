@@ -522,6 +522,7 @@ export const copy = {
     paidUnknown: (word: string, n: number, reader: string) => `Re-making the ${n} parts with ${word} with ${reader} is paid from your allowance. Its price can't be known in advance.`,
     confirm: (usd: number) => `Re-make for ${price(usd)}`,
     confirmUnknown: "Re-make, price unknown",
+    finishing: "Finishing a re-make…",
     notNow: "Not now",
     undo: "Undo",
     cancel: "Cancel re-making",
