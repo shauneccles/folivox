@@ -101,6 +101,7 @@ class RenderOptions:
     tts_voice_name: str = ""  # the name a kept voice is listed under
     outbox: bool = True  # False: chapters are not written for delivery (see folivox.outbox), whatever the setting
     outbox_stem: str = ""  # the outbox folder's name when the output is written elsewhere first (a re-make)
+    outbox_staging: Path | None = None  # chapters written here, not the outbox, until the book is this (a re-make)
     # A re-make (Wave 2): every chapter whole or nothing is written, and chapters for delivery only at the end, so a
     # stopped or short re-make never changes the book that was made
     whole: bool = False

@@ -23,6 +23,17 @@ def test_each_language_teaches_the_house_style(path):
     said = respellings(strings["s1.pron.ph"])
     assert said and all(STYLE.match(s) for s in said), said
     assert re.findall(r"<code>([^<]*)</code>", strings["s1.pron.stress"]) == ["mir-an-del"]
+    taught = taught_in(strings["s1.pron.help"]) + taught_in(strings["s1.pron.phon"])
+    assert taught and all(STYLE.match(s) for s in taught), taught
+
+
+def taught_in(text: str) -> list[str]:
+    """The respellings in a line's examples: ``<code>word = say</code>``, the part after ``|`` when it has phonemes."""
+    pairs = [html.unescape(c).split("=", 1) for c in re.findall(r"<code>([^<]*)</code>", text) if "=" in c]
+    return [say.split("|")[-1].strip() for word, say in pairs if word.strip() in EXAMPLES]
+
+
+EXAMPLES = {"Kvothe", "Tolkien*", "Mirandel"}  # the names the lines respell (not "word = how to read it")
 
 
 def test_the_classic_page_teaches_the_house_style():
@@ -30,3 +41,7 @@ def test_the_classic_page_teaches_the_house_style():
     placeholder = html.unescape(re.search(r'id="pron-text"[^>]*placeholder="([^"]*)"', page)[1])
     said = respellings(placeholder)
     assert said and all(STYLE.match(s) for s in said), said
+    for key in ("s1.pron.help", "s1.pron.phon"):
+        line = re.search(rf'data-i18n-html="{re.escape(key)}">(.*?)</li>', page, re.S)[1]
+        taught = taught_in(line)
+        assert taught and all(STYLE.match(s) for s in taught), (key, taught)

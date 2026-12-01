@@ -73,13 +73,17 @@ def replace(new: Path, dest: Path) -> None:
     The re-make is made in the work dir, which may be another volume (the image's /work and /audiobooks are two
     mounts, and rename(2) fails with EXDEV between them, review N1). So the new one first lands beside the book under
     a hidden name, copied and synced when it can't be moved; the last step is a rename in the book's own folder. On
-    any failure the book's file is as it was and nothing new is left beside it."""
+    any failure, a sync that failed included (R3), the book's file is as it was and nothing new is left beside it.
+    A folder is swapped in two renames, with the old one kept as ``.<name>.old`` between them: :func:`sweep` puts it
+    back after a crash there (R4). A copy is made under the server's umask, so a mode set on the book by hand is
+    not kept."""
     import errno
     import shutil
 
     dest.parent.mkdir(parents=True, exist_ok=True)
+    sweep(dest)
     tmp = dest.with_name(f".{dest.name}.new")
-    _clear(tmp)
+    copied = False
     try:
         try:
             os.replace(new, tmp)
@@ -88,16 +92,15 @@ def replace(new: Path, dest: Path) -> None:
                 raise
             if new.is_dir():
                 shutil.copytree(new, tmp)
-                for f in tmp.rglob("*"):
-                    if f.is_file():
-                        _sync(f)
+                for f in sorted(tmp.rglob("*")):
+                    _sync(f)
+                _sync(tmp)
             else:
                 shutil.copyfile(new, tmp)
                 _sync(tmp)
-            _clear(new)
+            copied = True
         if tmp.is_dir() and dest.exists():
             old = dest.with_name(f".{dest.name}.old")
-            _clear(old)
             os.replace(dest, old)
             try:
                 os.replace(tmp, dest)
@@ -110,7 +113,26 @@ def replace(new: Path, dest: Path) -> None:
     except BaseException:
         _clear(tmp)
         raise
-    _sync(dest.parent)
+    if copied:  # only now: until the copy is the book, the re-make's own file is the one whole copy
+        _clear(new)
+    try:
+        _sync(dest.parent)
+    except OSError:
+        pass  # the rename is done and can't be taken back; the folder's entry is written when the system flushes it
+
+
+def sweep(dest: Path) -> None:
+    """What a crash left beside a book (R1, R4, R9): an mp3 folder moved aside but not replaced goes back; a half
+    landed ``.<name>.new`` and a left over ``.<name>.old`` go."""
+    tmp, old = dest.with_name(f".{dest.name}.new"), dest.with_name(f".{dest.name}.old")
+    try:
+        if old.exists() and not dest.exists():
+            os.replace(old, dest)
+        _clear(tmp)
+        if dest.exists():
+            _clear(old)
+    except OSError:
+        pass  # tried again at the next start or the next re-make of the book
 
 
 def _clear(path: Path) -> None:
@@ -123,15 +145,17 @@ def _clear(path: Path) -> None:
 
 
 def _sync(path: Path) -> None:
-    """fsync a file, or a folder's entry list, where the system allows it."""
-    try:
-        fd = os.open(path, os.O_RDONLY)
-    except OSError:
-        return
+    """fsync a file, or a folder's entries. A file's error is the disk saying it could not keep it, so it is raised;
+    a folder that can't be synced on this system (EINVAL, ENOTSUP) is let be."""
+    import errno
+
+    folder = path.is_dir()
+    fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
-    except OSError:
-        pass
+    except OSError as e:
+        if not (folder and e.errno in (errno.EINVAL, errno.ENOTSUP, errno.EBADF)):
+            raise
     finally:
         os.close(fd)
 

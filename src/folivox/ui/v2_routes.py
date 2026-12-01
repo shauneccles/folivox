@@ -23,6 +23,8 @@ from folivox import config, diag
 from folivox import voices as catalog
 from folivox.audio.assemble import safe_name
 from folivox.lang.ru import TRANSLIT
+from folivox.outbox import ENV as outbox_env
+from folivox.outbox import deliver as deliver_staged
 from folivox.pipeline import RenderOptions
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES
@@ -425,6 +427,11 @@ def routes(ApiError, state) -> list[Route]:
             opts.outbox_stem = opts.output.stem
             opts.output = Path(opts.work_dir) / "remake" / opts.output.name
             opts.whole = True
+            root = os.environ.get(outbox_env, "").strip()
+            if opts.outbox and root:  # its chapters are delivered only once it is the book (re-review R6)
+                opts.outbox_staging = Path(opts.work_dir) / "remake" / "outbox"
+                state.queue.update_payload(entry, outbox={"staged": str(opts.outbox_staging / opts.outbox_stem),
+                                                          "folder": str(Path(root).expanduser() / opts.outbox_stem)})
         opts.output.parent.mkdir(parents=True, exist_ok=True)
         jid = new_job_id()
         state.owners.set("job", jid, entry.pid)  # before it runs: a job nobody owns never starts
@@ -611,36 +618,51 @@ def routes(ApiError, state) -> list[Route]:
 
     state.requeue = requeue
 
-    # ---- one re-make of a book at a time (review C1) -----------------------------------------------------------
+    # ---- one change of a journal at a time (review C1, re-review R7) ---------------------------------------------
+    # A finished render's journal is its work dir, which a book made again with the same voice shares: what changes
+    # it (a re-make, a part made again, a new render) is held while another change of the same journal is live.
     book_lock = threading.RLock()
-    after_book: dict[str, list] = {}  # a finished render's entry id -> what waits for its re-make to end
+    after_book: dict[str, list] = {}  # a journal's key -> [(entry id, work, note)] waiting for it to be free
+    starting: set[str] = set()  # journals whose change is being queued right now (outside the lock)
 
-    def book_busy(eid: str) -> bool:
-        """A re-make or a part made again of this finished render is waiting or running, or a new render of the same
-        book by the same person (it shares the journal): they would change the parts this one chooses."""
+    def key_of(eid: str) -> str:
+        """The journal a finished render's entry uses: its work dir, or the entry itself when it has none."""
         target = state.queue.get(eid)
+        work = target.payload.get("work_dir") if target is not None else None
+        return str(Path(work).expanduser().resolve()) if work else f"entry:{eid}"
+
+    def live_on(key: str) -> bool:
+        """Something that changes this journal is waiting or running."""
+        owners = [e for e in state.queue.entries(None) if e.kind == "render" and e.state == "done"
+                  and not e.payload.get("remake_of") and key_of(e.id) == key]
         for e in state.queue.entries(None):
-            if e.state not in ("waiting", "running") or e.id == eid:
+            if e.state not in ("waiting", "running") or e.kind != "render":
                 continue
-            if e.payload.get("remake_of") == eid:
-                return True
-            if target is not None and e.kind == "render" and not e.payload.get("remake_of") \
-                    and e.book_id == target.book_id and e.pid == target.pid:
+            of = e.payload.get("remake_of")
+            if of:
+                if key_of(of) == key:
+                    return True
+            elif e.payload.get("work_dir"):
+                if str(Path(e.payload["work_dir"]).expanduser().resolve()) == key:
+                    return True
+            elif any(o.book_id == e.book_id and o.pid == e.pid for o in owners):  # its work dir is not known yet
                 return True
         return False
 
-    starting: set[str] = set()  # books whose re-make is being queued right now (outside the lock)
+    def book_busy(eid: str) -> bool:
+        return live_on(key_of(eid))
 
-    def mark_held(eid: str) -> None:
-        """What waits for the book, on its entry (queue.json): a restart drops it and says so on the book (N3)."""
-        target = state.queue.get(eid)
-        if target is None:
-            return
-        with book_lock:
-            notes = [n for _, n in after_book.get(eid, []) if n is not None]
-        if notes or target.payload.get("held"):
-            state.queue.update_payload(target, held=notes or None)
-            state.queue.save()
+    def mark_held(eids) -> None:
+        """What waits for each book, on its entry (queue.json): a restart drops it and says so on the book (N3)."""
+        for eid in set(eids):
+            target = state.queue.get(eid)
+            if target is None:
+                continue
+            with book_lock:
+                notes = [n for items in after_book.values() for e, _, n in items if e == eid and n is not None]
+            if notes or target.payload.get("held"):
+                state.queue.update_payload(target, held=notes or None)
+                state.queue.save()
 
     def record(eid: str, outcome: str, note: dict) -> None:
         target = state.queue.get(eid)
@@ -650,38 +672,39 @@ def routes(ApiError, state) -> list[Route]:
                 "keys": list(note.get("keys") or []), "at": time.time()})
 
     def when_free(eid: str, work, note: dict | None = None) -> bool:
-        """Run ``work`` now when nothing else is changing the book (True), else once that has ended (False).
+        """Run ``work`` now when nothing else is changing the book's journal (True), else once that has ended (False).
         The work runs outside the lock: it queues, and the queue and the re-makes take locks of their own. ``note``
         (word, voice, keys): what the book says if the work, held, can't start, or is dropped at a restart."""
+        key = key_of(eid)
         with book_lock:
-            if book_busy(eid) or after_book.get(eid) or eid in starting:
-                after_book.setdefault(eid, []).append((work, note))
+            if live_on(key) or after_book.get(key) or key in starting:
+                after_book.setdefault(key, []).append((eid, work, note))
                 held = True
             else:
-                starting.add(eid)
+                starting.add(key)
                 held = False
         if held:
-            mark_held(eid)
+            mark_held([eid])
             return False
         try:
             work()
         finally:
             with book_lock:
-                starting.discard(eid)
-            run_waiting(eid)  # what arrived while this started; at once when it queued nothing, or ended (N3)
+                starting.discard(key)
+            run_key(key)  # what arrived while this started; at once when it queued nothing, or ended (N3)
         return True
 
-    def run_waiting(eid: str) -> None:
+    def run_key(key: str) -> None:
         while True:
             with book_lock:
-                if not after_book.get(eid) or book_busy(eid) or eid in starting:
-                    if not after_book.get(eid):
-                        after_book.pop(eid, None)
+                if not after_book.get(key) or live_on(key) or key in starting:
+                    if not after_book.get(key):
+                        after_book.pop(key, None)
                     return
-                work, note = after_book[eid].pop(0)
-                starting.add(eid)
+                eid, work, note = after_book[key].pop(0)
+                starting.add(key)
             try:
-                mark_held(eid)
+                mark_held([eid])
                 work()
             except Exception as e:  # noqa: BLE001 — one held re-make that cannot start does not stop the next
                 diag.event("held re-make not started", level=40, exc_info=True, entry=eid)
@@ -689,18 +712,19 @@ def routes(ApiError, state) -> list[Route]:
                     record(eid, "unpaid" if isinstance(e, OverAllowance) else "error", note)
             finally:
                 with book_lock:
-                    starting.discard(eid)
+                    starting.discard(key)
+
+    def run_waiting(eid: str) -> None:
+        run_key(key_of(eid))
 
     def free_after(entry: Entry, job: Job | None) -> None:
-        """A new render of a book ended: what waited for it runs (fold does this for re-makes)."""
+        """A new render of a book ended: what waited for its journal runs (fold does this for re-makes)."""
         if entry.kind != "render" or entry.payload.get("remake_of"):
             return
         with book_lock:
             waiting = list(after_book)
-        for eid in waiting:
-            target = state.queue.get(eid)
-            if target is not None and target.book_id == entry.book_id and target.pid == entry.pid:
-                run_waiting(eid)
+        for key in waiting:
+            run_key(key)
 
     state.queue.ended.append(free_after)
 
@@ -722,6 +746,9 @@ def routes(ApiError, state) -> list[Route]:
         file then replaces the book's where that was. False: the book stays as it was."""
         p = entry.payload
         rec = p.get("output")
+        old = target.payload.get("output")
+        if not rec and old and p.get("work_dir"):  # it ended, then a crash came before its record was saved (R1)
+            rec = {"path": str(Path(p["work_dir"]) / "remake" / Path(old["path"]).name)}
         j = listen.journal_of(p.get("work_dir"))
         whole = j is not None
         if j is not None:
@@ -734,12 +761,15 @@ def routes(ApiError, state) -> list[Route]:
                 outputs.discard(Path(rec["path"]))
             return False
         new = Path(rec["path"])
-        old = target.payload.get("output")
         dest = (outputs.locate(old, outputs.moved_dirs()) or Path(old["path"])) if old else new
         if new != dest:
-            outputs.replace(new, dest)
+            if not new.exists() and dest.exists() and outputs.locate(old, outputs.moved_dirs()) is None:
+                pass  # it landed before a restart (R1): the file at the book's place is this re-make's
+            else:
+                outputs.replace(new, dest)
             rec = outputs.record(dest, seconds=rec.get("seconds"), chapters=rec.get("chapters"), now=time.time())
         state.queue.update_payload(target, output=rec, **{k: p[k] for k in ("work_dir", "timings") if k in p})
+        state.queue.save()  # at once: a crash now must not leave the old record against the new file (R1)
         with state.queue._lock:
             target.job_id = entry.job_id or target.job_id
         missing_cache.pop(target.id, None)
@@ -790,6 +820,11 @@ def routes(ApiError, state) -> list[Route]:
         step("adopt", take_over)
         if outcome != "done" and entry.payload.get("output"):
             step("discard", lambda: outputs.discard(Path(entry.payload["output"]["path"])))
+        box = entry.payload.get("outbox")
+        if box and outcome == "done":  # its chapters go out once its file is the book's (R6)
+            step("deliver", lambda: deliver_staged(Path(box["staged"]), Path(box["folder"])))
+        if box and outcome != "done":
+            step("staged", lambda: outputs.discard(Path(box["staged"])))
         step("plan", lambda: put_plan_back(entry, keep=outcome == "done"))
 
         def say() -> None:
@@ -808,6 +843,16 @@ def routes(ApiError, state) -> list[Route]:
             run_waiting(original)
 
     state.queue.ended.append(fold)
+
+    # what a crash left (re-review R1, R4, R9): temps beside each book swept, and re-makes that ended but were not
+    # folded (killed between their end and the save) folded now, a file that had already landed included
+    for e in state.queue.entries(None):
+        rec = e.payload.get("output")
+        if rec and not e.payload.get("remake_of") and rec.get("path"):
+            outputs.sweep(Path(rec["path"]))
+    for e in list(state.queue.entries(None)):
+        if e.payload.get("remake_of") and e.state in ("done", "error", "cancelled"):
+            fold(e, None)
 
     async def job_items(entries: list[Entry], for_guest: bool) -> list[dict]:
         """:func:`job_item` of each entry, off the event loop: a done render's file check reads the disk."""

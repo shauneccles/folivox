@@ -203,7 +203,8 @@ class Remakes:
                 r["held"].clear()
                 r["state"], r["ended_at"] = "cancelled", self.clock()
                 return
-            r["held"].clear()  # a held book's start finds the re-make stopped and returns
+            r["held"].clear()
+            r["stopping"] = True  # a held book's start that runs before the live renders stop returns (R2)
             for eid in live:
                 self.state.queue.cancel(eid)
 
@@ -214,7 +215,7 @@ class Remakes:
             r = self._mine(pid, rid)
             if r["state"] not in ("ask", "error", "cancelled"):
                 raise LookupError(rid)
-            r["entries"], r["ended_at"] = {}, None
+            r["entries"], r["ended_at"], r["stopping"] = {}, None, False
             self._queue(r, paid=r["paid"])
 
     def listing(self, pid: str | None) -> list[dict]:
@@ -289,7 +290,7 @@ class Remakes:
             r["held"].discard(b["entry_id"])
             original = self.state.queue.get(b["entry_id"])
             if r["state"] not in ("waiting", "running") or self._items.get(r["id"]) is not r or original is None \
-                    or original.state != "done" \
+                    or original.state != "done" or r.get("stopping") \
                     or any(x["book"] == b["entry_id"] and x["state"] in ("waiting", "running")
                            for x in r["entries"].values()):  # an older held start of a confirm rolled back (m5)
                 if held:

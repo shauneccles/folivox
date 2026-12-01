@@ -145,15 +145,25 @@ class _ZipSink:
 
 
 def _zip_stream(files: list[Path], chunk: int = 1 << 20):
-    """A zip of ``files`` (stored: mp3 does not compress), produced as it is sent."""
+    """A zip of ``files`` (stored: mp3 does not compress), produced as it is sent. Every file is opened before the
+    first byte goes, so a re-make that swaps the folder meanwhile leaves this zip all the old version (re-review R5):
+    an open file is read to its end after its name is gone."""
     sink = _ZipSink()
-    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED) as zf:
+    opened = []
+    try:
         for f in files:
-            with open(f, "rb") as src, zf.open(zipfile.ZipInfo.from_file(f, f.name), "w", force_zip64=True) as dst:
-                while data := src.read(chunk):
-                    dst.write(data)
-                    yield sink.take()
-    yield sink.take()
+            src = open(f, "rb")  # noqa: SIM115 — closed below, once sent
+            opened.append((src, zipfile.ZipInfo.from_file(f, f.name)))
+        with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED) as zf:
+            for src, info in opened:
+                with zf.open(info, "w", force_zip64=True) as dst:
+                    while data := src.read(chunk):
+                        dst.write(data)
+                        yield sink.take()
+        yield sink.take()
+    finally:
+        for src, _ in opened:
+            src.close()
 
 
 def audio_download(rec: dict, found: Path):
