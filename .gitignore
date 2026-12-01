@@ -39,3 +39,6 @@ build/
 
 # clean environment of scripts/check.sh (mirrors CI)
 .venv-ci/
+# the studio page (web/)
+web/node_modules/
+web/dist/
