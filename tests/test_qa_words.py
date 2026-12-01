@@ -163,17 +163,17 @@ def test_word_set_takes(tid, standard, high):
 
 
 def test_a_respelled_name_read_as_written_passes_and_read_otherwise_fails_at_high():
-    """Words to check: "Ahriman = Ah-ree-mahn". Whisper writes "Ariman" for a take that follows the respelling (the
-    spelling's sound), "Arimone" for one given the wrong respelling "Arry-moan"."""
+    """Words to check: "Zarathustra = Zara-thoos-tra". Whisper writes "Zaratustra" for a take that follows the
+    respelling (the spelling's sound), "Zarrytrustone" for one given the wrong respelling "Zarry-thrust-ah"."""
     from folivox.text.pronounce import Lexicon
 
-    lex = Lexicon().with_entry("Ahriman", "Ah-ree-mahn")
-    ref = ("When the old priest spoke of Ah-ree-mahn, the lamps along the wall seemed to burn lower, and the children "
-           "in the back row drew closer to their mothers on the narrow benches.")
+    lex = Lexicon().with_entry("Zarathustra", "Zara-thoos-tra")
+    ref = ("When the old priest spoke of Zara-thoos-tra, the lamps along the wall seemed to burn lower, and the "
+           "children in the back row drew closer to their mothers on the narrow benches.")
     must = W.must_hear(ref, "en", lex)
-    good = ("When the old priest spoke of Ariman, the lamps along a wall seemed to burn lower, and the children in the "
-            "back row drew closer to their mothers on the narrow benches.")
-    bad = good.replace("Ariman", "Arimone").replace("a wall", "the walls")
+    good = ("When the old priest spoke of Zaratustra, the lamps along a wall seemed to burn lower, and the children in "
+            "the back row drew closer to their mothers on the narrow benches.")
+    bad = good.replace("Zaratustra", "Zarrytrustone").replace("a wall", "the walls")
     assert score(ref, good, 9.15, "en", "high", must) <= HIGH
     assert score(ref, bad, 10.42, "en", "high", must) > HIGH
     assert score(ref, bad, 10.42, "en", "standard") <= STANDARD  # close enough for the lenient check
@@ -216,7 +216,7 @@ def test_sounds_alike(a, b, alike):
 
 
 def test_a_must_hear_word_must_sound_like_its_spelling_or_respelling():
-    assert W.heard_as("Ahriman", "Ahriman")
+    assert W.heard_as("Zarathustra", "Zarathustra")
     assert W.heard_as("Clytemnestra", "Clytaemnestra")  # one letter in a long name
     assert W.heard_as("Ganymede", "Ganimede")  # y and i
     assert not W.heard_as("North", "Norse")
@@ -240,14 +240,15 @@ def test_the_books_names_are_must_hear_words_even_at_the_start_of_a_sentence():
 def test_a_words_to_check_entry_is_heard_as_its_spelling_or_its_respelling():
     from folivox.text.pronounce import Lexicon
 
-    lex = Lexicon().with_entry("Ahriman", "Ah-ree-mahn")
-    text = lex.apply("When the old priest spoke of Ahriman, the lamps along the wall seemed to burn lower and "
+    lex = Lexicon().with_entry("Zarathustra", "Zara-thoos-tra")
+    text = lex.apply("When the old priest spoke of Zarathustra, the lamps along the wall seemed to burn lower and "
                      "lower.", quality_control=True)
-    assert "Ah-ree-mahn" in text  # what QA compares with (pipeline.finalize)
+    assert "Zara-thoos-tra" in text  # what QA compares with (pipeline.finalize)
     must = W.must_hear(text, "en", lex)
-    assert [m.forms for m in must] == [("Ah-ree-mahn", "Ahriman")]
-    for heard, ok in (("Ahriman", True), ("Ah ree mahn", True), ("Ahreemahn", True), ("Ahree bahn", False)):
-        hyp = text.replace("Ah-ree-mahn", heard)
+    assert [m.forms for m in must] == [("Zara-thoos-tra", "Zarathustra")]
+    for heard, ok in (("Zarathustra", True), ("Zara thoos tra", True), ("Zarathoostra", True),
+                      ("Zara boos bah", False)):
+        hyp = text.replace("Zara-thoos-tra", heard)
         assert (W.check(text, hyp, "en", must).count("high") == 0) is ok, heard
 
 

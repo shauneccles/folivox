@@ -54,11 +54,11 @@
   {
    "id": "n01",
    "lang": "en",
-   "text": "When the old priest spoke of Ahriman, the lamps along the wall seemed to burn lower, and the children in the back row drew closer to their mothers on the narrow benches.",
+   "text": "When the old priest spoke of Zarathustra, the lamps along the wall seemed to burn lower, and the children in the back row drew closer to their mothers on the narrow benches.",
    "lexicon": [
     [
-     "Ahriman",
-     "Ah-ree-mahn"
+     "Zarathustra",
+     "Zah-rah-thoos-trah"
     ]
    ]
   },
@@ -132,7 +132,7 @@
   {
    "id": "nt1",
    "lang": "en",
-   "text": "Ahriman and Ormazd."
+   "text": "Zarathustra and Ormazd."
   },
   {
    "id": "nt2",
@@ -227,8 +227,8 @@
    "of": "n01",
    "kind": "mispronounced_name",
    "say": [
-    "Ah-ree-mahn",
-    "Arry-moan"
+    "Zah-rah-thoos-trah",
+    "Zarry-thrust-ah"
    ]
   },
   {
@@ -485,7 +485,7 @@
  ],
  "seed": 11,
  "names": [
-  "Ahriman",
+  "Zarathustra",
   "Lucifer",
   "Golgotha",
   "Persephone",

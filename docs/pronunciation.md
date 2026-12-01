@@ -138,7 +138,7 @@ On the command line the dictionary applies to previews: `folivox book.epub --pre
 After a change only the fragments whose text changed are read again; everything else stays in the cache.
 
 At the high QA level every word on the list that a fragment uses, and every name of the book, must be heard: the
-recogniser's word has to sound like the spelling or the respelling (`Ahriman` or `Ah-ree-mahn`), or the take is made
+recogniser's word has to sound like the spelling or the respelling (`Zarathustra` or `Zah-rah-thoos-trah`), or the take is made
 again. A misreading that only moves the stress cannot be heard this way.
 
 Quality control compares the recording with the respelled text, never with phoneme markup, so a respelling does

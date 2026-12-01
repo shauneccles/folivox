@@ -86,7 +86,7 @@ describe("WordsToCheck", () => {
     expect(within(row("Golgotha")).getByText(copy.words.listen(3, 12))).toBeTruthy();
     const link = within(row("Golgotha")).getByRole("link", { name: copy.words.listenPlay("Golgotha", 3, 12) });
     expect(link.getAttribute("href")).toBe("/api/v2/books/b1/words/takes/k1");
-    expect(within(row("Ahriman")).queryByText(/May sound different/)).toBeNull();
+    expect(within(row("Zarathustra")).queryByText(/May sound different/)).toBeNull();
     cleanup();
     await open(fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })) }), {}, 2);
     expect(within(row("Golgotha")).getByText(copy.words.listen(3, 12))).toBeTruthy();

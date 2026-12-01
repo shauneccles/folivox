@@ -170,9 +170,9 @@ def test_a_drama3_job_gets_the_card_from_a_warm_server(studio):
 def test_a_clip_of_another_reader_gets_the_card_from_a_warm_server(studio):
     studio.run(studio.opts())
     cv = studio.server().proc.pid
-    prep = studio.lane.prepare(cliplane.ClipRequest("p", "b", "Ahriman", None, studio.opts("fish-s2"), "v1", "s",
+    prep = studio.lane.prepare(cliplane.ClipRequest("p", "b", "Zarathustra", None, studio.opts("fish-s2"), "v1", "s",
                                                     "en"))
-    clip = studio.lane.submit(cliplane.ClipRequest("p", "b", "Ahriman", None, studio.opts("fish-s2"), "v1", "s",
+    clip = studio.lane.submit(cliplane.ClipRequest("p", "b", "Zarathustra", None, studio.opts("fish-s2"), "v1", "s",
                                                    "en"), prep)
     assert clip.done.wait(20) and clip.state == "done"
     assert dead(cv) and [s.spec.family for s in native.servers()] == ["fish_audio"]

@@ -399,7 +399,7 @@ def test_a_plain_clip_is_said_as_written_and_not_marked_heard(clips, synth):
     bid = clips.book(clips.owner, OWNER, text=lecture(MYSTERY))
     lane = clips.ui.lane
     opts = jobs_opts(clips, bid)
-    sentence = "It is a truth universally acknowledged, that Ahriman reads."
+    sentence = "It is a truth universally acknowledged, that Zarathustra reads."
     req = cliplane.ClipRequest("check:owner", "", sentence, None, opts, "check:v", "stamp", "en", plain=True)
     clip = lane.submit(req, lane.prepare(req))
     assert clip.done.wait(5) and clip.state == "done" and not clip.as_written

@@ -233,8 +233,9 @@ def must_hear(source: str, lang: str = "en", lexicon=None, names=(), capitalised
 def as_heard(reference: str, hypothesis: str, lang: str = "en", must=()) -> tuple[str, list[MustHear]]:
     """The check text with each listed word (a must-hear word with a spelling and a respelling) in the form Whisper
     wrote in its place, and the must-hear words to look for in it. A word read right then costs nothing whether
-    Whisper writes the name ("Ahriman") or the respelling the engine was given ("Ah-ree-mahn"); "writes" is the same
-    sound key (:func:`sound_key`: "Ariman", "Ah ree mahn" count; "Mephisto feels" does not and is judged as before).
+    Whisper writes the name ("Zarathustra") or the respelling the engine was given ("Zara-thoos-tra"); "writes" is the
+    same sound key (:func:`sound_key`: "Zaratustra", "Zara thoos tra" count; "Mephisto feels" does not and is judged as
+    before).
     Unchanged text when no form is swapped."""
     from folivox.qa import canonical, levenshtein, strip_hallucinations
 
