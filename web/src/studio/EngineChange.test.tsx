@@ -42,6 +42,20 @@ describe("EngineChange", () => {
     expect(document.activeElement).toBe(screen.getByRole("combobox", { name: copy.voice.readerField }));
   });
 
+  it("the owner reads what q8_0 weights would trade under CosyVoice 3; a guest and other readers don't", () => {
+    const owner = show(null, "cosyvoice3", [COSY, ONLINE], true);
+    expect(screen.getByText(copy.voice.cosyvoiceWeights).className).toContain("text-muted-foreground");
+    owner.view.unmount();
+    const alone = show(null, "cosyvoice3", [COSY], true);
+    expect(screen.getByText(copy.voice.cosyvoiceWeights)).toBeTruthy();
+    alone.view.unmount();
+    const guest = show(null, "cosyvoice3");
+    expect(screen.queryByText(copy.voice.cosyvoiceWeights)).toBeNull();
+    guest.view.unmount();
+    show(null, "openai", [COSY, ONLINE], true);
+    expect(screen.queryByText(copy.voice.cosyvoiceWeights)).toBeNull();
+  });
+
   it("a guest with one reader reads where it runs, not its name", () => {
     const { view } = show(0, "cosyvoice3");
     expect(screen.queryByRole("combobox")).toBeNull();

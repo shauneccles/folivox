@@ -39,8 +39,14 @@ export function otherChoices(engines: EngineCaps[], left: number | null, engine:
   return engineChoices(engines, left, owner).filter((e) => e.name !== engine);
 }
 
+/** The owner's note under CosyVoice 3: what its other weights would trade (perf bench, 2026-12-01). Guests never see it. */
+function WeightsNote({ owner, engine }: { owner: boolean; engine: string }) {
+  if (!owner || engine !== "cosyvoice3") return null;
+  return <p className="mt-1 text-sm text-muted-foreground">{copy.voice.cosyvoiceWeights}</p>;
+}
+
 /** The reader line. With another reader to pick it is the choice itself, a Select named Reader; with none, the owner
- *  reads the reader's full name and a guest reads where it runs. */
+ *  reads the reader's full name and a guest reads where it runs. Under CosyVoice 3 the owner reads WeightsNote. */
 export function EngineChange({ ref, engines: all, left, owner = false, engine, onEngine }: Props) {
   const engines = engineChoices(all, left, owner);
   const another = otherChoices(all, left, engine, owner).length > 0;
@@ -57,7 +63,13 @@ export function EngineChange({ ref, engines: all, left, owner = false, engine, o
 
   if (!another) {
     const line = owner ? (caps ? copy.voice.reader(readerLabel(caps, true)) : null) : caps ? (caps.local ? copy.voice.readHere : copy.voice.readOnline) : null;
-    return line === null ? null : <p className="my-2 text-sm text-muted-foreground">{line}</p>;
+    if (line === null) return null;
+    return (
+      <div className="my-2">
+        <p className="text-sm text-muted-foreground">{line}</p>
+        <WeightsNote owner={owner} engine={engine} />
+      </div>
+    );
   }
   // the reader in use may be one no longer offered (paid, nothing left), but the trigger still names it
   const named = caps && !engines.some((e) => e.name === caps.name) ? [caps, ...engines] : engines;
@@ -78,6 +90,7 @@ export function EngineChange({ ref, engines: all, left, owner = false, engine, o
           </SelectContent>
         </Select>
       </Field>
+      <WeightsNote owner={owner} engine={engine} />
     </div>
   );
 }

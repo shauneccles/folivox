@@ -80,6 +80,8 @@ export const copy = {
     /** A guest with one reader hears where it runs, not its name. */
     readHere: "Read on the studio's computer, free",
     readOnline: "Read by an online service, paid",
+    /** The owner's note under CosyVoice 3, which the studio runs with f16 weights (the owner's choice, 2026-12-01). */
+    cosyvoiceWeights: "q8_0 weights: about 14% faster and 0.8 GB less of the graphics card's memory, with a slightly different voice.",
     librivox: "The built-in voices are LibriVox readers.",
     yours: "Your voices",
     studioVoices: "The studio's voices",
