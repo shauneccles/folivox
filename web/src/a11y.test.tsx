@@ -50,6 +50,7 @@ function fake(me: Me): Api {
     preflight: async () => ({ problems: [], estimate: { seconds: 60, usd: 0.5 } }),
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
+    tones: async () => ({ chapter: 0, chapters: 1, title: "", stale: false, items: [] }),
     wordsExport: () => "/api/v2/words/export?format=csv",
     events: () => () => {},
     voiceSample: (id: string) => "/api/v2/voices/" + id + "/sample",

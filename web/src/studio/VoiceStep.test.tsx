@@ -38,6 +38,7 @@ function fake(extra: Partial<Api> = {}, me: Me = ME): Api {
     voices: async () => [BELLA, MINE],
     voiceSample: (id: string) => `/api/v2/voices/${id}/sample`,
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
+    tones: async () => ({ chapter: 0, chapters: 1, title: "", stale: false, items: [] }),
     wordsExport: () => "/api/v2/words/export?format=csv",
     ...extra,
   } as unknown as Api;
@@ -76,13 +77,15 @@ async function changeReader(label: string) {
 }
 
 describe("VoiceStep", () => {
-  it("Words to check shows once a book is open", async () => {
+  it("Words to check and Tone tags show once a book is open", async () => {
     const view = render(<Harness api={fake()} book={false} bookId="b1" />);
     await waitFor(() => expect(screen.getAllByText(copy.voice.noBook).length).toBeGreaterThan(0));
     expect(screen.queryByRole("button", { name: copy.words.heading })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.tones.heading })).toBeNull();
     view.unmount();
     render(<Harness api={fake()} lang="en" bookId="b1" />);
     expect(await screen.findByRole("button", { name: copy.words.heading })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: copy.tones.heading })).toBeTruthy();
   });
 
   it("voices the reader can't use sit under More voices, with the reason once and no radio or sample", async () => {

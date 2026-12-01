@@ -9,6 +9,7 @@ import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
+import { Tones } from "./Tones";
 import { WordsToCheck } from "./WordsToCheck";
 import { languageName, VoiceList, voiceLabels } from "./VoiceList";
 
@@ -258,6 +259,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         {/* neither while the list loads, so the trigger doesn't jump */}
         {lang === undefined || (voices === null ? !failed : withTile) ? null : <div ref={buttonBox}>{makeVoice("button")}</div>}
         {lang !== undefined && bookId && me ? <WordsToCheck bookId={bookId} engine={engine} voice={voice} me={me} /> : null}
+        {lang !== undefined && bookId && me ? <Tones bookId={bookId} engine={engine} voice={voice} me={me} /> : null}
       </div>
     </StepCard>
   );
