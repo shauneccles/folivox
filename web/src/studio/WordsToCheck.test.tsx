@@ -1,0 +1,573 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ApiFailure, ApiProvider, Blocked, type Api } from "../api/client";
+import type { ClipState, EngineCaps, Me, WordItem } from "../api/types";
+import { copy } from "../copy";
+import { nowPlaying } from "./nowPlaying";
+import { WordsToCheck } from "./WordsToCheck";
+
+const COSY: EngineCaps = {
+  name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded"], speed: true,
+  device: true, quality_check: true, ready: true, why: null,
+};
+const ONLINE: EngineCaps = {
+  name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [], speed: false, device: false, quality_check: false,
+  ready: true, why: null,
+};
+const ME: Me = {
+  engines: [COSY, ONLINE], default_engine: "cosyvoice3", default_voice: "bella",
+  can_describe: false,
+};
+
+const word = (over: Partial<WordItem>): WordItem => ({ word: "x", count: 1, say: "", from: null, heard: false, ...over });
+const WORDS = [
+  word({ word: "Persephone", count: 36 }),
+  word({ word: "Ithaca", count: 12, say: "Ith-a-ka", from: "book" }),
+  word({ word: "Odysseus", count: 4, say: "Oh-dis-ee-us", from: "yours" }),
+];
+const DONE: ClipState = { clip_id: "c1", state: "done", url: "/api/v2/clips/c1/audio" };
+
+function fake(extra: Partial<Api> = {}) {
+  const spies = {
+    words: vi.fn(async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0 })),
+    putWord: vi.fn(async (_b: string, w: string, say: string, scope: "yours" | "book") =>
+      ({ ...word({ word: w, count: 1 }), say, from: say ? scope : null, warnings: [] as string[] })),
+    clip: vi.fn(async () => DONE),
+    clipState: vi.fn(async () => DONE),
+    getPronounce: vi.fn(async (_b: string) => ({ text: "tomato = toh-may-toh\n# my note", count: 1, warnings: [] as string[] })),
+    putPronounce: vi.fn(async (_b: string, text: string) => ({ text, count: 1, warnings: [] as string[] })),
+    importWords: vi.fn(async (_f: File, _replace: boolean) => ({ added: 1, replaced: 0, kept: 0, refused: [] as { row: number; word: string; reason: string }[] })),
+    wordsExport: vi.fn((format: string, bookId?: string) => `/api/v2/words/export?format=${format}${bookId ? `&book_id=${bookId}` : ""}`),
+    cancelClip: vi.fn(async () => ({ clip_id: "c1", state: "cancelled" as const })),
+  };
+  return { ...spies, ...extra } as unknown as Api & typeof spies;
+}
+
+type Props = Parameters<typeof WordsToCheck>[0];
+const PROPS: Props = { bookId: "b1", engine: "cosyvoice3", voice: "bella", me: ME, pollMs: 10 };
+const ui = (api: Api, over: Partial<Props> = {}) => <ApiProvider api={api}><WordsToCheck {...PROPS} {...over} /></ApiProvider>;
+
+async function open(api: Api, over: Partial<Props> = {}, n = 3) {
+  const view = render(ui(api, over));
+  fireEvent.click(await screen.findByRole("button", { name: copy.words.headingCount(n) }));
+  return view;
+}
+const row = (w: string) => screen.getByRole("group", { name: w });
+const hear = (w: string) => within(row(w)).getByRole("button", { name: copy.words.hear(w) });
+const hearMine = (w: string) => within(row(w)).getByRole("button", { name: copy.words.hearMine(w) });
+const box = (w: string) => within(row(w)).getByRole("textbox", { name: copy.words.sayLabel(w) }) as HTMLInputElement;
+const type = (w: string, say: string) => fireEvent.change(box(w), { target: { value: say } });
+const enter = (el: Element) => fireEvent.keyDown(el, { key: "Enter" });
+const live = () => document.querySelector('[aria-live="polite"]')!;
+
+describe("WordsToCheck", () => {
+  it("folded, it is one button that names the count, and opens to the list", async () => {
+    const api = fake();
+    render(ui(api));
+    const trigger = await screen.findByRole("button", { name: copy.words.headingCount(3) });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(trigger);
+    const list = document.querySelector("ul[data-words]")!;
+    const rows = within(list as HTMLElement).getAllByRole("group");
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => r.tagName)).toEqual(["LI", "LI", "LI"]);
+    for (const w of ["Persephone", "Ithaca", "Odysseus"]) expect(row(w)).toBeTruthy();
+    expect(api.words).toHaveBeenCalledWith("b1", "cosyvoice3");
+  });
+
+  it("with no names the trigger is just the heading", async () => {
+    render(ui(fake({ words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }) })));
+    expect(await screen.findByRole("button", { name: copy.words.heading })).toBeTruthy();
+  });
+
+  it("each row has the word and its count, the Say box and two play buttons, and ▶ your way waits for a respelling", async () => {
+    await open(fake());
+    const li = row("Persephone");
+    expect(within(li).getByText(copy.words.count(36))).toBeTruthy();
+    expect(hear("Persephone")).toBeTruthy();
+    const mine = hearMine("Persephone");
+    expect(mine.getAttribute("aria-disabled")).toBe("true");
+    expect(mine.hasAttribute("disabled")).toBe(false);
+    expect(mine.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(mine.getAttribute("aria-describedby")!)!.textContent).toBe(copy.words.sayFirst);
+    expect(box("Persephone").getAttribute("placeholder")).toBe(copy.words.sayPlaceholder);
+    for (const w of ["Persephone", "Ithaca", "Odysseus"]) {
+      expect(within(row(w)).getAllByRole("button").length + within(row(w)).getAllByRole("textbox").length).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it("the Say box shows a mixed-case example as its placeholder, never capitals", async () => {
+    await open(fake());
+    const shown = box("Persephone").placeholder;
+    expect(shown).toContain("Persefonee");
+    expect(shown).not.toMatch(/[A-Z]{2}/);
+  });
+
+  it("a book switch shows the new book's respelling, and its blur saves against the new book", async () => {
+    const api = fake({
+      words: vi.fn(async (b: string) => ({
+        words: [word({ word: "Persephone", count: 2, say: b === "b1" ? "Per-sef-oh-nee" : "Persefonee", from: "yours" })], more: 0, lang: "en", clip_usd: 0,
+      })),
+    });
+    const view = await open(api, {}, 1);
+    await waitFor(() => expect(box("Persephone").value).toBe("Per-sef-oh-nee"));
+    type("Persephone", "draft for book one");
+    view.rerender(ui(api, { bookId: "b2" }));
+    await waitFor(() => expect(box("Persephone").value).toBe("Persefonee"));
+    type("Persephone", "Persefony");
+    fireEvent.blur(box("Persephone"));
+    await waitFor(() => expect(api.putWord).toHaveBeenCalledWith("b2", "Persephone", "Persefony", "yours"));
+    expect(api.putWord).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces the same message again", async () => {
+    const api = fake();
+    await open(api);
+    const spoken: string[] = [];
+    const watch = new MutationObserver(() => spoken.push(live().textContent ?? ""));
+    watch.observe(live(), { childList: true, characterData: true, subtree: true });
+    for (const say of ["Aa", "Bb"]) {
+      type("Ithaca", say);
+      fireEvent.blur(box("Ithaca"));
+      await waitFor(() => expect(api.putWord).toHaveBeenCalledTimes(say === "Aa" ? 1 : 2));
+      await waitFor(() => expect(spoken.filter((s) => s === copy.words.saved)).toHaveLength(say === "Aa" ? 1 : 2));
+    }
+    watch.disconnect();
+  });
+
+  it("nothing plays before a click, and ▶ plays the word as written", async () => {
+    const api = fake();
+    await open(api);
+    expect(document.querySelector("audio")).toBeNull();
+    const button = hear("Persephone");
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(document.querySelectorAll("audio")).toHaveLength(1));
+    expect(api.clip).toHaveBeenCalledWith({ book_id: "b1", word: "Persephone", say: null, engine: "cosyvoice3", voice: "bella" });
+    expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/clips/c1/audio");
+    const stop = within(row("Persephone")).getByRole("button", { name: copy.words.stop("Persephone") });
+    expect(stop.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(stop);
+    fireEvent.click(stop);
+    expect(document.querySelector("audio")).toBeNull();
+  });
+
+  it("Enter saves to your list and plays your way", async () => {
+    const api = fake();
+    await open(api);
+    box("Persephone").focus();
+    type("Persephone", "Per-sef-oh-nee");
+    enter(box("Persephone"));
+    await waitFor(() => expect(api.clip).toHaveBeenCalled());
+    expect(api.putWord).toHaveBeenCalledWith("b1", "Persephone", "Per-sef-oh-nee", "yours");
+    expect(api.clip).toHaveBeenCalledWith({ book_id: "b1", word: "Persephone", say: "Per-sef-oh-nee", engine: "cosyvoice3", voice: "bella" });
+    expect(api.putWord.mock.invocationCallOrder[0]).toBeLessThan(api.clip.mock.invocationCallOrder[0]!);
+    expect(await within(row("Persephone")).findByText(copy.words.saved + " " + copy.words.allBooks)).toBeTruthy();
+    expect(document.activeElement).toBe(box("Persephone"));
+  });
+
+  it("▶ your way saves a changed respelling and plays it", async () => {
+    const api = fake();
+    await open(api);
+    type("Persephone", "Persefonee");
+    fireEvent.click(hearMine("Persephone"));
+    await waitFor(() => expect(api.clip).toHaveBeenCalled());
+    expect(api.putWord).toHaveBeenCalledWith("b1", "Persephone", "Persefonee", "yours");
+    expect(api.putWord).toHaveBeenCalledTimes(1);
+  });
+
+  it("a word in the book's list saves to the book's list, and clearing it removes it", async () => {
+    const api = fake();
+    await open(api);
+    type("Ithaca", "Ithaca2");
+    fireEvent.blur(box("Ithaca"));
+    await waitFor(() => expect(api.putWord).toHaveBeenCalledWith("b1", "Ithaca", "Ithaca2", "book"));
+    expect(await within(row("Ithaca")).findByText(copy.words.saved)).toBeTruthy();
+    expect(within(row("Ithaca")).queryByText(copy.words.allBooks)).toBeNull();
+    type("Ithaca", "");
+    fireEvent.blur(box("Ithaca"));
+    await waitFor(() => expect(api.putWord).toHaveBeenLastCalledWith("b1", "Ithaca", "", "book"));
+    const calls = api.putWord.mock.calls.length;
+    fireEvent.blur(box("Ithaca"));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(api.putWord).toHaveBeenCalledTimes(calls);
+  });
+
+  it("the server's warnings follow Saved.", async () => {
+    const api = fake({ putWord: vi.fn(async () => ({ ...WORDS[0]!, say: "ar", from: "yours" as const, warnings: ["Looks short."] })) });
+    await open(api);
+    type("Persephone", "ar");
+    fireEvent.blur(box("Persephone"));
+    expect(await within(row("Persephone")).findByText("Looks short.")).toBeTruthy();
+  });
+
+  it.each([
+    ["other_reader", 240, "Ready after the current book, about 4 min."],
+    ["fragment", 25, "Waiting for the reader, about 25 s."],
+    ["loading", 40, "Getting the reader ready, about 40 s."],
+    ["line", 6, "Other clips first, about 6 s."],
+  ] as const)("a waiting clip (%s) says why and for how long, then plays", async (reason, seconds, words) => {
+    const api = fake({
+      clip: vi.fn(async () => ({ clip_id: "c1", state: "waiting" as const, wait: { reason, seconds } })),
+      clipState: vi.fn()
+        .mockResolvedValueOnce({ clip_id: "c1", state: "waiting", wait: { reason, seconds } })
+        .mockResolvedValue(DONE),
+    });
+    await open(api);
+    fireEvent.click(hear("Persephone"));
+    expect(await within(row("Persephone")).findByText(words)).toBeTruthy();
+    const waiting = hear("Persephone");
+    expect(waiting.getAttribute("aria-busy")).toBe("true");
+    await waitFor(() => expect(document.querySelector("audio")).not.toBeNull());
+    expect(api.clipState).toHaveBeenCalledWith("c1");
+  });
+
+  it("a wait with no seconds says what it can", async () => {
+    const api = fake({ clip: vi.fn(async () => ({ clip_id: "c1", state: "waiting" as const, wait: { reason: "other_reader" as const, seconds: null } })) });
+    await open(api);
+    fireEvent.click(hear("Persephone"));
+    expect(await within(row("Persephone")).findByText(copy.words.waitOtherUnknown)).toBeTruthy();
+  });
+
+  it("a second press while it waits cancels, and says nothing", async () => {
+    const waiting = { clip_id: "c1", state: "waiting" as const, wait: { reason: "line" as const, seconds: 30 } };
+    const api = fake({ clip: vi.fn(async () => waiting), clipState: vi.fn(async () => waiting) });
+    await open(api);
+    fireEvent.click(hear("Persephone"));
+    await within(row("Persephone")).findByText(copy.words.waitLine(30));
+    fireEvent.click(hear("Persephone"));
+    await waitFor(() => expect(api.cancelClip).toHaveBeenCalledWith("c1"));
+    expect(within(row("Persephone")).queryByText(copy.words.waitLine(30))).toBeNull();
+    expect(hear("Persephone").getAttribute("aria-busy")).toBeNull();
+    expect(document.querySelector("audio")).toBeNull();
+  });
+
+  it("a clip the server cancelled is idle, with no message", async () => {
+    const api = fake({ clip: vi.fn(async () => ({ clip_id: "c1", state: "cancelled" as const })) });
+    await open(api);
+    fireEvent.click(hear("Persephone"));
+    await waitFor(() => expect(api.clip).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(hear("Persephone").getAttribute("aria-busy")).toBeNull();
+    expect(row("Persephone").textContent).not.toMatch(/Making|Couldn/);
+  });
+
+  describe("refusals read plainly", () => {
+    const refuse = async (error: unknown, expected: string) => {
+      await open(fake({ clip: vi.fn(async () => { throw error; }) }));
+      fireEvent.click(hear("Persephone"));
+      expect(await within(row("Persephone")).findByText(expected)).toBeTruthy();
+    };
+    it("429 says too many", () => refuse(new ApiFailure("x", 429), copy.words.tooMany));
+    it("a blocked clip says the first problem", () => {
+      const message = "You've used this month's $0.25 for hearing words with paid readers.";
+      return refuse(new Blocked([{ code: "clip_cap", message, blocking: true, fix: null }]), message);
+    });
+    it("an unsaid failure says the one failure sentence", () => refuse(new ApiFailure(copy.somethingWentWrong, 502, false), "Couldn't say this word. Try again."));
+    it("a said failure says the server's words", () => refuse(new ApiFailure("Choose a voice for the reader first.", 409), "Choose a voice for the reader first."));
+    it("a clip that ends in error says its words", async () => {
+      await open(fake({ clip: vi.fn(async () => ({ clip_id: "c1", state: "error" as const, error: "Couldn't say this word. Try again." })) }));
+      fireEvent.click(hear("Persephone"));
+      expect(await within(row("Persephone")).findByText("Couldn't say this word. Try again.")).toBeTruthy();
+    });
+
+    it("a refused save shows its words in the row, in red", async () => {
+      const api = fake({ putWord: vi.fn(async () => { throw new ApiFailure("phonemes need a closing «/»", 422); }) });
+      await open(api);
+      type("Persephone", "/per");
+      fireEvent.blur(box("Persephone"));
+      const text = await within(row("Persephone")).findByText("phonemes need a closing «/»");
+      expect(text.closest("p")!.className).toContain("text-destructive");
+    });
+
+    it("a refused save does not play", async () => {
+      const api = fake({ putWord: vi.fn(async () => { throw new ApiFailure("no", 422); }) });
+      await open(api);
+      type("Persephone", "x");
+      enter(box("Persephone"));
+      await within(row("Persephone")).findByText("no");
+      expect(api.clip).not.toHaveBeenCalled();
+    });
+  });
+
+  it("Show all asks for every word", async () => {
+    const api = fake({ words: vi.fn(async (_b: string, _e: string, all?: boolean) => ({ words: WORDS, more: all ? 0 : 13, lang: "en", clip_usd: 0 })) });
+    await open(api, {}, 16);
+    fireEvent.click(screen.getByRole("button", { name: copy.words.showAll(16) }));
+    await waitFor(() => expect(api.words).toHaveBeenCalledWith("b1", "cosyvoice3", true));
+    await waitFor(() => expect(screen.queryByRole("button", { name: copy.words.showAll(16) })).toBeNull());
+  });
+
+  it("Add a word adds a row first, with the focus in its box", async () => {
+    const api = fake();
+    await open(api);
+    fireEvent.change(screen.getByLabelText(copy.words.add), { target: { value: "Steiner" } });
+    enter(screen.getByLabelText(copy.words.add));
+    const rows = screen.getAllByRole("group");
+    expect(rows).toHaveLength(4);
+    expect(rows[0]!.getAttribute("aria-labelledby")).toBeTruthy();
+    expect(row("Steiner")).toBe(rows[0]);
+    await waitFor(() => expect(document.activeElement).toBe(box("Steiner")));
+    expect(api.putWord).not.toHaveBeenCalled();
+    expect((screen.getByLabelText(copy.words.add) as HTMLInputElement).value).toBe("");
+  });
+
+  it("a saved added word is counted once when the server lists it beyond the rows shown", async () => {
+    const words = vi.fn(async () => ({ words: WORDS, more: words.mock.calls.length > 1 ? 14 : 13, lang: "en", clip_usd: 0 }));
+    const api = fake({ words });
+    const view = await open(api, {}, 16);
+    fireEvent.change(screen.getByLabelText(copy.words.add), { target: { value: "Steiner" } });
+    enter(screen.getByLabelText(copy.words.add));
+    type("Steiner", "STY-ner");
+    fireEvent.blur(box("Steiner"));
+    await waitFor(() => expect(api.putWord).toHaveBeenCalled());
+    expect(await screen.findByRole("button", { name: copy.words.headingCount(17) })).toBeTruthy();
+    view.rerender(ui(api, { engine: "openai" }));
+    await waitFor(() => expect(api.words.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Words to check/ }).textContent).toBe(copy.words.headingCount(17)));
+  });
+
+  it("a word already there takes the focus to its box, and adds nothing", async () => {
+    await open(fake());
+    fireEvent.change(screen.getByLabelText(copy.words.add), { target: { value: "ithaca" } });
+    fireEvent.click(screen.getByRole("button", { name: copy.words.addButton }));
+    expect(document.querySelectorAll("ul[data-words] > li")).toHaveLength(3);
+    await waitFor(() => expect(document.activeElement).toBe(box("Ithaca")));
+  });
+
+  it("an empty Add field does nothing", async () => {
+    await open(fake());
+    fireEvent.click(screen.getByRole("button", { name: copy.words.addButton }));
+    expect(screen.getAllByRole("group")).toHaveLength(3);
+  });
+
+  it("a new voice resets every row, and a new reader asks for its words again", async () => {
+    const api = fake();
+    const view = await open(api);
+    fireEvent.click(hear("Persephone"));
+    await within(row("Persephone")).findByRole("button", { name: copy.words.stop("Persephone") });
+    view.rerender(ui(api, { voice: "adam" }));
+    expect(document.querySelector("audio")).toBeNull();
+    expect(hear("Persephone").getAttribute("aria-pressed")).toBe("false");
+    expect(api.words).toHaveBeenCalledTimes(1);
+    view.rerender(ui(api, { voice: "adam", engine: "fish-s2" }));
+    await waitFor(() => expect(api.words).toHaveBeenCalledWith("b1", "fish-s2"));
+  });
+
+  it("keeps a draft while the panel is folded", async () => {
+    await open(fake());
+    type("Persephone", "Persefonee");
+    fireEvent.click(screen.getByRole("button", { name: copy.words.headingCount(3) }));
+    fireEvent.click(screen.getByRole("button", { name: copy.words.headingCount(3) }));
+    expect(box("Persephone").value).toBe("Persefonee");
+  });
+
+  it("another sound stops this one", async () => {
+    await open(fake());
+    fireEvent.click(hear("Persephone"));
+    await within(row("Persephone")).findByRole("button", { name: copy.words.stop("Persephone") });
+    act(() => nowPlaying.play("voice:other"));
+    expect(document.querySelector("audio")).toBeNull();
+    expect(hear("Persephone").getAttribute("aria-pressed")).toBe("false");
+    act(() => nowPlaying.stop());
+  });
+
+  it("a paid reader says what a clip costs, and says nothing when the cost is unknown", async () => {
+    const paid = { engine: "openai" };
+    const view = render(ui(fake({ words: async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0.002 }) }), paid));
+    expect(await screen.findByText(copy.words.paidNote("OpenAI online", 0.002))).toBeTruthy();
+    expect(copy.words.paidNote("OpenAI online", 0.002)).toBe("Each clip with OpenAI online costs under 1¢.");
+    view.unmount();
+    render(ui(fake({ words: async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0.02 }) }), paid));
+    expect(await screen.findByText("Each clip with OpenAI online costs about $0.02.")).toBeTruthy();
+  });
+
+  it("no cost line for a free reader, or when clip_usd is null", async () => {
+    const view = render(ui(fake()));
+    await screen.findByRole("button", { name: copy.words.headingCount(3) });
+    expect(screen.queryByText(/costs/)).toBeNull();
+    view.unmount();
+    render(ui(fake({ words: async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: null }) }), { engine: "openai" }));
+    await screen.findByRole("button", { name: copy.words.headingCount(3) });
+    expect(screen.queryByText(/costs/)).toBeNull();
+  });
+
+  it("with no names it says so, and still adds", async () => {
+    render(ui(fake({ words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }) })));
+    fireEvent.click(await screen.findByRole("button", { name: copy.words.heading }));
+    expect(screen.getByText(copy.words.none)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(copy.words.add), { target: { value: "Steiner" } });
+    enter(screen.getByLabelText(copy.words.add));
+    expect(row("Steiner")).toBeTruthy();
+  });
+
+  it("one polite live region speaks for the rows", async () => {
+    let finish: (s: ClipState) => void = () => {};
+    const api = fake({ clip: vi.fn(() => new Promise<ClipState>((r) => { finish = r; })) });
+    await open(api);
+    expect(document.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+    fireEvent.click(hear("Persephone"));
+    await waitFor(() => expect(live().textContent).toBe(copy.words.making));
+    await act(async () => finish(DONE));
+    type("Ithaca", "Gol-goth-a");
+    fireEvent.blur(box("Ithaca"));
+    await waitFor(() => expect(live().textContent).toContain(copy.words.saved));
+    expect(document.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+  });
+
+  describe("a respelling in capitals", () => {
+    it("draws a gentle note, and still saves and plays", async () => {
+      const api = fake();
+      await open(api);
+      expect(screen.queryByText(copy.words.capsNote)).toBeNull();
+      type("Persephone", "PER-sef-oh-nee");
+      expect(within(row("Persephone")).getByText(copy.words.capsNote)).toBeTruthy();
+      enter(box("Persephone"));
+      await waitFor(() => expect(api.putWord).toHaveBeenCalledWith("b1", "Persephone", "PER-sef-oh-nee", "yours"));
+      await waitFor(() => expect(api.clip).toHaveBeenCalled());
+    });
+    it("is silent for mixed case and single capitals", async () => {
+      await open(fake());
+      for (const say of ["Persefonee", "Per-sef-oh-Nee", "P-sef-o-nee", "per-sef-o-nee"]) {
+        type("Persephone", say);
+        expect(within(row("Persephone")).queryByText(copy.words.capsNote), say).toBeNull();
+      }
+    });
+  });
+
+  describe("taking your words with you", () => {
+    const csv = () => new File(["word,say\r\nIthaca,Ith-a-ka\r\n"], "words.csv", { type: "text/csv" });
+    const fileBox = () => document.querySelector('input[type="file"]') as HTMLInputElement;
+    const pick = (f: File) => fireEvent.change(fileBox(), { target: { files: [f] } });
+    const statuses = () => screen.getAllByRole("status").map((el) => el.textContent);
+    const REFUSED = { row: 3, word: "a=b", reason: "A word is letters, with ' - . or spaces between them." };
+
+    it("the open section offers Download my words and Load words…", async () => {
+      const api = fake();
+      await open(api);
+      const link = screen.getByRole("link", { name: copy.words.download });
+      expect(link.getAttribute("href")).toBe("/api/v2/words/export?format=csv&book_id=b1");
+      expect(api.wordsExport).toHaveBeenCalledWith("csv", "b1");
+      expect(link.hasAttribute("download")).toBe(true);
+      expect(fileBox().getAttribute("accept")).toBe(".csv,.pls,.xml,text/csv,application/pls+xml");
+      expect(screen.getByRole("button", { name: copy.words.load })).toBeTruthy();
+    });
+
+    it("loading a file says what happened, lists what it couldn't read, and asks for the words again", async () => {
+      const result = { added: 2, replaced: 0, kept: 1, refused: [REFUSED] };
+      const importWords = vi.fn(async (_f: File, replace: boolean) => (replace ? { added: 0, replaced: 1, kept: 0, refused: [] } : result));
+      const api = fake({ importWords });
+      await open(api);
+      const asked = api.words.mock.calls.length;
+      const file = csv();
+      pick(file);
+      expect(importWords).toHaveBeenCalledWith(file, false);
+      const said = copy.words.loaded(result);
+      expect(said).toBe("Words loaded: 2 added, 1 kept as you had them, 1 couldn't be read.");
+      await waitFor(() => expect(statuses()).toContain(said));
+      await waitFor(() => expect(live().textContent).toBe(said));
+      expect(screen.getByText("a=b: A word is letters, with ' - . or spaces between them.").className).toMatch(/text-destructive/);
+      await waitFor(() => expect(api.words.mock.calls.length).toBeGreaterThan(asked));
+      fireEvent.click(screen.getByRole("button", { name: "Use the file's way for that word" }));
+      expect(importWords).toHaveBeenLastCalledWith(file, true);
+      await waitFor(() => expect(statuses()).toContain("Words loaded: 0 added, 1 replaced."));
+      expect(screen.queryByRole("button", { name: /Use the file's way/ })).toBeNull();
+      expect(screen.queryByText(/a=b/)).toBeNull();
+    });
+
+    it("your own words are downloaded, loaded and saved", async () => {
+      const api = fake();
+      await open(api);
+      expect(screen.getByRole("link", { name: "Download my words" })).toBeTruthy();
+      expect(api.wordsExport).toHaveBeenLastCalledWith("csv", "b1");
+      expect(screen.getByRole("button", { name: "Load words…" })).toBeTruthy();
+      const file = csv();
+      pick(file);
+      expect(api.importWords).toHaveBeenCalledWith(file, false);
+      type("Persephone", "Per-sef-oh-nee");
+      fireEvent.blur(box("Persephone"));
+      expect(await within(row("Persephone")).findByText("Saved. Used for all your books.")).toBeTruthy();
+    });
+
+    it("says the words for a row with no word, and for several kept words", () => {
+      expect(copy.words.refusedRow(6, "", "Type a word first.")).toBe("Row 6: Type a word first.");
+      expect(copy.words.replaceKept(3)).toBe("Use the file's way for those 3 words");
+    });
+
+    it("a file the server refuses says so in its words; an unsaid failure says it couldn't", async () => {
+      const bad = "This file isn't a word list. Use a CSV with the columns word, say, note, or a PLS file.";
+      const importWords = vi.fn()
+        .mockRejectedValueOnce(new ApiFailure(bad, 400))
+        .mockRejectedValueOnce(new ApiFailure(copy.somethingWentWrong, 502, false));
+      await open(fake({ importWords: importWords as unknown as Api["importWords"] }));
+      pick(csv());
+      expect((await screen.findByRole("alert")).textContent).toBe(bad);
+      pick(csv());
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(copy.words.loadFailed));
+    });
+  });
+
+  describe("Edit as text", () => {
+    const edit = () => screen.findByRole("button", { name: copy.words.asText });
+    const text = () => screen.getByRole("textbox", { name: copy.pron.raw }) as HTMLTextAreaElement;
+
+    it("the book's list can be edited as text", async () => {
+      const api = fake();
+      await open(api);
+      fireEvent.click(await edit());
+      await waitFor(() => expect(text().value).toBe("tomato = toh-may-toh\n# my note"));
+      expect(api.getPronounce).toHaveBeenCalledWith("b1");
+    });
+
+    it("the text is saved when it loses the focus, and the words are asked again", async () => {
+      const api = fake();
+      await open(api, {});
+      fireEvent.click(await edit());
+      await waitFor(() => expect(text().value).toContain("tomato"));
+      const asked = api.words.mock.calls.length;
+      fireEvent.change(text(), { target: { value: "tomato = tuh-mah-toh" } });
+      expect(api.putPronounce).not.toHaveBeenCalled();
+      fireEvent.blur(text());
+      await waitFor(() => expect(api.putPronounce).toHaveBeenCalledWith("b1", "tomato = tuh-mah-toh"));
+      expect(await screen.findByText(copy.words.saved)).toBeTruthy();
+      await waitFor(() => expect(api.words.mock.calls.length).toBeGreaterThan(asked));
+    });
+
+    it("a save still on its way for one book never lands on the next", async () => {
+      type Out = { text: string; count: number; warnings: string[] };
+      let answer: (p: Out) => void = () => {};
+      const putPronounce = vi.fn((_b: string, _t: string) => new Promise<Out>((r) => { answer = r; }));
+      const getPronounce = vi.fn(async (b: string) => ({ text: b === "b1" ? "tomato = toh-may-toh" : "neigh = nay", count: 1, warnings: [] as string[] }));
+      const api = fake({ getPronounce, putPronounce });
+      const view = await open(api, {});
+      fireEvent.click(await edit());
+      await waitFor(() => expect(text().value).toBe("tomato = toh-may-toh"));
+      fireEvent.change(text(), { target: { value: "tomato = tuh-mah-toh" } });
+      fireEvent.blur(text());
+      await waitFor(() => expect(putPronounce).toHaveBeenCalledWith("b1", "tomato = tuh-mah-toh"));
+      const asked = api.words.mock.calls.length;
+      view.rerender(ui(api, { bookId: "b2" }));
+      await waitFor(() => expect(text().value).toBe("neigh = nay"));
+      await waitFor(() => expect(api.words.mock.calls.slice(asked).some((c) => (c as unknown[])[0] === "b2")).toBe(true));
+      const settled = api.words.mock.calls.length;
+      answer({ text: "tomato = tuh-mah-toh", count: 1, warnings: [] }); // book one's answer arrives, after book two's words
+      await new Promise((r) => setTimeout(r, 30));
+      expect(text().value).toBe("neigh = nay");
+      expect(screen.queryByText(copy.words.saved)).toBeNull();
+      expect(putPronounce).toHaveBeenCalledTimes(1); // and nothing of book one is sent as book two's
+      expect(api.words.mock.calls.length).toBe(settled); // the old answer makes the page ask for nothing
+    });
+
+    it("a failed save says so in the server's words", async () => {
+      const putPronounce = vi.fn(async () => { throw new ApiFailure("That word is too long", 400); });
+      await open(fake({ putPronounce }), {});
+      fireEvent.click(await edit());
+      await waitFor(() => expect(text().value).toContain("tomato"));
+      fireEvent.change(text(), { target: { value: "x".repeat(300) + " = y" } });
+      fireEvent.blur(text());
+      const alert = await screen.findAllByRole("alert");
+      expect(within(alert.at(-1)!).getByText("That word is too long")).toBeTruthy();
+    });
+  });
+});

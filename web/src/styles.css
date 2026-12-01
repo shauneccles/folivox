@@ -1,0 +1,107 @@
+@layer ui-sdk;
+@import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/inter/wght-italic.css";
+@import "@fontsource-variable/literata";
+@import "@fontsource-variable/literata/wght-italic.css";
+
+@theme inline {
+  --color-background: var(--ui-background);
+  --color-foreground: var(--ui-foreground);
+  --color-card: var(--card);
+  --color-card-elevated: var(--card-elevated);
+  --color-muted: var(--ui-muted);
+  --color-muted-foreground: var(--ui-muted-foreground);
+  --color-border: var(--ui-border);
+  --color-input: var(--ui-input);
+  --color-primary: var(--ui-primary);
+  --color-primary-foreground: var(--ui-primary-foreground);
+  --color-destructive: var(--ui-destructive);
+  --color-ring: var(--ui-ring);
+  --color-accent-soft: var(--accent-soft);
+  --color-destructive-soft: var(--destructive-soft);
+  --font-sans: var(--ui-font-sans);
+  --shadow-elevated: var(--shadow-elevated-scheme);
+  --radius-lg: var(--ui-radius);
+}
+
+@theme {
+  --font-serif: "Literata Variable", Georgia, serif;
+  --animate-shimmer: shimmer 2.4s ease-in-out infinite alternate;
+  @keyframes shimmer {
+    from { transform: translateX(-20%); }
+    to { transform: translateX(150%); }
+  }
+}
+
+:root {
+  color-scheme: light dark;
+  --ui-background: light-dark(oklch(0.98 0.01 85), oklch(0.2 0.01 60));
+  --ui-foreground: light-dark(oklch(0.24 0.015 60), oklch(0.93 0.01 80));
+  --ui-muted: light-dark(oklch(0.955 0.012 85), oklch(0.27 0.01 60));
+  --ui-muted-foreground: light-dark(oklch(0.5 0.015 60), oklch(0.72 0.012 70));
+  --ui-border: light-dark(oklch(0.905 0.012 80), oklch(0.32 0.01 60));
+  --ui-input: light-dark(oklch(0.64 0.015 70), oklch(0.56 0.012 60));
+  --ui-primary: light-dark(oklch(0.5 0.09 195), oklch(0.72 0.1 190));
+  --ui-primary-foreground: light-dark(oklch(0.99 0.005 85), oklch(0.2 0.02 200));
+  /* a disabled button's icon: faded by --disabled-opacity, it keeps 3:1 in dark only from paper white */
+  --ui-disabled-foreground: light-dark(var(--ui-foreground), oklch(0.99 0.005 85));
+  --ui-destructive: light-dark(oklch(0.53 0.19 27), oklch(0.71 0.16 25));
+  --ui-ring: light-dark(oklch(0.86 0.05 195), oklch(0.4 0.06 190));
+  --ui-ring-border: light-dark(oklch(0.5 0.09 195), oklch(0.72 0.1 190));
+  --ui-overlay: light-dark(oklch(0.22 0.02 60 / 0.42), oklch(0.1 0.01 60 / 0.6));
+  --ui-radius: 0.75rem;
+  --ui-spacing: 0.25rem;
+  --ui-font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --card: light-dark(oklch(0.99 0.006 85), oklch(0.235 0.01 60));
+  --card-elevated: light-dark(oklch(1 0 0), oklch(0.26 0.011 60));
+  --accent-soft: light-dark(oklch(0.955 0.025 195), oklch(0.28 0.035 195));
+  --destructive-soft: light-dark(oklch(0.965 0.02 27), oklch(0.27 0.04 25));
+
+  /* light-dark() takes colours only, so a shadow is declared once per scheme below */
+  --ui-shadow: 0 1px 2px oklch(0.3 0.03 60 / 0.06), 0 8px 24px -8px oklch(0.3 0.03 60 / 0.14);
+  --shadow-elevated-scheme: 0 1px 2px oklch(0.3 0.03 60 / 0.05), 0 12px 32px -12px oklch(0.3 0.03 60 / 0.22);
+  /* a disabled button stays solid; dark needs more fade or it passes for an enabled one */
+  --disabled-opacity: 0.5;
+}
+
+:root[data-color-scheme="light"] { color-scheme: light; }
+
+:root[data-color-scheme="dark"] {
+  color-scheme: dark;
+  --ui-shadow: 0 1px 2px oklch(0 0 0 / 0.3), 0 8px 24px -8px oklch(0 0 0 / 0.5);
+  --shadow-elevated-scheme: 0 1px 2px oklch(0 0 0 / 0.35), 0 14px 36px -12px oklch(0 0 0 / 0.65);
+  --disabled-opacity: 0.35;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color-scheme="light"]) {
+    --ui-shadow: 0 1px 2px oklch(0 0 0 / 0.3), 0 8px 24px -8px oklch(0 0 0 / 0.5);
+    --shadow-elevated-scheme: 0 1px 2px oklch(0 0 0 / 0.35), 0 14px 36px -12px oklch(0 0 0 / 0.65);
+    --disabled-opacity: 0.35;
+  }
+}
+
+@layer base {
+  body {
+    margin: 0;
+    background-color: var(--ui-background);
+    background-image: radial-gradient(60rem 28rem at 50% -8rem, light-dark(oklch(0.955 0.03 80), transparent), transparent);
+    background-repeat: no-repeat;
+    color: var(--ui-foreground);
+    font-family: var(--ui-font-sans);
+    font-size: 15px;
+    line-height: 1.55;
+    overflow-wrap: break-word;
+  }
+
+  h1, h2, h3 { font-family: var(--font-serif); }
+
+  :focus-visible {
+    outline: 2px solid var(--ui-ring-border);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px var(--ui-ring);
+  }
+}
