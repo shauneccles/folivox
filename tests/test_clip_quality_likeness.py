@@ -1,4 +1,4 @@
-"""Likeness: a render made with the clip, compared with the clip by CAM++ speaker embeddings (folivox.voices.likeness)."""
+"""Likeness: a render made with the clip, compared with the clip by CAM++ embeddings (folivox.voices.likeness)."""
 import json
 
 import numpy as np

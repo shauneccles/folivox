@@ -77,7 +77,7 @@ class ClipRequest:
     say: str | None
     opts: RenderOptions
     voice_id: str
-    voice_stamp: str  # voice_stamp of the voice's sample and transcript, or the provider's voice id for an online reader
+    voice_stamp: str  # voice_stamp(sample, transcript), or the provider's voice id for an online reader
     book_lang: str
 
 

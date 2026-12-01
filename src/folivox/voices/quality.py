@@ -4,7 +4,8 @@ A reader's voice is a short clip that CosyVoice 3 and Fish S2 imitate in every f
 (docs/superpowers/specs/2026-12-01-reference-clip-quality-design.md). Each measure is cheap signal analysis on the
 clip itself, with the speech and pause split of the window search (voices/search.py); none needs a model.
 
-- ``snr_db``: the median level of speech over the median level of the pauses.
+- ``snr_db``: the median level of speech over the noise, the quiet end (10th percentile) of each 2 s stretch, taking
+  the 75th percentile of those: noise in a part of the clip counts, as a median of all pauses would hide it.
 - ``clipped``: the share of samples at the clip's own peak. A stored clip is renormalised to a 0.9 peak, so full
   scale is wherever the peak is; a clipped wave piles up there, speech does not.
 - ``c50_db``: clarity, from how fast each phrase's end dies away (its decay gives T60, and an exponential decay of
@@ -36,6 +37,7 @@ THRESHOLDS: dict[str, tuple[float, float, bool]] = {
     "lead_s": (0.6, 1.5, False),
     "trail_s": (0.8, 2.0, False),
 }
+NOISE_BLOCK_S = 2.0  # noise: the quiet end of each 2 s stretch, the loudest quarter of those
 C50_CAP = 30.0  # dB: a decay faster than this measures is as dry as it gets
 STEP = 0.01  # seconds per frame of the decay analysis
 
@@ -174,8 +176,9 @@ def measure(audio: np.ndarray, sr: int) -> Sound:
         return Sound(seconds=seconds)
     speech = fr.db > floor + 10
     level = float(np.median(fr.db[speech]))
-    quiet = fr.db[~joined]
-    noise = float(np.median(quiet)) if len(quiet) >= 5 else floor
+    n = max(1, int(NOISE_BLOCK_S / FRAME_S))
+    floors = [float(np.percentile(fr.db[i:i + n], 10)) for i in range(0, max(1, len(fr.db) - n + 1), max(1, n // 2))]
+    noise = float(np.percentile(floors, 75))
     peak = float(np.abs(audio).max())
     clipped = float(np.mean(np.abs(audio) >= 0.98 * peak)) if peak > 0 else None
     t60 = _t60s(_fine_db(x16), [b * FRAME_S for _, b in phrases], floor)
