@@ -560,7 +560,8 @@ export interface ToneModelState {
 
 export interface ClipState {
   clip_id: string;
-  state: "waiting" | "making" | "done" | "error" | "cancelled";
+  /** "skipped": a clip asked ahead that the studio didn't ask (clip_id is "" then) */
+  state: "waiting" | "making" | "done" | "error" | "cancelled" | "skipped";
   url?: string;
   cached?: boolean;
   wait?: { reason: "fragment" | "loading" | "other_reader" | "line"; seconds: number | null };

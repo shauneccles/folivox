@@ -356,7 +356,7 @@ export const copy = {
     waitOtherUnknown: "Ready after the current book.",
     waitLine: (s: number) => `Other clips first, about ${s} s.`,
     failed: "Couldn't say this word. Try again.",
-    tooMany: "That's a lot of clips. Try again in a minute.",
+    tooMany: "That's a lot of clips. Try again in a few minutes.",
     paidNote: (reader: string, usd: number) => (usd < 0.01
       ? `Each clip with ${reader} costs under 1¢ from your allowance.`
       : `Each clip with ${reader} costs about $${usd.toFixed(2)} from your allowance.`),

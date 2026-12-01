@@ -329,7 +329,8 @@ describe("WordsToCheck", () => {
       fireEvent.click(hear("Zarathustra"));
       expect(await within(sheet()!).findByText(expected)).toBeTruthy();
     };
-    it("429 says too many", () => refuse(new ApiFailure("x", 429), copy.words.tooMany));
+    it("429 says the studio's words, with the real wait", () => refuse(new ApiFailure("That's a lot of clips. Try again in 8 minutes.", 429), "That's a lot of clips. Try again in 8 minutes."));
+    it("429 with no words from the studio says too many", () => refuse(new ApiFailure("x", 429, false), copy.words.tooMany));
     it("a blocked clip says the first problem", () => {
       const message = "You've used this month's $0.25 for hearing words with paid readers.";
       return refuse(new Blocked([{ code: "clip_cap", message, blocking: true, fix: null }]), message);

@@ -34,7 +34,14 @@ CLIP_CAP_USD = 0.25  # what a guest may spend a calendar month hearing words wit
 INLINE_WAIT = 15.0  # seconds a request waits for its clip before answering 202
 CLIP_PREFIX = "Clip: "  # what a clip's ledger entry starts with
 MIN_CLIP_USD = 0.0001  # a paid clip is never free in the books: the provider's price rounds a word down to nothing
-TOO_MANY = "That's a lot of clips. Try again in a minute."
+AHEAD_STOP = 20  # a guest who has used this many of the RATE gets no more clips asked ahead: pressed ones keep room
+SKIPPED = {"clip_id": "", "state": "skipped"}  # a clip asked ahead that isn't asked: nothing is said to the person
+
+
+def too_many(seconds: int) -> str:
+    """The refusal of a clip past the limit, with the real wait."""
+    minutes = math.ceil(seconds / 60)
+    return f"That's a lot of clips. Try again in {'a minute' if minutes <= 1 else f'{minutes} minutes'}."
 USE_GONE = "That sentence isn't in the book any more."
 CLIP_CAP_REACHED = "You've used this month's $0.25 for hearing words with paid readers."
 clock = time.monotonic  # tests move it
@@ -188,30 +195,41 @@ def routes(ApiError, state) -> list[Route]:
     # ---- clips ------------------------------------------------------------------------------------------------------
     lane = state.lane
     book_lock = threading.RLock()  # held from a clip's submit until its bookkeeping is registered: its hooks wait
-    infos: dict[str, dict] = {}  # clip id -> {"rid": a held reservation or None, "limited": counts to the rate}
+    # clip id -> {"rid": a held reservation or None, "limited": when it counts to the rate: "start" (pressed), "play"
+    # (asked ahead: when its audio is fetched) or None (the owner's)}
+    infos: dict[str, dict] = {}
     cached: set[str] = set()  # clips that were already made: they ended without starting
+    unplayed: dict[str, str] = {}  # clip id -> person, for a clip asked ahead that is made and not played yet
     made: dict[str, list[float]] = {}  # person id -> when each of their rate-limited clips began
 
     def on_start(clip) -> None:
         with book_lock:
             info = infos.get(clip.id)
-            if info is not None and info["limited"]:
+            if info is not None and info["limited"] == "start":
                 made.setdefault(clip.pid, []).append(clock())
 
     def on_end(clip) -> None:
         with book_lock:
             info = infos.pop(clip.id, None)
-            if info is None:
-                cached.add(clip.id)  # a cached clip ends with no start: nothing was held, nothing is counted
+            if info is None or clip.cached:
+                cached.add(clip.id)  # a cached clip ends with no start: nothing is counted, a hold is let go
                 if len(cached) > 2000:
                     cached.intersection_update(c for c in list(cached) if lane.get(c) is not None)
-            elif info["rid"]:
-                if clip.state == "done":
-                    state.ledger.settle(info["rid"], max(clip.usd, MIN_CLIP_USD))
-                elif clip.usd > 0:  # failed after the provider made the audio: what it recorded was spent
-                    state.ledger.settle(info["rid"], clip.usd)
-                else:
+                if info is not None and info["rid"]:
                     state.ledger.release(info["rid"])
+            else:
+                if info["limited"] == "play" and clip.state == "done":
+                    unplayed[clip.id] = clip.pid  # counted when the person plays it
+                    if len(unplayed) > 2000:
+                        for c in [c for c in unplayed if lane.get(c) is None]:
+                            del unplayed[c]
+                if info["rid"]:
+                    if clip.state == "done":
+                        state.ledger.settle(info["rid"], max(clip.usd, MIN_CLIP_USD))
+                    elif clip.usd > 0:  # failed after the provider made the audio: what it recorded was spent
+                        state.ledger.settle(info["rid"], clip.usd)
+                    else:
+                        state.ledger.release(info["rid"])
         if clip.state == "done" and clip.as_written:
             words.mark_heard(state.data_dir, clip.book_id, clip.word)
 
@@ -239,6 +257,12 @@ def routes(ApiError, state) -> list[Route]:
             except OSError:
                 stamp = ""
         return opts, voice, stamp
+
+    def used(pid: str) -> int:
+        """The person's rate-limited clips in the window."""
+        now = clock()
+        with book_lock:
+            return sum(1 for t in made.get(pid, ()) if t > now - WINDOW)
 
     def wait_of(pid: str) -> int | None:
         """Whole seconds until the oldest rate-limited clip of this person leaves the window (None: not limited)."""
@@ -323,12 +347,15 @@ def routes(ApiError, state) -> list[Route]:
         except cliplane.NotReady:
             raise ApiError(preflight.ENGINE_NOT_INSTALLED if guest else preflight.ENGINE_NOT_INSTALLED_OWNER,
                            412) from None
-        rid, limited = None, False
+        rid, limited = None, None
         if prep.cached is None:
-            limited = guest  # a guest's clips on any reader count to the 30; the owner has no limit
-            retry = wait_of(person.id) if guest else None
-            if retry is not None:
-                return JSONResponse({"error": TOO_MANY}, status_code=429, headers={"Retry-After": str(retry)})
+            # a guest's clips on any reader count to the 30 (one asked ahead when it is played); the owner has no limit
+            limited = ("play" if req.ahead else "start") if guest else None
+            if req.ahead:
+                if guest and used(person.id) >= AHEAD_STOP:
+                    return JSONResponse(SKIPPED)
+            elif guest and (retry := wait_of(person.id)) is not None:
+                return JSONResponse({"error": too_many(retry)}, status_code=429, headers={"Retry-After": str(retry)})
             if not caps.local:
                 from folivox.tts import cost
 
@@ -346,8 +373,15 @@ def routes(ApiError, state) -> list[Route]:
         try:
             with book_lock:
                 clip = lane.submit(req, prep)
-                if clip.id not in cached:
+                if clip.cached or clip.id in infos:  # made before, or joined to the same clip: nothing new is held
+                    if rid:
+                        state.ledger.release(rid)
+                else:
                     infos[clip.id] = {"rid": rid, "limited": limited}
+        except cliplane.AheadSkipped:
+            if rid:
+                state.ledger.release(rid)
+            return JSONResponse(SKIPPED)
         except BaseException as e:
             if rid:
                 state.ledger.release(rid)
@@ -359,7 +393,7 @@ def routes(ApiError, state) -> list[Route]:
     def item(clip, person: Person) -> dict:
         out: dict = {"clip_id": clip.id, "state": clip.state}
         if clip.state == "done":
-            out.update(url=f"/api/v2/clips/{clip.id}/audio", cached=clip.id in cached)
+            out.update(url=f"/api/v2/clips/{clip.id}/audio", cached=clip.cached or clip.id in cached)
         elif clip.state == "error":
             out["error"] = clip.error or cliplane.FAILED  # always one of the lane's own strings, for everyone
         elif clip.state in ("waiting", "making"):
@@ -382,7 +416,8 @@ def routes(ApiError, state) -> list[Route]:
         clip = await asyncio.to_thread(start_clip, person, body)
         if isinstance(clip, JSONResponse):
             return clip
-        await asyncio.to_thread(clip.done.wait, INLINE_WAIT)
+        if body.get("ahead") is not True:  # one asked ahead is answered at once: no thread waits for it
+            await asyncio.to_thread(clip.done.wait, INLINE_WAIT)
         return JSONResponse(item(clip, person), status_code=200 if clip.done.is_set() else 202)
 
     async def get_clip(request: Request):
@@ -392,6 +427,9 @@ def routes(ApiError, state) -> list[Route]:
         clip = clip_of(request)
         if clip.state != "done":
             raise ApiError(v2_routes.NOT_READY, 409)
+        with book_lock:
+            if unplayed.pop(clip.id, None) is not None:  # a clip asked ahead counts when it is first played
+                made.setdefault(clip.pid, []).append(clock())
         if clip.path is None or not Path(clip.path).exists():
             raise ApiError("Not found", 404)
         return FileResponse(clip.path, media_type="audio/flac", headers={"Cache-Control": "private, max-age=86400"})

@@ -74,6 +74,30 @@ describe("InBookSheet", () => {
     expect(api.clip).toHaveBeenCalledTimes(3);
   });
 
+  it("▶ on a sentence still being made ahead joins that clip instead of cancelling it", async () => {
+    let n = 0;
+    const api = fake({
+      clip: vi.fn(async (b: ClipBody) => (b.ahead ? { clip_id: `e${++n}`, state: "making" as const } : DONE("e1"))),
+      clipState: vi.fn(async (id: string) => ({ clip_id: id, state: "making" as const })),
+    });
+    await sheet(api);
+    await waitFor(() => expect(api.clip).toHaveBeenCalledTimes(3));
+    fireEvent.click(within(dialog()).getByRole("button", { hidden: true, name: copy.words.inBook.hearSentence(1) }));
+    await waitFor(() => expect(document.querySelector("audio")?.getAttribute("src")).toBe("/api/v2/clips/e1/audio"));
+    expect(api.cancelClip).not.toHaveBeenCalledWith("e1");
+    expect(api.clip.mock.calls[3]![0]).toMatchObject({ use: USES.uses[0]!.id });
+    expect(api.clip.mock.calls[3]![0].ahead).toBeUndefined();
+  });
+
+  it("a clip asked ahead that the studio skips is no failure", async () => {
+    const api = fake({ clip: vi.fn(async (b: ClipBody) => (b.ahead ? { clip_id: "", state: "skipped" as const } : DONE("p1"))) });
+    await sheet(api);
+    await waitFor(() => expect(api.clip).toHaveBeenCalledTimes(3));
+    expect(dialog().textContent).not.toMatch(/Couldn|lot of clips/);
+    fireEvent.click(within(dialog()).getByRole("button", { hidden: true, name: copy.words.inBook.hearSentence(2) }));
+    await waitFor(() => expect(document.querySelector("audio")?.getAttribute("src")).toBe("/api/v2/clips/p1/audio"));
+  });
+
   it("As written comes first and always; the word alone plays as written at the top", async () => {
     const api = fake();
     await sheet(api);

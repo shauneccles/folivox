@@ -54,6 +54,7 @@ KEEP_CLIPS = 86_400.0  # seconds a finished clip's record is kept
 POLL = 0.25  # seconds between looks at a job that a waiting clip waits for
 HANDOFF_FOR = 30.0  # seconds a starting job gives the clips waiting then, so a stream of clips can't hold the queue
 RETRYABLE = (503, 429, 409)
+AHEAD_BATCH = 3  # clips a person may have asked ahead and waiting: one sheet's sentences
 CHILD_TARGET = "folivox.ui.cliplane:_child"  # "module:function" the PyTorch child runs (tests swap it)
 
 Route = Literal["cloud", "render_server", "own_server", "wait_other", "child"]
@@ -111,6 +112,7 @@ class Clip:
     error: str | None = None
     usd: float = 0.0
     created: float = 0.0
+    cached: bool = False  # it was made before: nothing was made for it, nothing is held or counted
     done: threading.Event = field(default_factory=threading.Event)
 
 
@@ -124,6 +126,10 @@ class _Item:
 
 class ClipError(RuntimeError):
     """A clip that cannot be made; the message is what the person reads."""
+
+
+class AheadSkipped(RuntimeError):
+    """A clip asked ahead that isn't asked: the person already has a sheet's batch waiting."""
 
 
 class NotReady(RuntimeError):
@@ -250,7 +256,7 @@ class ClipLane:
                     created=self._clock())
         self._forget()
         if prep.cached is not None:
-            clip.state, clip.path = "done", prep.cached
+            clip.state, clip.path, clip.cached = "done", prep.cached, True
             with self._cv:
                 self._clips[clip.id] = clip
             self._notify_end(clip)
@@ -262,23 +268,51 @@ class ClipLane:
             if self._closed:
                 raise ClipError(STOPPING)
             queue = self._queues.setdefault(req.pid, [])
-            if req.ahead:  # behind everything the person waits for
-                superseded = []
+            same = next((x for x in (*queue, self._making.get(req.pid)) if x is not None and x.prep.key == prep.key
+                         and x.clip.state in ("waiting", "making")), None)
+            if same is not None:  # the same clip, waiting or being made: joined, never made twice
+                superseded = self._promote_locked(same) if not req.ahead and same.req.ahead else []
+                joined = same.clip
+            elif req.ahead:  # behind everything the person waits for; one sheet's batch at a time
+                sheet = (req.book_id, req.word.lower())
+                if sum(1 for x in queue if x.req.ahead and (x.req.book_id, x.req.word.lower()) == sheet) \
+                        >= AHEAD_BATCH:
+                    raise AheadSkipped()
+                superseded = [self._cancel_locked(old) for old in queue[:]
+                              if old.req.ahead and (old.req.book_id, old.req.word.lower()) != sheet]
                 queue.append(item)
             else:  # in front of the clips asked ahead; an earlier pressed clip still waiting goes
                 superseded = [self._cancel_locked(old) for old in queue[:] if not old.req.ahead]
                 queue.insert(next((i for i, x in enumerate(queue) if x.req.ahead), len(queue)), item)
-            if req.pid not in self._people:
-                self._people.append(req.pid)
-            self._clips[clip.id] = clip
-            self._describe(item, r)
+            if same is not None:
+                if superseded or same.clip.state == "waiting":
+                    self._describe(same, r)
+                self._cv.notify_all()
+            else:
+                if req.pid not in self._people:
+                    self._people.append(req.pid)
+                self._clips[clip.id] = clip
+                self._describe(item, r)
+                joined = clip
             if self._worker is None:
                 self._worker = threading.Thread(target=self._run, daemon=True, name="folivox-clip-lane")
                 self._worker.start()
             self._cv.notify_all()
         for old in superseded:
             self._announce(old)
-        return clip
+        return joined
+
+    def _promote_locked(self, item: _Item) -> list[Clip]:
+        """A clip asked ahead that the person has now pressed: it is pressed from now on, in front of the clips asked
+        ahead, and an earlier pressed clip still waiting goes (call with the lock held; announce what it returns)."""
+        item.req = replace(item.req, ahead=False)
+        queue = self._queues.get(item.clip.pid, [])
+        if item not in queue:
+            return []
+        queue.remove(item)
+        superseded = [self._cancel_locked(old) for old in queue[:] if not old.req.ahead]
+        queue.insert(next((i for i, x in enumerate(queue) if x.req.ahead), len(queue)), item)
+        return superseded
 
     def get(self, clip_id: str) -> Clip | None:
         self._forget()
@@ -332,14 +366,15 @@ class ClipLane:
             return max(0, round(elapsed * (job.total_chars - job.done_chars) / job.done_chars))
         return None
 
-    def _ahead(self, pid: str) -> int:
+    def _ahead(self, pid: str, pressed: bool = False) -> int:
         """Other people's local clips that come first: those being made, and those of the people the round robin
-        reaches before this one."""
+        reaches before this one (for a pressed clip, not their clips asked ahead, which it goes before)."""
         n = len(self._people)
         start = (self._people.index(self._last) + 1) if self._last in self._people else 0
         order = [self._people[(start + i) % n] for i in range(n)]
         before = order[:order.index(pid)] if pid in order else order
-        queued = sum(1 for p in before for i in self._queues.get(p, ()) if not i.online)
+        queued = sum(1 for p in before for i in self._queues.get(p, ()) if not i.online
+                     and not (pressed and i.req.ahead))
         return queued + sum(1 for p, i in self._making.items() if p != pid and not i.online)
 
     def _describe(self, item: _Item, r: Route, queued: bool = True) -> None:
@@ -347,7 +382,7 @@ class ClipLane:
         t = self._timing(item.prep.family)
         reason: Reason | None
         seconds: float | None = None
-        ahead = self._ahead(item.clip.pid) if queued else 0
+        ahead = self._ahead(item.clip.pid, not item.req.ahead) if queued else 0
         if r == "wait_other":
             reason, seconds = "other_reader", self._remaining()
         elif r == "cloud":
@@ -411,6 +446,14 @@ class ClipLane:
 
     def _try(self, item: _Item) -> bool:
         """Make the clip if it can be made now; True when it was taken."""
+        hit = self.cache.get(item.prep.key)  # made meanwhile, for someone else or by a clip before it
+        if hit is not None:
+            with self._cv:
+                if item.clip.state != "waiting" or item not in self._queues.get(item.clip.pid, ()):
+                    return False
+                item.clip.cached = True
+            self._end(item, "done", path=hit)
+            return True
         if item.online:
             with self._cv:
                 if item.clip.state != "waiting" or self._closed:
