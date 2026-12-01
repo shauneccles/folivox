@@ -38,7 +38,7 @@
  "s1.pron.sub": "nevek és kitalált szavak, úgy olvasva, ahogy Ön szeretné",
  "s1.pron.help": "Soronként egy bejegyzés: <code>szó = hogyan kell olvasni</code>. Írja át a szót úgy, ahogy hangzik (<code>Kvothe = Quothe</code>). A végén álló <code>*</code> minden ragot megenged (<code>Tolkien* = Tolkeen</code>). A <code>#</code> jellel kezdődő sorok megjegyzések.",
  "s1.pron.forms": "A szó minden alakját adja meg külön (<code>Mirandel</code>, <code>Mirandels</code>): a hangsúly eltolódhat az alakok között. A <code>*</code> csak olyan neveknél használandó, amelyeknek a töve nem változik.",
- "s1.pron.stress": "Hangsúly: <code>+</code> a hangsúlyos magánhangzó előtt (<code>Mir+andel</code>) vagy <code>'</code> közvetlenül utána (<code>Mira'ndel</code>). Az orosz ugyanígy működik, és egy nagybetűt is elfogad. Ellenőrizze hallás után: a modell nem mindig követi.",
+ "s1.pron.stress": "Átírás: kisbetűvel, a szótagok között kötőjellel (<code>mir-an-del</code>), hangsúlyjelek nélkül. Ellenőrizze hallás után: a modell nem mindig követi.",
  "s1.pron.phon": "Csak a helyi motorhoz: fonémák perjelek között, utána átírás az online motoroknak (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Az online motorok figyelmen kívül hagyják a hangsúlyjeleket és a fonémákat.",
  "s1.pron.ph": "# szó = hogyan kell olvasni\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Bejegyzések: {n}",

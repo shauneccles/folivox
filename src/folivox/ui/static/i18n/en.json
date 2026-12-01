@@ -38,7 +38,7 @@
  "s1.pron.sub": "names and invented words, read your way",
  "s1.pron.help": "One entry per line: <code>word = how to read it</code>. Respell the word the way it sounds (<code>Kvothe = Quothe</code>). A <code>*</code> at the end keeps any ending (<code>Tolkien* = Tolkeen</code>). Lines starting with <code>#</code> are comments.",
  "s1.pron.forms": "Enter each form of a word yourself (<code>Mirandel</code>, <code>Mirandels</code>): the stress can move between forms. Use <code>*</code> only for names whose stem does not change.",
- "s1.pron.stress": "Stress: <code>+</code> before the stressed vowel (<code>Mir+andel</code>) or <code>'</code> right after it (<code>Mira'ndel</code>). Russian works the same way and also takes one capital letter. Check it by ear: the model does not always follow.",
+ "s1.pron.stress": "Respelling: lower case, with hyphens between the syllables (<code>mir-an-del</code>), and no stress marks. Check it by ear: the model does not always follow.",
  "s1.pron.phon": "Local engine only: phonemes between slashes, then a respelling for online engines (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Online engines ignore stress marks and phonemes.",
  "s1.pron.ph": "# word = how to read it\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Entries: {n}",

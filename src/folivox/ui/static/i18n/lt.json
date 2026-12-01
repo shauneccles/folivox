@@ -38,7 +38,7 @@
  "s1.pron.sub": "vardai ir išgalvoti žodžiai, skaitomi jūsų būdu",
  "s1.pron.help": "Vienas įrašas eilutėje: <code>žodis = kaip jį skaityti</code>. Perrašykite žodį taip, kaip jis skamba (<code>Kvothe = Quothe</code>). <code>*</code> pabaigoje išsaugo bet kokią galūnę (<code>Tolkien* = Tolkeen</code>). Eilutės, prasidedančios <code>#</code>, yra komentarai.",
  "s1.pron.forms": "Kiekvieną žodžio formą įveskite patys (<code>Mirandel</code>, <code>Mirandels</code>): kirtis tarp formų gali keistis. <code>*</code> naudokite tik vardams, kurių kamienas nesikeičia.",
- "s1.pron.stress": "Kirtis: <code>+</code> prieš kirčiuojamą balsį (<code>Mir+andel</code>) arba <code>'</code> iškart po jo (<code>Mira'ndel</code>). Rusų kalba veikia taip pat ir dar priima vieną didžiąją raidę. Patikrinkite ausimi: modelis ne visada paklūsta.",
+ "s1.pron.stress": "Tarimo rašyba: mažosiomis raidėmis, su brūkšneliais tarp skiemenų (<code>mir-an-del</code>) ir be kirčio ženklų. Patikrinkite ausimi: modelis ne visada paklūsta.",
  "s1.pron.phon": "Tik vietiniam varikliui: fonemos tarp pasvirųjų brūkšnių, tada perrašymas internetiniams varikliams (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Internetiniai varikliai kirčio ženklų ir fonemų nepaiso.",
  "s1.pron.ph": "# žodis = kaip jį skaityti\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Įrašų: {n}",

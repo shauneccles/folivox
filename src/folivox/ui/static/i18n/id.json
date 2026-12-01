@@ -38,7 +38,7 @@
  "s1.pron.sub": "nama dan kata rekaan, dibaca sesuai keinginan Anda",
  "s1.pron.help": "Satu entri per baris: <code>kata = cara membacanya</code>. Tulis ulang kata sesuai bunyinya (<code>Kvothe = Quothe</code>). Tanda <code>*</code> di akhir mempertahankan akhiran apa pun (<code>Tolkien* = Tolkeen</code>). Baris yang diawali <code>#</code> adalah komentar.",
  "s1.pron.forms": "Masukkan setiap bentuk kata sendiri (<code>Mirandel</code>, <code>Mirandels</code>): tekanan dapat berpindah antarbentuk. Gunakan <code>*</code> hanya untuk nama yang batang katanya tidak berubah.",
- "s1.pron.stress": "Tekanan: <code>+</code> sebelum vokal yang ditekankan (<code>Mir+andel</code>) atau <code>'</code> tepat setelahnya (<code>Mira'ndel</code>). Bahasa Rusia bekerja dengan cara yang sama dan juga menerima satu huruf kapital. Periksa dengan telinga: model tidak selalu mengikutinya.",
+ "s1.pron.stress": "Ejaan bunyi: huruf kecil, dengan tanda hubung di antara suku kata (<code>mir-an-del</code>), dan tanpa tanda tekanan. Periksa dengan telinga: model tidak selalu mengikutinya.",
  "s1.pron.phon": "Khusus mesin lokal: fonem di antara garis miring, lalu tulis ulang untuk mesin online (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Mesin online mengabaikan tanda tekanan dan fonem.",
  "s1.pron.ph": "# kata = cara membacanya\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Entri: {n}",

@@ -38,7 +38,7 @@
  "s1.pron.sub": "nume și cuvinte inventate, citite cum doriți",
  "s1.pron.help": "O intrare pe linie: <code>cuvânt = cum se citește</code>. Rescrieți cuvântul așa cum sună (<code>Kvothe = Quothe</code>). Un <code>*</code> la final păstrează orice terminație (<code>Tolkien* = Tolkeen</code>). Liniile care încep cu <code>#</code> sunt comentarii.",
  "s1.pron.forms": "Introduceți singur fiecare formă a unui cuvânt (<code>Mirandel</code>, <code>Mirandels</code>): accentul se poate muta între forme. Folosiți <code>*</code> doar pentru nume a căror rădăcină nu se schimbă.",
- "s1.pron.stress": "Accent: <code>+</code> înaintea vocalei accentuate (<code>Mir+andel</code>) sau <code>'</code> imediat după ea (<code>Mira'ndel</code>). Rusa funcționează la fel și acceptă și o literă mare. Verificați după ureche: modelul nu respectă mereu.",
+ "s1.pron.stress": "Transcriere: cu litere mici, cu cratime între silabe (<code>mir-an-del</code>) și fără semne de accent. Verificați după ureche: modelul nu respectă mereu.",
  "s1.pron.phon": "Doar pentru motorul local: foneme între bare oblice, apoi o rescriere pentru motoarele online (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Motoarele online ignoră semnele de accent și fonemele.",
  "s1.pron.ph": "# cuvânt = cum se citește\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Intrări: {n}",

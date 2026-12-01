@@ -38,7 +38,7 @@
  "s1.pron.sub": "navn og oppdiktede ord, lest på din måte",
  "s1.pron.help": "Én oppføring per linje: <code>ord = hvordan det leses</code>. Skriv ordet om slik det høres ut (<code>Kvothe = Quothe</code>). En <code>*</code> på slutten beholder alle endelser (<code>Tolkien* = Tolkeen</code>). Linjer som begynner med <code>#</code>, er kommentarer.",
  "s1.pron.forms": "Skriv inn hver form av et ord selv (<code>Mirandel</code>, <code>Mirandels</code>): trykket kan flytte seg mellom formene. Bruk <code>*</code> bare for navn der stammen ikke endres.",
- "s1.pron.stress": "Trykk: <code>+</code> foran den trykksterke vokalen (<code>Mir+andel</code>) eller <code>'</code> rett etter den (<code>Mira'ndel</code>). Russisk fungerer på samme måte og godtar også én stor bokstav. Sjekk med gehør: modellen følger ikke alltid.",
+ "s1.pron.stress": "Lydskrift: med små bokstaver, med bindestrek mellom stavelsene (<code>mir-an-del</code>) og uten trykkmerker. Sjekk med gehør: modellen følger ikke alltid.",
  "s1.pron.phon": "Bare lokal motor: fonemer mellom skråstreker, deretter en omskrivning for nettmotorer (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Nettmotorer ignorerer trykkmerker og fonemer.",
  "s1.pron.ph": "# ord = hvordan det leses\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Oppføringer: {n}",

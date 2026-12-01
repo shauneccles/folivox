@@ -38,7 +38,7 @@
  "s1.pron.sub": "人名和自造词，按你的方式朗读",
  "s1.pron.help": "每行一条：<code>词 = 怎么读</code>。按发音来写这个词（<code>Kvothe = Quothe</code>）。末尾的 <code>*</code> 会保留任意词尾（<code>Tolkien* = Tolkeen</code>）。以 <code>#</code> 开头的行是注释。",
  "s1.pron.forms": "请分别输入词的每种变形（<code>Mirandel</code>、<code>Mirandels</code>）：重音可能随词形移动。只对词干不变的名字使用 <code>*</code>。",
- "s1.pron.stress": "重音：在重读元音前加 <code>+</code>（<code>Mir+andel</code>），或在其后紧跟 <code>'</code>（<code>Mira'ndel</code>）。俄语的写法相同，还可让其中一个字母大写。请用耳朵检查：模型并不总是遵循。",
+ "s1.pron.stress": "读音拼写：用小写字母，音节之间用连字符（<code>mir-an-del</code>），不加重音符号。请用耳朵检查：模型并不总是遵循。",
  "s1.pron.phon": "仅限本地引擎：斜杠之间写音素，再写一个供在线引擎使用的拼写（<code>Kvothe = /K W OW1 TH/ | Quothe</code>）。在线引擎会忽略重音符号和音素。",
  "s1.pron.ph": "# 词 = 怎么读\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "条目：{n}",

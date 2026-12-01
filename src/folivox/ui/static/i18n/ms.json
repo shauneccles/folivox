@@ -38,7 +38,7 @@
  "s1.pron.sub": "nama dan perkataan rekaan, dibaca mengikut cara anda",
  "s1.pron.help": "Satu entri setiap baris: <code>perkataan = cara membacanya</code>. Eja semula perkataan mengikut bunyinya (<code>Kvothe = Quothe</code>). Tanda <code>*</code> di hujung mengekalkan sebarang akhiran (<code>Tolkien* = Tolkeen</code>). Baris yang bermula dengan <code>#</code> ialah ulasan.",
  "s1.pron.forms": "Masukkan sendiri setiap bentuk perkataan (<code>Mirandel</code>, <code>Mirandels</code>): tekanan boleh berubah antara bentuk. Gunakan <code>*</code> hanya untuk nama yang batangnya tidak berubah.",
- "s1.pron.stress": "Tekanan: <code>+</code> sebelum vokal bertekanan (<code>Mir+andel</code>) atau <code>'</code> tepat selepasnya (<code>Mira'ndel</code>). Bahasa Rusia berfungsi sama dan juga menerima satu huruf besar. Semak dengan telinga: model tidak sentiasa mengikutinya.",
+ "s1.pron.stress": "Ejaan sebutan: huruf kecil, dengan sempang antara suku kata (<code>mir-an-del</code>), dan tanpa tanda tekanan. Semak dengan telinga: model tidak sentiasa mengikutinya.",
  "s1.pron.phon": "Enjin setempat sahaja: fonem di antara garis condong, kemudian ejaan semula untuk enjin dalam talian (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Enjin dalam talian mengabaikan tanda tekanan dan fonem.",
  "s1.pron.ph": "# perkataan = cara membacanya\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Entri: {n}",

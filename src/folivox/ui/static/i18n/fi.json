@@ -38,7 +38,7 @@
  "s1.pron.sub": "nimet ja keksityt sanat luettuna oman mielesi mukaan",
  "s1.pron.help": "Yksi merkintä riviä kohti: <code>sana = miten se luetaan</code>. Kirjoita sana niin kuin se kuulostaa (<code>Kvothe = Quothe</code>). Loppuun lisätty <code>*</code> sallii mitkä tahansa päätteet (<code>Tolkien* = Tolkeen</code>). Rivit, jotka alkavat merkillä <code>#</code>, ovat kommentteja.",
  "s1.pron.forms": "Kirjoita sanan jokainen muoto itse (<code>Mirandel</code>, <code>Mirandels</code>): painotus voi vaihdella muotojen välillä. Käytä <code>*</code>-merkkiä vain nimille, joiden vartalo ei muutu.",
- "s1.pron.stress": "Painotus: <code>+</code> painollisen vokaalin edessä (<code>Mir+andel</code>) tai <code>'</code> heti sen jälkeen (<code>Mira'ndel</code>). Venäjällä toimii samoin, ja siinä voi käyttää myös yhtä isoa kirjainta. Tarkista korvakuulolta: malli ei aina noudata merkintöjä.",
+ "s1.pron.stress": "Ääntämisasu: pienillä kirjaimilla, tavujen välissä yhdysmerkit (<code>mir-an-del</code>) eikä painomerkkejä. Tarkista korvakuulolta: malli ei aina noudata sitä.",
  "s1.pron.phon": "Vain paikallinen moottori: foneemit vinoviivojen välissä ja sen jälkeen kirjoitusasu verkkomoottoreille (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Verkkomoottorit ohittavat painotusmerkit ja foneemit.",
  "s1.pron.ph": "# sana = miten se luetaan\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Merkintöjä: {n}",

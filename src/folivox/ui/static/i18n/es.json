@@ -38,7 +38,7 @@
  "s1.pron.sub": "nombres y palabras inventadas, leídas a tu manera",
  "s1.pron.help": "Una entrada por línea: <code>palabra = cómo leerla</code>. Escribe la palabra como suena (<code>Kvothe = Quothe</code>). Un <code>*</code> al final conserva cualquier terminación (<code>Tolkien* = Tolkeen</code>). Las líneas que empiezan por <code>#</code> son comentarios.",
  "s1.pron.forms": "Escribe cada forma de una palabra por separado (<code>Mirandel</code>, <code>Mirandels</code>): el acento puede cambiar de una forma a otra. Usa <code>*</code> solo en nombres cuya raíz no cambia.",
- "s1.pron.stress": "Acento: <code>+</code> antes de la vocal tónica (<code>Mir+andel</code>) o <code>'</code> justo después (<code>Mira'ndel</code>). En ruso funciona igual y además admite una sola mayúscula. Compruébalo de oído: el modelo no siempre lo sigue.",
+ "s1.pron.stress": "Transcripción: en minúsculas, con guiones entre las sílabas (<code>mir-an-del</code>) y sin marcas de acento. Compruébalo de oído: el modelo no siempre la sigue.",
  "s1.pron.phon": "Solo motor local: fonemas entre barras y, después, una grafía para los motores en línea (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Los motores en línea ignoran los acentos y los fonemas.",
  "s1.pron.ph": "# palabra = cómo leerla\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Entradas: {n}",

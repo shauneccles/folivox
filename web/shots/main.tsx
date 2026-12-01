@@ -42,13 +42,13 @@ const job = (done: number, total: number) => ({ id: "j", kind: "render", book_id
 
 const PLACES: Place[] = [
   { kind: "name", key: "aaaaaaaaaaaaaaaa", chapter: 1, minute: 4, before: "Then ", word: "Telemachus",
-    after: " rose from his seat, for he was eager to speak, and stood in the middle of the assembly.", say: "tel-EM-a-kus",
+    after: " rose from his seat, for he was eager to speak, and stood in the middle of the assembly.", say: "tel-em-a-kus",
     heard: null, book_word: null, tries: 1, gone: false, parts: 14 },
   { kind: "word", key: "bbbbbbbbbbbbbbbb", chapter: 1, minute: 11, before: "The house stood high on the ", word: "hill",
     after: " above the harbour, where the ships lay at anchor.", say: "", heard: "hall", book_word: "hill", tries: 3, gone: false },
 ];
 const remake = (over: Partial<Remake>): Remake => ({
-  id: "r1", word: "Telemachus", say: "tel-EM-uh-kus", before: "tel-EM-a-kus", state: "soon", book_id: "b1", scope: "yours",
+  id: "r1", word: "Telemachus", say: "tel-em-uh-kus", before: "tel-em-a-kus", state: "soon", book_id: "b1", scope: "yours",
   books: [{ title: "The Odyssey · Book I", parts: 14, entry_id: "e1" }], due: NOW + 7, settle: 10, usd: null,
   reader: "CosyVoice 3", done: 0, total: 14, position: null, again: false, set_aside: 0, entries: [], ...over,
 });
@@ -84,10 +84,10 @@ function Page({ children, me = GUEST, title }: { children: ReactNode; me?: Me; t
 }
 
 const WORDS: WordItem[] = [
-  { word: "Telemachus", count: 14, say: "tel-EM-a-kus", from: "yours", heard: true,
+  { word: "Telemachus", count: 14, say: "tel-em-a-kus", from: "yours", heard: true,
     listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "The Odyssey · Book I" },
       { job: "j1", key: "k2", chapter: 2, fragment: 9, score: -1.2, entry: "e1", title: "The Odyssey · Book I" }] },
-  { word: "Penelope", count: 9, say: "pen-EL-oh-pee", from: "yours", heard: true },
+  { word: "Penelope", count: 9, say: "pen-el-oh-pee", from: "yours", heard: true },
   { word: "Eurycleia", count: 3, say: "", from: null, heard: false },
 ];
 
@@ -105,9 +105,9 @@ const scenes: Record<string, () => ReactNode> = {
       entry({ id: "e1", listen: 2 }),
       entry({ id: "t", label: "Through the Looking-Glass", created: NOW - 7200 }),
       entry({ id: "t2", label: "Through the Looking-Glass", state: "running", job_id: "j3", job: job(40, 100), remake_of: "t",
-        remake: { word: "Jabberwock", say: "JAB-er-wok", parts: 6 } }),
+        remake: { word: "Jabberwock", say: "jab-er-wok", parts: 6 } }),
     ];
-    remakeStore.set([remake({ id: "r2", word: "Jabberwock", say: "JAB-er-wok", state: "running", done: 2, total: 6, entries: ["t2"],
+    remakeStore.set([remake({ id: "r2", word: "Jabberwock", say: "jab-er-wok", state: "running", done: 2, total: 6, entries: ["t2"],
       books: [{ title: "Through the Looking-Glass", parts: 6, entry_id: "t" }] })]);
     return (
       <ApiProvider api={api({ jobs: async () => entries })}>
@@ -131,7 +131,7 @@ const scenes: Record<string, () => ReactNode> = {
   },
   // Words to check: the Listen pill on a flagged name, a re-make strip under a respelled one
   words: () => {
-    remakeStore.set([remake({ id: "r3", word: "Penelope", say: "pen-EL-oh-pee", state: "running", done: 4, total: 9, entries: ["x"],
+    remakeStore.set([remake({ id: "r3", word: "Penelope", say: "pen-el-oh-pee", state: "running", done: 4, total: 9, entries: ["x"],
       books: [{ title: "The Odyssey · Book I", parts: 9, entry_id: "e1" }] })]);
     return (
       <ApiProvider api={api({ words: async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0, person: { id: "g1", name: "Gina" } }) })}>

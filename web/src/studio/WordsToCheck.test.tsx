@@ -152,11 +152,12 @@ describe("WordsToCheck", () => {
     }
   });
 
-  it("the Say box shows a mixed-case example as its placeholder, never capitals", async () => {
+  it("the Say box and the capitals note teach the house style: lower case, hyphens, no stress marks", async () => {
     await open(fake());
-    const shown = box("Zarathustra").placeholder;
-    expect(shown).toContain("Zarathoostra");
-    expect(shown).not.toMatch(/[A-Z]{2}/);
+    for (const shown of [box("Zarathustra").placeholder, copy.words.capsNote]) {
+      const example = shown.match(/e\.g\. (\S+?)\.?$/)?.[1] ?? "";
+      expect(example, shown).toMatch(/^[a-z]+(-[a-z]+)+$/);
+    }
   });
 
   it("a book switch shows the new book's respelling, and its blur saves against the new book", async () => {
@@ -374,7 +375,7 @@ describe("WordsToCheck", () => {
     const view = await open(api, {}, 16);
     fireEvent.change(screen.getByLabelText(copy.words.add), { target: { value: "Steiner" } });
     enter(screen.getByLabelText(copy.words.add));
-    type("Steiner", "STY-ner");
+    type("Steiner", "sty-ner");
     fireEvent.blur(box("Steiner"));
     await waitFor(() => expect(api.putWord).toHaveBeenCalled());
     expect(await screen.findByRole("button", { name: copy.words.headingCount(17) })).toBeTruthy();
@@ -476,7 +477,7 @@ describe("WordsToCheck", () => {
       const api = fake();
       await open(api);
       expect(screen.queryByText(copy.words.capsNote)).toBeNull();
-      type("Zarathustra", "ZAH-rah-thoos-trah");
+      type("Zarathustra", "ZAH-rah-thoos-trah"); // what a person typed is kept as typed
       expect(within(row("Zarathustra")).getByText(copy.words.capsNote)).toBeTruthy();
       enter(box("Zarathustra"));
       await waitFor(() => expect(api.putWord).toHaveBeenCalledWith("b1", "Zarathustra", "ZAH-rah-thoos-trah", "yours"));

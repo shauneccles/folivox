@@ -38,7 +38,7 @@
  "s1.pron.sub": "vārdi un izdomāti vārdi, lasīti pēc jūsu ieskatiem",
  "s1.pron.help": "Viens ieraksts katrā rindā: <code>vārds = kā to lasīt</code>. Pārrakstiet vārdu tā, kā tas skan (<code>Kvothe = Quothe</code>). <code>*</code> beigās saglabā jebkuru galotni (<code>Tolkien* = Tolkeen</code>). Rindas, kas sākas ar <code>#</code>, ir komentāri.",
  "s1.pron.forms": "Ievadiet katru vārda formu atsevišķi (<code>Mirandel</code>, <code>Mirandels</code>): uzsvars starp formām var mainīties. Izmantojiet <code>*</code> tikai vārdiem, kuru celms nemainās.",
- "s1.pron.stress": "Uzsvars: <code>+</code> pirms uzsvērtā patskaņa (<code>Mir+andel</code>) vai <code>'</code> uzreiz pēc tā (<code>Mira'ndel</code>). Krievu valodā tas darbojas tāpat, un tur var arī izmantot vienu lielo burtu. Pārbaudiet ar ausi: modelis ne vienmēr tam seko.",
+ "s1.pron.stress": "Izrunas pieraksts: ar mazajiem burtiem, ar defisēm starp zilbēm (<code>mir-an-del</code>) un bez uzsvara zīmēm. Pārbaudiet ar ausi: modelis ne vienmēr tam seko.",
  "s1.pron.phon": "Tikai lokālajam dzinējam: fonēmas starp slīpsvītrām, pēc tam pārraksts tiešsaistes dzinējiem (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Tiešsaistes dzinēji ignorē uzsvara zīmes un fonēmas.",
  "s1.pron.ph": "# vārds = kā to lasīt\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Ieraksti: {n}",

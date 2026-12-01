@@ -38,7 +38,7 @@
  "s1.pron.sub": "名前や造語を、思い通りに読ませる",
  "s1.pron.help": "1行に1項目：<code>単語 = 読み方</code>。聞こえるとおりに綴ってください（<code>Kvothe = Quothe</code>）。末尾の <code>*</code> は任意の語尾を残します（<code>Tolkien* = Tolkeen</code>）。<code>#</code> で始まる行はコメントです。",
  "s1.pron.forms": "単語の各活用形は個別に入力してください（<code>Mirandel</code>、<code>Mirandels</code>）：形によってアクセントが移ることがあります。<code>*</code> は語幹が変わらない名前にだけ使います。",
- "s1.pron.stress": "アクセント：強勢母音の前に <code>+</code>（<code>Mir+andel</code>）、または直後に <code>'</code>（<code>Mira'ndel</code>）。ロシア語も同じで、1文字だけ大文字にする方法も使えます。耳で確認してください：モデルが常に従うとは限りません。",
+ "s1.pron.stress": "読み方の綴り：小文字で、音節の間をハイフンでつなぎ（<code>mir-an-del</code>）、アクセント記号は付けません。耳で確かめてください：モデルが必ず従うとは限りません。",
  "s1.pron.phon": "ローカルエンジン専用：スラッシュで囲んだ音素、続けてオンラインエンジン用の綴り（<code>Kvothe = /K W OW1 TH/ | Quothe</code>）。オンラインエンジンはアクセント記号と音素を無視します。",
  "s1.pron.ph": "# 単語 = 読み方\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "項目数：{n}",

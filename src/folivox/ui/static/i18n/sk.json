@@ -38,7 +38,7 @@
  "s1.pron.sub": "mená a vymyslené slová, čítané po vašom",
  "s1.pron.help": "Jeden záznam na riadok: <code>slovo = ako sa číta</code>. Slovo zapíšte tak, ako znie (<code>Kvothe = Quothe</code>). <code>*</code> na konci zachová akúkoľvek koncovku (<code>Tolkien* = Tolkeen</code>). Riadky začínajúce <code>#</code> sú komentáre.",
  "s1.pron.forms": "Každý tvar slova zadajte zvlášť (<code>Mirandel</code>, <code>Mirandels</code>): prízvuk sa medzi tvarmi môže presúvať. <code>*</code> použite len pri menách, ktorých kmeň sa nemení.",
- "s1.pron.stress": "Prízvuk: <code>+</code> pred prízvučnou samohláskou (<code>Mir+andel</code>) alebo <code>'</code> hneď za ňou (<code>Mira'ndel</code>). V ruštine to funguje rovnako a navyše sa používa jedno veľké písmeno. Skontrolujte to sluchom: model sa ním vždy neriadi.",
+ "s1.pron.stress": "Prepis: malými písmenami, so spojovníkmi medzi slabikami (<code>mir-an-del</code>) a bez značiek prízvuku. Overte si to posluchom: model sa ním nie vždy riadi.",
  "s1.pron.phon": "Iba lokálny engine: fonémy medzi lomkami, potom zápis pre online enginy (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Online enginy prízvuk a fonémy ignorujú.",
  "s1.pron.ph": "# slovo = ako sa číta\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Záznamy: {n}",

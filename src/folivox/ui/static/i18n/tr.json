@@ -38,7 +38,7 @@
  "s1.pron.sub": "adlar ve uydurma sözcükler, sizin istediğiniz gibi okunur",
  "s1.pron.help": "Her satıra bir kayıt: <code>sözcük = nasıl okunacağı</code>. Sözcüğü duyulduğu gibi yazın (<code>Kvothe = Quothe</code>). Sonuna eklenen <code>*</code> her eki kabul eder (<code>Tolkien* = Tolkeen</code>). <code>#</code> ile başlayan satırlar yorumdur.",
  "s1.pron.forms": "Bir sözcüğün her biçimini kendiniz girin (<code>Mirandel</code>, <code>Mirandels</code>): vurgu biçimler arasında kayabilir. <code>*</code> işaretini yalnızca kökü değişmeyen adlarda kullanın.",
- "s1.pron.stress": "Vurgu: vurgulu ünlüden önce <code>+</code> (<code>Mir+andel</code>) ya da hemen sonra <code>'</code> (<code>Mira'ndel</code>). Rusça da aynı şekilde çalışır, ayrıca tek bir büyük harf de kabul eder. Kulakla kontrol edin: model her zaman uymaz.",
+ "s1.pron.stress": "Okunuş yazımı: küçük harflerle, heceler arasında kısa çizgiyle (<code>mir-an-del</code>) ve vurgu işareti olmadan. Kulakla kontrol edin: model her zaman uymaz.",
  "s1.pron.phon": "Yalnızca yerel motor: eğik çizgiler arasında fonemler, ardından çevrimiçi motorlar için bir yazım (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Çevrimiçi motorlar vurgu işaretlerini ve fonemleri yok sayar.",
  "s1.pron.ph": "# sözcük = nasıl okunacağı\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Kayıt: {n}",

@@ -138,7 +138,7 @@ def test_a_save_queues_after_ten_quiet_seconds(studio, clock):  # noqa: F811
     ann, _ = studio.guest()
     eid, _ = made(studio, ann)
     bid = studio.ui.queue.get(eid).book_id
-    pending = respell(ann, bid, "tel-EM-uh-kus")
+    pending = respell(ann, bid, "tel-em-uh-kus")
     assert pending["state"] == "soon" and pending["due"] == clock.now + remake.SETTLE_SECONDS
     assert pending["books"] == [{"title": "Tale", "parts": 2, "entry_id": eid, "book_id": bid}]
     clock.now += 9
@@ -147,7 +147,7 @@ def test_a_save_queues_after_ten_quiet_seconds(studio, clock):  # noqa: F811
     clock.now += 1
     studio.ui.remakes.tick()
     [new] = remakes_of(studio, eid)
-    assert new.payload["remake"] == {"word": "Telemachus", "say": "tel-EM-uh-kus", "parts": 2}
+    assert new.payload["remake"] == {"word": "Telemachus", "say": "tel-em-uh-kus", "parts": 2}
     assert new.payload["chapters"] == studio.ui.queue.get(eid).payload["chapters"]
     until(lambda: strip(ann, pending["id"])["state"] == "done")
     assert remakes_of(studio, eid) == []  # done: the book keeps one row
@@ -158,7 +158,7 @@ def test_three_saves_within_the_settle_make_one_remake(studio, clock):  # noqa: 
     eid, _ = made(studio, ann)
     bid = studio.ui.queue.get(eid).book_id
     studio.renders.go.clear()
-    for say in ("tel-EM-ah-kus", "tel-EM-uh-kus", "tel-uh-MAH-kus"):
+    for say in ("tel-em-ah-kus", "tel-em-uh-kus", "tel-uh-mah-kus"):
         last = respell(ann, bid, say)
         clock.now += 3
     assert [r["id"] for r in ann.get("/api/v2/remakes").json()["remakes"]] == [last["id"]]
@@ -166,7 +166,7 @@ def test_three_saves_within_the_settle_make_one_remake(studio, clock):  # noqa: 
     clock.now += remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     [new] = remakes_of(studio, eid)
-    assert new.payload["remake"]["say"] == "tel-uh-MAH-kus"
+    assert new.payload["remake"]["say"] == "tel-uh-mah-kus"
     studio.renders.go.set()
 
 
@@ -175,19 +175,19 @@ def test_a_second_edit_supersedes_the_running_remake(studio, clock):  # noqa: F8
     eid, keys = made(studio, ann)
     bid = studio.ui.queue.get(eid).book_id
     studio.renders.go.clear()
-    first = respell(ann, bid, "tel-EM-uh-kus")
+    first = respell(ann, bid, "tel-em-uh-kus")
     clock.now += remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     [running] = remakes_of(studio, eid)
     until(lambda: strip(ann, first["id"])["state"] == "running")
-    second = respell(ann, bid, "tel-uh-MAH-kus")
+    second = respell(ann, bid, "tel-uh-mah-kus")
     assert second["again"] is True and second["state"] == "soon"
     until(lambda: studio.ui.queue.get(running.id) is None)  # stopped at the next part, and gone from the list
     assert [r["id"] for r in ann.get("/api/v2/remakes").json()["remakes"]] == [second["id"]]
     clock.now += remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     [new] = remakes_of(studio, eid)
-    assert new.payload["remake"]["say"] == "tel-uh-MAH-kus"
+    assert new.payload["remake"]["say"] == "tel-uh-mah-kus"
     j = Journal(studio.ui.queue.get(eid).payload["work_dir"])
     try:
         assert all(j.is_done(k) for k in keys.values())  # the earlier takes are set aside, not lost
@@ -201,18 +201,18 @@ def test_undo_puts_the_old_respelling_back_and_queues_nothing(studio, clock):  #
     ann, ann_p = studio.guest()
     eid, _ = made(studio, ann)
     bid = studio.ui.queue.get(eid).book_id
-    respell(ann, bid, "tel-EM-ah-kus")
+    respell(ann, bid, "tel-em-ah-kus")
     clock.now += remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     until(lambda: remakes_of(studio, eid) == [])
-    pending = respell(ann, bid, "tel-uh-MAH-kus")
-    assert pending["before"] == "tel-EM-ah-kus"
+    pending = respell(ann, bid, "tel-uh-mah-kus")
+    assert pending["before"] == "tel-em-ah-kus"
     assert ann.post(f"/api/v2/remakes/{pending['id']}/undo").status_code == 200
     clock.now += 2 * remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     assert remakes_of(studio, eid) == []
     words = ann.get(f"/api/v2/books/{bid}/words?engine=cosyvoice3").json()["words"]
-    assert next(w for w in words if w["word"] == "Telemachus")["say"] == "tel-EM-ah-kus"
+    assert next(w for w in words if w["word"] == "Telemachus")["say"] == "tel-em-ah-kus"
 
 
 def test_cancel_leaves_the_book_as_it_was(studio, clock):  # noqa: F811
@@ -224,7 +224,7 @@ def test_cancel_leaves_the_book_as_it_was(studio, clock):  # noqa: F811
     out = dict(studio.ui.queue.get(eid).payload["output"])
     before = Path(out["path"]).read_bytes()
     studio.renders.go.clear()
-    pending = respell(ann, bid, "tel-EM-uh-kus")
+    pending = respell(ann, bid, "tel-em-uh-kus")
     clock.now += remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     until(lambda: strip(ann, pending["id"])["state"] == "running")
@@ -233,7 +233,7 @@ def test_cancel_leaves_the_book_as_it_was(studio, clock):  # noqa: F811
     assert remakes_of(studio, eid) == []
     assert studio.ui.queue.get(eid).payload["output"] == out and Path(out["path"]).read_bytes() == before
     words = ann.get(f"/api/v2/books/{bid}/words?engine=cosyvoice3").json()["words"]
-    assert next(w for w in words if w["word"] == "Telemachus")["say"] == "tel-EM-uh-kus"
+    assert next(w for w in words if w["word"] == "Telemachus")["say"] == "tel-em-uh-kus"
     studio.renders.go.set()
     assert ann.post(f"/api/v2/remakes/{pending['id']}/confirm").status_code == 200  # Try again
     until(lambda: strip(ann, pending["id"])["state"] == "done")
@@ -243,7 +243,7 @@ def test_done_replaces_the_download(studio, clock):  # noqa: F811
     ann, _ = studio.guest()
     eid, _ = made(studio, ann)
     bid = studio.ui.queue.get(eid).book_id
-    pending = respell(ann, bid, "tel-EM-uh-kus")
+    pending = respell(ann, bid, "tel-em-uh-kus")
     clock.now += remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     [new] = remakes_of(studio, eid)
@@ -259,7 +259,7 @@ def test_a_paid_reader_asks_first(studio, clock):  # noqa: F811
     ann, ann_p = studio.guest(engines=["cosyvoice3", "openai"], allowance_usd=5.0)
     eid, _ = made(studio, ann, **paid())
     bid = studio.ui.queue.get(eid).book_id
-    pending = respell(ann, bid, "tel-EM-uh-kus")
+    pending = respell(ann, bid, "tel-em-uh-kus")
     assert pending["state"] == "ask" and pending["usd"] > 0 and pending["reader"]
     clock.now += 2 * remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
@@ -281,7 +281,7 @@ def test_route_matrix_remakes(studio, clock, method, suffix):  # noqa: F811
     ann, _ = studio.guest()
     bob, _ = studio.guest("Bob")
     eid, _ = made(studio, ann)
-    pending = respell(ann, studio.ui.queue.get(eid).book_id, "tel-EM-uh-kus")
+    pending = respell(ann, studio.ui.queue.get(eid).book_id, "tel-em-uh-kus")
     assert bob.request(method, f"/api/v2/remakes/{pending['id']}{suffix}").status_code == 404
     assert bob.get("/api/v2/remakes").json() == {"remakes": []}
     assert ann.request(method, f"/api/v2/remakes/nope{suffix}").status_code == 404
@@ -290,7 +290,7 @@ def test_route_matrix_remakes(studio, clock, method, suffix):  # noqa: F811
 def test_a_word_no_book_reads_queues_nothing(studio, clock):  # noqa: F811
     ann, _ = studio.guest()
     eid, _ = made(studio, ann)
-    assert respell(ann, studio.ui.queue.get(eid).book_id, "AR-gos", word="Argos") is None
+    assert respell(ann, studio.ui.queue.get(eid).book_id, "ar-gos", word="Argos") is None
 
 
 # ---- the 2026-12-02 review ----------------------------------------------------------------------------------------

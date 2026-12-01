@@ -38,7 +38,7 @@
  "s1.pron.sub": "tên riêng và từ tự đặt, đọc theo ý bạn",
  "s1.pron.help": "Mỗi dòng một mục: <code>từ = cách đọc</code>. Viết lại từ theo đúng âm thanh của nó (<code>Kvothe = Quothe</code>). Dấu <code>*</code> ở cuối giữ nguyên mọi phần đuôi (<code>Tolkien* = Tolkeen</code>). Các dòng bắt đầu bằng <code>#</code> là chú thích.",
  "s1.pron.forms": "Hãy tự nhập từng dạng của một từ (<code>Mirandel</code>, <code>Mirandels</code>): trọng âm có thể thay đổi giữa các dạng. Chỉ dùng <code>*</code> cho những tên có phần gốc không đổi.",
- "s1.pron.stress": "Trọng âm: <code>+</code> đặt trước nguyên âm được nhấn (<code>Mir+andel</code>) hoặc <code>'</code> ngay sau nó (<code>Mira'ndel</code>). Tiếng Nga cũng làm như vậy và còn nhận một chữ cái viết hoa. Hãy nghe thử: mô hình không phải lúc nào cũng làm theo.",
+ "s1.pron.stress": "Cách viết theo âm: chữ thường, có gạch nối giữa các âm tiết (<code>mir-an-del</code>) và không có dấu trọng âm. Hãy nghe thử: mô hình không phải lúc nào cũng làm theo.",
  "s1.pron.phon": "Chỉ với công cụ cục bộ: âm vị đặt giữa hai dấu gạch chéo, sau đó là cách viết lại cho các công cụ trực tuyến (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Công cụ trực tuyến bỏ qua dấu trọng âm và âm vị.",
  "s1.pron.ph": "# từ = cách đọc\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Số mục: {n}",

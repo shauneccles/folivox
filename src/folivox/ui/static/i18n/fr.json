@@ -38,7 +38,7 @@
  "s1.pron.sub": "noms et mots inventés, lus à votre façon",
  "s1.pron.help": "Une entrée par ligne : <code>mot = comment le lire</code>. Écrivez le mot comme il sonne (<code>Kvothe = Quothe</code>). Un <code>*</code> à la fin conserve toute terminaison (<code>Tolkien* = Tolkeen</code>). Les lignes commençant par <code>#</code> sont des commentaires.",
  "s1.pron.forms": "Saisissez chaque forme d'un mot séparément (<code>Mirandel</code>, <code>Mirandels</code>) : l'accent peut se déplacer d'une forme à l'autre. N'utilisez <code>*</code> que pour les noms dont le radical ne change pas.",
- "s1.pron.stress": "Accent : <code>+</code> avant la voyelle accentuée (<code>Mir+andel</code>) ou <code>'</code> juste après (<code>Mira'ndel</code>). En russe, c'est pareil, et une seule majuscule est aussi acceptée. Vérifiez à l'oreille : le modèle ne suit pas toujours.",
+ "s1.pron.stress": "Transcription : en minuscules, avec des tirets entre les syllabes (<code>mir-an-del</code>) et sans marque d'accent. Vérifiez à l'oreille : le modèle ne la suit pas toujours.",
  "s1.pron.phon": "Moteur local uniquement : phonèmes entre barres obliques, puis une graphie pour les moteurs en ligne (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Les moteurs en ligne ignorent les accents et les phonèmes.",
  "s1.pron.ph": "# mot = comment le lire\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Entrées : {n}",

@@ -38,7 +38,7 @@
  "s1.pron.sub": "emra dhe fjalë të shpikura, të lexuara sipas dëshirës suaj",
  "s1.pron.help": "Një hyrje për rresht: <code>fjala = si lexohet</code>. Rishkruajeni fjalën ashtu siç tingëllon (<code>Kvothe = Quothe</code>). Një <code>*</code> në fund ruan çdo mbaresë (<code>Tolkien* = Tolkeen</code>). Rreshtat që nisin me <code>#</code> janë komente.",
  "s1.pron.forms": "Shkruajini vetë të gjitha format e një fjale (<code>Mirandel</code>, <code>Mirandels</code>): theksi mund të lëvizë midis formave. Përdorni <code>*</code> vetëm për emra që nuk ndryshojnë rrënjën.",
- "s1.pron.stress": "Theksi: <code>+</code> para zanores së theksuar (<code>Mir+andel</code>) ose <code>'</code> menjëherë pas saj (<code>Mira'ndel</code>). Rusishtja funksionon njësoj dhe pranon edhe një shkronjë të madhe. Kontrolloni me vesh: modeli nuk e ndjek gjithmonë.",
+ "s1.pron.stress": "Shqiptimi: me shkronja të vogla, me viza ndarëse midis rrokjeve (<code>mir-an-del</code>) dhe pa shenja theksi. Kontrolloni me vesh: modeli nuk e ndjek gjithmonë.",
  "s1.pron.phon": "Vetëm motori lokal: fonema midis vijave të pjerrëta, pastaj një rishkrim për motorët në internet (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Motorët në internet i shpërfillin shenjat e theksit dhe fonemat.",
  "s1.pron.ph": "# fjala = si lexohet\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
  "s1.pron.count": "Hyrje: {n}",
