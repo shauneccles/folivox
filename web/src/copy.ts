@@ -15,6 +15,11 @@ function ordinal(n: number): string {
   return `${n}${end}`;
 }
 
+/** A price: cents under a dollar ("1¢", never "0¢" for something that costs), else dollars ("$1.20"). */
+export function price(usd: number): string {
+  return usd < 1 ? `${Math.max(1, Math.ceil(Math.round(usd * 1e6) / 1e4))}¢` : `$${usd.toFixed(2)}`;
+}
+
 export const copy = {
   title: "Folivox",
   tagline: "Turn a book into an audiobook.",
@@ -396,6 +401,17 @@ export const copy = {
     hearWithout: "Hear it without",
     stop: "Stop",
     failed: "That didn't work. Try again.",
+    suggestModel: (label: string) => `Suggest with ${label}`,
+    modelLine: (label: string, price: string, left: string | null) =>
+      `${label.split(" ")[0]} reads this chapter's lines of speech, as your book's markup does. About ${price} for this chapter${left ? `, within the markup spending cap (${left} left)` : ""}.`,
+    modelLineFree: (label: string) => `${label.split(" ")[0]} reads this chapter's lines of speech on this computer, as your book's markup does. Free.`,
+    modelLineUnpriced: (label: string) => `${label.split(" ")[0]} reads this chapter's lines of speech, as your book's markup does. Its price isn't known.`,
+    asking: (label: string) => `Asking ${label.split(" ")[0]}…`,
+    stopModel: "Stop",
+    stopped: "Stopped.",
+    suggestedByModel: (label: string, why: string) => `Suggested by ${label.split(" ")[0]}: ${why}`,
+    suggestedByAModel: (why: string) => `Suggested by the book's model: ${why}`,
+    suggestedByRules: (why: string) => `Suggested by the rules: “${why.replace(/^“|”$/g, "")}”.`,
   },
   make: {
     heading: "Make it",

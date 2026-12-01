@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
   Audit, Book, BookChapters, CheckReport, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
-  Invited, JobEvent, Me, Person, PlanBody, ImportResult, Problem, Pronounce, Rerender, Template, ToneList, TonePlace, TryLine,
+  Invited, JobEvent, Me, Person, PlanBody, ImportResult, Problem, Pronounce, Rerender, Template, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
   Voice, WordList, WordSaved,
 } from "./types";
 import { copy } from "../copy";
@@ -76,6 +76,12 @@ export interface Api {
   tones(bookId: string, chapter: number, engine: string): Promise<ToneList>;
   /** Proposes tags for a chapter by rules (on this machine); answers how many are new. */
   suggestTones(bookId: string, chapter: number): Promise<{ added: number }>;
+  /** The book's model for a chapter's tags (the book's owner only): its name, price and why it can't run. */
+  tonesModel(bookId: string, chapter: number): Promise<ToneModel>;
+  /** Starts the book's model on a chapter. Throws Blocked (over_cap) when it would cost more than is left. */
+  startTonesModel(bookId: string, chapter: number): Promise<void>;
+  tonesModelState(bookId: string): Promise<ToneModelState>;
+  cancelTonesModel(bookId: string): Promise<void>;
   /** Uses a suggestion, turns one down, puts a tag in, or takes one out. */
   toneAction(bookId: string, action: "accept" | "dismiss" | "add" | "remove", place: TonePlace): Promise<{ ok: boolean }>;
   clipState(clipId: string): Promise<ClipState>;
@@ -206,6 +212,14 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     clip: (body) => call("/clips", send("POST", body)),
     tones: (bid, chapter, engine) => call(`/books/${id(bid)}/tags?chapter=${chapter}&engine=${id(engine)}`),
     suggestTones: (bid, chapter) => call(`/books/${id(bid)}/tags/suggest`, send("POST", { chapter })),
+    tonesModel: (bid, chapter) => call(`/books/${id(bid)}/tags/model?chapter=${chapter}`),
+    startTonesModel: async (bid, chapter) => {
+      await call(`/books/${id(bid)}/tags/model`, send("POST", { chapter }));
+    },
+    tonesModelState: (bid) => call(`/books/${id(bid)}/tags/model/state`),
+    cancelTonesModel: async (bid) => {
+      await call(`/books/${id(bid)}/tags/model/cancel`, send("POST"));
+    },
     toneAction: (bid, action, place) => call(`/books/${id(bid)}/tags/${action}`, send("POST", place)),
     clipState: (cid) => call(`/clips/${id(cid)}`),
     cancelClip: (cid) => call(`/clips/${id(cid)}`, send("DELETE")),

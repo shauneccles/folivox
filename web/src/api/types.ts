@@ -388,6 +388,25 @@ export interface ToneList {
   /** The book's text changed since its tags were made: they are not used, and can't be changed here. */
   stale: boolean;
   items: ToneTag[];
+  /** The book's owner: only they may ask the book's model for tags. Absent from an older server. */
+  person?: PersonRef;
+}
+
+/** The book's markup model, as its owner may ask it for a chapter's tags: its name, the price of one chapter (null:
+ *  not known), what is left of the person's allowance (null: the studio's owner, who has none) and why it can't run. */
+export interface ToneModel {
+  label: string;
+  usd: number | null;
+  left: number | null;
+  why: string | null;
+}
+
+/** The model's run over a chapter: running, done, cancelled or error, with how many tags it suggested. */
+export interface ToneModelState {
+  state: string;
+  message: string;
+  stats?: { suggested?: number };
+  reason?: string;
 }
 
 export interface ClipState {

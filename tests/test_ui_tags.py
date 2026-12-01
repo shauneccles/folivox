@@ -259,9 +259,11 @@ def test_model_tags_over_the_cap_spend_nothing(mstudio):
 
 
 def test_the_studio_owner_gets_no_model_on_a_guests_book(mstudio):
-    ann, _ = mstudio.guest()
+    ann, ann_p = mstudio.guest()
     bid = mstudio.book(ann, text=V2_TALE)
     owner = mstudio.owner
+    listed = owner.get(f"/api/v2/books/{bid}/tags?chapter=0", headers=v2jobs.OWNER).json()
+    assert listed["person"] == {"id": ann_p.id, "name": "Ann"}  # whose book it is: the page hides the model button
     for r in (owner.get(f"/api/v2/books/{bid}/tags/model?chapter=0", headers=v2jobs.OWNER),
               owner.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0}, headers=v2jobs.OWNER)):
         assert r.status_code == 403 and r.json()["error"] == tags_routes.ONLY_BOOK_OWNER, r.text

@@ -122,7 +122,10 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
                  if m.block < len(ch.blocks) and m.at < len(ch.blocks[m.block].text)]
                 + [item(n, ch, d, "suggested", engine) for d in cm.suggestions])
             items.sort(key=lambda x: (x["b"], x["at"]))
-            return {"chapter": n, "chapters": len(chapters), "title": ch.title, "stale": bool(stale), "items": items}
+            owner = state.owners.owner_of("book", bid)
+            known = state.people.get(owner)
+            return {"chapter": n, "chapters": len(chapters), "title": ch.title, "stale": bool(stale), "items": items,
+                    "person": {"id": owner, "name": known.name if known else owner}}  # whose book: the model button's
 
         return JSONResponse(await asyncio.to_thread(read))
 
