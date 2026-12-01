@@ -149,6 +149,7 @@ class FasterWhisper(ASR):
             except ImportError:
                 device = "cpu"
         self.model = model or FW_MODEL
+        self.device = device
         # the first call downloads the model (~1.6 GB) from huggingface: retry network failures, resume parts
         from folivox.tts.weights import watch_repo, with_retries
 

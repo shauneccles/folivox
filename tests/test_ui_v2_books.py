@@ -99,7 +99,7 @@ def test_pasted_text_belongs_to_the_guest(tmp_path):
 
 ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/meta"), ("PUT", "/meta"), ("GET", "/pronounce"),
           ("PUT", "/pronounce"), ("GET", "/cover"), ("GET", "/audio"), ("GET", "/chapters"), ("GET", "/words"),
-          ("PUT", "/words/Ahriman")]
+          ("PUT", "/words/Ahriman"), ("GET", "/words/takes/0123456789abcdef")]
 
 
 @pytest.mark.parametrize("method,suffix", ROUTES)
@@ -113,7 +113,7 @@ def test_route_matrix_hides_other_peoples_books(tmp_path, method, suffix):
     for bid in (theirs, owners):
         r = ann.request(method, f"/api/v2/books/{bid}{suffix}", **send)
         assert r.status_code == 404 and r.json() == {"error": "Not found"}, (bid, r.text)
-    if suffix not in ("/cover", "/audio"):  # these are a 404 of their own for a book with none yet
+    if suffix not in ("/cover", "/audio") and "/takes/" not in suffix:  # a 404 of their own for a book with none yet
         own = upload(ann)["book_id"]
         r = ann.request(method, f"/api/v2/books/{own}{suffix}", **send)
         assert r.status_code == 200, r.text

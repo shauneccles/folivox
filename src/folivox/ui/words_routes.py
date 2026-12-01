@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import threading
 import time
 from dataclasses import asdict
@@ -56,16 +57,24 @@ def routes(ApiError, state) -> list[Route]:
             return 0
         return cost.estimate_with(engine, CLIP_ESTIMATE_CHARS, {"takes": 1, "qa": False}).get("usd")
 
+    def works_of(book_id: str) -> list[tuple[str, Path]]:
+        """The book's renders as (job id, work folder), the latest first, each folder once: the jobs this run of the
+        studio knows, then the ended renders its queue keeps across a restart (v2_routes.keep_work)."""
+        works: dict[Path, str] = {}
+        for j in reversed(list(state.manager.jobs.values())):  # the jobs are kept in start order
+            if j.book_id == book_id and j.opts is not None:
+                works.setdefault(j.opts.resolved_work_dir(), j.id)
+        for e in sorted(state.queue.entries(None), key=lambda e: -e.created):
+            if e.book_id == book_id and e.payload.get("work_dir"):
+                works.setdefault(Path(e.payload["work_dir"]), e.job_id or "")
+        return [(jid, work) for work, jid in works.items()]
+
     def rows_of(book_id: str, show_all: bool, keep: tuple[str, ...] = ()) -> dict:
         entry = state.book(book_id)
         owner = state.owners.owner_of("book", book_id)
         found = names.of(book_id, entry["path"], entry["book"])
         stamp = entry["path"].stat().st_mtime_ns
-        works: dict[Path, str] = {}  # each work folder once, with its latest job (the jobs are kept in start order)
-        for j in reversed(list(state.manager.jobs.values())):
-            if j.book_id == book_id and j.opts is not None:
-                works.setdefault(j.opts.resolved_work_dir(), j.id)
-        listen = words.listen_of([(jid, work) for work, jid in works.items()])
+        listen = words.listen_of(works_of(book_id))
         return words.words_of(state.data_dir, book_id, owner, entry["book"], stamp, found, show_all, keep, listen)
 
     async def get_words(request: Request):
@@ -352,7 +361,20 @@ def routes(ApiError, state) -> list[Route]:
         await asyncio.to_thread(lane.cancel, clip.id)
         return JSONResponse(item(clip, person_of(request)))
 
+    async def listen_audio(request: Request):
+        """A flagged take of the book (Words to check's "listen"), from whichever of its renders holds it."""
+        bid, key = request.path_params["book_id"], request.path_params["key"]
+        require(request, "book", bid)
+        if not re.fullmatch(r"[0-9a-f]{16,64}", key):
+            raise ApiError("Unknown take", 404)
+        path = next((p for _, work in await asyncio.to_thread(works_of, bid)
+                     if (p := work / "audio" / f"{key}.flac").is_file()), None)
+        if path is None:
+            raise ApiError("Unknown take", 404)
+        return FileResponse(path, media_type="audio/flac", headers={"Cache-Control": "private, max-age=86400"})
+
     return [Route("/api/v2/words/export", export_words, methods=["GET"]),
+            Route("/api/v2/books/{book_id}/words/takes/{key}", listen_audio, methods=["GET"]),
             Route("/api/v2/words/import", import_words, methods=["POST"]),
             Route("/api/v2/books/{book_id}/words", get_words),
             Route("/api/v2/books/{book_id}/words/{word}", put_word, methods=["PUT"]),

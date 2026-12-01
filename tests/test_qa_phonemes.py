@@ -161,7 +161,7 @@ def test_a_render_warns_and_keeps_the_take(tmp_path, monkeypatch):
 
     flag = P.Flag("Ganymede", "Ganymede", -1.6, 4.5, 5.22)
     monkeypatch.setattr(P, "listen", lambda *a, **k: [flag])
-    monkeypatch.setattr(P, "device", lambda choice="auto": "cpu")
+    monkeypatch.setattr(P, "card_mib", lambda: None)
     _checkers.pop("cpu", None)
     assert _listen(object(), opts, chunk, np.zeros(16000, np.float32), 16000, GANYMEDE_WORDS, Ev()) == [flag]
     assert said == ["Chapter 3, fragment 7: «Ganymede» may not sound like «Ganymede»; listen to it (Words to check)"]
@@ -175,3 +175,52 @@ def test_a_render_warns_and_keeps_the_take(tmp_path, monkeypatch):
     assert _listen(object(), opts, chunk, np.zeros(16000, np.float32), 16000, None, Ev()) == []
     assert said == ["The pronunciation check of listed words is off: espeak-ng is not installed"]
     assert opts.qa_phonemes == "off"
+
+
+CARD = 12288  # MiB, the RTX 3080 Ti the peaks were measured on
+
+
+@pytest.mark.parametrize("engine,whisper_on_card,want", [
+    ("fish-drama3", False, "cpu"),  # peaks at 12,201 of 12,288 MiB: never next to it
+    ("fish-drama3", True, "cpu"),
+    ("fish-s2", True, "cpu"),  # 10,547 + 2,348 + 838 MiB does not fit
+    ("cosyvoice3", True, "cuda"),  # 4,813 + 2,348 + 838 MiB does
+    ("openai", True, "cuda"),  # an online reader leaves the card to Whisper and the check
+    ("some-new-engine", False, "cpu"),  # not measured: not trusted with the room
+])
+def test_the_model_takes_the_card_only_when_the_engine_leaves_room(engine, whisper_on_card, want):
+    assert P.device_for(engine, CARD, whisper_on_card) == want
+
+
+def test_the_persons_choice_wins_and_no_card_is_the_cpu():
+    assert P.device_for("fish-drama3", CARD, True, "cuda") == "cuda"
+    assert P.device_for("cosyvoice3", CARD, False, "cpu") == "cpu"
+    assert P.device_for("cosyvoice3", None, False, "cuda") == "cpu"
+
+
+def test_a_drama3_render_keeps_the_model_on_the_cpu(tmp_path, monkeypatch):
+    """The render's own choice (pipeline._listen), on the card the peaks were measured on."""
+    from folivox.journal import PlannedChunk
+    from folivox.pipeline import Events, RenderOptions, _listen
+
+    lex = tmp_path / "book.txt"
+    lex.write_text("Ganymede = Ganymede\n", encoding="utf-8")
+    made = []
+
+    class Checker:
+        def __init__(self, device, model=None):
+            made.append(device)
+
+    monkeypatch.setattr(P, "card_mib", lambda: float(CARD))
+    monkeypatch.setattr(P, "PhonemeChecker", Checker)
+    monkeypatch.setattr(P, "listen", lambda *a, **k: [])
+    monkeypatch.setattr("folivox.pipeline._checkers", {})
+    chunk = PlannedChunk(0, 0, "k", GANYMEDE, GANYMEDE, 0.3, "p")
+
+    class Whisper:
+        device = "cuda"
+
+    for engine in ("fish-drama3", "fish-s2", "cosyvoice3"):
+        opts = RenderOptions(output=tmp_path / "x.m4b", lang="en", pronounce=(lex,), tts=engine)
+        _listen(Whisper(), opts, chunk, np.zeros(16000, np.float32), 16000, GANYMEDE_WORDS, Events())
+    assert made == ["cpu", "cuda"]  # one checker per device: Drama 3 and S2 share the CPU one

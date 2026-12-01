@@ -57,8 +57,8 @@ class RenderOptions:
     qa_threshold: float = QA_LEVELS["standard"]
     qa_level: str = "standard"  # low: CER only; standard: + word errors; high: + must-hear words (folivox.qa.words)
     qa_names: tuple[str, ...] = ()  # the book's names, must-hear words at the high level (set by render)
-    # the phoneme check of Words to check entries (folivox.qa.phonemes): "auto" (its default device), "cpu", "cuda"
-    # or "off"; a warning and a flag on the fragment, never a retake
+    # the phoneme check of Words to check entries (folivox.qa.phonemes): "auto" (the GPU when the engine leaves room,
+    # phonemes.device_for), "cpu", "cuda" or "off"; a warning and a flag on the fragment, never a retake
     qa_phonemes: str = "auto"
     mp3: bool = False
     bitrate: str = "64k"
@@ -557,7 +557,8 @@ def _listen(asr, opts: RenderOptions, chunk: PlannedChunk, audio, sr: int, words
     items = _phoneme_words(opts, chunk.source, lang) if asr is not None else []
     if not items or not len(audio):
         return []
-    device = phonemes.device(opts.qa_phonemes)
+    device = phonemes.device_for(opts.tts, phonemes.card_mib(), getattr(asr, "device", None) == "cuda",
+                                 opts.qa_phonemes)
     checker = _checkers.get(device)
     if checker is None:
         checker = _checkers[device] = phonemes.PhonemeChecker(device)

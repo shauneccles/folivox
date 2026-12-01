@@ -157,7 +157,7 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
           {canListen ? (
             <>
               {" "}
-              <a href={`/api/jobs/${l.job}/fragments/${l.key}`} target="_blank" rel="noopener"
+              <a href={`/api/v2/books/${encodeURIComponent(bookId)}/words/takes/${l.key}`} target="_blank" rel="noopener"
                 aria-label={copy.words.listenPlay(item.word, l.chapter, l.fragment)} className="text-primary underline">
                 {copy.words.listenLink}
               </a>

@@ -820,3 +820,42 @@ def test_revoking_a_guest_forgets_their_finished_renders_but_keeps_the_files(stu
     saved = json.loads((studio.ui.data_dir / "queue.json").read_text(encoding="utf-8"))
     assert [e["id"] for e in saved["ended"]] == [b["id"]] and saved["waiting"] == saved["running"] == []
     assert os.path.exists(made)  # forgetting never deletes the audio
+
+
+def test_the_phoneme_checks_flags_are_listed_after_a_restart(studio):
+    """A render's flags live in its journal; its queue entry keeps the work folder, so Words to check still lists the
+    places to listen to, and plays them, once the studio has restarted and forgotten the job."""
+    from folivox.journal import Journal, Take
+    from folivox.qa.phonemes import Flag
+    from folivox.text.chunk import Chunk
+
+    studio.renders.go.set()
+    ann, _ = studio.guest()
+    text = "Chapter 1\n\n" + "Once there was a fox in a quiet village. " * 20 + "And we came to Golgotha. " * 3
+    bid = studio.book(ann, text=text)
+    a = studio.queued(ann, book=bid)
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    j = Journal(studio.renders.seen[-1].resolved_work_dir())
+    j.set_plan([("One", [Chunk(0, "And we came to Golgotha.", "And we came to Golgotha.", 0.3, "p")])], "v", "s")
+    key = j.chunks()[0].key
+    j.audio_path(key).write_bytes(b"flac")
+    j.record(Take(key, 1.0, 0.0, "and we came to golgotha", 1, 1.0))
+    j.flag_words(key, [Flag("Golgotha", "Golgotha", -1.6, 0.6, 1.2)])
+    j.close()
+
+    def flagged(c):
+        rows = c.get(f"/api/v2/books/{bid}/words").json()["words"]
+        return [(r["word"], [(x["chapter"], x["fragment"], x["key"]) for x in r.get("listen", [])]) for r in rows
+                if r.get("listen")]
+
+    assert flagged(ann) == [("Golgotha", [(1, 1, key)])]
+    saved = lambda: json.loads((studio.ui.data_dir / "queue.json").read_text(encoding="utf-8")).get("ended", [])
+    until(lambda: all("work_dir" in e["payload"] for e in saved()))
+    (ann,) = restarted(studio, ann)
+    assert studio.ui.manager.jobs == {}  # the job is forgotten
+    assert flagged(ann) == [("Golgotha", [(1, 1, key)])]
+    r = ann.get(f"/api/v2/books/{bid}/words/takes/{key}")
+    assert r.status_code == 200 and r.content == b"flac"
+    other, _ = studio.guest("Bob")
+    assert other.get(f"/api/v2/books/{bid}/words/takes/{key}").status_code == 404  # not Bob's book
+    assert ann.get(f"/api/v2/books/{bid}/words/takes/0123456789abcdef").status_code == 404

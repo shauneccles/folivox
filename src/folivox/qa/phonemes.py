@@ -31,7 +31,15 @@ import numpy as np
 MODEL = "facebook/wav2vec2-xlsr-53-espeak-cv-ft"
 REVISION = "2c733782da5604684829819a5eb744c193fe9398"  # model card: licence apache-2.0 (read 2026-12-01)
 THRESHOLD = -1.25  # docs/perf/2026-12-01/qa-word-check.md: the curve and why
-DEVICE = "cuda"  # fp16, ~0.6 GB; the CPU took 0.4 s a word (docs/perf/2026-12-01/qa-word-check.md); no GPU: the CPU
+# Where the model runs by default (device_for): the GPU (fp16, 0.04-0.07 s a word; the CPU took 0.2-0.4 s) when the
+# render's engine leaves room on the card for its measured peak, else the CPU (docs/perf/2026-12-01/qa-word-check.md).
+PEAK_MIB = 838  # torch peak of the model in fp16 while scoring (622 MiB once loaded)
+WHISPER_PEAK_MIB = 2348  # faster-whisper large-v3-turbo f16 on the card next to the engine (qa-asr-bench.md)
+# Measured peaks of a render's engine on the card, MiB: audio.cpp v0.9.4 on a 12 GB RTX 3080 Ti, the studio's
+# warm-server fit table (CosyVoice 3, Fish S2; folivox.ui.clip_facts' spike). Fish Drama 3 peaks at 12,201 of
+# 12,288 MiB, and an engine not measured is not trusted with the room: both keep the model on the CPU. An online
+# engine uses no card.
+ENGINE_PEAK_MIB = {"cosyvoice3": 4813, "fish-s2": 10547}
 LANGS = {"en"}  # French and Russian names did not separate right from wrong readings (qa-asr-bench.md)
 PAD = 0.15  # seconds of audio kept before the word before and after the word after
 LONE = 0.6  # seconds taken on each side when the listed word has no neighbour Whisper placed
@@ -170,17 +178,37 @@ def listed_words(source: str, lexicon) -> list[Listed]:
     return list(out.values())
 
 
-def device(choice: str = "auto") -> str:
-    """The device the check runs on: ``choice`` ("cpu", "cuda"), else :data:`DEVICE` (the CPU without a GPU)."""
-    want = choice if choice in ("cpu", "cuda") else DEVICE
-    if want == "cuda":
-        try:
-            import torch
+def device_for(engine: str, card_mib: float | None, whisper_on_card: bool, choice: str = "auto") -> str:
+    """Where the model runs during a render on §§engine§§ (a folivox.tts.ENGINES name), on a card of §§card_mib§§
+    (None: no CUDA card). §§choice§§ "cpu" or "cuda" is the person's own; "auto" takes the card only when the engine's
+    measured peak, Whisper's when it shares the card, and this model's fit in it (as the studio's warm servers are
+    fitted), so the check never runs a render out of memory."""
+    if card_mib is None:
+        return "cpu"
+    if choice in ("cpu", "cuda"):
+        return choice
+    from folivox.tts import ENGINES
 
-            return "cuda" if torch.cuda.is_available() else "cpu"
-        except ImportError:
-            return "cpu"
-    return want
+    try:
+        local = ENGINES.get(engine).local
+    except Exception:  # noqa: BLE001 — an engine this build does not know: no room is assumed
+        return "cpu"
+    if local and engine not in ENGINE_PEAK_MIB:
+        return "cpu"  # Fish Drama 3 fills the card; an engine not measured is not trusted with it
+    need = (ENGINE_PEAK_MIB[engine] if local else 0) + (WHISPER_PEAK_MIB if whisper_on_card else 0) + PEAK_MIB
+    return "cuda" if need <= card_mib else "cpu"
+
+
+def card_mib() -> float | None:
+    """Memory of the first CUDA card, MiB; None without one."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return torch.cuda.get_device_properties(0).total_memory / 2**20
+    except Exception:  # noqa: BLE001 — no torch, no driver: the CPU
+        pass
+    return None
 
 
 @dataclass(frozen=True)

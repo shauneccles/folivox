@@ -150,8 +150,10 @@ with the respelling's (or the entry's phonemes, which are the safest way to writ
 It catches misreadings Whisper writes as the real name ("Persy-phone" for Persephone). It only warns: the render
 says which chapter and fragment to listen to, and Words to check lists the word first with those fragments. The
 take is kept. It needs the `espeak-ng` program (in the Docker image; `apt install espeak-ng`, `brew install
-espeak-ng` elsewhere; without it the check is skipped with a warning) and runs on the GPU when there is one
-(about 0.6 GB; `--qa-phonemes cpu` keeps it off the card, `off` turns it off).
+espeak-ng` elsewhere; without it the check is skipped with a warning) and runs on the GPU only when the reader
+leaves room for it (about 0.8 GB: with CosyVoice 3 or an online reader on a 12 GB card, never next to Fish S2 or
+Drama 3); otherwise on the CPU, a few tenths of a second a word. `--qa-phonemes cpu` or `cuda` decides, `off`
+turns it off.
 
 ## Limits
 
