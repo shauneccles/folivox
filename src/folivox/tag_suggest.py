@@ -152,7 +152,9 @@ def with_model(chapters: list, lang: str, runner, chapter_filter: set[int] | Non
 def model_estimate(chapters: list, lang: str, price, only: set[int]) -> float | None:
     """USD for one :func:`with_model` run over the chapters in ``only``: the paragraphs with speech it sends, each
     window priced as the spending cap prices a run's first call (its reply as long as FIRST_OUTPUT_SHARE of the
-    prompt), so the cap a run is given never stops it short of what was shown. None when the price is unknown."""
+    prompt). The run's cap is this rounded up; a run whose replies run long can still stop at the cap with part of
+    the chapter suggested (the spending cap predicts later calls from the longest reply so far). None when the price
+    is unknown."""
     import math
 
     from folivox import markup_cost as mc

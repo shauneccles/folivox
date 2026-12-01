@@ -43,13 +43,13 @@ const job = (done: number, total: number) => ({ id: "j", kind: "render", book_id
 const PLACES: Place[] = [
   { kind: "name", key: "aaaaaaaaaaaaaaaa", chapter: 1, minute: 4, before: "Then ", word: "Telemachus",
     after: " rose from his seat, for he was eager to speak, and stood in the middle of the assembly.", say: "tel-em-a-kus",
-    heard: null, book_word: null, tries: 1, gone: false, parts: 14 },
+    heard: null, book_word: null, tries: 1, gone: false, parts: 14, stored: "tel-em-uh-kus", stored_plain: "tel-em-uh-kus", from: "yours" },
   { kind: "word", key: "bbbbbbbbbbbbbbbb", chapter: 1, minute: 11, before: "The house stood high on the ", word: "hill",
     after: " above the harbour, where the ships lay at anchor.", say: "", heard: "hall", book_word: "hill", tries: 3, gone: false },
 ];
 const remake = (over: Partial<Remake>): Remake => ({
   id: "r1", word: "Telemachus", say: "tel-em-uh-kus", before: "tel-em-a-kus", state: "soon", book_id: "b1", scope: "yours",
-  books: [{ title: "The Odyssey · Book I", parts: 14, entry_id: "e1" }], due: NOW + 7, settle: 10, usd: null,
+  books: [{ title: "The Odyssey · Book I", parts: 14, entry_id: "e1", book_id: "b1" }], due: NOW + 7, left: 7, settle: 10, usd: null,
   reader: "CosyVoice 3", done: 0, total: 14, position: null, again: false, set_aside: 0, entries: [], ...over,
 });
 

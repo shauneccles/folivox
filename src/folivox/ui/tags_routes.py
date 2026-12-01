@@ -271,7 +271,6 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
     def plan_of(bid: str, n: int, person) -> dict:
         """What one model run over chapter ``n`` would cost, and why it can't run (None: it can)."""
         from folivox import markup_cost as mc
-        from folivox import markup_llm as ml
         from folivox.llm import LLMS
 
         markup = _load(state, bid)
