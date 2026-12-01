@@ -51,13 +51,14 @@ def main():
     # logs, references and registry (mkdir -p /sb/native-root/{logs,refs,servers}; ln -s .../native/{bin,models})
     os.environ.setdefault("FOLIVOX_NATIVE_DIR", "/sb/native-root")
 
+    from folivox.ui.pron_routes import word_span
+
     from folivox import voices as catalog
     from folivox.pipeline import RenderOptions
     from folivox.readers import read_book
     from folivox.text import pron_spike as P
     from folivox.tts import native
     from folivox.ui.cliplane import ClipLane, ClipRequest, voice_stamp
-    from folivox.ui.pron_routes import word_span
 
     book = read_book(a.book)
     v = catalog.find(VOICE[a.engine])
