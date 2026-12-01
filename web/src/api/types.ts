@@ -408,6 +408,8 @@ export interface WordItem {
   tuned?: boolean;
   /** How a word picked by ear sounds, never shown: the sheet plays it as saved. */
   phonemes?: string;
+  /** Set by sound alone (phonemes typed in the file): `say` is empty, and the box says "(set by sound)". */
+  by_sound?: boolean;
 }
 
 /** A sentence of the book that uses a word, named by an id the clip route takes. */
@@ -425,6 +427,9 @@ export interface WordUses {
   uses: WordUse[];
   /** Every sentence that uses the word. */
   total: number;
+  /** The sentence the choices play in: one whose form of the word the saved entry changes, or "say" (a short built
+   *  sentence, "Say it: <word>."). */
+  choose_in?: string;
 }
 
 /** A way to say a word, to choose by ear: its respelling, how it sounds (hidden) and a rhyme to read. */
@@ -432,6 +437,8 @@ export interface SayChoice {
   say: string;
   phonemes: string;
   hint: string;
+  /** The loud part as the respelling writes it: shown ("loud on rih") when another row has the same respelling. */
+  loud?: string;
 }
 
 /** One sound to choose for a syllable (`value` is hidden). */

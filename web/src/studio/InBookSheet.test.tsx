@@ -14,13 +14,14 @@ const USES: WordUses = {
     { id: "c1.b4.12", chapter: 1, lead: "", before: "The gods laughed at ", word: "Hephaestus's", after: " limp." },
     { id: "c2.b0.0", chapter: 2, lead: "It was late.", before: "", word: "Hephaestus", after: " slept." },
   ],
+  choose_in: "c1.b4.12",
 };
 const CHOICES: SayChoice[] = [
-  { say: "hih-fee-stuhs", phonemes: "HH IH0 F IY1 S T AH0 S", hint: "fee rhymes with see" },
-  { say: "heh-fee-stuhs", phonemes: "HH EH0 F IY1 S T AH0 S", hint: "" },
-  { say: "hef-ee-stuhs", phonemes: "HH EH1 F IY0 S T AH0 S", hint: "" },
+  { say: "hih-fee-stuhs", phonemes: "HH IH0 F IY1 S T AH0 S", hint: "fee rhymes with see", loud: "fee" },
+  { say: "heh-fee-stuhs", phonemes: "HH EH0 F IY1 S T AH0 S", hint: "", loud: "fee" },
+  { say: "hef-ee-stuhs", phonemes: "HH EH1 F IY0 S T AH0 S", hint: "", loud: "hef" },
 ];
-const MORE: SayChoice[] = [{ say: "hih-fay-stuhs", phonemes: "HH IH0 F EY1 S T AH0 S", hint: "" }];
+const MORE: SayChoice[] = [{ say: "hih-fay-stuhs", phonemes: "HH IH0 F EY1 S T AH0 S", hint: "", loud: "fay" }];
 const DONE = (id: string): ClipState => ({ clip_id: id, state: "done", url: `/api/v2/clips/${id}/audio` });
 
 function fake(extra: Partial<Api> = {}) {
@@ -130,14 +131,57 @@ describe("InBookSheet", () => {
     expect(props.announce).toHaveBeenCalledWith(copy.words.inBook.saved("Hephaestus", CHOICES[0]!.say));
   });
 
-  it("▶ beside a choice plays the first sentence that way", async () => {
+  it("readings that differ only in loudness say which part is loud, and no two rows are the same", async () => {
+    const twins: SayChoice[] = [
+      { say: "yoo-rih-dih-see", phonemes: "Y UH0 R IH1 D IH0 S IY0", hint: "", loud: "rih" },
+      { say: "yoo-rih-dih-see", phonemes: "Y UH0 R IH0 D IH1 S IY0", hint: "", loud: "dih" },
+      { say: "yoo-rih-dih-see", phonemes: "Y UH0 R IH0 D IH1 S IY2", hint: "", loud: "dih" },
+    ];
+    await sheet(fake({ wordChoices: vi.fn(async () => ({ choices: twins })) }));
+    await within(dialog()).findByText(copy.words.inBook.loudOn("rih"));
+    expect(within(dialog()).getByText(copy.words.inBook.loudOn("dih"))).toBeTruthy();
+    expect(within(dialog()).getAllByRole("radio", { hidden: true })).toHaveLength(3); // as written and the two told apart
+    expect(dialog().textContent).not.toMatch(/ˈ|IH1/); // no stress mark, no sounds
+  });
+
+  it("a word set by sound alone is offered as it is now without showing its sounds", async () => {
+    await sheet(fake(), { item: { ...ITEM, say: "", from: "book", tuned: true, by_sound: true, phonemes: "HH IH0 F IY1 S T AH0 S" } });
+    expect(await within(dialog()).findByText(copy.words.inBook.yourWay(copy.words.setBySound))).toBeTruthy();
+    expect(dialog().textContent).not.toMatch(/IY1|HH /);
+  });
+
+  it("Use this says Saved on screen and picks the saved way", async () => {
+    const api = fake();
+    await sheet(api);
+    fireEvent.click(await within(dialog()).findByRole("radio", { hidden: true, name: new RegExp(CHOICES[1]!.say) }));
+    fireEvent.click(within(dialog()).getByRole("button", { hidden: true, name: copy.words.inBook.useThis }));
+    expect(await within(dialog()).findByText(copy.words.inBook.saved("Hephaestus", CHOICES[1]!.say))).toBeTruthy();
+  });
+
+  it("the ▶ by the title says it plays the word as written", async () => {
+    await sheet(fake());
+    const top = within(dialog()).getByRole("button", { hidden: true, name: copy.words.hear("Hephaestus") });
+    expect(top.parentElement!.textContent).toContain(copy.words.inBook.asWritten);
+  });
+
+  it("on a phone the sentences after the first fold, so the choices are in view", async () => {
+    await sheet(fake());
+    const more = await within(dialog()).findByRole("button", { hidden: true, name: copy.words.inBook.moreSentences(2) });
+    const items = () => dialog().querySelectorAll("ol > li");
+    expect(items()[0]!.className).not.toMatch(/max-sm:hidden/);
+    expect(items()[1]!.className).toMatch(/max-sm:hidden/);
+    fireEvent.click(more);
+    expect(items()[1]!.className).not.toMatch(/max-sm:hidden/);
+  });
+
+  it("▶ beside a choice plays the sentence the saved entry would change", async () => {
     const api = fake();
     await sheet(api);
     await waitFor(() => expect(api.clip).toHaveBeenCalledTimes(3));
     const hear = await within(dialog()).findByRole("button", { hidden: true, name: copy.words.inBook.hearWay(CHOICES[2]!.say) });
     fireEvent.click(hear);
     await waitFor(() => expect(api.clip).toHaveBeenCalledTimes(4));
-    expect(api.clip.mock.calls[3]![0]).toMatchObject({ use: USES.uses[0]!.id, say: CHOICES[2]!.say, phonemes: CHOICES[2]!.phonemes });
+    expect(api.clip.mock.calls[3]![0]).toMatchObject({ use: USES.choose_in, say: CHOICES[2]!.say, phonemes: CHOICES[2]!.phonemes });
     expect(api.clip.mock.calls[3]![0].ahead).toBeUndefined();
   });
 
@@ -159,15 +203,18 @@ describe("InBookSheet", () => {
     fireEvent.click(await within(dialog()).findByRole("button", { hidden: true, name: copy.words.inBook.makeLoud("hih") }));
     await waitFor(() => expect(api.wordBuild).toHaveBeenCalledWith("b1", "Hephaestus", CHOICES[0]!.phonemes, 0, {}));
     expect(await within(dialog()).findByRole("radio", { hidden: true, name: new RegExp(copy.words.inBook.yourTuning("hih-fee-stuhs")) })).toBeTruthy();
+    // Fine-tune has its own ▶, where the person tapped
+    fireEvent.click(within(dialog()).getByRole("button", { hidden: true, name: copy.words.inBook.hearTuning }));
+    await waitFor(() => expect(api.clip.mock.calls.some(([b]) => b.phonemes === "HH IH1 F IY0 S T AH0 S" && b.ahead === undefined)).toBe(true));
   });
 
-  it("a word the book never uses still offers the choices, played on its own", async () => {
-    const api = fake({ wordUses: vi.fn(async () => ({ uses: [], total: 0 })) });
+  it("a word the book never uses still offers the choices, played in a short sentence", async () => {
+    const api = fake({ wordUses: vi.fn(async () => ({ uses: [], total: 0, choose_in: "say" })) });
     await sheet(api);
     expect(await within(dialog()).findByText(copy.words.inBook.notUsed)).toBeTruthy();
     fireEvent.click(await within(dialog()).findByRole("button", { hidden: true, name: copy.words.inBook.hearWay(CHOICES[0]!.say) }));
     await waitFor(() => expect(api.clip).toHaveBeenCalledTimes(1));
-    expect(api.clip.mock.calls[0]![0].use).toBeUndefined();
+    expect(api.clip.mock.calls[0]![0].use).toBe("say");
   });
 
   it("a book the studio can't choose by ear for says why, and the sentences still play", async () => {

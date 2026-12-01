@@ -237,6 +237,34 @@ describe("WordsToCheck", () => {
     expect(document.activeElement).toBe(box("Zarathustra"));
   });
 
+  it("a pick by ear shows in the row's box, and the row's ▶ plays it by its sound", async () => {
+    const pick = { say: "zar-uh-thoo-struh", phonemes: "Z AE2 R AH0 TH UW1 S T R AH0", hint: "", loud: "thoo" };
+    const api = fake({
+      wordChoices: vi.fn(async () => ({ choices: [pick] })),
+      wordUses: vi.fn(async () => ({ uses: [], total: 0, choose_in: "say" })),
+      putWord: vi.fn(async (_b: string, w: string, say: string, scope: "yours" | "book", phonemes?: string) =>
+        ({ ...word({ word: w, count: 36 }), say, from: scope, tuned: Boolean(phonemes), phonemes, warnings: [] as string[] })),
+    });
+    await open(api);
+    fireEvent.click(door("Zarathustra"));
+    fireEvent.click(await within(sheet()!).findByRole("radio", { hidden: true, name: new RegExp(pick.say) }));
+    fireEvent.click(within(sheet()!).getByRole("button", { hidden: true, name: copy.words.inBook.useThis }));
+    await waitFor(() => expect((box("Zarathustra") as HTMLInputElement).value).toBe(pick.say));
+    fireEvent.click(within(sheet()!).getByRole("button", { hidden: true, name: copy.words.inBook.close }));
+    fireEvent.click(hearMine("Zarathustra"));
+    await waitFor(() => expect(api.clip).toHaveBeenCalledWith(expect.objectContaining({ say: pick.say, phonemes: pick.phonemes })));
+    expect(api.putWord).toHaveBeenCalledTimes(1);
+  });
+
+  it("a word set by sound alone says so in its box and plays by its sound", async () => {
+    const api = fake({ words: vi.fn(async () => ({ words: [word({ word: "Golgotha", say: "", from: "book", tuned: true, by_sound: true, phonemes: "G AA1 L G AH0 TH AH0" })], more: 0, lang: "en", clip_usd: 0 })) });
+    await open(api, {}, 1);
+    expect((box("Golgotha") as HTMLInputElement).placeholder).toBe(copy.words.setBySound);
+    fireEvent.click(hearMine("Golgotha"));
+    await waitFor(() => expect(api.clip).toHaveBeenCalledWith(expect.objectContaining({ say: null, phonemes: "G AA1 L G AH0 TH AH0" })));
+    expect(api.putWord).not.toHaveBeenCalled();
+  });
+
   it("▶ your way saves a changed respelling and plays it", async () => {
     const api = fake();
     await open(api);

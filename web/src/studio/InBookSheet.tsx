@@ -15,6 +15,8 @@ interface Way {
   say: string | null;
   phonemes?: string;
   hint?: string;
+  /** The loud part, shown when another row has the same respelling. */
+  loud?: string;
 }
 
 const said = (e: unknown) => (e instanceof ApiFailure && e.said ? e.message : copy.somethingWentWrong);
@@ -34,14 +36,16 @@ function Hear({ clip, label, stopLabel, onStart, announce }: {
 }
 
 /** One sentence of the book with the word marked: made ahead when the sheet opens, played the way picked. */
-function Sentence({ n, use, bookId, word, engine, voice, pollMs, first, way, announce }: {
+function Sentence({ n, use, bookId, word, engine, voice, pollMs, first, way, announce, folded }: {
   n: number; use: WordUse; bookId: string; word: string; engine: string; voice: string; pollMs: number;
   first: Way; way: Way; announce: (text: string) => void;
+  /** Hidden on a phone until asked for, so "Which sounds right?" is in view (made ahead all the same). */
+  folded: boolean;
 }) {
   const clip = useClip(`inbook:${word}:${use.id}`, { book_id: bookId, word, engine, voice, use: use.id }, pollMs);
   useEffect(() => { clip.prefetch(first.say, first.phonemes); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <li className="grid gap-2 border-b border-border py-3 last:border-b-0">
+    <li className={`grid gap-2 border-b border-border py-3 last:border-b-0${folded ? " max-sm:hidden" : ""}`}>
       {use.lead ? <p className="m-0 font-serif text-base text-muted-foreground">{use.lead}</p> : null}
       <Marked before={use.before} word={use.word} after={use.after} />
       <div className="flex items-center gap-2.5">
@@ -53,20 +57,23 @@ function Sentence({ n, use, bookId, word, engine, voice, pollMs, first, way, ann
 }
 
 /** A way to choose: ▶ plays the first sentence (or the word alone) that way; the radio picks it. */
-function WayRow({ way, name, picked, onPick, bookId, word, engine, voice, pollMs, use, announce }: {
-  way: Way; name: string; picked: boolean; onPick: () => void; bookId: string; word: string; engine: string; voice: string;
+function WayRow({ way, name, picked, onPick, bookId, word, engine, voice, pollMs, use, announce, showLoud }: {
+  showLoud: boolean; way: Way; name: string; picked: boolean; onPick: () => void; bookId: string; word: string; engine: string; voice: string;
   pollMs: number; use?: string; announce: (text: string) => void;
 }) {
   const id = useId();
   const clip = useClip(`inbook:${word}:way:${way.key}`, { book_id: bookId, word, engine, voice, ...(use ? { use } : {}) }, pollMs);
+  const loud = showLoud && way.loud ? copy.words.inBook.loudOn(way.loud) : "";
+  const named = loud ? `${way.label}, ${loud}` : way.label;
   return (
     <li className="flex items-center gap-3 py-2">
-      <Hear clip={clip} label={copy.words.inBook.hearWay(way.label)} stopLabel={copy.words.inBook.stopWay(way.label)}
+      <Hear clip={clip} label={copy.words.inBook.hearWay(named)} stopLabel={copy.words.inBook.stopWay(named)}
         onStart={() => clip.start(way.say, way.phonemes)} announce={announce} />
       <label htmlFor={id} className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3">
         <input id={id} type="radio" name={name} checked={picked} onChange={onPick} className="size-5 flex-none accent-primary" />
         <span className="min-w-0">
           <span className="block break-words font-serif text-lg">{way.label}</span>
+          {loud ? <span className="block text-sm font-medium text-foreground">{loud}</span> : null}
           {way.hint ? <span className="block text-sm text-muted-foreground">{way.hint}</span> : null}
         </span>
       </label>
@@ -75,12 +82,15 @@ function WayRow({ way, name, picked, onPick, bookId, word, engine, voice, pollMs
 }
 
 /** Fine-tune: the syllables of the way picked, the loud one pressed, and a sound to choose for each. */
-function FineTune({ chips, onLoud, onSound }: {
+function FineTune({ chips, onLoud, onSound, hear }: {
   chips: SayChips; onLoud: (k: number) => void; onSound: (k: number, value: string) => void;
+  /** ▶ for the tuning, here where the person tapped (none until a part is changed). */
+  hear: React.ReactNode;
 }) {
   return (
     <div className="grid gap-3">
       <p className="m-0 text-sm text-muted-foreground">{copy.words.inBook.fineTuneHelp}</p>
+      {hear ? <div className="flex items-center gap-2.5">{hear}<span className="text-sm">{copy.words.inBook.hearTuning}</span></div> : null}
       <div className="flex flex-wrap gap-2">
         {chips.syllables.map((s, k) => (
           <button key={k} type="button" aria-pressed={k === chips.stress} aria-label={copy.words.inBook.makeLoud(s.text)}
@@ -131,22 +141,32 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
   const [fine, setFine] = useState(false);
   const [chips, setChips] = useState<SayChips | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [savedLine, setSavedLine] = useState<string | null>(null);
+  const [allSentences, setAllSentences] = useState(false);
 
   const written: Way = { key: "written", label: copy.words.inBook.asWritten, say: null };
-  const now: Way | null = item.say
-    ? { key: "now", label: copy.words.inBook.yourWay(item.say), say: item.say, ...(item.phonemes ? { phonemes: item.phonemes } : {}) }
+  // a word set by sound alone has no respelling to show: never its sounds
+  const now: Way | null = item.say || (item.by_sound && item.phonemes)
+    ? { key: "now", label: copy.words.inBook.yourWay(item.say || copy.words.setBySound), say: item.say || null,
+        ...(item.phonemes ? { phonemes: item.phonemes } : {}) }
     : null;
   /** The way the sheet opens with: the word as the book is read now. */
   const first = useRef<Way>(now ?? written).current;
   const [picked, setPicked] = useState(first.key);
-  const ways: Way[] = [
+  const all: Way[] = [
     written,
     ...(now ? [now] : []),
-    ...(choices ?? []).map((c) => ({ key: `c:${c.phonemes}`, label: c.say, say: c.say, phonemes: c.phonemes, hint: c.hint })),
-    ...(tuned ? [{ key: "tuned", label: copy.words.inBook.yourTuning(tuned.say), say: tuned.say, phonemes: tuned.phonemes, hint: tuned.hint }] : []),
+    ...(choices ?? []).map((c) => ({ key: `c:${c.phonemes}`, label: c.say, say: c.say, phonemes: c.phonemes, hint: c.hint, loud: c.loud })),
+    ...(tuned ? [{ key: "tuned", label: copy.words.inBook.yourTuning(tuned.say), say: tuned.say, phonemes: tuned.phonemes, hint: tuned.hint, loud: tuned.loud }] : []),
   ];
+  // never two rows alike: the same respelling twice is told apart by its loud part, or shown once
+  const twice = (w: Way) => all.some((o) => o !== w && o.label === w.label);
+  const ways = all.filter((w, i) => !all.slice(0, i).some((o) => o.label === w.label && (!twice(w) || o.loud === w.loud)));
   const way = ways.find((w) => w.key === picked) ?? written;
   const alone = useClip(`clip:${word}:written`, { book_id: bookId, word, engine, voice }, pollMs);
+  /** The sentence the choices play in (one the saved entry changes), or "say" for a short built one. */
+  const chooseIn = uses ? (uses.choose_in ?? uses.uses[0]?.id) : undefined;
+  const tuning = useClip(`inbook:${word}:fine`, { book_id: bookId, word, engine, voice, ...(chooseIn ? { use: chooseIn } : {}) }, pollMs);
 
   useEffect(() => {
     let live = true;
@@ -184,7 +204,10 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
         ? await api.putWord(bookId, word, "", scope)
         : await api.putWord(bookId, word, way.say, scope, way.phonemes);
       onSaved(out);
-      announce(way.say === null ? copy.words.inBook.savedWritten(word) : copy.words.inBook.saved(word, way.say));
+      const line = way.say === null ? copy.words.inBook.savedWritten(word) : copy.words.inBook.saved(word, way.say);
+      setSavedLine(line); // on screen too: the radio moves to the way now saved
+      announce(line);
+      setPicked(way.say === null ? "written" : "now");
     } catch (e) {
       setError(said(e));
     } finally {
@@ -208,14 +231,13 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
     try {
       const next = await api.wordBuild(bookId, word, chips.phonemes, stress, vowels);
       setChips(next);
-      setTuned({ say: next.say, phonemes: next.phonemes, hint: next.hint });
+      setTuned({ say: next.say, phonemes: next.phonemes, hint: next.hint, loud: next.syllables[next.stress]?.text });
       setPicked("tuned");
     } catch (e) {
       setError(said(e));
     }
   }
 
-  const firstUse = uses?.uses[0]?.id;
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogBackdrop />
@@ -223,7 +245,10 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
         <div className="max-sm:flex max-sm:min-h-0 max-sm:flex-1 max-sm:flex-col max-sm:overflow-y-auto max-sm:p-6 sm:contents">
           <div aria-hidden="true" className="mx-auto -mt-3 mb-3 h-1 w-10 rounded-full bg-border sm:hidden" />
           <div className="flex items-center gap-3 border-b border-border pb-3">
-            <Hear clip={alone} label={copy.words.hear(word)} stopLabel={copy.words.stop(word)} onStart={() => alone.start(null)} announce={announce} />
+            <div className="flex flex-none flex-col items-center">
+              <Hear clip={alone} label={copy.words.hear(word)} stopLabel={copy.words.stop(word)} onStart={() => alone.start(null)} announce={announce} />
+              <span aria-hidden="true" className="text-xs text-muted-foreground">{copy.words.inBook.asWritten}</span>
+            </div>
             <div className="min-w-0 flex-1">
               <DialogTitle className="break-words font-serif">{word}</DialogTitle>
               <p className="m-0 mt-0.5 text-[0.8125rem] text-muted-foreground">{copy.words.inBook.heading}</p>
@@ -246,9 +271,14 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
                   <ol className="m-0 list-none p-0">
                     {uses.uses.map((u, i) => (
                       <Sentence key={u.id} n={i + 1} use={u} bookId={bookId} word={word} engine={engine} voice={voice} pollMs={pollMs}
-                        first={first} way={way} announce={announce} />
+                        first={first} way={way} announce={announce} folded={i > 0 && !allSentences} />
                     ))}
                   </ol>
+                  {uses.uses.length > 1 && !allSentences ? (
+                    <button type="button" className={`${button.quiet} sm:hidden`} onClick={() => setAllSentences(true)}>
+                      {copy.words.inBook.moreSentences(uses.uses.length - 1)}
+                    </button>
+                  ) : null}
                 </>
               )}
           </section>
@@ -260,11 +290,12 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
                 <p className="m-0 mt-1 text-sm text-muted-foreground">{copy.words.inBook.whichHelp}</p>
                 <ul role="radiogroup" aria-labelledby={`${name}-which`} className="m-0 mt-1 list-none p-0">
                   {ways.map((w) => (
-                    <WayRow key={w.key} way={w} name={name} picked={w.key === way.key} onPick={() => setPicked(w.key)} bookId={bookId}
-                      word={word} engine={engine} voice={voice} pollMs={pollMs} use={firstUse} announce={announce} />
+                    <WayRow key={w.key} way={w} name={name} picked={w.key === way.key} onPick={() => { setPicked(w.key); setSavedLine(null); }} bookId={bookId}
+                      word={word} engine={engine} voice={voice} pollMs={pollMs} use={chooseIn} announce={announce} showLoud={twice(w)} />
                   ))}
                 </ul>
                 {noMore ? <p className="m-0 text-sm text-muted-foreground">{copy.words.inBook.noMore}</p> : null}
+                {savedLine ? <p className="m-0 mt-1 text-sm font-medium text-foreground">{savedLine}</p> : null}
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button type="button" className={button.primarySmall} disabled={busy || way.key === "now"} onClick={() => void use()}>
                     {copy.words.inBook.useThis}
@@ -277,7 +308,9 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
                   </button>
                 </div>
                 {fine && chips ? <div className="mt-3"><FineTune chips={chips} onLoud={(k) => void build(k, {})}
-                  onSound={(k, v) => void build(chips.stress, { [k]: v })} /></div> : null}
+                  onSound={(k, v) => void build(chips.stress, { [k]: v })}
+                  hear={tuned ? <Hear clip={tuning} label={copy.words.inBook.hearTuning} stopLabel={copy.words.inBook.stopWay(copy.words.inBook.yourTuning(tuned.say))}
+                    onStart={() => tuning.start(tuned.say, tuned.phonemes)} announce={announce} /> : null} /></div> : null}
               </>
             )}
             {error ? <p role="alert" className="m-0 mt-2 text-sm text-destructive">{error}</p> : null}

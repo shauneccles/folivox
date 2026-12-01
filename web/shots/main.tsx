@@ -103,11 +103,12 @@ const USES: WordUses = {
     { id: "c1.b2.40", chapter: 1, lead: "", before: "So ", word: "Telemachus",
       after: " went down to the ship with the old woman's blessing." },
   ],
+  choose_in: "c0.b3.0",
 };
 const CHOICES: SayChoice[] = [
-  { say: "teh-lih-ma-chuhs", phonemes: "T EH1 L IH0 M AE0 CH AH0 S", hint: "" },
-  { say: "tih-leh-muh-kuhs", phonemes: "T IH0 L EH1 M AH0 K AH0 S", hint: "" },
-  { say: "tih-leh-muh-huhs", phonemes: "T IH0 L EH1 M AH0 HH AH0 S", hint: "" },
+  { say: "teh-lih-ma-chuhs", phonemes: "T EH1 L IH0 M AE0 CH AH0 S", hint: "teh rhymes with red", loud: "teh" },
+  { say: "tih-leh-muh-kuhs", phonemes: "T IH0 L EH1 M AH0 K AH0 S", hint: "leh rhymes with bed", loud: "leh" },
+  { say: "tih-leh-muh-kuhs", phonemes: "T IH1 L EH0 M AH0 K AH0 S", hint: "", loud: "tih" },
 ];
 const SOUNDS: SoundChoice[] = [["ah", "AA", "father"], ["a", "AE", "cat"], ["ay", "EY", "day"], ["e", "EH", "bed"],
   ["ee", "IY", "see"], ["i", "IH", "sit"], ["eye", "AY", "my"], ["oh", "OW", "go"], ["uh", "AH", "cup"]]

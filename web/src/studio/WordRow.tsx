@@ -69,8 +69,12 @@ export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }
  * line that says what happened. Used by a Words to check row and by a place to listen to (Wave 2). `others`: the
  * row's other sounds, whose progress and failures share the line.
  */
-export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved, announce, boxRef, whose, others = [], label, note }: {
+export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved, announce, boxRef, whose, others = [], label, note, phonemes, bySound }: {
   bookId: string; word: string; say: string; from: "yours" | "book" | null; engine: string; voice: string; pollMs: number;
+  /** How the saved way sounds, hidden (a pick by ear): ▶ plays by it while the box holds what was saved. */
+  phonemes?: string;
+  /** Set by sound alone: the empty box says so, and ▶ plays by its sound. */
+  bySound?: boolean;
   onSaved: (saved: WordSaved) => void; announce: (text: string) => void; boxRef?: Ref<HTMLInputElement>;
   /** The name of the person whose list "yours" is, when that isn't the reader (the owner on a guest's book). */
   whose?: string;
@@ -92,6 +96,13 @@ export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved
   /** Saves go one after another, so the server keeps the last one made. */
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const mine = useClip(`clip:${word}:mine`, { book_id: bookId, word, engine, voice }, pollMs);
+  // a save made elsewhere (a pick by ear in Hear it in the book): the box follows it unless it is being edited
+  useEffect(() => {
+    if (latest.current.trim() !== stored.current || say === stored.current) return;
+    stored.current = say;
+    latest.current = say;
+    setDraft(say);
+  }, [say]);
 
   const failure = [...others, mine].find((c) => c.phase === "failed")?.status ?? error;
   const progress = [...others, mine].find((c) => c.phase === "making" || c.phase === "waiting")?.status ?? "";
@@ -135,8 +146,9 @@ export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved
 
   async function hearMine() {
     const text = latest.current.trim();
-    if (text === "") return;
-    if (await save()) mine.start(text);
+    const sounds = text === stored.current ? phonemes : undefined; // the saved way, as it sounds when it is made
+    if (text === "" && !sounds) return;
+    if (await save()) mine.start(text === "" ? null : text, sounds);
   }
 
   function keys(e: KeyboardEvent<HTMLInputElement>) {
@@ -145,13 +157,13 @@ export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved
     void hearMine().then(() => { if (latest.current.trim() === "") void save(); });
   }
 
-  const empty = draft.trim() === "";
+  const empty = draft.trim() === "" && !(phonemes && stored.current === "");
   return (
     <>
       <div className="flex min-w-0 basis-full items-center gap-3 sm:min-w-64 sm:basis-auto sm:flex-1">
         <Field className="min-w-0 flex-1">
           <FieldLabel className={label ? "text-sm font-medium" : "sr-only"}>{label ?? copy.words.sayLabel(word)}</FieldLabel>
-          <Input ref={boxRef} className={input} value={draft} placeholder={copy.words.sayPlaceholder} maxLength={60}
+          <Input ref={boxRef} className={input} value={draft} placeholder={bySound && draft === "" ? copy.words.setBySound : copy.words.sayPlaceholder} maxLength={60}
             aria-label={label ? copy.words.sayLabel(word) : undefined}
             inputMode="text" autoCapitalize="off" autoComplete="off" spellCheck={false}
             onChange={(e) => change(e.currentTarget.value)} onKeyDown={keys} onBlur={() => { void save(); }} />
@@ -207,7 +219,7 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
         ) : null}
       </div>
       <SayBox bookId={bookId} word={item.word} say={item.say} from={item.from} engine={engine} voice={voice} pollMs={pollMs}
-        onSaved={onSaved} announce={announce} boxRef={boxRef} whose={whose} />
+        onSaved={onSaved} announce={announce} boxRef={boxRef} whose={whose} phonemes={item.phonemes} bySound={item.by_sound} />
       {remake ? <div className="basis-full"><RemakeStrip item={remake} compact /></div> : null}
       {places > 0 && first?.title ? <p data-listen="" className="m-0 basis-full text-sm text-muted-foreground">{copy.listen.pillLine(first.title, places)}</p> : null}
     </li>
