@@ -3,18 +3,25 @@
 One server per (engine build, model, backend, weight type) is shared by all renders and previews of this process and
 stopped after a few idle minutes (loading takes seconds to tens of seconds, so a process per fragment would waste
 most of the time). A crashed server is restarted once and the fragment is repeated; a stuck one is killed.
+
+A process may also borrow a server another process started (:func:`borrow`): the studio starts a render's server and
+keeps it warm between jobs (folivox.ui.warm), and the render process sends its requests there. A borrowed server is
+never stopped by the borrower. A server nobody uses is drained before it stops (:meth:`Server.drain`): no new work,
+and the request in flight, from this process or any other, ends first.
 The server listens on 127.0.0.1 only; any program on this computer can reach that port while it runs.
 """
 
 from __future__ import annotations
 
 import atexit
+import contextlib
 import hashlib
 import http.client
 import io
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -35,6 +42,8 @@ from folivox.tts.voice import Voice
 
 IDLE_SECONDS = float(os.environ.get("FOLIVOX_NATIVE_IDLE", "300"))
 LOAD_TIMEOUT = 900.0  # first start: compiles GPU kernels and reads the weights
+DRAIN_SECONDS = 30.0  # how long a stop waits for the request in flight before it leaves the stop to a background thread
+HUNG_SECONDS = 600.0  # how long that thread waits more; a server still busy then is taken for hung and killed
 WEIGHT_TYPES = {"native": "native", "f32": "F32", "f16": "F16", "bf16": "BF16", "q8_0": "Q8_0"}
 
 
@@ -151,6 +160,11 @@ class Server:
         self._registered_pid: int | None = None
         self.timer: threading.Timer | None = None
         self.lock = threading.Lock()  # one request at a time: the server serialises them anyway
+        self.borrowed: Registered | None = None  # another process's server (see borrow): requests only
+
+    def adopt(self, entry: Registered) -> None:
+        """Send this object's requests to a server another process started and stops (see :func:`borrow`)."""
+        self.borrowed, self.port = entry, entry.port
 
     def session_options(self) -> dict:
         """CosyVoice converts its weights to ``weight_type`` while loading; the Fish models run as published."""
@@ -159,6 +173,7 @@ class Server:
 
     # -- life cycle
     def start(self) -> None:
+        self.borrowed = None  # a borrowed server that went away is replaced by one of this process's own
         sp = self.spec
         threads = sp.threads or env_threads()  # an engine's own count (CosyVoice's --threads) wins
         self.port = free_port()
@@ -245,7 +260,15 @@ class Server:
         raise NativeError("The native engine did not finish loading in time. " + self.log_tail())
 
     def alive(self) -> bool:
+        if self.borrowed is not None:  # its owner reaps it: a crashed one can linger as a zombie, so it must answer
+            return _alive(self.borrowed.pid) and _answers(self.port, 2.0)
         return self.proc is not None and self.proc.poll() is None
+
+    def _up(self) -> bool:
+        """alive() without asking a borrowed server over HTTP: checked before every request."""
+        if self.borrowed is not None:
+            return _alive(self.borrowed.pid)
+        return self.alive()
 
     def _exited_soon(self, grace: float = 2.0) -> bool:
         """A dying server resets the connection a moment before the OS reports its exit (seen on Windows)."""
@@ -254,7 +277,43 @@ class Server:
         except subprocess.TimeoutExpired:
             return False
 
+    def drain(self, timeout: float = DRAIN_SECONDS) -> bool:
+        """Make a server that nobody in this process uses idle before it is stopped: it stops being advertised, a
+        request of this process in flight ends, then audio.cpp unloads the model, which waits in the server for any
+        inference on it, a render process's included. True when the server is idle (or gone) and may be stopped;
+        False when a request was still running after ``timeout`` seconds. A borrowed server is never drained: it is
+        not ours."""
+        self._unregister()
+        end = time.monotonic() + timeout
+        if not self.lock.acquire(timeout=max(0.0, timeout)):
+            return False
+        try:
+            if self.borrowed is not None or not self.alive():
+                return True
+            left = end - time.monotonic()
+            if left <= 0:
+                return False
+            try:
+                unload_request(self.port, self.spec.family, left)
+            except urllib.error.HTTPError as e:  # it answered, so it is serving: an engine without this endpoint
+                from folivox import diag
+
+                diag.event("native server did not unload before its stop", level=30, status=e.code)
+                return True
+            except TimeoutError:
+                return False
+            except urllib.error.URLError as e:
+                return not isinstance(e.reason, TimeoutError)
+            except (ConnectionError, OSError, http.client.HTTPException):
+                return True  # it went away under the request: nothing left to wait for
+            return True
+        finally:
+            self.lock.release()
+
     def stop(self) -> None:
+        if self.borrowed is not None:  # not ours to stop: forget it
+            self.borrowed, self.port = None, 0
+            return
         p, self.proc = self.proc, None
         self._unregister()
         if p is not None and p.poll() is None:
@@ -272,6 +331,14 @@ class Server:
         self.stop()
         self.start()
 
+    def _stop_stuck(self) -> None:
+        """A request that never ended: the server is killed, as a stuck one always was, a borrowed one included (its
+        owner finds it dead and starts a fresh one for the next job)."""
+        if self.borrowed is not None:
+            with contextlib.suppress(OSError):
+                os.kill(self.borrowed.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        self.stop()
+
     @staticmethod
     def log_tail(n: int = 600) -> str:
         try:
@@ -282,12 +349,12 @@ class Server:
     # -- requests
     def speech(self, text: str, ref_wav: Path, ref_text: str, seed: int, timeout: float) -> tuple[np.ndarray, int]:
         with self.lock:
-            if not self.alive():
+            if not self._up():
                 raise ServerGone("the native engine is not running")
             try:
                 return speech_request(self.port, self.spec.family, text, ref_wav, ref_text, seed, timeout)
             except TimeoutError:
-                self.stop()  # a stuck generation: the next call starts a fresh server
+                self._stop_stuck()  # a stuck generation: the next call starts a fresh server
                 raise SynthTimeout(f"The native engine did not answer in {timeout:.0f} s and was stopped. Progress "
                                    "is saved: run the same command again to continue.") from None
             except (urllib.error.URLError, ConnectionError, OSError) as e:
@@ -315,6 +382,15 @@ def speech_request(port: int, family: str, text: str, ref_wav: Path, ref_text: s
     if "audio" not in ctype and not data.startswith(b"RIFF"):
         raise NativeError(f"The native engine returned no audio: {data[:300].decode('utf-8', 'replace')}")
     return decode_wav(data)
+
+
+def unload_request(port: int, family: str, timeout: float) -> None:
+    """Ask the server on ``port`` to unload its model; audio.cpp answers once any inference on it has ended."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/tasks/unload_models",
+                                 json.dumps({"model_ids": [family]}).encode("utf-8"),
+                                 {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (loopback)
+        r.read()
 
 
 class Remote:
@@ -354,6 +430,23 @@ def decode_wav(data: bytes) -> tuple[np.ndarray, int]:
 
 _lock = threading.RLock()
 _servers: dict[Spec, Server] = {}
+_borrow: set[str] = set()  # spec keys of servers another process lends this one (see borrow)
+
+
+def borrow(keys) -> None:
+    """Use the servers registered under these spec keys, when they run, instead of starting this process's own: a
+    render process borrows the server its studio started for it. A borrowed server that goes away is replaced by one of
+    this process's own, under the usual restart-once rule."""
+    with _lock:
+        _borrow.update(keys)
+
+
+def _lendable(spec: Spec) -> Registered | None:
+    key = spec_key(spec)
+    if key not in _borrow:
+        return None
+    entry = lookup(key)
+    return entry if entry is not None and entry.pid != os.getpid() else None
 
 
 def acquire(spec: Spec) -> Server:
@@ -368,7 +461,11 @@ def acquire(spec: Spec) -> Server:
     try:
         with s.lock:
             if not s.alive():
-                s.start()
+                entry = _lendable(spec)
+                if entry is not None:
+                    s.adopt(entry)
+                else:
+                    s.start()
     except BaseException:
         release(s, idle=0)
         raise
@@ -381,44 +478,90 @@ def release(s: Server, idle: float | None = None) -> None:
         if s.users:
             return
         delay = IDLE_SECONDS if idle is None else idle
-        if delay <= 0:
-            _servers.pop(s.spec, None)
-            s.stop()
+        if delay > 0:
+            s.timer = threading.Timer(delay, _idle_stop, args=(s,))
+            s.timer.daemon = True
+            s.timer.start()
             return
-        s.timer = threading.Timer(delay, _idle_stop, args=(s,))
-        s.timer.daemon = True
-        s.timer.start()
+        _forget(s)
+    _retire(s)
+
+
+def _forget(s: Server) -> None:
+    """Take ``s`` out of the shared servers, unless a newer server of its spec has replaced it (call with _lock)."""
+    if s.timer:
+        s.timer.cancel()
+        s.timer = None
+    if _servers.get(s.spec) is s:
+        del _servers[s.spec]
 
 
 def _idle_stop(s: Server) -> None:
     with _lock:
-        if s.users == 0:
-            _servers.pop(s.spec, None)
-            s.stop()
+        if s.users:
+            return
+        _forget(s)
+    _retire(s)
+
+
+def _retire(s: Server) -> None:
+    """Stop a server nobody uses any more, outside the module lock: drain it, then stop it. A server still busy after
+    DRAIN_SECONDS (a request a render process left behind) is stopped by a background thread once it is idle, never in
+    the middle of its request."""
+    if s.drain(DRAIN_SECONDS):
+        s.stop()
+        return
+    from folivox import diag
+
+    diag.event("native server busy at its stop; it stops when its request ends", level=30, family=s.spec.family)
+    threading.Thread(target=_retire_late, args=(s,), daemon=True, name="folivox-native-drain").start()
+
+
+def _retire_late(s: Server) -> None:
+    if not s.drain(HUNG_SECONDS):
+        from folivox import diag
+
+        diag.event("native server hung: stopped", level=40, family=s.spec.family, seconds=HUNG_SECONDS)
+    s.stop()
+
+
+def retire(s: Server) -> None:
+    """Stop ``s`` now, though a job may still hold it (its GPU work is over: see folivox.ui.warm). It is drained first;
+    a holder that sends it another request finds it gone and starts a server of its own."""
+    with _lock:
+        _forget(s)
+    _retire(s)
 
 
 def shutdown_all() -> None:
+    """Stop every server of this process (at exit): each is drained for DRAIN_SECONDS at most, then stopped."""
     with _lock:
-        for s in list(_servers.values()):
-            if s.timer:
-                s.timer.cancel()
-            s.stop()
-        _servers.clear()
-
-
-def drop_idle() -> int:
-    """Stop every server of this process that nobody uses (their idle timers would stop them later), to free the GPU
-    for a render; returns how many."""
-    with _lock:
-        idle = [s for s in _servers.values() if s.users == 0]
-        for s in idle:
-            if s.timer:
-                s.timer.cancel()
-                s.timer = None
-            _servers.pop(s.spec, None)
-    for s in idle:  # stopping waits for the process: outside the lock, which every acquire and release takes
+        every = list(_servers.values())
+        for s in every:
+            _forget(s)
+    for s in every:
+        s.drain(DRAIN_SECONDS)
         s.stop()
+
+
+def drop_idle(keep: Spec | None = None) -> int:
+    """Stop every server of this process that nobody uses (their idle timers would stop them later), to free the GPU
+    for a render or a clip, except the one for ``keep`` (what the starting job or clip will use); returns how many.
+    Each is drained before it stops."""
+    with _lock:
+        idle = [s for s in _servers.values() if s.users == 0 and s.spec != keep]
+        for s in idle:
+            _forget(s)
+    for s in idle:  # stopping waits for the process: outside the lock, which every acquire and release takes
+        _retire(s)
     return len(idle)
+
+
+def servers() -> list[Server]:
+    """The live servers this process started itself (borrowed ones are not counted)."""
+    with _lock:
+        every = list(_servers.values())
+    return [s for s in every if s.borrowed is None and s.alive()]
 
 
 def running(spec: Spec) -> bool:

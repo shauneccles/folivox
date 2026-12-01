@@ -21,7 +21,7 @@ from folivox import config
 from folivox.pipeline import RenderOptions
 from folivox.tts import native
 from folivox.tts import native_setup as ns
-from folivox.ui import clip_facts, clipcache, cliplane
+from folivox.ui import clip_facts, clipcache, cliplane, warm
 from folivox.ui.cliplane import BUSY, FAILED, NO_VOICE, STOPPING, ClipLane, ClipRequest, route
 from folivox.ui.jobs import JobManager
 
@@ -560,7 +560,8 @@ def test_a_child_that_left_is_replaced_once_and_the_clip_is_made(studio, monkeyp
 
 # -- a job that cannot start --------------------------------------------------------------------------------------
 
-def test_a_hand_over_for_a_start_that_is_refused_leaves_nothing_held_or_stopped(studio):
+def test_a_hand_over_for_a_start_that_is_refused_leaves_nothing_held_or_stopped(studio, monkeypatch):
+    monkeypatch.setenv(warm.KEEP_ENV, "0")  # kept warm, the render's own server would stay (tests/test_warm.py)
     gate = threading.Event()
     real = JobManager(lambda book, opts, events: (gate.wait(10), opts.output)[1])
     lane = studio.lane(share="queue")

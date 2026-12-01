@@ -33,6 +33,39 @@ def clip_child_leaves_once(opts, conn):
     clip_child(opts, conn)
 
 
+def native_render(book, opts, events):
+    """A render on the native CosyVoice 3 engine against tests/native_fakes.py: two fragments of 10 characters, then,
+    when RENDER_GATE names a file, the CPU part (chapters, the m4b) waits until that file exists. Engines other than
+    cosyvoice3 do no native work (the warm-server tests give them specs of their own)."""
+    import time
+    from pathlib import Path
+
+    from folivox import config
+    from folivox.tts import native
+    from folivox.tts.voice import Voice
+
+    native.server_command = lambda server: [sys.executable, str(Path(__file__).with_name("native_fakes.py"))]
+    native.Server.log_tail = staticmethod(lambda n=600: "")
+    native.reference_wav = lambda voice: voice.wav
+    events.plan(20, 0, 2, 2)
+    if opts.tts == "cosyvoice3":
+        engine = native.NativeCosyVoiceEngine(threads=opts.threads, **config.native_options())
+        voice = Voice(opts.voice_wav, opts.voice_text or "x", 6.0)
+        try:
+            for i in (1, 2):
+                engine.synthesize("Ten chars.", voice, seed=i)
+                events.job.emit("progress", done_chars=10 * i, total_chars=20)
+        finally:
+            engine.close()
+    else:
+        events.job.emit("progress", done_chars=20, total_chars=20)
+    gate = os.environ.get("RENDER_GATE")
+    end = time.time() + 30
+    while gate and not os.path.exists(gate) and time.time() < end:
+        time.sleep(0.05)
+    return opts.output
+
+
 def fail(book, opts, events):
     raise RuntimeError("no voice")
 

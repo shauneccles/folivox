@@ -70,6 +70,8 @@ class JobQueue:
     def __init__(self, manager: JobManager, path: Path):
         self.manager, self.path = manager, Path(path)
         self._kinds: dict[str, Callable[[Entry], Job]] = {}
+        # per kind: the engine options of a waiting entry (tts, build), for starting its server ahead (next_options)
+        self.peeks: dict[str, Callable[[Entry], object]] = {}
         self.ended: list[Callable[[Entry, Job | None], None]] = []  # run once an entry ends; job None: never started
         self.spend_of: Callable[[Entry, Job], float] = lambda entry, job: 0.0  # what one run spent, in USD
         self._lock = threading.Lock()
@@ -141,6 +143,19 @@ class JobQueue:
         with self._lock:
             waiting = [e.id for e in self._entries if e.state == "waiting"]
         return waiting.index(entry_id) + 1 if entry_id in waiting else None
+
+    def next_options(self):
+        """The engine options of the entry that starts next (a RenderOptions with its tts and build), or None: nothing
+        waits, or its kind has no peek. Used to start its server while the running job finishes."""
+        with self._lock:
+            entry = next((e for e in self._entries if e.state == "waiting"), None)
+        peek = self.peeks.get(entry.kind) if entry is not None else None
+        if peek is None:
+            return None
+        try:
+            return peek(entry)
+        except Exception:  # noqa: BLE001 — a payload that cannot say its engine just gets no head start
+            return None
 
     def entries(self, pid: str | None) -> list[Entry]:
         """One person's entries, oldest first; None: everyone's."""

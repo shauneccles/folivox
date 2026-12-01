@@ -1,6 +1,8 @@
 """A stand-in for ``audiocpp_server`` (audio.cpp): run as ``python native_fakes.py --config server.json``.
 
-Serves ``/health``, ``/v1/models`` and ``/v1/audio/speech`` (a sine tone, 0.05 s per character). Behaviour through
+Serves ``/health``, ``/v1/models``, ``/v1/audio/speech`` (a sine tone, 0.05 s per character) and
+``/v1/tasks/unload_models`` (answers once no speech request is in progress, as audio.cpp does; each call is a line in
+FAKE_UNLOADS when that is set). Behaviour through
 environment variables: FAKE_LOG (file that gets one JSON line per request), FAKE_MODE = ok | crash_once | hang | error,
 FAKE_MARK (a file that remembers that the crash already happened), FAKE_TERM_MARK (a file written when the server
 gets SIGTERM, which audio.cpp handles as a graceful stop), FAKE_SECONDS (seconds slept per request before
@@ -53,6 +55,12 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/tasks/unload_models":
+            with IN_PROGRESS:  # serial: nothing else runs anyway; busy: wait for the request in progress
+                if os.environ.get("FAKE_UNLOADS"):
+                    with open(os.environ["FAKE_UNLOADS"], "a", encoding="utf-8") as f:
+                        f.write(json.dumps({"pid": os.getpid(), "t": time.time(), **body}) + "\n")
+                return self._send(200, json.dumps({"unloaded": body["model_ids"], "not_found": []}).encode())
         if os.environ.get("FAKE_LOG"):
             with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
                 f.write(json.dumps({"pid": os.getpid(), **body}) + "\n")

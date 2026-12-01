@@ -335,7 +335,7 @@ def test_ranking_on_this_computer_starts_inside_the_hand_over(env, monkeypatch):
     handed = []
 
     @contextlib.contextmanager
-    def hand_over():
+    def hand_over(opts=None):
         handed.append(1)
         yield
     c.app.state.ui.manager.before_start = hand_over

@@ -38,7 +38,7 @@ from folivox.pipeline import (
 )
 from folivox.tts import native
 from folivox.tts.base import synth_timeout
-from folivox.ui import clip_facts
+from folivox.ui import clip_facts, warm
 from folivox.ui.clipcache import ClipCache
 
 BUSY = "The reader is busy; try again in a minute."
@@ -518,6 +518,7 @@ class ClipLane:
                 raise _Reroute
             audio, sr = self._send_to_render(lambda: send(native.Remote(entry, spec.family)), spec.family)
             return audio, sr, 0.0
+        native.drop_idle(keep=spec)  # a warm server of another reader gives the card back first
         for attempt in (0, 1):
             server = native.acquire(spec)
             try:
@@ -585,6 +586,7 @@ class ClipLane:
         for attempt in (0, 1):  # a child that left after going idle is replaced once
             if not self._child_alive() or self._child[0] != key:
                 self._stop_child()
+                native.drop_idle()  # a warm native server gives the card back to the PyTorch reader first
                 ctx = mp.get_context("spawn")  # never fork a process that may hold CUDA or Metal state
                 parent, child_end = ctx.Pipe()
                 proc = ctx.Process(target=_run_child, args=(CHILD_TARGET, opts, child_end), daemon=True,
@@ -624,24 +626,36 @@ class ClipLane:
 
     # -- the GPU ----------------------------------------------------------------------------------------------------
     @contextlib.contextmanager
-    def handoff(self) -> Iterator[None]:
+    def handoff(self, opts: RenderOptions | None = None) -> Iterator[None]:
         """JobManager.before_start: wait for a clip in flight, make the local clips waiting now (see
         :meth:`_clips_first`), free the GPU (the lane's idle servers and its child), and keep the lane from starting
         anything until the job counts as running. When a job is running already the start is refused: nothing is made
-        or stopped, and the lock is released all the same."""
+        or stopped, and the lock is released all the same. ``opts``: the starting render's, whose own server is kept
+        when it is warm (folivox.ui.warm); every other idle server is drained and stopped."""
         with self._cv:
             self._yielding += 1
         try:
             with self._gpu:
                 if not self.manager.busy():
                     self._clips_first()
-                    native.drop_idle()
+                    native.drop_idle(keep=warm.job_spec(opts))
                     self._stop_child()
                 yield
         finally:
             with self._cv:
                 self._yielding -= 1
                 self._cv.notify_all()
+
+    def lookahead(self, opts: RenderOptions | None) -> str:
+        """Start the next queued job's server while the running job finishes on the CPU (its last fragment is kept):
+        see folivox.ui.warm.prestart. Waits for a clip in flight, and starts nothing while the lane is closing."""
+        spec = warm.job_spec(opts)
+        if spec is None:
+            return "none"
+        with self._gpu:
+            if self._closed:
+                return "closed"
+            return warm.prestart(spec)
 
     def _clips_first(self) -> None:
         """Called with the GPU lock held as a job starts: each person's local clip waiting at this moment is made, in
