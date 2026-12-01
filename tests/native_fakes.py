@@ -3,7 +3,8 @@
 Serves ``/health``, ``/v1/models`` and ``/v1/audio/speech`` (a sine tone, 0.05 s per character). Behaviour through
 environment variables: FAKE_LOG (file that gets one JSON line per request), FAKE_MODE = ok | crash_once | hang | error,
 FAKE_MARK (a file that remembers that the crash already happened), FAKE_TERM_MARK (a file written when the server
-gets SIGTERM, which audio.cpp handles as a graceful stop), FAKE_SECONDS (seconds slept per request before
+gets SIGTERM, which audio.cpp handles as a graceful stop), FAKE_CONFIG_LOG (file that gets the server's config, one
+JSON line per start), FAKE_SECONDS (seconds slept per request before
 answering) and FAKE_SERVE = serial (default: one request at a time, the next waits in the socket) | busy (answers 503
 {"error":"busy"} while another request is in progress).
 """
@@ -85,5 +86,8 @@ if __name__ == "__main__":
             os._exit(0)
         signal.signal(signal.SIGTERM, on_term)
     cfg = json.load(open(sys.argv[sys.argv.index("--config") + 1], encoding="utf-8"))
+    if os.environ.get("FAKE_CONFIG_LOG"):  # what the server was started with
+        with open(os.environ["FAKE_CONFIG_LOG"], "a", encoding="utf-8") as f:
+            f.write(json.dumps(cfg) + "\n")
     serve = ThreadingHTTPServer if os.environ.get("FAKE_SERVE") == "busy" else HTTPServer
     serve((cfg["host"], cfg["port"]), H).serve_forever()

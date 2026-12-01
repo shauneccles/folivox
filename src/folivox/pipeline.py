@@ -41,6 +41,11 @@ class RenderOptions:
     depth: int = 2
     # None: 300 locally (CosyVoice 3 drops the last sentence of longer fragments), the engine's own default online
     max_chars: int | None = None
+    # local engines: neighbouring paragraphs of running text share one fragment (up to max_chars), as they do on an
+    # online engine above 300 characters. Fewer requests, each with the engine's fixed cost (CosyVoice 3 re-runs its
+    # flow over the whole voice sample on every request), but the pause between those paragraphs is then the voice
+    # model's, not Folivox's. Off by default: it changes the audio
+    join_paragraphs: bool = False
     stress: str = "yo"
     lang: str | None = None  # book language (ISO 639-1); None → from the book metadata / detection
     speed: float = 1.0
@@ -234,7 +239,7 @@ def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOp
                          lang=opts.lang or book_lang or "ru", pauses=opts.chunk.pauses,
                          speak_headings=opts.chunk.speak_headings,
                          local_engine=not cloud and not is_fish(opts.tts), mixed=opts.chunk.mixed,
-                         join_paragraphs=cloud and max_chars > 300,
+                         join_paragraphs=(cloud and max_chars > 300) or (not cloud and opts.join_paragraphs),
                          speaks=engine_languages(opts.tts, engine))
     if opts.pronounce:
         copts.lexicon = Lexicon.load(opts.pronounce)
