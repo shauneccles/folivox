@@ -125,3 +125,23 @@ def test_the_bench_counts_the_nvidia_smi_calls_a_render_makes(tmp_path, monkeypa
     assert r["nvidia_smi_calls"] == 3
     assert "PATH=/sb/tools/shim:$PATH" in seen[-1][-1]
     assert bench.summarize([{**r, "exit": 0}])["nvidia_smi_calls"]["median"] == 3
+
+
+def test_finding_and_stopping_a_leftover_process_without_ps(tmp_path):
+    import subprocess
+    import sys
+
+    bench = load()
+    marker = f"audiocpp_server-standin-{tmp_path.name}"
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", marker])
+    try:
+        def run(pattern, *term):
+            return subprocess.run([sys.executable, "-c", bench.FIND, pattern, *term], capture_output=True,
+                                  text=True, check=True).stdout.splitlines()
+
+        assert [line.split()[0] for line in run(marker)] == [str(proc.pid)]
+        assert run(marker + "-nothing") == []
+        run(marker, "term")
+        assert proc.wait(timeout=10) == -15  # SIGTERM, never SIGKILL
+    finally:
+        proc.kill()

@@ -94,6 +94,28 @@ def git_rev(src: Path) -> str:
 
 
 # ---- the studio guard and the GPU lock -----------------------------------------------------------------------------
+# The studio's image has no ps, pgrep or pkill: processes are found by reading /proc with the image's Python.
+FIND = """import os, re, signal, sys
+pat, kill = re.compile(sys.argv[1]), len(sys.argv) > 2
+for p in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        cmd = open(f"/proc/{p}/cmdline", "rb").read().replace(b"\\0", b" ").decode(errors="replace").strip()
+    except OSError:
+        continue
+    if int(p) != os.getpid() and cmd and pat.search(cmd):
+        print(p, cmd[:120])
+        if kill:
+            os.kill(int(p), signal.SIGTERM)
+"""
+
+
+def find_procs(container: str, pattern: str, term: bool = False) -> list[str]:
+    """Processes in `container` whose command line matches `pattern` ("pid cmdline"); `term`: also SIGTERM them."""
+    r = sh(["docker", "exec", container, "python", "-c", FIND, pattern, *(["term"] if term else [])], check=False,
+           capture_output=True)
+    return [line for line in r.stdout.splitlines() if line.strip()]
+
+
 def studio_busy(header: str | None, studio: str) -> str | None:
     """Why the studio is busy (a job running, its native server up), or None."""
     if header:
@@ -106,8 +128,7 @@ def studio_busy(header: str | None, studio: str) -> str | None:
         live = [j.get("state") for j in jobs if j.get("state") not in IDLE]
         if live:
             return f"studio job(s) {live}"
-    r = sh(["docker", "exec", studio, "pgrep", "-f", "audiocpp_server"], check=False, capture_output=True)
-    if r.returncode == 0 and r.stdout.strip():
+    if find_procs(studio, "audiocpp_server"):
         return "the studio's audiocpp_server is running"
     return None
 
@@ -191,8 +212,9 @@ def ensure_container(name: str, image: str, sb: Path, src: Path) -> None:
 def free_gpu(name: str) -> None:
     """Nothing of the sandbox keeps VRAM once the lock is given back: a render's server and Whisper end with its
     process, and anything left over (a crashed render's server) is stopped here."""
-    sh(["docker", "exec", name, "pkill", "-f", "audiocpp_server|folivox render|py-spy"], check=False,
-       capture_output=True)
+    left = find_procs(name, "audiocpp_server|folivox render|py-spy", term=True)
+    if left:
+        print(f"  stopped what the render left running: {left}", file=sys.stderr, flush=True)
 
 
 def ensure_pyspy(name: str) -> str:
