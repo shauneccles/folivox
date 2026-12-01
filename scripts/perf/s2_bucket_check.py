@@ -22,6 +22,7 @@ slow-step (step_graph_ms / step_runs) and fast-AR times per frame over all gener
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 import glob
 import hashlib
@@ -39,8 +40,8 @@ from pathlib import Path
 S = ("Four score and seven years ago our fathers brought forth on this continent, a new nation, conceived in Liberty, "
      "and dedicated to the proposition that all men are created equal.")
 L = (S + " Now we are engaged in a great civil war, testing whether that nation, or any nation so conceived and so "
-     "dedicated, can long endure. We are met on a great battle-field of that war. We have come to dedicate a portion of "
-     "that field, as a final resting place for those who here gave their lives that that nation might live. It is "
+     "dedicated, can long endure. We are met on a great battle-field of that war. We have come to dedicate a portion "
+     "of that field, as a final resting place for those who here gave their lives that that nation might live. It is "
      "altogether fitting and proper that we should do this. But, in a larger sense, we can not dedicate, we can not "
      "consecrate, we can not hallow this ground. The brave men, living and dead, who struggled here, have consecrated "
      "it, far above our poor power to add or detract. The world will little note, nor long remember what we say here, "
@@ -82,7 +83,10 @@ def gpu_mib() -> int | None:
 
 
 def generate_calls(log_text: str) -> list[dict]:
-    """The fish_audio.ar.profile block of each generate call, in order (each block starts with graph_build_prefill_ms)."""
+    """The fish_audio.ar.profile block of each generate call, in order.
+
+    Each block starts with graph_build_prefill_ms.
+    """
     calls: list[dict] = []
     for line in log_text.splitlines():
         m = PROFILE.search(line)
@@ -94,7 +98,8 @@ def generate_calls(log_text: str) -> list[dict]:
     return calls
 
 
-def run_order(server: Path, model: str, voice: str, order: str, out: Path, port: int, seed: int) -> dict:
+def run_order(server: Path, model: str, voice: str, order: str, out: Path, port: int, seed: int,
+              gpu_read: str = "each") -> dict:
     out.mkdir(parents=True, exist_ok=True)
     cfg = {"host": "127.0.0.1", "port": port, "backend": "cuda", "lazy_load": False, "max_loaded_models": 1,
            "models": [{"id": "fish_audio", "family": "fish_audio", "path": model, "task": "clon", "mode": "offline"}]}
@@ -102,9 +107,10 @@ def run_order(server: Path, model: str, voice: str, order: str, out: Path, port:
     log = out / "server.log"
     env = dict(os.environ)
     env["LD_LIBRARY_PATH"] = ":".join(p for p in [str(server.parent), env.get("LD_LIBRARY_PATH", "")] if p)
-    gpu = {"before_server": gpu_mib()}
+    gpu = {"before_server": gpu_mib()} if gpu_read == "each" else {}
     t0 = time.time()
-    proc = subprocess.Popen([str(server), "--config", str(out / "server.json"), "--no-ui", "--log", "--log-file", str(log)],
+    argv = [str(server), "--config", str(out / "server.json"), "--no-ui", "--log", "--log-file", str(log)]
+    proc = subprocess.Popen(argv,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(server.parent), env=env)
     rows = []
     try:
@@ -117,7 +123,8 @@ def run_order(server: Path, model: str, voice: str, order: str, out: Path, port:
                 if proc.poll() is not None:
                     sys.exit(f"server exited with {proc.returncode}; see {log}")
                 time.sleep(1)
-        gpu["ready"] = gpu_mib()
+        if gpu_read == "each":
+            gpu["ready"] = gpu_mib()
         load_s = round(time.time() - t0, 2)
         for i, name in enumerate(order.split(",")):
             body = {"model": "fish_audio", "input": TEXTS[name], "voice_ref": str(Path(voice).resolve()),
@@ -133,10 +140,13 @@ def run_order(server: Path, model: str, voice: str, order: str, out: Path, port:
             frame_bytes = int.from_bytes(data[22:24], "little") * int.from_bytes(data[34:36], "little") // 8
             audio_s = (len(data) - 44) / (frame_bytes * sr) if sr and frame_bytes else 0.0
             row = {"n": i, "text": name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
-                   "audio_s": round(audio_s, 3), "wall_s": round(wall, 3), "gpu_mib_after": gpu_mib(),
+                   "audio_s": round(audio_s, 3), "wall_s": round(wall, 3),
+                   "gpu_mib_after": gpu_mib() if gpu_read == "each" else None,
                    "log_offset": log.stat().st_size if log.exists() else 0}
             rows.append(row)
             print(json.dumps({k: row[k] for k in ("n", "text", "sha256", "bytes", "wall_s")}), flush=True)
+        if gpu_read == "end":
+            gpu["end"] = gpu_mib()  # one read once every request has returned: the server still holds its buffers
     finally:
         proc.send_signal(signal.SIGTERM)  # every request has returned: the server is idle
         proc.wait()
@@ -151,12 +161,81 @@ def run_order(server: Path, model: str, voice: str, order: str, out: Path, port:
     return result
 
 
+def run_stream(server: Path, model: str, voice: str, out: Path, port: int, seed: int, repeats: int,
+               sample_rate: int) -> dict:
+    """A server with the model in streaming mode, S sent `repeats` times as SSE: time to the first audio delta (client),
+    the server's ttft_ms, wall and RTF per request, the PCM's sha256, and one NVML read at the end."""
+    out.mkdir(parents=True, exist_ok=True)
+    cfg = {"host": "127.0.0.1", "port": port, "backend": "cuda", "lazy_load": False, "max_loaded_models": 1,
+           "models": [{"id": "fish_audio", "family": "fish_audio", "path": model, "task": "clon", "mode": "streaming"}]}
+    (out / "server.json").write_text(json.dumps(cfg))
+    log = out / "server.log"
+    env = dict(os.environ)
+    env["LD_LIBRARY_PATH"] = ":".join(p for p in [str(server.parent), env.get("LD_LIBRARY_PATH", "")] if p)
+    argv = [str(server), "--config", str(out / "server.json"), "--no-ui", "--log", "--log-file", str(log)]
+    proc = subprocess.Popen(argv,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(server.parent), env=env)
+    rows = []
+    gpu = {}
+    try:
+        url = f"http://127.0.0.1:{port}"
+        for _ in range(900):
+            try:
+                urllib.request.urlopen(url + "/v1/models", timeout=2).read()
+                break
+            except OSError:
+                if proc.poll() is not None:
+                    sys.exit(f"server exited with {proc.returncode}; see {log}")
+                time.sleep(1)
+        for i in range(repeats):
+            body = {"model": "fish_audio", "input": S, "voice_ref": str(Path(voice).resolve()),
+                    "reference_text": VOICE_TEXT, "seed": seed, "stream": True, "stream_format": "sse",
+                    "response_format": "pcm"}
+            req = urllib.request.Request(url + "/v1/audio/speech", json.dumps(body).encode(),
+                                         {"Content-Type": "application/json"})
+            t1 = time.time()
+            first = None
+            pcm = bytearray()
+            server_ttft = None
+            with urllib.request.urlopen(req, timeout=None) as resp:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:") or line == "data: [DONE]":
+                        continue
+                    event = json.loads(line[5:])
+                    if event.get("type") == "speech.audio.delta":
+                        if first is None:
+                            first = time.time() - t1
+                        pcm += base64.b64decode(event["audio"])
+                    elif event.get("type") == "speech.audio.done":
+                        server_ttft = (event.get("timing") or {}).get("ttft_ms")
+            wall = time.time() - t1
+            audio_s = len(pcm) / 2 / sample_rate
+            row = {"n": i, "text": "S", "sha256": hashlib.sha256(bytes(pcm)).hexdigest(), "pcm_bytes": len(pcm),
+                   "audio_s": round(audio_s, 3), "wall_s": round(wall, 3),
+                   "rtf": round(wall / audio_s, 4) if audio_s else None,
+                   "ttfa_ms": round(first * 1000, 1) if first is not None else None, "server_ttft_ms": server_ttft}
+            rows.append(row)
+            print(json.dumps(row), flush=True)
+        gpu["end"] = gpu_mib()
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        proc.wait()
+    result = {"mode": "streaming", "server": str(server), "gpu_mib": gpu, "rows": rows, "server_exit": proc.returncode}
+    (out / "result.json").write_text(json.dumps(result, indent=1))
+    return result
+
+
 def cmd_run(a) -> None:
     for variant in a.variants.split(","):
         for order in a.orders:
             print(f"=== {variant} {order} {time.strftime('%H:%M:%S')}", flush=True)
             run_order(Path(a.bin_root) / variant / "audiocpp_server", a.model, a.voice, order,
-                      Path(a.out) / variant / order.replace(",", ""), a.port, a.seed)
+                      Path(a.out) / variant / order.replace(",", ""), a.port, a.seed, a.gpu_read)
+        if a.stream:
+            print(f"=== {variant} stream x{a.stream} {time.strftime('%H:%M:%S')}", flush=True)
+            run_stream(Path(a.bin_root) / variant / "audiocpp_server", a.model, a.voice,
+                       Path(a.out) / variant / "stream", a.port, a.seed, a.stream, a.sample_rate)
 
 
 def cmd_qa(a) -> None:
@@ -164,6 +243,7 @@ def cmd_qa(a) -> None:
     import soundfile as sf
     import torch  # noqa: F401  (loads the pip CUDA libraries, as a render does before Whisper)
     from faster_whisper import WhisperModel
+
     from folivox.qa import score, threshold_for
     from folivox.qa.asr import _resample
 
@@ -183,7 +263,8 @@ def cmd_qa(a) -> None:
             text = TEXTS[row["text"]]
             sc = score(text, hyp, len(audio) / sr, "en")
             lim = threshold_for(text, 0.10, "en")
-            seen[row["sha256"]] = {"text": row["text"], "file": str(result_file.parent / f"{row['n']}-{row['text']}.wav"),
+            wav = result_file.parent / f"{row['n']}-{row['text']}.wav"
+            seen[row["sha256"]] = {"text": row["text"], "file": str(wav),
                                    "audio_s": round(len(audio) / sr, 2), "score": round(float(sc), 4),
                                    "limit": round(float(lim), 4), "pass": bool(sc <= lim), "transcript": hyp}
             print(json.dumps({k: seen[row["sha256"]][k] for k in ("text", "audio_s", "score", "limit", "pass")}),
@@ -209,13 +290,18 @@ def cmd_summary(a) -> None:
             res = json.loads(result_file.read_text())
             variant = result_file.parent.parent.name
             v = out.setdefault(variant, {"orders": {}, "calls": [], "requests": []})
+            if res.get("mode") == "streaming":
+                v.setdefault("stream", []).extend(res["rows"])
+                v.setdefault("stream_gpu_mib_end", []).append(res["gpu_mib"].get("end"))
+                continue
             v["orders"][res["order"]] = [f"{r['text']}:{r['sha256'][:12]}:{r['bytes']}" for r in res["rows"]]
             for r in res["rows"]:
                 v["calls"].extend(r["calls"])
                 v["requests"].append({"text": r["text"], "wall_s": r["wall_s"], "audio_s": r["audio_s"],
                                       **per_frame(r["calls"])})
-            v.setdefault("gpu_mib", []).append(res["gpu_mib"] | {"after": [r["gpu_mib_after"] for r in res["rows"]]})
-    for variant, v in out.items():
+            after = [r.get("gpu_mib_after") for r in res["rows"]]
+            v.setdefault("gpu_mib", []).append(res["gpu_mib"] | {"after": after})
+    for v in out.values():
         short = {h.split(":")[1] for seq in v["orders"].values() for h in seq if h.startswith("S:")}
         long_ = {h.split(":")[1] for seq in v["orders"].values() for h in seq if h.startswith("L:")}
         v["S_hashes"], v["L_hashes"] = sorted(short), sorted(long_)
@@ -225,7 +311,13 @@ def cmd_summary(a) -> None:
             reqs = [r for r in v["requests"] if r["text"] == t]
             if reqs:
                 v[f"{t}_wall_s_median"] = statistics.median(r["wall_s"] for r in reqs)
-                v[f"{t}_rtf_median"] = round(statistics.median(r["wall_s"] / r["audio_s"] for r in reqs if r["audio_s"]), 4)
+                rtfs = [r["wall_s"] / r["audio_s"] for r in reqs if r["audio_s"]]
+                v[f"{t}_rtf_median"] = round(statistics.median(rtfs), 4)
+        if v.get("stream"):
+            ttfa = [r["ttfa_ms"] for r in v["stream"] if r["ttfa_ms"] is not None]
+            v["stream_ttfa_ms_median"] = statistics.median(ttfa)
+            v["stream_rtf_median"] = statistics.median(r["rtf"] for r in v["stream"] if r["rtf"])
+            v["stream_hashes"] = sorted({r["sha256"][:12] for r in v["stream"]})
     print(json.dumps(out, indent=1))
 
 
@@ -241,6 +333,10 @@ def main() -> None:
     r.add_argument("--orders", nargs="+", default=["S,L,S", "L,S,S"])
     r.add_argument("--port", type=int, default=18080)
     r.add_argument("--seed", type=int, default=7)
+    r.add_argument("--gpu-read", choices=["each", "end"], default="each",
+                   help="NVML reads: before and after each request, or one at the end of each server's run")
+    r.add_argument("--stream", type=int, default=0, help="then S this many times on a streaming-mode server (TTFA)")
+    r.add_argument("--sample-rate", type=int, default=44100, help="the model's output rate, for streamed PCM")
     q = sub.add_parser("qa")
     q.add_argument("--out", required=True)
     q.add_argument("--whisper", default="")
