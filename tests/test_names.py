@@ -5,8 +5,8 @@ from folivox import lang as languages
 from folivox.book import Block, BlockKind, Book, Section
 from folivox.text import names
 
-LECTURE = ("He spoke of the Mystery of Golgotha. Then, as Ahriman rose, the soul turned to Lucifer: "
-           "\"Ahriman,\" he said, \"is cold.\" The powers of Ahriman and the Mystery of Golgotha meet. ")
+LECTURE = ("He spoke of the Mystery of Golgotha. Then, as Zarathustra rose, the soul turned to Lucifer: "
+           "\"Zarathustra,\" he said, \"is cold.\" The powers of Zarathustra and the Mystery of Golgotha meet. ")
 
 
 def one_block(text):
@@ -61,7 +61,7 @@ def test_a_pasted_text_with_no_paragraph_breaks_is_read_in_linear_time(monkeypat
     found = {c.word for c in names.candidates(book)}
     assert max(seen) <= names.LOOKBEHIND
     assert time.perf_counter() - t0 < 3.0  # the whole-block search took minutes here
-    assert {"Ahriman", "Golgotha"} <= found
+    assert {"Zarathustra", "Golgotha"} <= found
 
 
 def test_a_short_book_lists_names_used_twice():

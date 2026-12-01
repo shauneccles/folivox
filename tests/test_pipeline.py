@@ -304,13 +304,13 @@ def test_a_clip_reads_the_word_as_the_render_does(tmp_path):
     from folivox.book import Block, BlockKind, Book, Section
     from folivox.pipeline import Events, clip_text, plan
 
-    opts = _lexicon_opts(tmp_path, "Ahriman = Ah-ree-mahn\nGolgotha = Gol-go-tha\n", tts="cosyvoice3", stress="none")
-    assert clip_text("Ahriman", None, opts, None, "en").text == "Ahriman."
-    assert clip_text("Ahriman", "Ar-i-man", opts, None, "en").text == "Ar-i-man."
+    opts = _lexicon_opts(tmp_path, "Zarathustra = Zah-rah-thoos-trah\nGolgotha = Gol-go-tha\n", tts="cosyvoice3", stress="none")
+    assert clip_text("Zarathustra", None, opts, None, "en").text == "Zarathustra."
+    assert clip_text("Zarathustra", "Ar-i-man", opts, None, "en").text == "Ar-i-man."
     assert clip_text("Golgotha", None, opts, None, "en").text == "Golgotha."
-    saved = clip_text("Ahriman", "Ah-ree-mahn", opts, None, "en")
-    assert saved.text == "Ah-ree-mahn."
-    book = Book(title="T", lang="en", sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Ahriman.")])])
+    saved = clip_text("Zarathustra", "Zah-rah-thoos-trah", opts, None, "en")
+    assert saved.text == "Zah-rah-thoos-trah."
+    book = Book(title="T", lang="en", sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Zarathustra.")])])
     j = Journal(tmp_path / "j")
     plan(book, opts, j, "v", Events())
     assert [c.text for c in j.chunks()][-1] == saved.text

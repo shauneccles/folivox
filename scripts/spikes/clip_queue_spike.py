@@ -19,9 +19,9 @@ from folivox import voices as catalog
 from folivox.tts import builds, fish, native, native_setup
 from folivox.tts.voice import Voice
 
-CLIP = "Ahriman."
-FRAGMENT = ("In the lecture he spoke of Ahriman and Lucifer, of the Mystery of Golgotha, and of the way the "
-            "Luciferic and Ahrimanic powers pull at every human soul. He asked his listeners to hold the balance "
+CLIP = "Zarathustra."
+FRAGMENT = ("In the lecture he spoke of Zarathustra and Lucifer, of the Mystery of Golgotha, and of the way the "
+            "Luciferic and Zarathustrian powers pull at every human soul. He asked his listeners to hold the balance "
             "between them, and to look for the Christ in that balance, as the old teachers had done before them.")
 BUILDS = {"fish-s2": "s2pro-native-q8", "fish-drama3": "drama3-native-q3"}
 LIMIT_MIB, FREE_MIB, TIMEOUT = 11_800, 1_500, 600.0

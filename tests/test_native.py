@@ -694,9 +694,9 @@ def test_a_clip_through_the_registry_sends_what_the_render_sends(fake_engine, re
     eng = native.NativeCosyVoiceEngine()
     try:
         entry = native.lookup(native.spec_key(eng.spec))
-        audio, sr = native.Remote(entry, "cosyvoice3").speech("Ahriman.", voice.wav, voice.transcript, 5, 30)
+        audio, sr = native.Remote(entry, "cosyvoice3").speech("Zarathustra.", voice.wav, voice.transcript, 5, 30)
         assert len(audio) > 0 and sr == 24000
-        eng._server.speech("Ahriman.", voice.wav, voice.transcript, 5, 30)
+        eng._server.speech("Zarathustra.", voice.wav, voice.transcript, 5, 30)
         via_registry, via_render = [{k: v for k, v in r.items() if k != "pid"} for r in requests()]
         assert via_registry == via_render
     finally:

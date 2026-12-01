@@ -99,7 +99,7 @@ def test_pasted_text_belongs_to_the_guest(tmp_path):
 
 ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/meta"), ("PUT", "/meta"), ("GET", "/pronounce"),
           ("PUT", "/pronounce"), ("GET", "/cover"), ("GET", "/audio"), ("GET", "/chapters"), ("GET", "/words"),
-          ("PUT", "/words/Ahriman")]
+          ("PUT", "/words/Zarathustra")]
 
 
 @pytest.mark.parametrize("method,suffix", ROUTES)

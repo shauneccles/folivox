@@ -158,7 +158,7 @@ def test_month_spend_counts_this_months_entries_with_the_prefix_and_what_is_held
     _, g = _guest(tmp_path, usd=5.0, period="once")
     now = [_at(2026, 11, 15)]
     led = Ledger(tmp_path / "spend.json", clock=lambda: now[0])
-    led.settle(led.reserve(g, 0.1, "Clip: Ahriman"), 0.1)
+    led.settle(led.reserve(g, 0.1, "Clip: Zarathustra"), 0.1)
     led.settle(led.reserve(g, 1.0, "A book"), 1.0)  # another prefix
     led.reserve(g, 0.05, "Clip: Lucifer")  # held: counted
     assert led.month_spend(g, "Clip: ") == pytest.approx(0.15)

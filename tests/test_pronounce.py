@@ -155,14 +155,14 @@ def test_english_stress_in_the_dictionary(tmp_path):
 
 def test_with_entry_replaces_or_removes_the_merged_entry(tmp_path):
     person = tmp_path / "person.pronounce.txt"
-    person.write_text("Ahriman = Ah-ri-man\nKvothe = Quothe\n", encoding="utf-8")
+    person.write_text("Zarathustra = Zah-ra-thus-tra\nKvothe = Quothe\n", encoding="utf-8")
     book = tmp_path / "book.pronounce.txt"
-    book.write_text("ahriman = Ah-ree-mahn\n", encoding="utf-8")
+    book.write_text("zarathustra = Zah-rah-thoos-trah\n", encoding="utf-8")
     lex = Lexicon.load([person, book])
-    assert lex.with_entry("Ahriman", None).apply("Ahriman met Kvothe.") == "Ahriman met Quothe."
-    assert lex.with_entry("Ahriman", "Ar-i-man").apply("Ahriman met Kvothe.") == "Ar-i-man met Quothe."
-    assert lex.apply("Ahriman met Kvothe.") == "Ah-ree-mahn met Quothe."  # the loaded lexicon is unchanged
-    assert {e.word: e.raw for e in lex.entries} == {"ahriman": "Ah-ree-mahn", "Kvothe": "Quothe"}
+    assert lex.with_entry("Zarathustra", None).apply("Zarathustra met Kvothe.") == "Zarathustra met Quothe."
+    assert lex.with_entry("Zarathustra", "Ar-i-man").apply("Zarathustra met Kvothe.") == "Ar-i-man met Quothe."
+    assert lex.apply("Zarathustra met Kvothe.") == "Zah-rah-thoos-trah met Quothe."  # the loaded lexicon is unchanged
+    assert {e.word: e.raw for e in lex.entries} == {"zarathustra": "Zah-rah-thoos-trah", "Kvothe": "Quothe"}
     assert len(lex.with_entry("Zed", "Zad").entries) == 3
 
 
