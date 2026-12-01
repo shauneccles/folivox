@@ -254,6 +254,39 @@ export interface ClipBody {
   say: string | null;
   engine: string;
   voice: string;
+  /** A sentence with an expression tag (`with`) or without it, instead of a word. */
+  tone?: TonePlace & { with: boolean };
+}
+
+/** Where an expression tag is: a chapter, a paragraph, the place of the word it comes before, the tag. */
+export interface TonePlace {
+  chapter: number;
+  b: number;
+  at: number;
+  tag: string;
+}
+
+/** A tag of the book ("used") or one proposed for it ("suggested"), with the sentence around it. */
+export interface ToneTag extends TonePlace {
+  state: "suggested" | "used";
+  /** "rules" or "model" for a suggestion; "" for a tag a person put in. */
+  by: string;
+  why: string;
+  /** The sentence before the tag's word, and from that word on. */
+  before: string;
+  after: string;
+  word: string;
+  /** Whether the chosen reader acts on this tag; one that doesn't reads the sentence plain. */
+  used_here: boolean;
+}
+
+export interface ToneList {
+  chapter: number;
+  chapters: number;
+  title: string;
+  /** The book's text changed since its tags were made: they are not used, and can't be changed here. */
+  stale: boolean;
+  items: ToneTag[];
 }
 
 export interface ClipState {

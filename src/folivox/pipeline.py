@@ -253,6 +253,10 @@ def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOp
         max_chars = min(opts.max_chars or engine.fragment_chars, engine.max_chars)
     else:
         max_chars = opts.max_chars or 300
+    if is_fish(opts.tts):  # one fragment, one generation on the server (see native.speech_request)
+        from folivox.tts.native import FISH_TEXT_CHUNK
+
+        max_chars = min(max_chars, FISH_TEXT_CHUNK)
     copts = ChunkOptions(max_chars=max_chars, min_chars=min(opts.chunk.min_chars, max_chars), stress=stress,
                          lang=opts.lang or book_lang or "ru", pauses=opts.chunk.pauses,
                          speak_headings=opts.chunk.speak_headings,
@@ -302,13 +306,20 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
                 events.warning(f"Pronunciations: «{w}» is given as phonemes only; Fish engines read it as written")
             else:
                 events.warning(f"Pronunciations: «{w}» is given as phonemes only; an online engine reads it as written")
-    tags_ok = markup is not None and takes_tags(opts.tts) and opts.expression_tags
-    if markup is not None and opts.expression_tags and not takes_tags(opts.tts) and any(
-            c.marks or any(s.tags for s in c.spans) for c in markup.chapters.values()):
-        events.warning("Expression tags are written only for Fish engines; this engine reads the text without them")
+    if markup is not None and opts.expression_tags:
+        from folivox.tts import tags as tag_table
+
+        used = {m.tag for c in markup.chapters.values() for m in c.marks}
+        used |= {t for c in markup.chapters.values() for s in c.spans for t in s.tags}
+        left_out = tag_table.dropped(opts.tts, used)
+        if left_out and not tag_table.takes_any(opts.tts):
+            events.warning("Expression tags are not used with this engine; it reads the text without them")
+        elif left_out:
+            events.warning(f"{opts.tts} does not use these expression tags, so they are left out: "
+                           f"{', '.join(sorted(left_out))}")
 
     def ctx(i: int):
-        return MarkupContext(markup, i, tags_ok) if markup is not None else None
+        return tag_context(markup, i, opts) if markup is not None else None
 
     planned = [(chapters[i].title, _plan_preview(chapters[i], copts, opts.preview, ctx(i), opts.sample_exact))
                for i in selected]
@@ -335,6 +346,22 @@ def clip_text(word: str, say: str | None, opts: RenderOptions, engine, book_lang
     copts = chunk_options(opts, engine, book_lang)
     copts.lexicon = (copts.lexicon or Lexicon()).with_entry(word, say)
     chunks = plan_chapter(Chapter("", [Block(BlockKind.PARAGRAPH, word.rstrip(".") + ".")]), copts)
+    return ClipText(" ".join(c.text for c in chunks), " ".join(c.source for c in chunks),
+                    chunks[0].lang if chunks else "")
+
+
+def tone_clip_text(sentence: str, at: int, tag: str, with_tag: bool, opts: RenderOptions, engine,
+                   book_lang: str) -> ClipText:
+    """What the engine is given to say ``sentence`` with ``tag`` in front of the word at ``at`` (or without it, to
+    compare): the render's own text path, the tag in this engine's spelling."""
+    from folivox import markup as mk
+
+    copts = chunk_options(opts, engine, book_lang)
+    m = mk.Markup()
+    if with_tag:
+        m.add_mark(0, 0, at, tag)
+    ctx = tag_context(m, 0, replace(opts, expression_tags=True))
+    chunks = plan_chapter(Chapter("", [Block(BlockKind.PARAGRAPH, sentence)]), copts, ctx)
     return ClipText(" ".join(c.text for c in chunks), " ".join(c.source for c in chunks),
                     chunks[0].lang if chunks else "")
 
@@ -472,7 +499,7 @@ def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: 
     ``kept``: filled with ``words``, the recogniser's words of the kept take with their times, when the fragment has a
     word for the phoneme check and the recogniser gives times (None otherwise).
     """
-    from folivox.qa import score, threshold_for
+    from folivox.qa import TAG_READ_ALOUD, score, tags_read_aloud, threshold_for, without_tags
     from folivox.text.chunk import sentences
     from folivox.text.stress import strip_marks
 
@@ -514,6 +541,10 @@ def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: 
                     else:
                         hyp = asr.transcribe(audio, syn.sample_rate, **spoken) if dur > 0.05 else ""
                     sc = score(source, hyp, dur, lang, level, must)
+                spoken_tags = tags_read_aloud(text, source, hyp, lang)
+                if spoken_tags:
+                    events.warning(f"A take read its expression tag aloud ({', '.join(spoken_tags)})")
+                    sc += TAG_READ_ALOUD
             except Exception as e:  # noqa: BLE001 — a failed check must not lose an hour of synthesis
                 events.warning(f"Speech recognition failed for one fragment ({e}); keeping it unchecked")
                 hyp = sc = None
@@ -540,9 +571,10 @@ def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: 
             cut = i
             break
     halves = [" ".join(parts[:cut]), " ".join(parts[cut:])]
-    # a half's check text is rebuilt from the model input: phoneme markup of custom pronunciations is dropped
-    results = [_best_take(prefetch, asr, opts, f"{key}/{i}", h, _PHONEMES.sub("", strip_marks(h)), depth + 1, events,
-                          voice, fragment_lang)
+    # a half's check text is rebuilt from the model input: expression tags and the phoneme markup of custom
+    # pronunciations are dropped
+    results = [_best_take(prefetch, asr, opts, f"{key}/{i}", h, _PHONEMES.sub("", strip_marks(without_tags(h))),
+                          depth + 1, events, voice, fragment_lang)
                for i, h in enumerate(halves)]
     sr = prefetch.engine.sample_rate
     audio = np.concatenate([results[0][1], np.zeros(int(sr * SPLIT_PAUSE), np.float32), results[1][1]])
@@ -978,8 +1010,15 @@ def attributed(comment: str, engine: str) -> str:
 
 
 def takes_tags(name: str) -> bool:
-    """Engines that read ``[calm]`` style directions in the text: the local Fish builds and Fish Audio online."""
-    return is_fish(name) or name == "fish"
+    """Engines that act on some expression tags (each in its own spelling, folivox.tts.tags)."""
+    from folivox.tts import tags
+
+    return tags.takes_any(name)
+
+
+def tag_context(markup, chapter: int, opts: RenderOptions) -> MarkupContext:
+    """How the planner applies a book's markup to one chapter for this render's engine."""
+    return MarkupContext(markup, chapter, takes_tags(opts.tts) and opts.expression_tags, opts.tts)
 
 
 def is_cloud(name: str) -> bool:

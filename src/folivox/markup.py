@@ -37,7 +37,8 @@ MAX_SPEAKERS = 16
 VERSION = 1
 SPEAKER_TAG = re.compile(r"<\|speaker:(\d{1,2})\|>")
 LANG_TAG = re.compile(r"<\|lang:([A-Za-z]{2,3}|-)\|>")
-TAG = re.compile(r"\[([^\[\]\n<>|]{1,40})\]")
+MAX_TAG_CHARS = 80  # Fish S2 takes free-form directions; "[speaking slowly and sadly, almost in tears]" is 44
+TAG = re.compile(rf"\[([^\[\]\n<>|]{{1,{MAX_TAG_CHARS}}})\]")
 TAGS_FILE = Path(__file__).with_name("tts") / "expression_tags.json"
 
 
@@ -80,15 +81,30 @@ class ChapterMarkup:
     marks: list[Mark] = field(default_factory=list)
     done: bool = False  # the automatic marking went through this chapter (even if it found no speech)
     review: list[dict] = field(default_factory=list)  # places to check: {"b": block, "code": why, ...details}
+    # proposed expression tags, never read until a person accepts one (folivox.tag_suggest):
+    # {"b": block, "at": offset, "tag": tag, "by": "rules" | "model", "why": what led to it}
+    suggestions: list[dict] = field(default_factory=list)
+    dismissed: list[dict] = field(default_factory=list)  # {"b", "at", "tag"} a person turned down
 
 
 @dataclass(frozen=True)
 class Segment:
-    """A piece of one block read by one speaker; ``tags`` go in front of it."""
+    """A piece of one block read by one speaker; ``tags`` go in front of it, ``marks`` are inline tags at offsets
+    inside ``text`` (only from ``segments(..., inline_marks=True)``)."""
     text: str
     speaker: int
     tags: tuple[str, ...] = ()
     lang: str = ""  # "" = the book's language
+    marks: tuple[tuple[int, str], ...] = ()
+
+
+def runs_of(text: str, book_lang: str) -> list:
+    """Stretches of ``text`` in another script than the book's (none without a book language)."""
+    if not book_lang:
+        return []
+    from folivox.lang.runs import script_runs
+
+    return script_runs(text, book_lang)
 
 
 def block_sig(texts: list[str]) -> str:
@@ -136,20 +152,30 @@ class Markup:
     def is_empty(self) -> bool:
         return not any(c.spans or c.marks or c.done for c in self.chapters.values())
 
-    def segments(self, chapter: int, block: int, text: str, book_lang: str = "") -> list[Segment]:
+    def segments(self, chapter: int, block: int, text: str, book_lang: str = "",
+                 inline_marks: bool = False) -> list[Segment]:
         """The block split by speaker, language and inline tags. Concatenating the segment texts gives ``text``
         exactly. With ``book_lang``, stretches in another script (Latin words in Russian text, …) are found
-        and get their language unless a span already names one."""
+        and get their language unless a span already names one. With ``inline_marks`` an inline tag does not cut
+        the block: it stays in its segment's ``marks`` at its offset, so a sentence is read in one piece."""
         cm = self.chapters.get(chapter)
         spans = sorted((s for s in cm.spans if s.block == block and 0 <= s.start < s.end <= len(text)),
                        key=lambda s: s.start) if cm else []
-        marks = sorted((m for m in cm.marks if m.block == block and 0 < m.at < len(text)),
+        marks = sorted((m for m in cm.marks if m.block == block and 0 <= m.at < len(text)),
                        key=lambda m: m.at) if cm else []
-        runs = []
-        if book_lang:
-            from folivox.lang.runs import script_runs
+        if inline_marks:
+            plain = self._segments(spans, [], runs_of(text, book_lang), text)
+            out, a = [], 0
+            for seg in plain:
+                b = a + len(seg.text)
+                inside = tuple((m.at - a, m.tag) for m in marks if a <= m.at < b)
+                out.append(Segment(seg.text, seg.speaker, seg.tags, seg.lang, inside) if inside else seg)
+                a = b
+            return out
+        return self._segments(spans, marks, runs_of(text, book_lang), text)
 
-            runs = script_runs(text, book_lang)
+    @staticmethod
+    def _segments(spans: list[Span], marks: list[Mark], runs: list, text: str) -> list[Segment]:
         if not spans and not marks and not runs:
             return [Segment(text, 0)]
         cuts = sorted({0, len(text), *(s.start for s in spans), *(s.end for s in spans), *(m.at for m in marks),
@@ -174,6 +200,16 @@ class Markup:
             spans = [Span(s.block, s.start, s.end, 0, (), s.lang) for s in c.spans if s.lang]
             if spans:
                 out.chapters[idx] = ChapterMarkup(c.title, c.sig, spans)
+        return out
+
+    def one_voice(self) -> Markup:
+        """A copy for a book read by one voice: the speakers go, the languages of the spans and the expression tags a
+        person put in stay (a delivery tag of a character's passage still says how it is said)."""
+        out = Markup(expression_tags=self.expression_tags, depth=self.depth)
+        for idx, c in self.chapters.items():
+            spans = [Span(s.block, s.start, s.end, 0, s.tags, s.lang) for s in c.spans if s.lang or s.tags]
+            if spans or c.marks:
+                out.chapters[idx] = ChapterMarkup(c.title, c.sig, spans, list(c.marks))
         return out
 
     # -- editing helpers (used by the CLI, the LLM pass and the editor)
@@ -236,8 +272,11 @@ class Markup:
                                                  "tags": list(s.tags), **({"lang": s.lang} if s.lang else {})}
                                                 for s in c.spans],
                                       "marks": [{"b": m.block, "at": m.at, "tag": m.tag} for m in c.marks],
-                                      "done": c.done, "review": c.review}
-                             for i, c in sorted(self.chapters.items()) if c.spans or c.marks or c.done}}
+                                      "done": c.done, "review": c.review,
+                                      **({"suggestions": c.suggestions} if c.suggestions else {}),
+                                      **({"dismissed": c.dismissed} if c.dismissed else {})}
+                             for i, c in sorted(self.chapters.items())
+                             if c.spans or c.marks or c.done or c.suggestions or c.dismissed}}
 
     @classmethod
     def from_dict(cls, d: dict) -> Markup:
@@ -262,7 +301,9 @@ class Markup:
                     [Mark(int(x["b"]), int(x["at"]), norm_tag(x["tag"])) for x in c.get("marks", [])],
                     bool(c.get("done", False)),
                     [{str(k): (int(v) if k == "b" else str(v)) for k, v in r.items()}
-                     for r in c.get("review", []) if isinstance(r, dict) and "b" in r])
+                     for r in c.get("review", []) if isinstance(r, dict) and "b" in r],
+                    [_tag_place(r, ("by", "why")) for r in c.get("suggestions", []) if _is_place(r)],
+                    [_tag_place(r, ()) for r in c.get("dismissed", []) if _is_place(r)])
             return m
         except (AttributeError, KeyError, TypeError, ValueError) as e:  # AttributeError: a list where a dict goes
             if isinstance(e, MarkupError):
@@ -281,6 +322,15 @@ class Markup:
             return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
         except json.JSONDecodeError as e:
             raise MarkupError(f"{path}: not valid JSON ({e})") from None
+
+
+def _is_place(r: object) -> bool:
+    return isinstance(r, dict) and {"b", "at", "tag"} <= set(r)
+
+
+def _tag_place(r: dict, extra: tuple[str, ...]) -> dict:
+    return {"b": int(r["b"]), "at": int(r["at"]), "tag": norm_tag(str(r["tag"])),
+            **{k: str(r.get(k, "")) for k in extra}}
 
 
 def slice_markup(markup: Markup, chapter: int, first: int, last: int) -> Markup:
@@ -343,11 +393,14 @@ def bind(markup: Markup, chapters: list) -> tuple[Markup, list[str]]:
             last_end[s.block] = s.end
             clean.spans.append(s)
         for m in cm.marks:
-            if 0 <= m.block < len(ch.blocks) and 0 < m.at < len(ch.blocks[m.block].text) and m.tag:
+            if 0 <= m.block < len(ch.blocks) and 0 <= m.at < len(ch.blocks[m.block].text) and m.tag:
                 clean.marks.append(m)
             else:
                 problems.append(f"Chapter {idx + 1}, block {m.block}: the tag [{m.tag}] was dropped (bad position)")
         clean.review = [r for r in cm.review if 0 <= r.get("b", -1) < len(ch.blocks)]
+        clean.suggestions = [r for r in cm.suggestions if 0 <= r["b"] < len(ch.blocks)
+                             and 0 <= r["at"] < len(ch.blocks[r["b"]].text)]
+        clean.dismissed = list(cm.dismissed)
         out.chapters[idx] = clean
     return out, problems
 

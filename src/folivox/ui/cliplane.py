@@ -35,6 +35,7 @@ from folivox.pipeline import (
     is_fish,
     load_engine,
     take_settings,
+    tone_clip_text,
 )
 from folivox.tts import native
 from folivox.tts.base import synth_timeout
@@ -74,6 +75,7 @@ class ClipRequest:
     voice_id: str
     voice_stamp: str  # file_stamp of the voice's sample, or the provider's voice id for an online reader
     book_lang: str
+    tone: tuple[str, int, str, bool] | None = None  # a sentence, a tag's place in it, the tag, with it or without
 
 
 @dataclass(frozen=True)
@@ -217,7 +219,11 @@ class ClipLane:
         except (native.NativeError, fish.FishError, builds.CatalogError) as e:
             diag.event("clip reader not ready", level=30, engine=opts.tts, error=str(e))
             raise NotReady(str(e)) from e
-        text = clip_text(req.word, req.say, opts, engine, req.book_lang)
+        if req.tone is not None:
+            sentence, at, tag, with_tag = req.tone
+            text = tone_clip_text(sentence, at, tag, with_tag, opts, engine, req.book_lang)
+        else:
+            text = clip_text(req.word, req.say, opts, engine, req.book_lang)
         key = self.cache.key(take_settings(opts, engine), req.voice_id, req.voice_stamp, opts.speed, text.text)
         return Prepared(key, text, spec.family if spec else None, spec, self.cache.get(key))
 
@@ -225,7 +231,8 @@ class ClipLane:
     def submit(self, req: ClipRequest, prep: Prepared) -> Clip:
         """A cached clip is done at once (``on_end`` runs, ``on_start`` does not); any other joins its person's line,
         and the person's earlier waiting clip is cancelled."""
-        clip = Clip(uuid.uuid4().hex[:12], req.pid, req.book_id, req.word, not req.say, created=self._clock())
+        clip = Clip(uuid.uuid4().hex[:12], req.pid, req.book_id, req.word, not req.say and req.tone is None,
+                    created=self._clock())
         self._forget()
         if prep.cached is not None:
             clip.state, clip.path = "done", prep.cached

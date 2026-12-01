@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
   Book, BookChapters, ClipBody, ClipState, DesignBody, DesignEstimate, Entry, Estimate, Invited, JobEvent, Me, Person, PlanBody,
-  ImportResult, Problem, Pronounce, Template, Voice, WordList, WordSaved,
+  ImportResult, Problem, Pronounce, Template, ToneList, TonePlace, Voice, WordList, WordSaved,
 } from "./types";
 import { copy } from "../copy";
 
@@ -71,6 +71,12 @@ export interface Api {
   /** Asks for one word spoken. Throws Blocked, with the server's problems, when refused; any other refusal is an
    *  ApiFailure with its status (429 when asked too often). */
   clip(body: ClipBody): Promise<ClipState>;
+  /** A chapter's expression tags and suggestions, and whether `engine` uses each. */
+  tones(bookId: string, chapter: number, engine: string): Promise<ToneList>;
+  /** Proposes tags for a chapter by rules (on this machine); answers how many are new. */
+  suggestTones(bookId: string, chapter: number): Promise<{ added: number }>;
+  /** Uses a suggestion, turns one down, puts a tag in, or takes one out. */
+  toneAction(bookId: string, action: "accept" | "dismiss" | "add" | "remove", place: TonePlace): Promise<{ ok: boolean }>;
   clipState(clipId: string): Promise<ClipState>;
   cancelClip(clipId: string): Promise<ClipState>;
   // jobs
@@ -173,6 +179,9 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
       return call(person ? `/words/import?person=${id(person)}` : "/words/import", { method: "POST", body: form });
     },
     clip: (body) => call("/clips", send("POST", body)),
+    tones: (bid, chapter, engine) => call(`/books/${id(bid)}/tags?chapter=${chapter}&engine=${id(engine)}`),
+    suggestTones: (bid, chapter) => call(`/books/${id(bid)}/tags/suggest`, send("POST", { chapter })),
+    toneAction: (bid, action, place) => call(`/books/${id(bid)}/tags/${action}`, send("POST", place)),
     clipState: (cid) => call(`/clips/${id(cid)}`),
     cancelClip: (cid) => call(`/clips/${id(cid)}`, send("DELETE")),
     preflight: (plan) => call("/preflight", send("POST", plan)),
