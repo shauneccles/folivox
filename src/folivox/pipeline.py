@@ -322,6 +322,22 @@ def clip_text(word: str, say: str | None, opts: RenderOptions, engine, book_lang
                     chunks[0].lang if chunks else "")
 
 
+def tone_clip_text(sentence: str, at: int, tag: str, with_tag: bool, opts: RenderOptions, engine,
+                   book_lang: str) -> ClipText:
+    """What the engine is given to say ``sentence`` with ``tag`` in front of the word at ``at`` (or without it, to
+    compare): the render's own text path, the tag in this engine's spelling."""
+    from folivox import markup as mk
+
+    copts = chunk_options(opts, engine, book_lang)
+    m = mk.Markup()
+    if with_tag:
+        m.add_mark(0, 0, at, tag)
+    ctx = tag_context(m, 0, replace(opts, expression_tags=True))
+    chunks = plan_chapter(Chapter("", [Block(BlockKind.PARAGRAPH, sentence)]), copts, ctx)
+    return ClipText(" ".join(c.text for c in chunks), " ".join(c.source for c in chunks),
+                    chunks[0].lang if chunks else "")
+
+
 LOOKAHEAD = 2  # fragments whose LLM tokens are generated ahead of time
 
 

@@ -99,7 +99,9 @@ def test_pasted_text_belongs_to_the_guest(tmp_path):
 
 ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/meta"), ("PUT", "/meta"), ("GET", "/pronounce"),
           ("PUT", "/pronounce"), ("GET", "/cover"), ("GET", "/audio"), ("GET", "/chapters"), ("GET", "/words"),
-          ("PUT", "/words/Ahriman")]
+          ("PUT", "/words/Ahriman"), ("GET", "/tags"), ("POST", "/tags/suggest"), ("POST", "/tags/add"),
+          ("POST", "/tags/accept"), ("POST", "/tags/dismiss"), ("POST", "/tags/remove")]
+NOTHING_YET = ("/cover", "/audio", "/tags/accept", "/tags/dismiss", "/tags/remove")  # a 404 of their own until made
 
 
 @pytest.mark.parametrize("method,suffix", ROUTES)
@@ -108,12 +110,13 @@ def test_route_matrix_hides_other_peoples_books(tmp_path, method, suffix):
     ann, _ = guest_client(app, "Ann")
     bob, _ = guest_client(app, "Bob")
     theirs, owners = upload(bob)["book_id"], upload(owner, OWNER)["book_id"]
-    body = {"text": ""} if suffix == "/pronounce" else {"say": "", "scope": "yours"} if "/words" in suffix else {}
-    send = {"json": body} if method == "PUT" else {}
+    body = {"text": ""} if suffix == "/pronounce" else {"say": "", "scope": "yours"} if "/words" in suffix else \
+        {"chapter": 0, "b": 0, "at": 0, "tag": "whisper"} if "/tags/" in suffix else {}
+    send = {"json": body} if method in ("PUT", "POST") else {}
     for bid in (theirs, owners):
         r = ann.request(method, f"/api/v2/books/{bid}{suffix}", **send)
         assert r.status_code == 404 and r.json() == {"error": "Not found"}, (bid, r.text)
-    if suffix not in ("/cover", "/audio"):  # these are a 404 of their own for a book with none yet
+    if suffix not in NOTHING_YET:  # these are a 404 of their own for a book with none yet
         own = upload(ann)["book_id"]
         r = ann.request(method, f"/api/v2/books/{own}{suffix}", **send)
         assert r.status_code == 200, r.text

@@ -18,7 +18,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from folivox.providers import ProviderError
-from folivox.ui import cliplane, preflight, v2_routes, words
+from folivox.ui import cliplane, preflight, tags_routes, v2_routes, words
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps
 from folivox.ui.ownership import require
@@ -217,6 +217,10 @@ def routes(ApiError, state) -> list[Route]:
 
     def checked(person: Person, body: dict):
         """Everything a clip asks for, checked: the word, say, reader and voice. Raises ApiError."""
+        tone = body.get("tone")
+        if tone is not None:  # a sentence with an expression tag, or without it: no word, no say
+            return (f"tone:{tone.get('b', '')}:{tone.get('at', '')}" if isinstance(tone, dict) else "", None,
+                    *reader_of(person, body))
         try:
             word = words.check_word(body["word"] if isinstance(body.get("word"), str) else "")
             say = body.get("say")
@@ -227,6 +231,10 @@ def routes(ApiError, state) -> list[Route]:
                 words.check_say(word, say)
         except words.WordError as e:
             raise ApiError(str(e), 400) from None
+        return (word, say or None, *reader_of(person, body))
+
+    def reader_of(person: Person, body: dict):
+        """The reader and voice a clip asks for, checked: (engine, caps, voice). Raises ApiError."""
         owner = person.id == OWNER_ID
         engine = str(body.get("engine") or person.default_engine)
         voice = str(body.get("voice") or "")
@@ -254,7 +262,7 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError(cliplane.NO_VOICE, 400)
         elif not owner and env.saved_voice(engine, voice):
             raise ApiError(preflight.OWNERS_CLOUD_VOICE, 409)
-        return word, say or None, engine, caps, voice
+        return engine, caps, voice
 
     def start_clip(person: Person, body: dict):
         """A clip asked for: a JSON error answer, or the clip made (or found made) and submitted."""
@@ -262,7 +270,8 @@ def routes(ApiError, state) -> list[Route]:
         bid = str(body.get("book_id") or "")
         entry = state.book(bid)
         opts, voice_id, stamp = clip_options(person, bid, engine, voice)
-        req = cliplane.ClipRequest(person.id, bid, word, say, opts, voice_id, stamp, entry["book"].lang)
+        tone = tags_routes.tone_of(state, bid, body.get("tone"), ApiError) if body.get("tone") is not None else None
+        req = cliplane.ClipRequest(person.id, bid, word, say, opts, voice_id, stamp, entry["book"].lang, tone)
         guest = person.id != OWNER_ID
         try:
             prep = lane.prepare(req)

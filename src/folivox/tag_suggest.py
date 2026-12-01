@@ -166,7 +166,7 @@ def _key(d: dict) -> tuple[int, int, str]:
     return int(d["b"]), int(d["at"]), str(d["tag"])
 
 
-def _sentence_of(text: str, at: int) -> tuple[int, int]:
+def sentence_of(text: str, at: int) -> tuple[int, int]:
     starts = [0, *[m.end() for m in re.finditer(r"[.!?…]+[\"”’]*\s+", text)]]
     a = max(s for s in starts if s <= at)
     nxt = [s for s in starts if s > at]
@@ -186,7 +186,7 @@ def add(markup: mk.Markup, found: list[Suggestion], texts: dict[tuple[int, int],
             continue
         text = (texts or {}).get((s.chapter, s.block))
         if text is not None:
-            a, b = _sentence_of(text, s.at)
+            a, b = sentence_of(text, s.at)
             if any(d["b"] == s.block and a <= d["at"] < b for d in cm.suggestions) or any(
                     m.block == s.block and a <= m.at < b for m in cm.marks):
                 continue

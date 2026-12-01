@@ -38,6 +38,7 @@ from folivox.ui import (
     markup_routes,
     outputs,
     runtime_routes,
+    tags_routes,
     v2_routes,
     words,
     words_routes,
@@ -1354,14 +1355,15 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                              bitrate=str(o.get("bitrate", "64k")), **common)
 
     def language_markup(book_id: str) -> Path | None:
-        """For a book read by one voice: the markup reduced to the languages of its fragments, or None."""
+        """For a book read by one voice: the markup reduced to the languages of its fragments and the expression tags a
+        person put in, or None."""
         from folivox import markup as mk
 
         f = markup_file(book_id)
         if not f.is_file():
             return None
         try:
-            only = mk.Markup.load(f).languages_only()
+            only = mk.Markup.load(f).one_voice()
         except mk.MarkupError:
             return None
         if only.is_empty():
@@ -1394,7 +1396,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             try:
                 m = mk.Markup.load(mf)
                 if not (body.get("options") or {}).get("use_markup", True):
-                    m = m.languages_only()  # one voice: only the languages of the fragments stay
+                    m = m.one_voice()  # one voice: the languages of the fragments and the tags stay
                 if m.depth == depth and not m.is_empty():
                     sliced = mk.slice_markup(m, n, first, last)
                     opts.markup = opts.output.parent / "passage.markup.json"
@@ -2186,6 +2188,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         *markup_routes.routes(ApiError, state, services),
         *v2_routes.routes(ApiError, state),
         *words_routes.routes(ApiError, state),
+        *tags_routes.routes(ApiError, state),
     ]
     app = Starlette(routes=routes, exception_handlers={ApiError: api_error, ValueError: bad_request,
                                                       TypeError: bad_request, KeyError: bad_request})

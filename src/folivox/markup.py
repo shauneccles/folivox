@@ -202,6 +202,16 @@ class Markup:
                 out.chapters[idx] = ChapterMarkup(c.title, c.sig, spans)
         return out
 
+    def one_voice(self) -> Markup:
+        """A copy for a book read by one voice: the speakers go, the languages of the spans and the expression tags a
+        person put in stay (a delivery tag of a character's passage still says how it is said)."""
+        out = Markup(expression_tags=self.expression_tags, depth=self.depth)
+        for idx, c in self.chapters.items():
+            spans = [Span(s.block, s.start, s.end, 0, s.tags, s.lang) for s in c.spans if s.lang or s.tags]
+            if spans or c.marks:
+                out.chapters[idx] = ChapterMarkup(c.title, c.sig, spans, list(c.marks))
+        return out
+
     # -- editing helpers (used by the CLI, the LLM pass and the editor)
     def ensure_speaker(self, sid: int, name: str = "") -> Speaker:
         if not 0 <= sid < MAX_SPEAKERS:
