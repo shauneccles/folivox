@@ -55,7 +55,7 @@ scripts/perf/bench_pipeline.py --engines cosyvoice3,fish-s2 --label after --jobs
 scripts/perf/bench_pipeline.py --src <checkout of the base> --label before --jobs-header <curl header file>
 scripts/perf/bench_pipeline.py --compare <sandbox>/results/before.json <sandbox>/results/after.json
 scripts/perf/bench_pipeline.py --engines fish-drama3 --chapters 1 --repeats 1    # Drama 3 is slow: one chapter
-scripts/perf/bench_pipeline.py --profile          # one more render under py-spy --native (speedscope JSON)
+scripts/perf/bench_pipeline.py --profile          # one more render under py-spy --nonblocking (speedscope JSON)
 ```
 
 The sandbox is a container from the studio's image with the checkout's `src/` mounted over the installed package, the
@@ -70,7 +70,8 @@ On WSL the bench reads the kernel log before each render, inside the lock, and s
 the dxg faults that marked the 2026-12-01 GPU bridge failure (`create_process failed`, `did not find packet`,
 `iospace_region failed`). Leave the card alone then: no driver, WSL or container restarts. It never kills a render
 mid-request: leftover servers are stopped only after the render has ended, and `--cleanup` stops the container only
-when every render has ended. Routine `dxgkio_escape: Ioctl failed: -22` lines are not faults.
+when every render has ended. The profile uses py-spy's `--nonblocking` mode, which never stops the render (its
+default, and `--native`, ptrace-stop it 50 times a second, interrupting GPU calls); Python frames only. Routine `dxgkio_escape: Ioctl failed: -22` lines are not faults.
 
 Reading the results: compare medians, not single runs; a change smaller than the spread (the `[min .. max]` the table
 prints) is noise. `host_wall` includes the CLI's start-up, `wall` is the render alone.

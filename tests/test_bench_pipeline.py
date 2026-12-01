@@ -88,3 +88,18 @@ def test_the_bench_renders_nothing_once_the_gpu_bridge_is_broken(tmp_path, monke
     monkeypatch.setattr("sys.argv", ["bench", "--sandbox", str(tmp_path), "--lock", str(tmp_path / "lock")])
     assert bench.main() == 2
     assert rendered == []
+
+
+def test_the_profile_never_stops_the_render_mid_gpu_call(tmp_path, monkeypatch):
+    bench = load()
+    seen = []
+
+    def fake_sh(cmd, check=True, **kw):
+        seen.append(cmd)
+        return bench.subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(bench, "sh", fake_sh)
+    a = bench.argparse.Namespace(sandbox=tmp_path, voice="/v", voice_text_file=None, qa=True, chapters=None)
+    bench.render("box", tmp_path / "runs" / "x", "cosyvoice3", a, profile="/sb/tools/bin/py-spy")
+    line = next(c for c in seen if c[:2] == ["docker", "exec"])[-1]
+    assert "py-spy record --nonblocking" in line and "--native" not in line

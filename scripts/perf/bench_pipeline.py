@@ -37,7 +37,8 @@ Flags:
                      runs while it is held, and it is given back after each render
   --jobs-header FILE curl header file for the studio's /api/v2/jobs (never printed); unset: no studio check
   --studio NAME      the live studio container to keep clear of (default narrate-folivox-1)
-  --profile          also record one render per engine under py-spy --native (speedscope JSON in the run folder)
+  --profile          also record one render per engine under py-spy --nonblocking (speedscope JSON in the run
+                     folder; never --native, which stops the process mid-GPU-call)
   --cleanup          remove the sandbox container at the end
 """
 from __future__ import annotations
@@ -206,7 +207,10 @@ def render(name: str, run_dir: Path, engine: str, a, profile: str | None = None)
     if a.chapters:
         cmd += ["--chapters", a.chapters]
     if profile:
-        cmd = [profile, "record", "--native", "--subprocesses", "-r", "50", "-f", "speedscope", "-o",
+        # --nonblocking: py-spy reads the process's memory without stopping it. The default (and --native, which
+        # needs it) ptrace-stops the render 50 times a second, interrupting whatever GPU call is in flight; on WSL an
+        # interrupted dxg call is the likely start of the 2026-12-01 GPU bridge failure. Native frames are lost.
+        cmd = [profile, "record", "--nonblocking", "--subprocesses", "-r", "50", "-f", "speedscope", "-o",
                str(inner / "profile.speedscope.json"), "--", *cmd]
     line = " ".join(c if c.startswith('"$(') else shlex.quote(c) for c in cmd)
     envs = f"FOLIVOX_WORK_DIR={shlex.quote(str(inner / 'work'))} " \
