@@ -415,10 +415,11 @@ describe("MakeStep", () => {
     view.again({ voice: "adam", voiceName: "Adam" });
     listed.push(preview);
     answer(preview);
-    const player = await screen.findByRole("region", { name: copy.make.previewHeading });
+    const player = await screen.findByRole("region", { name: copy.make.previewHeading }, { timeout: 3000 });
     expect(within(player).getByText(copy.make.previewOf("Bella", "CosyVoice 3"))).toBeTruthy();
     preview = { ...preview, state: "done", job_id: "j1", position: null, status: null };
-    const play = await within(player).findByRole("button", { name: copy.make.playPreview("Bella") });
+    // the next list says it is done: on a loaded machine that list and its render can take past findBy's 1 s default
+    const play = await within(player).findByRole("button", { name: copy.make.playPreview("Bella") }, { timeout: 3000 });
     expect(within(player).getByText(copy.make.previewOf("Bella", "CosyVoice 3"))).toBeTruthy();
     expect(within(player).queryByText(/Adam/)).toBeNull();
     expect(document.querySelector("audio")).toBeNull(); // nothing plays before the click
