@@ -1,7 +1,8 @@
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
-  Book, BookChapters, ClipBody, ClipState, DesignBody, DesignEstimate, Entry, Estimate, Invited, JobEvent, Me, Person, PlanBody,
-  ImportResult, Problem, Pronounce, Template, Voice, WordList, WordSaved,
+  Audit, Book, BookChapters, CheckReport, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
+  Invited, JobEvent, Me, Person, PlanBody, ImportResult, Problem, Pronounce, Rerender, Template, TryLine, Voice, WordList,
+  WordSaved,
 } from "./types";
 import { copy } from "../copy";
 
@@ -109,6 +110,30 @@ export interface Api {
   /** One candidate of a voice made from a description, as an audio element's src. */
   designTake(entryId: string, i: number): string;
   keepDesign(entryId: string, take: number, name: string, gender?: string): Promise<Voice>;
+  // the recording check
+  /** Checks a recording before it is a voice (file, transcript, lang, engine); its token goes with Add as `check`. */
+  checkDraft(form: FormData): Promise<Draft>;
+  draft(token: string): Promise<CheckState>;
+  /** A draft's test line or part ("now-0", "w-…", "p-…"), as an audio element's src. */
+  draftAudio(token: string, name: string): string;
+  /** The typed words with the chosen differences (their numbers in the report) taken from what was heard. */
+  draftTranscript(token: string, use: number[]): Promise<{ transcript: string }>;
+  /** A test line made with the choices: a part of the file (`window`) and words. */
+  tryDraft(token: string, body: { transcript: string; window: string | null }): Promise<TryLine>;
+  tryState(token: string, clipId: string): Promise<TryLine>;
+  tryAudio(token: string, clipId: string): string;
+  voiceCheck(voiceId: string): Promise<CheckState>;
+  checkVoice(voiceId: string): Promise<{ state: string }>;
+  checkAudio(voiceId: string, name: string): string;
+  /** `proposalId` "all": every open one. Answers the changed voice and the books that could be made again. */
+  acceptProposal(voiceId: string, proposalId: string): Promise<{ voice: Voice; rerender: Rerender }>;
+  dismissProposal(voiceId: string, proposalId: string): Promise<{ report: CheckReport }>;
+  rerenderOffer(voiceId: string): Promise<Rerender>;
+  /** Queues the books again with the voice; a paid reader needs `confirmCost`. */
+  rerender(voiceId: string, bookIds: string[], confirmCost: boolean): Promise<{ jobs: Partial<Entry>[]; problems: Record<string, Problem[]> }>;
+  /** The owner's: every recorded voice's check. */
+  audit(): Promise<Audit>;
+  startAudit(again: boolean): Promise<{ queued: number }>;
 }
 
 const V2 = "/api/v2";
@@ -216,6 +241,23 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     designTake: (eid, i) => `${V2}/voices/design/${id(eid)}/takes/${i}`,
     keepDesign: (eid, take, name, gender) =>
       call(`/voices/design/${id(eid)}/keep`, send("POST", gender ? { take, name, gender } : { take, name })),
+    checkDraft: (form) => call("/voices/checks", { method: "POST", body: form }),
+    draft: (token) => call(`/voices/checks/${id(token)}`),
+    draftAudio: (token, name) => `${V2}/voices/checks/${id(token)}/audio/${id(name)}`,
+    draftTranscript: (token, use) => call(`/voices/checks/${id(token)}/transcript`, send("POST", { use })),
+    tryDraft: (token, body) => call(`/voices/checks/${id(token)}/try`, send("POST", body)),
+    tryState: (token, cid) => call(`/voices/checks/${id(token)}/try/${id(cid)}`),
+    tryAudio: (token, cid) => `${V2}/voices/checks/${id(token)}/try/${id(cid)}/audio`,
+    voiceCheck: (vid) => call(`/voices/${id(vid)}/check`),
+    checkVoice: (vid) => call(`/voices/${id(vid)}/check`, send("POST")),
+    checkAudio: (vid, name) => `${V2}/voices/${id(vid)}/check/audio/${id(name)}`,
+    acceptProposal: (vid, pid) => call(`/voices/${id(vid)}/proposals/${id(pid)}/accept`, send("POST")),
+    dismissProposal: (vid, pid) => call(`/voices/${id(vid)}/proposals/${id(pid)}/dismiss`, send("POST")),
+    rerenderOffer: (vid) => call(`/voices/${id(vid)}/rerender`),
+    rerender: (vid, bookIds, confirmCost) =>
+      call(`/voices/${id(vid)}/rerender`, send("POST", confirmCost ? { book_ids: bookIds, confirm_cost: true } : { book_ids: bookIds })),
+    audit: () => call("/voices/audit"),
+    startAudit: (again) => call("/voices/audit", send("POST", again ? { again: true } : {})),
   };
 }
 

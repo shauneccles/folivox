@@ -153,13 +153,15 @@ interface Props {
   guest?: boolean;
   /** Shown as the last card of the last grid listed. */
   tile?: ReactNode;
+  /** Shown under the person's own voices (the listen note of a voice's proposal). */
+  note?: ReactNode;
 }
 
 /**
  * The usable voices as cards, each a radio with its own play button. Behind "More voices…": a Language choice with
  * that language's usable voices, a sample each, and one line per reason saying how many voices the reader can't use.
  */
-export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = false, tile }: Props) {
+export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = false, tile, note }: Props) {
   const api = useApi();
   const { mine, studio, main, other, unusable } = voiceGroups(voices, lang, voice);
   const label = voiceLabels(voices, lang, voice);
@@ -202,6 +204,7 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
           <>
             {mine.length > 0 ? <h3 className={HEADING}>{copy.voice.yours}</h3> : null}
             <ul role={mine.length > 0 ? undefined : "none"} className={GRID}>{mine.map(row)}{end("mine")}{end("none")}</ul>
+            {mine.length > 0 ? note : null}
           </>
         ) : null}
         {studio.length > 0 ? (

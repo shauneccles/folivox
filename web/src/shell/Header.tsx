@@ -1,14 +1,14 @@
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { usePreference } from "@ui-sdk/react/preferences";
-import { CLASSIC, PEOPLE, QUEUE } from "../routes";
+import { CLASSIC, PEOPLE, QUEUE, VOICE_CHECK } from "../routes";
 import { copy } from "../copy";
 import type { Me } from "../api/types";
 import { colorScheme } from "./scheme";
 import { ThemeToggle } from "./ThemeToggle";
 
-type Page = "studio" | "people" | "queue";
-const HASHES: Record<Page, string> = { studio: "", people: PEOPLE, queue: QUEUE };
-const PAGES: Page[] = ["studio", "people", "queue"];
+type Page = "studio" | "people" | "queue" | "voices";
+const HASHES: Record<Page, string> = { studio: "", people: PEOPLE, queue: QUEUE, voices: VOICE_CHECK };
+const PAGES: Page[] = ["studio", "people", "queue", "voices"];
 const SCHEMES = ["system", "light", "dark"] as const;
 
 const Tick = () => (

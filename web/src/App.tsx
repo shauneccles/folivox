@@ -9,7 +9,8 @@ import type { StepId, StepView } from "./studio/StepCard";
 import { VoiceStep, type VoiceArea, type VoiceStepHandle } from "./studio/VoiceStep";
 import { People } from "./owner/People";
 import { Queue } from "./owner/Queue";
-import { PEOPLE, QUEUE } from "./routes";
+import { VoiceCheck } from "./owner/VoiceCheck";
+import { PEOPLE, QUEUE, VOICE_CHECK } from "./routes";
 import { Ended } from "./shell/Ended";
 import { Header } from "./shell/Header";
 import { MeContext, useMe } from "./shell/useMe";
@@ -143,10 +144,10 @@ export function App() {
   if (failed) return <main><p role="alert">{copy.somethingWentWrong}</p></main>;
   if (!me) return <main><p>{copy.loading}</p></main>;
 
-  const OwnerPage = hash === PEOPLE ? People : hash === QUEUE ? Queue : null;
+  const OwnerPage = hash === PEOPLE ? People : hash === QUEUE ? Queue : hash === VOICE_CHECK ? VoiceCheck : null;
   return (
     <MeContext.Provider value={me}>
-      <Header me={me} page={hash === PEOPLE ? "people" : hash === QUEUE ? "queue" : "studio"} />
+      <Header me={me} page={hash === PEOPLE ? "people" : hash === QUEUE ? "queue" : hash === VOICE_CHECK ? "voices" : "studio"} />
       <main>
         {OwnerPage === null ? (
           <>
