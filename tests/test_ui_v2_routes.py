@@ -21,6 +21,7 @@ MATRICES = [("/api/v2/books/x", books.ROUTES),
             ("/api/v2/jobs/x", jobs.JOB_ROUTES),
             ("/api/v2/voices/x", [(m, s) for m, s, _ in voices.VOICE_ROUTES]),
             ("/api/v2/voices/x", voice_checks.CHECK_ROUTES),
+            ("/api/v2/voices/checks/x", voice_checks.DRAFT_ROUTES),
             ("/api/v2/voices/design/x", [(m, s) for m, s, _ in voices.DESIGN_ROUTES]),
             ("/api/v2/people/x", [(m, s) for m, s, _ in people.PEOPLE_ROUTES])]
 

@@ -37,6 +37,10 @@ from folivox.voices.quality import Light, Sound, measure
 CHECK_VERSION = 1
 LIKENESS_LINES = 2  # test lines made with the clip ("trying two test lines", about 20 s warm)
 NO_TRANSCRIBER = "This studio can't listen to recordings."
+NOTHING_TYPED = "Nothing was typed to compare with."
+DRAFT_MAX_SECONDS = 300.0  # the longest upload a check takes while a voice is made
+TOO_LONG = "That recording is over 5 minutes. Upload a shorter part of it."
+NO_AUDIO = "That file has no sound the studio can read."
 CHECK_FILE = "check.json"
 RENDERS = "check"
 MAX_GAP_S = 1.5  # a window never spans a longer pause
@@ -164,19 +168,25 @@ class _Window:
     warnings: list[str] = field(default_factory=list)
 
 
+def _rank(sound: Sound) -> float:
+    """How good a stretch sounds: its lights first, then the SNR of its noisiest 2 s (lights alone tie too often to
+    choose between stretches of one recording, and a stretch that takes in a little of a noisy part must lose)."""
+    return sound.score() + 0.001 * min(max(sound.worst_snr_db or 0.0, 0.0), 50.0)
+
+
 def _windows(audio: np.ndarray, sr: int) -> list[_Window]:
     """Stretches of 6-16 s made of whole phrases with no pause over MAX_GAP_S, best sound first, none overlapping.
 
     The window search's own phrases (voices/search.py) keep only speech in its 300-3400 Hz band with a clear pitch:
     built to find one voice in a film, it finds no window at all in 25 of the 64 catalog voices. A reader's upload is
     one reader already, so the phrases here are the level-based ones of the sound measures."""
-    from folivox.voices.quality import _phrases, _to_16k
+    from folivox.voices.quality import _phrases, _to_16k, local_floor
     from folivox.voices.search import FRAME_S, PAD, Candidate, frame_features, pick_distinct
 
     fr = frame_features(_to_16k(audio, sr))
     if len(fr.db) == 0:
         return []
-    _, phrases = _phrases(fr.db, float(np.percentile(fr.db, 10)))
+    _, phrases = _phrases(fr.db, local_floor(fr.db))
     found: list[tuple[Candidate, _Window]] = []
     for i, (a, _) in enumerate(phrases):
         for j in range(i, len(phrases)):
@@ -190,7 +200,7 @@ def _windows(audio: np.ndarray, sr: int) -> list[_Window]:
             lo, hi = max(0.0, start - PAD), min(len(audio) / sr, end + PAD)
             seg = audio[int(lo * sr):int(hi * sr)]
             sound = measure(seg, sr)
-            score = sound.score() + 0.01 * (hi - lo) / MAX_SECONDS  # equal sound: the longer stretch
+            score = _rank(sound) + 0.01 * (hi - lo) / MAX_SECONDS  # equal sound: the longer stretch
             found.append((Candidate(lo, hi, score), _Window(lo, hi, seg, sound)))
     found.sort(key=lambda f: -f[0].score)
     keep = {id(c) for c in pick_distinct([c for c, _ in found], WINDOWS, min_gap=0.0)}
@@ -215,6 +225,8 @@ def run(entry: VoiceEntry, *, asr, speak: Speak | None, embedder, engine_range: 
     say("transcript")
     if asr is None:
         heard = Heard("", [], "unknown", NO_TRANSCRIBER)
+    elif not transcript.strip():  # the person typed nothing: what was heard is offered as the transcript
+        heard = Heard(" ".join((asr.transcribe(audio, sr) or "").split()), [], "unknown", NOTHING_TYPED)
     else:
         heard = compare(transcript, asr.transcribe(audio, sr) or "", lang)
     say("sound")
@@ -261,7 +273,7 @@ def run(entry: VoiceEntry, *, asr, speak: Speak | None, embedder, engine_range: 
 
     say("proposals")
     proposals: list[Proposal] = []
-    if heard.light != "green" and heard.heard.strip():
+    if heard.light != "green" and heard.heard.strip() and heard.reason != NO_TRANSCRIBER:
         proposals.append(Proposal(_new_id(), "transcript", heard.heard))
     long_clip = sound.seconds > MAX_SECONDS
     whole = source if source is not None else ((audio, sr) if long_clip else None)
@@ -270,7 +282,7 @@ def run(entry: VoiceEntry, *, asr, speak: Speak | None, embedder, engine_range: 
         for w in _windows(*whole) if asr is not None else ():
             w.heard = " ".join((asr.transcribe(w.audio, whole[1]) or "").split())
             w.warnings = transcript_warnings(w.heard, w.end - w.start, lang)
-            key = (w.sound.score(), not w.warnings and bool(w.heard), w.end - w.start)
+            key = (round(_rank(w.sound), 6), not w.warnings and bool(w.heard), w.end - w.start)
             if w.heard and (best is None or key > best[0]):
                 best = (key, w)
         if best is not None:
@@ -295,6 +307,44 @@ def run(entry: VoiceEntry, *, asr, speak: Speak | None, embedder, engine_range: 
     report = Report(stamp, lang, heard, sound, likeness, renders, proposals, round(time.time(), 1))
     save(entry, report)
     return report
+
+
+# ---------------------------------------------------------------------------------------------- a voice being made
+
+def make_draft(where: Path, upload: Path, transcript: str, lang: str) -> VoiceEntry:
+    """A voice not added yet, checked as one: ``where``/voice.flac is the clip Add would store. Up to
+    tts.voice.MAX_SECONDS the clip is the whole upload and the typed words are compared; a longer upload's clip is its
+    first MAX_SECONDS seconds and its typed words are not compared (they say the whole file). An upload longer than
+    a clip is kept as source.flac, for the clearest part."""
+    import soundfile as sf
+
+    from folivox.tts.voice import MAX_SECONDS as ACCEPTED
+    from folivox.voices import _clip_of, _peak, _resampled
+
+    try:
+        x, sr = sf.read(str(upload), dtype="float32", always_2d=True)
+        x = x.mean(axis=1)
+    except Exception:  # noqa: BLE001 — a format libsndfile cannot read (m4a, aac, a video): ffmpeg takes it
+        from folivox.voices.search import decode
+
+        try:
+            x, sr = decode(upload, 0.0, DRAFT_MAX_SECONDS + 1, TARGET_SR), TARGET_SR
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(NO_AUDIO) from e
+    if not len(x):
+        raise ValueError(NO_AUDIO)
+    if len(x) / sr > DRAFT_MAX_SECONDS:
+        raise ValueError(TOO_LONG)
+    whole = _resampled(np.asarray(x, np.float32), sr, np)
+    seconds = len(whole) / TARGET_SR
+    long = seconds > ACCEPTED
+    clip = _clip_of(whole[: int(MAX_SECONDS * TARGET_SR)] if long else whole)
+    where.mkdir(parents=True, exist_ok=True)
+    _write(where / "voice.flac", clip, TARGET_SR)
+    if seconds > MAX_SECONDS:
+        _write(where / SOURCE_FILE, _peak(whole, np), TARGET_SR)
+    text = "" if long else " ".join(transcript.split())
+    return VoiceEntry("draft", "draft", "", lang, text, path=where / "voice.flac")
 
 
 # ---------------------------------------------------------------------------------------------- the reader's answer

@@ -290,3 +290,126 @@ def test_audio_names_outside_the_pattern_are_404(checks):
     for name in ("..%2Fvoice", "source", "now-0.flac", "check"):
         assert ann.get(f"/api/v2/voices/{v['id']}/check/audio/{name}").status_code == 404
     assert ann.get(f"/api/v2/voices/{v['id']}/check/audio/now-0").status_code == 200
+
+
+# ---- the check while a voice is made (drafts) -----------------------------------------------------------------
+
+def upload(c, audio, sr, transcript=SPEECH.transcript, headers=None):
+    import io
+
+    buf = io.BytesIO()
+    sf.write(buf, audio, sr, format="WAV")
+    r = c.post("/api/v2/voices/checks", data={"lang": "en", "transcript": transcript, "engine": "cosyvoice3"},
+               files={"file": ("take.wav", buf.getvalue(), "audio/wav")}, headers=headers or {})
+    assert r.status_code == 202, r.text
+    return r.json()
+
+
+def draft_done(c, token, headers=None):
+    def get():
+        r = c.get(f"/api/v2/voices/checks/{token}", headers=headers or {})
+        assert r.status_code == 200, r.text
+        return r.json()
+    until(lambda: get()["state"] in ("done", "failed"), 20)
+    return get()
+
+
+def speech():
+    return sf.read(str(PACKAGE_DIR / "en-ben-tucker.flac"), dtype="float32")
+
+
+# a draft's routes, for the 404 matrix of test_ui_v2_routes
+DRAFT_ROUTES = [("GET", ""), ("GET", "/audio/now-0"), ("POST", "/transcript"), ("POST", "/try"), ("GET", "/try/x"),
+                ("GET", "/try/x/audio")]
+
+
+def test_a_draft_check_reports_before_the_voice_is_added(checks):
+    ann, _ = checks.guest()
+    x, sr = speech()
+    got = upload(ann, x, sr)
+    assert abs(got["seconds"] - len(x) / sr) < 0.1
+    report = draft_done(ann, got["token"])
+    assert report["state"] == "done" and report["report"]["lights"]["transcript"] == "green"
+    assert [v for v in catalog.user()] == []  # nothing is added until the person adds it
+
+
+def test_per_word_choices_make_a_transcript(checks):
+    ann, _ = checks.guest()
+    checks.hear = SPEECH.transcript.replace("fast", "last", 1)
+    x, sr = speech()
+    token = upload(ann, x, sr)["token"]
+    report = draft_done(ann, token)["report"]
+    assert report["transcript"]["mergeable"] and report["transcript"]["diffs"][0]["heard"] == "last"
+    r = ann.post(f"/api/v2/voices/checks/{token}/transcript", json={"use": [0]})
+    assert r.status_code == 200 and r.json()["transcript"] == SPEECH.transcript.replace("fast", "last", 1)
+    assert ann.post(f"/api/v2/voices/checks/{token}/transcript", json={"use": []}).json()["transcript"] == \
+        SPEECH.transcript
+
+
+def test_a_long_upload_suggests_its_clearest_part_and_adds_it(checks):
+    from folivox.voices.degrade import add_noise
+
+    ann, _ = checks.guest()
+    checks.hear = "A part of what was said, heard clearly."
+    x, sr = speech()
+    noisy = add_noise(np.concatenate([x, x]), sr, 5)
+    long = np.concatenate([noisy, x, x, noisy])  # 26 s of clean speech between two noisy stretches
+    got = upload(ann, long, sr, transcript="")
+    assert got["seconds"] > 60
+    report = draft_done(ann, got["token"])["report"]
+    [w] = [p for p in report["proposals"] if p["kind"] == "window"]
+    clean_from, clean_to = 2 * len(x) / sr, 4 * len(x) / sr
+    assert clean_from - 0.5 <= w["start"] and w["end"] <= clean_to + 0.5, (w["start"], w["end"])
+    r = ann.post("/api/v2/voices", data={"name": "Ann reads", "gender": "f", "lang": "en", "consent": "true",
+                                         "check": got["token"], "window": w["id"]})
+    assert r.status_code == 200, r.text
+    v = catalog.find(r.json()["id"])
+    assert v.transcript == "A part of what was said, heard clearly."
+    clip = sf.info(str(v.path))
+    assert abs(clip.frames / clip.samplerate - (w["end"] - w["start"])) < 1.0
+    assert sf.info(str(v.path.parent / "source.flac")).duration > 60
+
+
+def test_adding_with_a_finished_draft_keeps_its_report(checks):
+    ann, _ = checks.guest()
+    x, sr = speech()
+    token = upload(ann, x, sr)["token"]
+    before = draft_done(ann, token)["report"]
+    heard = len(checks.heard)
+    r = ann.post("/api/v2/voices", data={"name": "Ann reads", "gender": "f", "lang": "en", "consent": "true",
+                                         "check": token})
+    assert r.status_code == 200, r.text
+    v = r.json()
+    assert v["check"]["state"] == "done" and v["check"]["lights"] == before["lights"]
+    assert report_of(ann, v["id"])["report"]["stamp"] == before["stamp"]
+    assert len(checks.heard) == heard  # not checked twice
+
+
+def test_someone_elses_draft_is_404(checks):
+    ann, _ = checks.guest()
+    bob, _ = checks.guest("Bob")
+    x, sr = speech()
+    token = upload(ann, x, sr)["token"]
+    draft_done(ann, token)
+    for method, suffix in DRAFT_ROUTES:
+        r = bob.request(method, f"/api/v2/voices/checks/{token}{suffix}", **({"json": {}} if method == "POST" else {}))
+        assert r.status_code == 404, (method, suffix, r.status_code)
+    r = bob.post("/api/v2/voices", data={"name": "Bob reads", "gender": "m", "lang": "en", "consent": "true",
+                                         "check": token})
+    assert r.status_code == 404
+
+
+def test_try_renders_the_chosen_transcript(checks):
+    from folivox.voices.likeness import texts
+
+    ann, _ = checks.guest()
+    x, sr = speech()
+    token = upload(ann, x, sr)["token"]
+    draft_done(ann, token)
+    r = ann.post(f"/api/v2/voices/checks/{token}/try", json={"transcript": "Everything was made fast."})
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["state"] == "done"
+    assert checks.synth.seen[-1][0] == texts("en")[0]
+    audio = ann.get(f"/api/v2/voices/checks/{token}/try/{got['clip_id']}/audio")
+    assert audio.status_code == 200 and audio.headers["content-type"] == "audio/flac"

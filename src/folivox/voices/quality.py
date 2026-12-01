@@ -66,6 +66,7 @@ class Sound:
     lead_s: float | None = None
     trail_s: float | None = None
     seconds: float = 0.0
+    worst_snr_db: float | None = None  # speech over its noisiest 2 s: no light; it ranks stretches of one recording
 
     def lights(self) -> dict[str, Light]:
         return {m: light_of(m, getattr(self, m)) for m in THRESHOLDS}
@@ -146,13 +147,25 @@ GAP_S = 0.25  # pauses shorter than this are inside a phrase
 MIN_PHRASE_S = 0.2
 
 
-def _phrases(db: np.ndarray, floor: float) -> tuple[np.ndarray, list[tuple[int, int]]]:
+def local_floor(db: np.ndarray, around_s: float = 3.0, step_s: float = 1.5) -> np.ndarray:
+    """Each frame's floor: the 10th percentile of the frames within ``around_s`` of it (a long recording's quiet and
+    noisy stretches each have their own)."""
+    from folivox.voices.search import FRAME_S
+
+    n, half, step = len(db), int(around_s / FRAME_S), max(1, int(step_s / FRAME_S))
+    out = np.empty(n, np.float32)
+    for a in range(0, n, step):
+        out[a:a + step] = np.percentile(db[max(0, a - half):min(n, a + step + half)], 10)
+    return out
+
+
+def _phrases(db: np.ndarray, floor) -> tuple[np.ndarray, list[tuple[int, int]]]:
     """Frames louder than the floor by 10 dB, short gaps closed, as (first, one past last) frame runs. Unlike the window
     search's phrases, no pitch or band test: a clip is one reader's speech already, and a low voice keeps most of its
     energy under the search's speech band."""
     from folivox.voices.search import FRAME_S, _runs
 
-    loud = db > floor + 10
+    loud = db > np.asarray(floor) + 10
     joined = loud.copy()
     runs = _runs(loud)
     for (_, e0), (s1, _) in zip(runs, runs[1:], strict=False):
@@ -179,6 +192,7 @@ def measure(audio: np.ndarray, sr: int) -> Sound:
     n = max(1, int(NOISE_BLOCK_S / FRAME_S))
     floors = [float(np.percentile(fr.db[i:i + n], 10)) for i in range(0, max(1, len(fr.db) - n + 1), max(1, n // 2))]
     noise = float(np.percentile(floors, 75))
+    worst = level - float(np.max(floors))
     peak = float(np.abs(audio).max())
     clipped = float(np.mean(np.abs(audio) >= 0.98 * peak)) if peak > 0 else None
     t60 = _t60s(_fine_db(x16), [b * FRAME_S for _, b in phrases], floor)
@@ -194,4 +208,4 @@ def measure(audio: np.ndarray, sr: int) -> Sound:
 
     return Sound(snr_db=r(level - noise), clipped=r(clipped, 5), c50_db=r(c50), level_spread_db=r(spread),
                  lead_s=r(phrases[0][0] * FRAME_S), trail_s=r(max(0.0, seconds - phrases[-1][1] * FRAME_S)),
-                 seconds=seconds)
+                 seconds=seconds, worst_snr_db=r(worst))

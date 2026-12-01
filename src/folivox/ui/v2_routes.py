@@ -731,7 +731,28 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError(CONSENT)
         engine = engine_for(person, str(form.get("engine") or ""))
         name = voice_name(form.get("name"))
+        token = str(form.get("check") or "")
+        if token and voice_checks.draft_entry(state, token, person.id) is None:
+            raise ApiError("Not found", 404)
         vid = claim(person.id, name, "recorded")
+        if token:  # made from the check that ran while it was being made
+            try:
+                v, warnings = await asyncio.to_thread(
+                    voice_checks.add_from_draft, state, person, token, vid, name=name,
+                    gender=str(form.get("gender") or ""), window=str(form.get("window") or ""),
+                    transcript=str(form.get("transcript") or ""), engine=engine)
+            except KeyError:
+                state.owners.drop("voice", vid)
+                raise ApiError("Not found", 404) from None
+            except ValueError as e:
+                state.owners.drop("voice", vid)
+                raise ApiError(str(e)) from None
+            except BaseException:
+                state.owners.drop("voice", vid)
+                raise
+            if for_guest(request):
+                warnings = list(dict.fromkeys(plain.voice_warning(w) for w in warnings))
+            return JSONResponse({**voice_item(v, engine, person.id), "warnings": warnings})
         try:
             v, warnings = await state.core.save_voice(
                 form.get("file"), vid, name=name, gender=str(form.get("gender") or ""),

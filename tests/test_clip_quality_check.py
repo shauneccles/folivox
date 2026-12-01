@@ -112,7 +112,8 @@ def test_dismiss_keeps_theirs(tmp_path, speech):
 def test_a_noisy_long_recording_proposes_a_clean_window(tmp_path, speech):
     x, sr = speech
     clean = x[: 8 * sr]
-    v = voice_of(tmp_path, np.concatenate([clean, add_noise(x, sr, 5)]), sr, keep_source=True)
+    pause = np.zeros(sr, np.float32)  # a breath between the quiet take and the noisy one
+    v = voice_of(tmp_path, np.concatenate([clean, pause, add_noise(x, sr, 5)]), sr, keep_source=True)
     assert (v.path.parent / "source.flac").is_file()
     asr = ASR("A part of what was said.")
     report = run(v, asr)
