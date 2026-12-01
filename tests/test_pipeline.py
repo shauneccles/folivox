@@ -334,3 +334,22 @@ def test_a_pronunciation_file_with_only_a_malformed_line_still_warns(tmp_path):
     plan(book, opts, j, "v", ev)
     j.close()
     assert any(m.startswith("Pronunciations: ") for m in ev.warnings)
+
+
+def test_a_local_engine_joins_paragraphs_only_when_asked(tmp_path):
+    """Each request to a local engine has a fixed cost (CosyVoice 3 re-runs its flow over the whole voice sample),
+    so --join-paragraphs packs short paragraphs into fewer fragments; by default every paragraph stays apart."""
+    from folivox.book import Block, BlockKind, Chapter
+    from folivox.pipeline import RenderOptions, chunk_options
+    from folivox.text.chunk import plan_chapter
+
+    chapter = Chapter("", [Block(BlockKind.PARAGRAPH, t) for t in (
+        "The wind rose in the night.", "By morning the boats were gone.", "Nobody in the village slept again.")])
+    for tts in ("cosyvoice3", "fish-s2"):
+        apart = plan_chapter(chapter, chunk_options(RenderOptions(output=tmp_path / "b.m4b", tts=tts), None, "en"))
+        joined = plan_chapter(chapter, chunk_options(RenderOptions(output=tmp_path / "b.m4b", tts=tts,
+                                                                   join_paragraphs=True, max_chars=450), None, "en"))
+        assert [c.text for c in apart] == ["The wind rose in the night.", "By morning the boats were gone.",
+                                           "Nobody in the village slept again."]
+        assert len(joined) == 1 and joined[0].text == "\n\n".join(c.text for c in apart)
+        assert joined[0].pause_after == apart[-1].pause_after
