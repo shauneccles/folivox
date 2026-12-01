@@ -58,10 +58,15 @@ Route = Literal["cloud", "render_server", "own_server", "wait_other", "child"]
 Reason = Literal["fragment", "loading", "other_reader", "line"]
 
 
-def file_stamp(path: Path) -> str:
-    """Part of a clip's identity for a voice sample: a recording replaced under the same name is a new voice."""
-    st = Path(path).stat()
-    return f"{st.st_mtime_ns}:{st.st_size}"
+def voice_stamp(path: Path, transcript: str = "") -> str:
+    """Part of a clip's identity for a voice sample: what the recording holds and its transcript, as a render's take key
+    has them (tts.voice.Voice.id). A clip or transcript replaced under the same voice id is a new voice, even when the
+    file keeps its size and time stamp."""
+    import hashlib
+
+    h = hashlib.sha1(Path(path).read_bytes())
+    h.update(" ".join((transcript or "").split()).encode())
+    return h.hexdigest()[:16]
 
 
 @dataclass
@@ -72,7 +77,7 @@ class ClipRequest:
     say: str | None
     opts: RenderOptions
     voice_id: str
-    voice_stamp: str  # file_stamp of the voice's sample, or the provider's voice id for an online reader
+    voice_stamp: str  # voice_stamp of the voice's sample and transcript, or the provider's voice id for an online reader
     book_lang: str
 
 

@@ -350,3 +350,46 @@ def test_a_paid_clip_that_fails_after_the_provider_spoke_is_charged_what_it_cost
     assert r.status_code == 200 and r.json()["state"] == "error"
     until(lambda: clips.ui.ledger.open_reservations() == [])
     assert clips.ui.ledger.month_spend(ann_p, "Clip: ") == pytest.approx(0.002)
+
+
+def _own_voice(clips, monkeypatch, tmp_path):
+    import json
+
+    import soundfile as sf
+
+    monkeypatch.setattr("folivox.voices.user_voices_dir", lambda: tmp_path / "voices")
+    wav = tmp_path / "v.wav"
+    sf.write(str(wav), (0.3 * np.sin(np.arange(24000 * 7) / 9)).astype("float32"), 24000)
+    v = catalog.add("narrator", wav, "Once there was a fox.", name="Narrator", gender="f", lang="en")
+    clips.ui.owners.set("voice", v.id, "owner", origin="recorded")
+
+    def retype(text):  # the transcript alone changes (a transcript fix accepted); the recording is untouched
+        meta = v.path.parent / "meta.json"
+        d = json.loads(meta.read_text(encoding="utf-8"))
+        meta.write_text(json.dumps({**d, "transcript": text}), encoding="utf-8")
+        (v.path.parent / "voice.txt").write_text(text, encoding="utf-8")
+    return v, retype
+
+
+def test_a_new_transcript_for_the_same_recording_is_a_new_clip(clips, synth, monkeypatch, tmp_path):
+    v, retype = _own_voice(clips, monkeypatch, tmp_path)
+    bid = clips.book(clips.owner, OWNER, text=lecture(MYSTERY))
+    assert post(clips.owner, bid, voice=v.id, headers=OWNER).json()["cached"] is False
+    retype("Once there was a red fox.")
+    again = post(clips.owner, bid, voice=v.id, headers=OWNER).json()
+    assert again["state"] == "done" and again["cached"] is False
+    assert len(synth.seen) == 2
+
+
+def test_a_recording_replaced_in_place_is_a_new_clip(clips, synth, monkeypatch, tmp_path):
+    import os
+
+    v, _ = _own_voice(clips, monkeypatch, tmp_path)
+    bid = clips.book(clips.owner, OWNER, text=lecture(MYSTERY))
+    assert post(clips.owner, bid, voice=v.id, headers=OWNER).json()["cached"] is False
+    st = v.path.stat()
+    data = v.path.read_bytes()
+    v.path.write_bytes(data[:-64] + bytes(255 - b for b in data[-64:]))  # other bytes: same size, same time stamp
+    os.utime(v.path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    again = post(clips.owner, bid, voice=v.id, headers=OWNER).json()
+    assert again["cached"] is False and len(synth.seen) == 2
