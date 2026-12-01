@@ -8,7 +8,7 @@ import { MeContext } from "../shell/useMe";
 import { VoiceCheck } from "./VoiceCheck";
 
 const OWNER: Me = {
-  id: "owner", name: "Shaun", role: "owner", engines: [], default_engine: "cosyvoice3", default_voice: "",
+  id: "owner", name: "Alex", role: "owner", engines: [], default_engine: "cosyvoice3", default_voice: "",
   may_design: true, can_describe: false, deliver_abs: false, allowance: { usd: 0, period: "once", left: null },
 };
 const GUEST: Me = { ...OWNER, id: "g1", name: "Robin", role: "guest", allowance: { usd: 5, period: "month", left: 5 } };
@@ -18,7 +18,7 @@ const AUDIT: Audit = {
   voices: [
     { id: "g1-sam", name: "Sam's voice", person: { id: "g2", name: "Sam" }, state: "done", lights: lights("green"), open: 0, remaking: 3, position: 2 },
     { id: "g1-grandad", name: "Grandad", person: { id: "g1", name: "Robin" }, state: "done", lights: lights("amber"), open: 1, remaking: 0, position: null },
-    { id: "owner-me", name: "Owner", person: { id: "owner", name: "Shaun" }, state: "done", lights: lights("green"), open: 0, remaking: 0, position: null },
+    { id: "owner-me", name: "Owner", person: { id: "owner", name: "Alex" }, state: "done", lights: lights("green"), open: 0, remaking: 0, position: null },
   ],
 };
 
@@ -37,7 +37,7 @@ describe("Voice check", () => {
     expect(screen.queryByText(copy.menu.voices)).toBeNull();
     unmount();
     render(<Header me={OWNER} />);
-    fireEvent.click(screen.getByRole("button", { name: /Shaun/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Alex/ }));
     expect(await screen.findByRole("menuitemradio", { name: copy.menu.voices, hidden: true })).toBeTruthy();
   });
 
