@@ -39,6 +39,7 @@ from folivox.ui import (
     outputs,
     runtime_routes,
     v2_routes,
+    voice_checks,
     words,
     words_routes,
 )
@@ -517,6 +518,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.queue = JobQueue(state.manager, state.data_dir / "queue.json")  # its worker starts with the server
     state.lane = ClipLane(state.data_dir, state.manager, synth=services.get("clips"))
     state.manager.before_start = state.lane.handoff
+    state.checks = voice_checks.Checks(state, services)
     extra_done.append(state.queue.job_done)
     # money held by a job that died with the server goes back, and an ended render that never settled (the server
     # died before, or the settle failed) settles now at what it recorded; only the waiting entries (the renders that
@@ -2220,6 +2222,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         state.queue.stop()  # before the jobs are cancelled: no waiting entry starts in their place
         cancel_all()
         state.manager.stop_all()
+        state.checks.close()
         state.lane.close()
         state.queue.drain()  # a stopped render is kept to resume, with what it spent; what ended settles now
         end = time.time() + 8

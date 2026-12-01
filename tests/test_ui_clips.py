@@ -393,3 +393,22 @@ def test_a_recording_replaced_in_place_is_a_new_clip(clips, synth, monkeypatch, 
     os.utime(v.path, ns=(st.st_atime_ns, st.st_mtime_ns))
     again = post(clips.owner, bid, voice=v.id, headers=OWNER).json()
     assert again["cached"] is False and len(synth.seen) == 2
+
+
+def test_a_plain_clip_is_said_as_written_and_not_marked_heard(clips, synth):
+    bid = clips.book(clips.owner, OWNER, text=lecture(MYSTERY))
+    lane = clips.ui.lane
+    opts = jobs_opts(clips, bid)
+    sentence = "It is a truth universally acknowledged, that Ahriman reads."
+    req = cliplane.ClipRequest("check:owner", "", sentence, None, opts, "check:v", "stamp", "en", plain=True)
+    clip = lane.submit(req, lane.prepare(req))
+    assert clip.done.wait(5) and clip.state == "done" and not clip.as_written
+    assert synth.seen[-1] == (sentence, None, sentence)  # no lexicon, no full stop added
+
+
+def jobs_opts(clips, bid):
+    from folivox.pipeline import RenderOptions
+
+    v = catalog.find(EN_VOICE)
+    return RenderOptions(output=clips.tmp_path / "x.m4b", voice_wav=v.path, voice_text=v.transcript, lang="en",
+                         tts="cosyvoice3", qa=False, max_takes=1)

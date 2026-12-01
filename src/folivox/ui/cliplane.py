@@ -79,6 +79,7 @@ class ClipRequest:
     voice_id: str
     voice_stamp: str  # voice_stamp(sample, transcript), or the provider's voice id for an online reader
     book_lang: str
+    plain: bool = False  # `word` is a sentence said as it is written: no lexicon, never "heard" (a clip check's test)
 
 
 @dataclass(frozen=True)
@@ -222,7 +223,8 @@ class ClipLane:
         except (native.NativeError, fish.FishError, builds.CatalogError) as e:
             diag.event("clip reader not ready", level=30, engine=opts.tts, error=str(e))
             raise NotReady(str(e)) from e
-        text = clip_text(req.word, req.say, opts, engine, req.book_lang)
+        text = (ClipText(req.word, req.word, req.book_lang) if req.plain
+                else clip_text(req.word, req.say, opts, engine, req.book_lang))
         key = self.cache.key(take_settings(opts, engine), req.voice_id, req.voice_stamp, opts.speed, text.text)
         return Prepared(key, text, spec.family if spec else None, spec, self.cache.get(key))
 
@@ -230,7 +232,8 @@ class ClipLane:
     def submit(self, req: ClipRequest, prep: Prepared) -> Clip:
         """A cached clip is done at once (``on_end`` runs, ``on_start`` does not); any other joins its person's line,
         and the person's earlier waiting clip is cancelled."""
-        clip = Clip(uuid.uuid4().hex[:12], req.pid, req.book_id, req.word, not req.say, created=self._clock())
+        clip = Clip(uuid.uuid4().hex[:12], req.pid, req.book_id, req.word, not req.say and not req.plain,
+                    created=self._clock())
         self._forget()
         if prep.cached is not None:
             clip.state, clip.path = "done", prep.cached

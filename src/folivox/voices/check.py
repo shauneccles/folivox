@@ -213,7 +213,7 @@ def run(entry: VoiceEntry, *, asr, speak: Speak | None, embedder, engine_range: 
     sound = measure(audio, sr)
     rdir = folder(entry) / RENDERS
     shutil.rmtree(rdir, ignore_errors=True)
-    rdir.mkdir(parents=True)
+    rdir.mkdir()  # never parents: a voice removed meanwhile is not made again
 
     source_path = folder(entry) / SOURCE_FILE
     source = _read(source_path) if source_path.is_file() else None
