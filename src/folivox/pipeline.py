@@ -225,6 +225,10 @@ def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOp
         max_chars = min(opts.max_chars or engine.fragment_chars, engine.max_chars)
     else:
         max_chars = opts.max_chars or 300
+    if is_fish(opts.tts):  # one fragment, one generation on the server (see native.speech_request)
+        from folivox.tts.native import FISH_TEXT_CHUNK
+
+        max_chars = min(max_chars, FISH_TEXT_CHUNK)
     copts = ChunkOptions(max_chars=max_chars, min_chars=min(opts.chunk.min_chars, max_chars), stress=stress,
                          lang=opts.lang or book_lang or "ru", pauses=opts.chunk.pauses,
                          speak_headings=opts.chunk.speak_headings,
@@ -274,13 +278,20 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
                 events.warning(f"Pronunciations: «{w}» is given as phonemes only; Fish engines read it as written")
             else:
                 events.warning(f"Pronunciations: «{w}» is given as phonemes only; an online engine reads it as written")
-    tags_ok = markup is not None and takes_tags(opts.tts) and opts.expression_tags
-    if markup is not None and opts.expression_tags and not takes_tags(opts.tts) and any(
-            c.marks or any(s.tags for s in c.spans) for c in markup.chapters.values()):
-        events.warning("Expression tags are written only for Fish engines; this engine reads the text without them")
+    if markup is not None and opts.expression_tags:
+        from folivox.tts import tags as tag_table
+
+        used = {m.tag for c in markup.chapters.values() for m in c.marks}
+        used |= {t for c in markup.chapters.values() for s in c.spans for t in s.tags}
+        left_out = tag_table.dropped(opts.tts, used)
+        if left_out and not tag_table.takes_any(opts.tts):
+            events.warning("Expression tags are not used with this engine; it reads the text without them")
+        elif left_out:
+            events.warning(f"{opts.tts} does not use these expression tags, so they are left out: "
+                           f"{', '.join(sorted(left_out))}")
 
     def ctx(i: int):
-        return MarkupContext(markup, i, tags_ok) if markup is not None else None
+        return tag_context(markup, i, opts) if markup is not None else None
 
     planned = [(chapters[i].title, _plan_preview(chapters[i], copts, opts.preview, ctx(i), opts.sample_exact))
                for i in selected]
@@ -791,8 +802,15 @@ def attributed(comment: str, engine: str) -> str:
 
 
 def takes_tags(name: str) -> bool:
-    """Engines that read ``[calm]`` style directions in the text: the local Fish builds and Fish Audio online."""
-    return is_fish(name) or name == "fish"
+    """Engines that act on some expression tags (each in its own spelling, folivox.tts.tags)."""
+    from folivox.tts import tags
+
+    return tags.takes_any(name)
+
+
+def tag_context(markup, chapter: int, opts: RenderOptions) -> MarkupContext:
+    """How the planner applies a book's markup to one chapter for this render's engine."""
+    return MarkupContext(markup, chapter, takes_tags(opts.tts) and opts.expression_tags, opts.tts)
 
 
 def is_cloud(name: str) -> bool:
