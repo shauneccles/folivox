@@ -256,6 +256,62 @@ export interface Entry {
   missing?: boolean;
   /** A render's or preview's plan as it was asked, to check before trying it again; null for another kind. */
   plan?: { chapters: number[]; engine: string; voice: string; options: Record<string, unknown> } | null;
+  /** A render's places to listen to (so far, while it runs). */
+  listen?: number;
+  /** A re-make or a part made again: the entry of the book it remakes; its row shows inside that one. */
+  remake_of?: string | null;
+  /** What a re-make makes again: the word and its new way ("" for Make this part again), and how many parts. */
+  remake?: { word: string; say: string; parts: number } | null;
+}
+
+/** A part of a finished render to listen to: a name the name check heard otherwise, or a word the word check found
+ *  wrong after every retake. */
+export interface Place {
+  kind: "name" | "word";
+  key: string;
+  chapter: number;
+  minute: number;
+  before: string;
+  word: string;
+  after: string;
+  say: string;
+  heard: string | null;
+  book_word: string | null;
+  tries: number;
+  /** The part's sound was cleaned away: it can be made again, not heard. */
+  gone: boolean;
+  /** How many parts of the book read the word. */
+  parts?: number;
+}
+
+export interface Places {
+  places: Place[];
+  /** The owner's line per place (what was heard, the level, the tries); null for a guest. */
+  owner_details: string[] | null;
+}
+
+/** An automatic re-make of the parts that read a respelled word (Wave 2, Q3), as its strip shows it. */
+export interface Remake {
+  id: string;
+  word: string;
+  say: string;
+  before: string;
+  state: "soon" | "ask" | "waiting" | "running" | "done" | "cancelled" | "error";
+  books: { title: string; parts: number; entry_id: string }[];
+  /** When the settle ends (seconds since the epoch), and how long it is. */
+  due: number;
+  settle: number;
+  /** A paid reader's price, asked before it starts; null on a free one. */
+  usd: number | null;
+  reader: string;
+  done: number;
+  total: number;
+  position: number | null;
+  /** It replaced a re-make of the same word that was running, whose parts were set aside. */
+  again: boolean;
+  set_aside: number;
+  /** Its renders' entries. */
+  entries: string[];
 }
 
 /** One event of a job's stream; the fields depend on `type`. */
@@ -347,6 +403,8 @@ export interface ImportResult {
 
 export interface WordSaved extends WordItem {
   warnings: string[];
+  /** The re-make this save started (null: no finished book reads the word). */
+  remake?: Remake | null;
 }
 
 export interface ClipBody {

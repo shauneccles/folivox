@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
   Audit, Book, BookChapters, CheckReport, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
-  Invited, JobEvent, Me, Person, PlanBody, ImportResult, Problem, Pronounce, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
+  Invited, JobEvent, Me, Person, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
   Voice, WordList, WordSaved,
 } from "./types";
 import { copy } from "../copy";
@@ -101,6 +101,17 @@ export interface Api {
   /** Submits an ended entry's plan again, as a new entry; a paid one needs `confirmCost`, the person's consent to this
    *  spend. Throws Blocked, with the server's problems, when refused. */
   againJob(entryId: string, confirmCost?: boolean): Promise<Entry>;
+  /** A finished render's places to listen to. */
+  listen(entryId: string): Promise<Places>;
+  /** One part's own take, as an audio element's src. */
+  listenAudio(entryId: string, key: string): string;
+  /** The person says the place sounds right: it is not asked about again. */
+  soundsRight(entryId: string, key: string, word: string): Promise<void>;
+  /** Makes those parts again with new seeds; answers the queued re-make. */
+  retake(entryId: string, keys: string[]): Promise<Entry>;
+  /** The person's automatic re-makes. */
+  remakes(): Promise<Remake[]>;
+  remakeAction(remakeId: string, action: "undo" | "cancel" | "confirm"): Promise<void>;
   /** That job's own finished audio, as a link's href: the m4b, or a zip of its mp3s. */
   jobDownload(entryId: string): string;
   /** One chapter of a job's audio, as an audio element's src. */
@@ -237,6 +248,16 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
       await call(`/jobs/${id(eid)}`, send("DELETE"));
     },
     againJob: (eid, confirmCost) => call(`/jobs/${id(eid)}/again`, send("POST", confirmCost ? { confirm_cost: true } : undefined)),
+    listen: (eid) => call(`/jobs/${id(eid)}/listen`),
+    listenAudio: (eid, key) => `${V2}/jobs/${id(eid)}/listen/${id(key)}/audio`,
+    soundsRight: async (eid, key, word) => {
+      await call(`/jobs/${id(eid)}/listen/${id(key)}`, send("POST", { word }));
+    },
+    retake: (eid, keys) => call(`/jobs/${id(eid)}/retake`, send("POST", { keys })),
+    remakes: async () => (await call<{ remakes: Remake[] }>("/remakes")).remakes,
+    remakeAction: async (rid, action) => {
+      await call(`/remakes/${id(rid)}/${action}`, send("POST"));
+    },
     jobDownload: (eid) => `${V2}/jobs/${id(eid)}/download`,
     jobChapter: (eid, n) => `${V2}/jobs/${id(eid)}/chapters/${n}`,
     events: (eid, onEvent, onEnd) => {

@@ -9,6 +9,8 @@ import { Failure } from "../shell/Failure";
 import { useTabTitle } from "../shell/useTabTitle";
 import { Progress } from "../shell/Progress";
 import { PILL, pillColours, share } from "../shell/status";
+import { ListenSheet } from "./ListenSheet";
+import { EAR_SMALL } from "./Marked";
 
 /** How long a removed audiobook waits, with Undo, before the removal is sent. */
 export const UNDO_MS = 6000;
@@ -110,6 +112,8 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   const live = LIVE.has(entry.state);
   const gone = entry.state === "done" && !!entry.missing;
   const asked = focus?.id === entry.id ? focus.n : 0;
+  const places = entry.listen ?? 0;
+  const [listening, setListening] = useState(false);
 
   useEffect(() => {
     if (asked === 0) return;
@@ -166,6 +170,9 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
             <div className="flex min-w-0 flex-1 flex-col">
               <strong className="font-serif text-base font-medium">{entry.label}</strong>
               <small className="text-[0.8125rem] text-muted-foreground">{copy.make.madeAt(entry.created)}</small>
+              {entry.state === "done" && !gone && places > 0 ? (
+                <small className="mt-1 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">{EAR_SMALL}{copy.listen.rowLine(places)}</small>
+              ) : null}
             </div>
             {gone ? null : <span className={`mt-px ${PILL} ${pillColours(entry.state)}`}>{status}</span>}
           </div>
@@ -174,7 +181,11 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
               {running ? (
                 <div className="min-w-40 flex-1">
                   <Progress label={copy.make.making(null)} value={made ?? undefined} />
-                  {position > 0 ? <p className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">{copy.make.chapterOf(position, layout!.length)}</p> : null}
+                  {position > 0 || places > 0 ? (
+                    <p className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">
+                      {[position > 0 ? copy.make.chapterOf(position, layout!.length) : null, places > 0 ? copy.listen.soFar(places) : null].filter(Boolean).join(" · ")}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
               <button type="button" aria-label={copy.make.cancel(entry.label)} className={button.secondarySmall}
@@ -204,6 +215,11 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
                   ) : (
                     <TryAgain entry={entry} label={entry.label} paid={paid} act={act} onAgain={onAgain} onRemoved={onRemoved} />
                   )}
+                  {entry.state === "done" && places > 0 ? (
+                    <button type="button" className={button.secondarySmall} onClick={() => setListening(true)}>
+                      {EAR_SMALL}{copy.listen.rowButton(places)}
+                    </button>
+                  ) : null}
                   <Menu>
                     <MenuTrigger className={button.quiet} aria-label={copy.make.moreFor(entry.label)}>{copy.make.moreText}</MenuTrigger>
                     <MenuContent align="end">
@@ -221,6 +237,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
             </>
           ) : null}
           {error ? <p role="alert" className="mb-0 mt-2 text-destructive">{error}</p> : null}
+          {places > 0 ? <ListenSheet entry={entry} open={listening} onOpenChange={setListening} /> : null}
         </>
       )}
     </li>

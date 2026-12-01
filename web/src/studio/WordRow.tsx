@@ -49,38 +49,43 @@ export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }
   );
 }
 
-export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose, canListen }: {
-  item: WordItem; bookId: string; engine: string; voice: string; pollMs: number;
+/**
+ * How a word is said: the box (its text saved when it changes, on leaving it or on Enter) and ▶ your way, with the
+ * line that says what happened. Used by a Words to check row and by a place to listen to (Wave 2). `others`: the
+ * row's other sounds, whose progress and failures share the line.
+ */
+export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved, announce, boxRef, whose, others = [], label, note }: {
+  bookId: string; word: string; say: string; from: "yours" | "book" | null; engine: string; voice: string; pollMs: number;
   onSaved: (saved: WordSaved) => void; announce: (text: string) => void; boxRef?: Ref<HTMLInputElement>;
   /** The name of the person whose list "yours" is, when that isn't the reader (the owner on a guest's book). */
   whose?: string;
-  /** The reader may open a render's fragments (the owner): each flagged fragment links to its take. */
-  canListen?: boolean;
+  others?: Clip[];
+  /** A visible label over the box (the sheet's "If it sounds wrong, say it another way"); none: a hidden one. */
+  label?: string;
+  /** A line after what was saved (how many parts read the word). */
+  note?: string;
 }) {
   const api = useApi();
-  const id = useId();
-  const [draft, setDraft] = useState(item.say);
+  const [draft, setDraft] = useState(say);
   const [notes, setNotes] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   /** What the server holds, so leaving a box that did not change sends nothing. */
-  const stored = useRef(item.say);
-  const latest = useRef(item.say);
-  const from = useRef(item.from);
-  from.current = item.from;
+  const stored = useRef(say);
+  const latest = useRef(say);
+  const scopeOf = useRef(from);
+  scopeOf.current = from;
   /** Saves go one after another, so the server keeps the last one made. */
   const saving = useRef<Promise<unknown>>(Promise.resolve());
-  const base = { book_id: bookId, word: item.word, engine, voice };
-  const written = useClip(`clip:${item.word}:written`, base, pollMs);
-  const mine = useClip(`clip:${item.word}:mine`, base, pollMs);
+  const mine = useClip(`clip:${word}:mine`, { book_id: bookId, word, engine, voice }, pollMs);
 
-  const failure = [written, mine].find((c) => c.phase === "failed")?.status ?? error;
-  const progress = [written, mine].find((c) => c.phase === "making" || c.phase === "waiting")?.status ?? "";
+  const failure = [...others, mine].find((c) => c.phase === "failed")?.status ?? error;
+  const progress = [...others, mine].find((c) => c.phase === "making" || c.phase === "waiting")?.status ?? "";
   const spoken = failure ?? progress;
   useEffect(() => { if (spoken) announce(spoken); }, [spoken]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function change(say: string) {
-    setDraft(say);
-    latest.current = say;
+  function change(next: string) {
+    setDraft(next);
+    latest.current = next;
     setNotes([]);
     setError(null);
   }
@@ -88,17 +93,17 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
   /** Keeps the box's text when it changed; true when nothing is left unsaved. */
   function save(): Promise<boolean> {
     const run = async () => {
-      const say = latest.current.trim();
-      if (say === stored.current) return true;
-      const scope = from.current ?? "yours";
+      const text = latest.current.trim();
+      if (text === stored.current) return true;
+      const scope = scopeOf.current ?? "yours";
       setError(null);
       try {
-        const out = await api.putWord(bookId, item.word, say, scope);
+        const out = await api.putWord(bookId, word, text, scope);
         stored.current = out.say;
         onSaved(out);
         const books = whose ? copy.words.savedFor(whose) : copy.words.allBooks;
         const words = [scope === "yours" ? `${copy.words.saved} ${books}` : copy.words.saved, ...out.warnings];
-        setNotes(words);
+        setNotes(note ? [...words, note] : words);
         announce(words[0]!);
         return true;
       } catch (e) {
@@ -114,9 +119,9 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
   }
 
   async function hearMine() {
-    const say = latest.current.trim();
-    if (say === "") return;
-    if (await save()) mine.start(say);
+    const text = latest.current.trim();
+    if (text === "") return;
+    if (await save()) mine.start(text);
   }
 
   function keys(e: KeyboardEvent<HTMLInputElement>) {
@@ -127,22 +132,16 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
 
   const empty = draft.trim() === "";
   return (
-    <li role="group" aria-labelledby={id} data-word={item.word}
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border py-3 last:border-b-0">
-      <div className="flex min-w-0 max-w-full basis-full items-center gap-3 sm:basis-auto">
-        <ClipButton clip={written} label={copy.words.hear(item.word)} stopLabel={copy.words.stop(item.word)}
-          onStart={() => written.start(null)} />
-        <span id={id} className="min-w-0 break-words font-serif text-lg">{item.word}</span>
-        {item.count > 0 ? <span className="flex-none text-sm text-muted-foreground">{copy.words.count(item.count)}</span> : null}
-      </div>
+    <>
       <div className="flex min-w-0 basis-full items-center gap-3 sm:min-w-64 sm:basis-auto sm:flex-1">
         <Field className="min-w-0 flex-1">
-          <FieldLabel className="sr-only">{copy.words.sayLabel(item.word)}</FieldLabel>
+          <FieldLabel className={label ? "text-sm font-medium" : "sr-only"}>{label ?? copy.words.sayLabel(word)}</FieldLabel>
           <Input ref={boxRef} className={input} value={draft} placeholder={copy.words.sayPlaceholder} maxLength={60}
+            aria-label={label ? copy.words.sayLabel(word) : undefined}
             inputMode="text" autoCapitalize="off" autoComplete="off" spellCheck={false}
             onChange={(e) => change(e.currentTarget.value)} onKeyDown={keys} onBlur={() => { void save(); }} />
         </Field>
-        <ClipButton clip={mine} label={copy.words.hearMine(item.word)} stopLabel={copy.words.stop(item.word)}
+        <ClipButton clip={mine} label={copy.words.hearMine(word)} stopLabel={copy.words.stop(word)}
           onStart={() => { void hearMine(); }} disabled={empty} reason={copy.words.sayFirst} />
       </div>
       {spoken || notes.length > 0 ? (
@@ -151,6 +150,31 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
         </p>
       ) : null}
       {CAPITALS.test(draft) ? <p className="m-0 basis-full text-sm text-muted-foreground">{copy.words.capsNote}</p> : null}
+    </>
+  );
+}
+
+export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose, canListen }: {
+  item: WordItem; bookId: string; engine: string; voice: string; pollMs: number;
+  onSaved: (saved: WordSaved) => void; announce: (text: string) => void; boxRef?: Ref<HTMLInputElement>;
+  /** The name of the person whose list "yours" is, when that isn't the reader (the owner on a guest's book). */
+  whose?: string;
+  /** The reader may open a render's fragments (the owner): each flagged fragment links to its take. */
+  canListen?: boolean;
+}) {
+  const id = useId();
+  const written = useClip(`clip:${item.word}:written`, { book_id: bookId, word: item.word, engine, voice }, pollMs);
+  return (
+    <li role="group" aria-labelledby={id} data-word={item.word}
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border py-3 last:border-b-0">
+      <div className="flex min-w-0 max-w-full basis-full items-center gap-3 sm:basis-auto">
+        <ClipButton clip={written} label={copy.words.hear(item.word)} stopLabel={copy.words.stop(item.word)}
+          onStart={() => written.start(null)} />
+        <span id={id} className="min-w-0 break-words font-serif text-lg">{item.word}</span>
+        {item.count > 0 ? <span className="flex-none text-sm text-muted-foreground">{copy.words.count(item.count)}</span> : null}
+      </div>
+      <SayBox bookId={bookId} word={item.word} say={item.say} from={item.from} engine={engine} voice={voice} pollMs={pollMs}
+        onSaved={onSaved} announce={announce} boxRef={boxRef} whose={whose} others={[written]} />
       {item.listen?.map((l) => (
         <p key={`${l.job}:${l.key}`} data-listen="" className="m-0 basis-full text-sm text-foreground">
           <span>{copy.words.listen(l.chapter, l.fragment)}</span>

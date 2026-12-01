@@ -63,6 +63,7 @@ def test_places_in_reading_order_with_minute_and_sentence(studio):  # noqa: F811
     assert (name["before"], name["word"]) == ("", "Telemachus")
     assert name["after"] == " sat among the suitors, heavy at heart."
     assert name["say"] == "tel-EM-uh-kus" and name["gone"] is False and name["tries"] == 1
+    assert name["parts"] == 1  # "Telemachus is read in 1 part of this book."
     assert (word["kind"], word["key"], word["minute"]) == ("word", kb, 2)  # 130 s of the part before it
     assert (word["word"], word["heard"], word["book_word"], word["tries"]) == ("swineherd", "farmer", "swineherd", 3)
     assert word["before"].endswith("spoke to the ") and word["after"].startswith(" at length")

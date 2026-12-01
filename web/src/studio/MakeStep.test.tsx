@@ -1248,7 +1248,7 @@ describe("Studio", () => {
   it("a returning guest's audiobooks don't count, and each row has at most 2 controls plus More", async () => {
     const api = studio(GUEST);
     (api as unknown as { jobs: () => Promise<Entry[]> }).jobs = async () => [
-      entry({ id: "a", label: "Alpha", state: "done", job_id: "j" }),
+      entry({ id: "a", label: "Alpha", state: "done", job_id: "j", listen: 2 }),
       entry({ id: "b", label: "Bravo", state: "done", job_id: "j", missing: true }),
       entry({ id: "c", label: "Charlie", state: "error", error: "Something went wrong making this audio." }),
       entry({ id: "d", label: "Delta", state: "cancelled", error: "Stopped." }),
@@ -1258,6 +1258,8 @@ describe("Studio", () => {
     await openStudio(api);
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(6));
+    expect(within(list).getByRole("button", { name: copy.listen.rowButton(2) })).toBeTruthy(); // Wave 2: places to listen to
+    expect(within(list).getByText(copy.listen.rowLine(2))).toBeTruthy();
     expect(reachable().length, reachable().join("\n")).toBeLessThanOrEqual(10);
     for (const row of within(list).getAllByRole("listitem")) {
       const named = [...within(row).queryAllByRole("button"), ...within(row).queryAllByRole("link")]

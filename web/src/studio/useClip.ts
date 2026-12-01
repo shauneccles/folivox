@@ -114,3 +114,18 @@ export function useClip(key: string, body: Omit<ClipBody, "say">, pollMs: number
 }
 
 export type Clip = ReturnType<typeof useClip>;
+
+/**
+ * A part of a finished render, played from its own take (Wave 2, Q1): a sample through nowPlaying, so one sound plays
+ * at a time and nothing before a click. Shaped as a Clip, for ClipButton.
+ */
+export function usePart(key: string, url: string): Clip {
+  const playing = usePlaying() === key;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => () => nowPlaying.stop(key), [key]);
+  const start = useCallback(() => { setFailed(false); nowPlaying.play(key); }, [key]);
+  const stop = useCallback(() => nowPlaying.stop(key), [key]);
+  const broke = useCallback(() => { nowPlaying.stop(key); setFailed(true); }, [key]);
+  const phase: ClipPhase = playing ? "playing" : failed ? "failed" : "idle";
+  return { phase, status: failed ? copy.words.failed : "", url: playing ? url : null, start, stop, broke };
+}

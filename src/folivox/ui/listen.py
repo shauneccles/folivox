@@ -67,7 +67,7 @@ def places_of(journal: Journal | None, ok: set[tuple[str, str]]) -> list[dict]:
     """A render's places to listen to, in reading order, less those in ``ok`` ((key, word) said to sound right).
 
     Each is ``{kind: "name" | "word", key, chapter (from 1), minute, before, word, after, say, heard, book_word, tries,
-    gone}``: ``minute`` is the kept takes' length before the part in its chapter; for a word place, ``heard`` and
+    gone, parts}``; ``parts``: how many parts of the render read the word: ``minute`` is the kept takes' length before the part in its chapter; for a word place, ``heard`` and
     ``book_word`` are the first word the check found wrong; ``gone``: the take's file was cleaned away."""
     from folivox.qa import words as qa_words
 
@@ -91,10 +91,13 @@ def places_of(journal: Journal | None, ok: set[tuple[str, str]]) -> list[dict]:
             return
         split = _split(c.source, word)
         before, written, after = split if split else ("", "", c.source)
+        has = re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.I) if word else None
+        parts = len({x.key for x in chunks if has.search(x.source)}) if has is not None else 0
         found.append(((c.chapter, c.idx, len(before)), {
             "kind": kind, "key": key, "chapter": c.chapter + 1, "minute": minutes.get(key, 0), "before": before,
             "word": written or word, "after": after, "say": say, "heard": heard, "book_word": book_word,
-            "tries": t.takes if t else 0, "gone": not journal.is_done(key), "score": t.score if t else None}))
+            "tries": t.takes if t else 0, "gone": not journal.is_done(key), "parts": parts,
+            "score": t.score if t else None}))
 
     for f in journal.word_flags(gone=True):
         place("name", f["key"], f["word"], f["say"], None, None)
