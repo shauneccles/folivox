@@ -68,6 +68,13 @@ def test_chips_build_and_hold_no_ipa():
     assert R.to_arpabet(louder) == "HH IH1 F IY0 S T IH0 S"
 
 
+def test_a_consonant_chip_names_its_place_as_build_takes_it():
+    r = R.from_arpabet("T EH1 L IH0 M AE0 CH AH0 S")
+    (ch, s) = R.chips(r)["syllables"][3]["consonants"]
+    assert (ch["at"], s["at"]) == ("3:onset0", "3:coda0")
+    assert R.to_arpabet(R.build(r, consonants={ch["at"]: "K"})) == "T EH1 L IH0 M AE0 K AH0 S"
+
+
 def test_hint_rhymes_the_loud_syllable():
     assert "see" in R.hint(R.from_arpabet("HH IH0 F IY1 S T AH0 S"), run=run)
     assert R.hint(R.from_arpabet("ZH OY1 R K"), run=run) == ""

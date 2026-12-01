@@ -373,9 +373,9 @@ def chips(r: Reading, run: Callable[[str], str] | None = None) -> dict:
     """The reading as syllable chips: each syllable's letters, its vowel and the vowels to choose from, the consonants
     a letter could stand for otherwise; the loud syllable; the respelling and the ARPAbet."""
     syls = []
-    for s in r.syls:
+    for k, s in enumerate(r.syls):
         syls.append({"text": _syllable(s, False), "vowel": s.nucleus, "sounds": [_choice(*c) for c in SOUNDS],
-                     "consonants": [{"at": f"{where}{j}", "now": p,
+                     "consonants": [{"at": f"{k}:{where}{j}", "now": p,
                                      "choices": [_choice(*c) for c in CONSONANT_SOUNDS[p]]}
                                     for where, seq in (("onset", s.onset), ("coda", s.coda))
                                     for j, p in enumerate(seq) if p in CONSONANT_SOUNDS]})
