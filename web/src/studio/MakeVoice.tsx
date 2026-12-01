@@ -15,6 +15,7 @@ import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
 import { input, selectTrigger, stack, textarea } from "../shell/fields";
 import { usePoll } from "../shell/usePoll";
+import { DraftCheck, type Choice } from "./ClipCheck";
 import { useLevel } from "./useLevel";
 import { ManageVoices, Sample } from "./VoiceList";
 
@@ -81,6 +82,10 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
   /** What is said in an uploaded recording (a recording made here says the script it showed). */
   const [transcript, setTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** What the person chose in the recording's check (null: no check, or not yet). */
+  const [choice, setChoice] = useState<Choice | null>(null);
+  /** Counts the files chosen, so each new one is checked afresh. */
+  const [fileN, setFileN] = useState(0);
   const needsId = useId();
   /** Bumped on every open and close, so the parts that keep their own state start empty each time. */
   const [session, setSession] = useState(0);
@@ -118,7 +123,14 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
     setConsent(false);
     setTranscript("");
     setError(null);
+    setChoice(null);
     setSession((n) => n + 1);
+  }
+
+  function chooseFile(next: File | null) {
+    setFile(next);
+    setChoice(null);
+    if (next) setFileN((n) => n + 1);
   }
 
   async function add() {
@@ -132,7 +144,9 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
     form.append("engine", engine);
     form.append("consent", "true");
     const said = tab === "record" ? copy.voice.scriptText : transcript.trim();
-    if (said) form.append("transcript", said);
+    const words = choice?.transcript ?? (choice?.dropTyped ? "" : said);    if (words) form.append("transcript", words);
+    if (choice) form.append("check", choice.token);
+    if (choice?.window) form.append("window", choice.window);
     setAdding(true);
     try {
       const voice = await api.createVoice(form);
@@ -174,7 +188,7 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
           onValueChange={(next) => {
             if (!next) return;
             setTab(next as Tab);
-            setFile(null);
+            chooseFile(null);
             setError(null);
           }}
         >
@@ -184,13 +198,13 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
             {canDesign ? <TabsTab value="describe">{copy.voice.describe}</TabsTab> : null}
             {mine.length > 0 ? <TabsTab value="yours">{copy.voice.yourVoicesTab}</TabsTab> : null}
           </TabsList>
-          <TabsPanel value="record"><Recorder key={session} onFile={setFile} /></TabsPanel>
+          <TabsPanel value="record"><Recorder key={session} onFile={chooseFile} /></TabsPanel>
           <TabsPanel value="upload" className={stack}>
             <p className="m-0 text-sm text-muted-foreground">{copy.voice.uploadNeeds}</p>
             <FileInput
               accept=".wav,.mp3,.m4a,.ogg,.opus,.flac,.webm"
               value={file ? [file] : []}
-              onValueChange={(f) => setFile(f[0] ?? null)}
+              onValueChange={(f) => chooseFile(f[0] ?? null)}
               onReject={() => setError(copy.voice.badAudio)}
             >
               <FileInputDropzone className="flex flex-col items-center gap-3 rounded-xl border border-border bg-muted p-5 text-center text-muted-foreground">
@@ -215,6 +229,12 @@ export function MakeVoice({ me, engine, design, onDesign, mine, onChanged, onMad
             <TabsPanel value="yours"><ManageVoices voices={mine} onChanged={onChanged} /></TabsPanel>
           ) : null}
         </Tabs>
+        {file && (tab === "record" || tab === "upload") ? (
+          <DraftCheck key={fileN} file={file} typed={tab === "record" ? copy.voice.scriptText : transcript.trim()} lang={lang} engine={engine}
+            script={tab === "record"} onChoice={setChoice}
+            onRecordAgain={() => { setTab("record"); chooseFile(null); setSession((n) => n + 1); }}
+            onUploadAnother={() => { setTab("upload"); chooseFile(null); }} />
+        ) : null}
         {tab === "record" || tab === "upload" ? (
           <div className={`${stack} mt-5 border-t border-border pt-5`}>
             <Field>

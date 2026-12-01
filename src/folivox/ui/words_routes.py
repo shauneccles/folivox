@@ -216,7 +216,7 @@ def routes(ApiError, state) -> list[Route]:
         stamp = voice
         if local:
             try:
-                stamp = cliplane.file_stamp(opts.voice_wav) if opts.voice_wav else ""
+                stamp = cliplane.voice_stamp(opts.voice_wav, opts.voice_text or "") if opts.voice_wav else ""
             except OSError:
                 stamp = ""
         return opts, voice, stamp

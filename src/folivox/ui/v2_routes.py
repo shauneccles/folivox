@@ -26,7 +26,7 @@ from folivox.pipeline import RenderOptions
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES
 from folivox.tts.consent import is_public
-from folivox.ui import outputs, plain, preflight
+from folivox.ui import outputs, plain, preflight, voice_checks
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_shared, voice_visible
 from folivox.ui.jobs import Job, new_job_id
@@ -683,7 +683,8 @@ def routes(ApiError, state) -> list[Route]:
         return {**_wave(v.path), "id": v.id, "name": v.name, "gender": v.gender, "lang": v.lang,
                 "kind": voice_kind(v, state.owners), "mine": holder == pid, "shared": voice_shared(v, state.owners),
                 "usable": reason is None,
-                "reason": reason, "person": named(holder) if holder else None, "person_id": holder}
+                "reason": reason, "person": named(holder) if holder else None, "person_id": holder,
+                "check": voice_checks.summary(state, v) if pid == OWNER_ID or holder == pid else None}
 
     def own_list(request: Request) -> list[dict]:
         """The owner's own voices, recorded or designed: the ones that can be shared. Whether a reader can use
@@ -755,11 +756,33 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError(CONSENT)
         engine = engine_for(person, str(form.get("engine") or ""))
         name = voice_name(form.get("name"))
+        token = str(form.get("check") or "")
+        if token and voice_checks.draft_entry(state, token, person.id) is None:
+            raise ApiError("Not found", 404)
         vid = claim(person.id, name, "recorded")
+        if token:  # made from the check that ran while it was being made
+            try:
+                v, warnings = await asyncio.to_thread(
+                    voice_checks.add_from_draft, state, person, token, vid, name=name,
+                    gender=str(form.get("gender") or ""), window=str(form.get("window") or ""),
+                    transcript=str(form.get("transcript") or ""), engine=engine)
+            except KeyError:
+                state.owners.drop("voice", vid)
+                raise ApiError("Not found", 404) from None
+            except ValueError as e:
+                state.owners.drop("voice", vid)
+                raise ApiError(str(e)) from None
+            except BaseException:
+                state.owners.drop("voice", vid)
+                raise
+            if for_guest(request):
+                warnings = list(dict.fromkeys(plain.voice_warning(w) for w in warnings))
+            return JSONResponse({**voice_item(v, engine, person.id), "warnings": warnings})
         try:
             v, warnings = await state.core.save_voice(
                 form.get("file"), vid, name=name, gender=str(form.get("gender") or ""),
-                lang=str(form.get("lang") or "en"), transcript=str(form.get("transcript") or ""), engine=engine)
+                lang=str(form.get("lang") or "en"), transcript=str(form.get("transcript") or ""), engine=engine,
+                keep_source=True)
         except ASRUnavailable as e:  # no recogniser on this server: the person types what they said
             state.owners.drop("voice", vid)
             raise ApiError(plain.ASR_OFF if for_guest(request) else str(e)) from None
@@ -768,6 +791,7 @@ def routes(ApiError, state) -> list[Route]:
             raise
         if for_guest(request):
             warnings = list(dict.fromkeys(plain.voice_warning(w) for w in warnings))
+        state.checks.queue(v.id, person.id)  # a report, never a gate: the voice is added whatever it finds
         return JSONResponse({**voice_item(v, engine, person.id), "warnings": warnings})
 
     def own_voice(request: Request) -> VoiceEntry:
@@ -958,7 +982,8 @@ def routes(ApiError, state) -> list[Route]:
             return await state.core.handlers[name](request)
         return handler
 
-    out = [Route("/api/v2/me", me),
+    out = [*voice_checks.routes(ApiError, state, submit=submit, voice_item=voice_item),  # before /voices/{voice_id}
+           Route("/api/v2/me", me),
            Route("/api/v2/people", owners(list_people)),
            Route("/api/v2/people", owners(invite), methods=["POST"]),
            Route("/api/v2/people/template", owners(get_template)),

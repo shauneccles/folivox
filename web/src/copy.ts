@@ -8,6 +8,13 @@ function day(d: Date, today: Date): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
 }
 
+/** 1st, 2nd, 3rd, 4th … 11th, 12th, 13th, 21st. */
+function ordinal(n: number): string {
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  const end = teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${end}`;
+}
+
 export const copy = {
   title: "Folivox",
   tagline: "Turn a book into an audiobook.",
@@ -164,6 +171,149 @@ export const copy = {
     keepName: "Name for this voice",
     keep: "Keep this voice",
     another: "Describe another voice",
+  },
+  /** The recording check: when a voice is made, its proposals later, and the owner's Voice check page. */
+  check: {
+    words: "Words",
+    sound: "Sound",
+    likeness: "Sounds like you",
+    likenessThem: "Sounds like them",
+    checked: "checked",
+    listening: "listening…",
+    measuring: "checking…",
+    waitingTurn: "waiting its turn",
+    wordsScript: "You read the script word for word.",
+    wordsTyped: "What you typed matches what we heard.",
+    toLookAt: (n: number) => `${n} to look at`,
+    differ: (n: number) => `What you typed and what we heard differ in ${n} ${n === 1 ? "place" : "places"}. Choose for each.`,
+    differScript: (n: number) => `What you said differs from the script in ${n} ${n === 1 ? "place" : "places"}.`,
+    saidWhere: (heard: string, typed: string) =>
+      heard && typed ? `You said “${heard}” where the script says “${typed}”.`
+      : heard ? `You said “${heard}”, which isn't in the script.` : `The script's “${typed}” wasn't heard.`,
+    useHeard: "Use what we heard",
+    usingHeard: "Using what we heard.",
+    use: (w: string) => `Use “${w}”`,
+    keep: (w: string) => `Keep “${w}”`,
+    add: (w: string) => `Add “${w}”`,
+    takeOut: (w: string) => `Take out “${w}”`,
+    leaveOut: "Leave it out",
+    extra: "We heard a word you didn't type.",
+    missing: "We didn't hear this word.",
+    notChecked: "not checked",
+    noListen: "This studio can't listen to recordings, so check that your words match what you said.",
+    fromRecording: "from the recording",
+    heardWords: (t: string) => `We heard: “${t}”. These words go with the voice unless you type your own.`,
+    changedWords: "You changed the words after the check.",
+    clean: "clean",
+    cleanText: "Clean and clear.",
+    soundUnknown: "We couldn't find speech in it to measure.",
+    couldBeCleaner: "could be cleaner",
+    soundRed: { snr_db: "too noisy", c50_db: "too much echo", clipped: "too loud", level_spread_db: "uneven", lead_s: "a long silence", trail_s: "a long silence" } as Record<string, string>,
+    soundWhat: {
+      snr_db: "There's background noise", c50_db: "There's a lot of echo", clipped: "Parts of it are so loud they crackle",
+      level_spread_db: "The level goes up and down", lead_s: "There's a long silence at the start", trail_s: "There's a long silence at the end",
+    } as Record<string, string>,
+    copied: ", and the voice will copy it into every sentence.",
+    tips: {
+      snr_db: "A quiet room helps: close the window, and turn off fans and music.",
+      c50_db: "A small room with soft things in it helps: curtains, a sofa, a wardrobe of clothes.",
+      clipped: "Hold the microphone a little further away, or speak a little softer.",
+      level_spread_db: "Keep the same distance from the microphone all the way through.",
+      lead_s: "Start speaking soon after you press record.",
+      trail_s: "Stop recording soon after you finish.",
+    } as Record<string, string>,
+    recordAgain: "Record again",
+    uploadAnother: "Upload another file",
+    addAnyway: "You can still add it as it is.",
+    likeText: "Test lines made from it sound like you.",
+    littleUnlike: "a little unlike you",
+    littleUnlikeText: "Test lines made from it sound a little unlike your recording.",
+    partBetter: "Test lines made from the whole file sound less like you than from the part below.",
+    unlike: "unlike you",
+    unlikeText: "Test lines made from it don't sound much like your recording. A clearer recording usually helps.",
+    trying: "trying two test lines, about 20 s",
+    carryOn: "You can carry on below while it runs.",
+    afterBook: "after the current book",
+    afterBookText: (min: number | null) =>
+      `The studio is busy making a book. The test lines will run after it${min ? `, about ${min} min` : ""}. Add the voice now; the result appears in Your voices.`,
+    couldntRun: "The check couldn't run. You can add the voice as it is, or try again.",
+    checkAgain: "Check again",
+    clearest: "The clearest part",
+    fileIs: (s: number) => `Your file is ${s} s. A voice uses 6 to 16 s, so we suggest this part.`,
+    hearPart: "Hear this part",
+    hearPartLabel: "Hear the suggested part",
+    stopPart: "Stop the suggested part",
+    usePart: "Use this part",
+    useFirst: "Use the first 16 s",
+    difference: "Hear the difference",
+    withChoices: "With your choices",
+    withChoicesLabel: "A test line with your choices",
+    asWas: "As it was",
+    asWasLabel: "A test line as it was",
+    stopLine: "Stop the test line",
+    makingLine: "Making the test line…",
+    lineFailed: "The test line couldn't be made.",
+    // a proposal for a voice already made
+    note: (name: string, found: string[]) => `${name} could sound more like you: the studio found ${found.join(" and ")}.`,
+    foundPart: "a clearer part of the recording",
+    foundWord: "a word to fix",
+    foundWords: "words to fix",
+    lookAt: "Look at it",
+    noteShort: (name: string) => `${name} could sound more like you.`,
+    sheetTitle: (name: string) => `A better recording for ${name}`,
+    nothingChanges: "Nothing changes unless you say so.",
+    yourWords: "Your words:",
+    partInstead: (from: string, to: string, whole: number, why: string | null) =>
+      `Use ${from} – ${to} instead of the whole ${whole} s${why ? `: ${why}` : "."}`,
+    why: { snr_db: "less background noise", c50_db: "less room echo", clipped: "no crackle", level_spread_db: "a steadier level", lead_s: "less silence", trail_s: "less silence" } as Record<string, string>,
+    asNow: "As it is now",
+    asNowLabel: "Test line, as it is now",
+    withChange: "With the change",
+    withChangeLabel: "Test line, with the change",
+    useBetter: "Use the better one",
+    keepMine: "Keep mine",
+    close: "Close",
+    nowBetter: (name: string) => `${name} now uses the better recording.`,
+    // making books again (wave 2, Q8: the person decides alone)
+    remakeAsk: (name: string) => `Make your books again with the better ${name}?`,
+    remakeFree: (n: number, time: string) =>
+      `${n} ${n === 1 ? "book" : "books"} · about ${time} on the studio's graphics card · free. They wait behind other work in the queue; your current audiobooks stay until the new ones are ready.`,
+    remakePaid: (n: number, usd: number, left: number | null) =>
+      `${n} ${n === 1 ? "book costs" : "books cost"} about $${usd.toFixed(2)} from your allowance${left === null ? "" : ` ($${left.toFixed(2)} left)`}. They wait behind other work in the queue; your current audiobooks stay until the new ones are ready.`,
+    remakeUnknown: (n: number) => `${n} ${n === 1 ? "book" : "books"}. The price can't be known in advance.`,
+    agree: (usd: number) => `I agree to pay about $${usd.toFixed(2)}`,
+    agreeUnknown: "I agree to pay what it costs",
+    makeAgain: "Make them again",
+    notNow: "Not now",
+    queued: (n: number, place: number) =>
+      `Queued: ${n} ${n === 1 ? "book" : "books"}, ${ordinal(place)} in line. Follow them in Your audiobooks.`,
+    time: (s: number) => {
+      const m = Math.max(1, Math.round(s / 60));
+      return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+    },
+    // the owner's page
+    page: "Voice check",
+    checkAll: "Check every voice again",
+    when: (unix: number, now: Date = new Date()) => {
+      const d = new Date(unix * 1000);
+      const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      return d.toDateString() === now.toDateString() ? `today ${hm}` : `${day(d, now)} ${hm}`;
+    },
+    lastChecked: (when: string) => `Last checked ${when}.`,
+    neverChecked: "No voice has been checked yet.",
+    pageWhy: "People see proposals for their own voices and decide, and start making their own books again; you see where each one stands.",
+    noVoices: "Nobody has recorded a voice yet.",
+    voicesChecked: "Voices checked",
+    queuedAudit: (n: number) => (n === 0 ? "Every voice is checked already." : `Checking ${n} ${n === 1 ? "voice" : "voices"}.`),
+    waitingFor: (name: string) => `A proposal is waiting for ${name}`,
+    remaking: (n: number, place: number | null) =>
+      `Accepted the better recording · making ${n} ${n === 1 ? "book" : "books"} again${place ? `, ${ordinal(place)} in line` : ""}`,
+    nothing: "Nothing to change",
+    checking: "Being checked",
+    notYet: "Not checked yet",
+    failed: "The check couldn't run",
+    you: "You",
+    pills: { remaking: "Re-making", waiting: "Waiting", checking: "Checking", good: "Good", none: "Not checked", failed: "Couldn't check" },
   },
   pron: {
     raw: "Pronunciation text",
@@ -361,7 +511,7 @@ export const copy = {
     /** A folded step's button: "Your book: The Lighthouse Apprentice · 4 chapters · English. Change". */
     reopen: (title: string, summary: string) => (summary ? `${title}: ${summary}. Change` : `${title}. Change`),
   },
-  menu: { studio: "Studio", people: "People", queue: "Queue", appearance: "Appearance", classic: "Classic studio" },
+  menu: { studio: "Studio", people: "People", queue: "Queue", voices: "Voice check", appearance: "Appearance", classic: "Classic studio" },
   people: {
     name: "Name",
     readers: "Readers",

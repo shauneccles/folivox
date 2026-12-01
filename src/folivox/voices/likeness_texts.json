@@ -1,0 +1,75 @@
+{
+  "_comment": "Public-domain sentences a clip check reads with the reader's clip to hear whether a render sounds like them (folivox.voices.likeness). Each language: three sentences from works whose authors died before 1950 and that were published before 1929, quoted as published (a sentence cut at a colon or semicolon ends with a full stop).",
+  "en": {
+    "source": "Jane Austen, Pride and Prejudice (1813); Lewis Carroll, Alice's Adventures in Wonderland (1865); Kenneth Grahame, The Wind in the Willows (1908)",
+    "texts": [
+      "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.",
+      "Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do.",
+      "The Mole had been working very hard all the morning, spring-cleaning his little home."
+    ]
+  },
+  "ru": {
+    "source": "Лев Толстой, «Анна Каренина» (1878); Антон Чехов, «Дама с собачкой» (1899); Иван Тургенев, «Муму» (1854)",
+    "texts": [
+      "Все счастливые семьи похожи друг на друга, каждая несчастливая семья несчастлива по-своему.",
+      "Говорили, что на набережной появилось новое лицо: дама с собачкой.",
+      "В одной из отдалённых улиц Москвы, в сером доме с белыми колоннами, антресолью и покривившимся балконом, жила некогда барыня, вдова, окружённая многочисленною дворнею."
+    ]
+  },
+  "fr": {
+    "source": "Jean de La Fontaine, « Le Corbeau et le Renard » (1668); Marcel Proust, Du côté de chez Swann (1913)",
+    "texts": [
+      "Maître Corbeau, sur un arbre perché, tenait en son bec un fromage.",
+      "Maître Renard, par l'odeur alléché, lui tint à peu près ce langage.",
+      "Longtemps, je me suis couché de bonne heure."
+    ]
+  },
+  "de": {
+    "source": "Brüder Grimm, „Der Froschkönig“ und „Rotkäppchen“ (1812); Franz Kafka, „Die Verwandlung“ (1915)",
+    "texts": [
+      "In den alten Zeiten, wo das Wünschen noch geholfen hat, lebte ein König, dessen Töchter waren alle schön.",
+      "Als Gregor Samsa eines Morgens aus unruhigen Träumen erwachte, fand er sich in seinem Bett zu einem ungeheueren Ungeziefer verwandelt.",
+      "Es war einmal eine kleine süße Dirne, die hatte jedermann lieb, der sie nur ansah, am allerliebsten aber ihre Großmutter."
+    ]
+  },
+  "es": {
+    "source": "Miguel de Cervantes, Don Quijote de la Mancha (1605); Gustavo Adolfo Bécquer, Rimas (1871)",
+    "texts": [
+      "En un lugar de la Mancha, de cuyo nombre no quiero acordarme, no ha mucho tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua, rocín flaco y galgo corredor.",
+      "Volverán las oscuras golondrinas en tu balcón sus nidos a colgar.",
+      "Frisaba la edad de nuestro hidalgo con los cincuenta años."
+    ]
+  },
+  "it": {
+    "source": "Dante Alighieri, Inferno (c. 1320); Alessandro Manzoni, I promessi sposi (1840); Carlo Collodi, Le avventure di Pinocchio (1883)",
+    "texts": [
+      "Nel mezzo del cammin di nostra vita mi ritrovai per una selva oscura, ché la diritta via era smarrita.",
+      "Quel ramo del lago di Como, che volge a mezzogiorno, tra due catene non interrotte di monti, tutto a seni e a golfi.",
+      "Non era un legno di lusso, ma un semplice pezzo da catasta, di quelli che d'inverno si mettono nelle stufe e nei caminetti per accendere il fuoco e per riscaldare le stanze."
+    ]
+  },
+  "ja": {
+    "source": "夏目漱石『吾輩は猫である』(1905)・『坊っちゃん』(1906)、芥川龍之介『羅生門』(1915)",
+    "texts": [
+      "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。",
+      "ある日の暮方の事である。一人の下人が、羅生門の下で雨やみを待っていた。",
+      "親譲りの無鉄砲で小供の時から損ばかりしている。"
+    ]
+  },
+  "zh": {
+    "source": "鲁迅《故乡》(1921)、《孔乙己》(1919)；朱自清《背影》(1925)",
+    "texts": [
+      "我冒了严寒，回到相隔二千余里，别了二十余年的故乡去。",
+      "鲁镇的酒店的格局，是和别处不同的：都是当街一个曲尺形的大柜台，柜里面预备着热水，可以随时温酒。",
+      "我与父亲不相见已二年余了，我最不能忘记的是他的背影。"
+    ]
+  },
+  "ko": {
+    "source": "김소월 「진달래꽃」 (1925); 한용운 「님의 침묵」 (1926)",
+    "texts": [
+      "나 보기가 역겨워 가실 때에는 말없이 고이 보내 드리우리다.",
+      "영변에 약산 진달래꽃 아름 따다 가실 길에 뿌리우리다.",
+      "님은 갔습니다. 아아 사랑하는 나의 님은 갔습니다."
+    ]
+  }
+}

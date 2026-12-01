@@ -91,6 +91,107 @@ export interface Voice {
   peaks: number[];
   seconds: number;
   preview_url?: string;
+  /** The recording check of a person's own recorded voice, for its holder and the owner; absent or null otherwise. */
+  check?: VoiceCheckSummary | null;
+}
+
+// ---- the recording check (voices/check.py, ui/voice_checks.py) ----
+
+export type Light = "green" | "amber" | "red" | "unknown";
+export type CheckStatus = "none" | "waiting" | "running" | "done" | "failed";
+
+export interface CheckLights {
+  transcript: Light;
+  sound: Light;
+  likeness: Light;
+}
+
+export interface VoiceCheckSummary {
+  state: CheckStatus;
+  lights: CheckLights | null;
+  /** Proposals waiting for the person's answer. */
+  open: number;
+}
+
+/** One place where what was typed and what was heard differ; an empty side is a word left out or added. */
+export interface WordDiff {
+  typed: string;
+  heard: string;
+  major: boolean;
+}
+
+export interface Proposal {
+  id: string;
+  kind: "transcript" | "window";
+  transcript: string;
+  start: number | null;
+  end: number | null;
+  /** File names under the check's folder; the audio routes take them without ".flac". */
+  clip: string | null;
+  render: string | null;
+  sound: ({ light?: Light; lights?: Record<string, Light> } & Record<string, unknown>) | null;
+  likeness: ({ light?: Light } & Record<string, unknown>) | null;
+  state: "open" | "accepted" | "dismissed";
+}
+
+export interface CheckReport {
+  complete: boolean;
+  checked_at: number;
+  stamp: string;
+  lang: string;
+  lights: CheckLights;
+  transcript: { heard: string; diffs: WordDiff[]; light: Light; reason: string | null; mergeable: boolean };
+  sound: { light: Light; lights: Record<string, Light>; seconds: number } & Record<string, unknown>;
+  likeness: { light: Light; reason: string | null; pending: boolean; to_clip: number | null; to_source: number | null };
+  renders: string[];
+  proposals: Proposal[];
+}
+
+export interface CheckState {
+  state: CheckStatus;
+  /** The running check's stage, and the wait of a test line not made yet. */
+  progress: { stage: string; wait: { reason: string; seconds: number | null } | null } | null;
+  report: CheckReport | null;
+}
+
+/** A recording checked before it is a voice. */
+export interface Draft {
+  token: string;
+  seconds: number;
+}
+
+export interface TryLine {
+  clip_id: string;
+  state: "waiting" | "making" | "done" | "error" | "cancelled";
+  wait?: { reason: string; seconds: number | null };
+  error?: string;
+}
+
+/** The books made with a voice, offered to be made again after it changed. */
+export interface Rerender {
+  books: { book_id: string; title: string; entry_id: string; audio_seconds: number; gpu_seconds: number; usd: number | null }[];
+  gpu_seconds: number;
+  usd: number | null;
+  /** Jobs waiting in the queue now. */
+  ahead: number;
+}
+
+export interface AuditRow {
+  id: string;
+  name: string;
+  person: PersonRef;
+  state: CheckStatus;
+  lights: CheckLights | null;
+  open: number;
+  /** Books being made again with it. */
+  remaking: number;
+  position: number | null;
+}
+
+export interface Audit {
+  /** Unix seconds of the newest report; 0 when none. */
+  checked_at: number;
+  voices: AuditRow[];
 }
 
 export interface Problem {

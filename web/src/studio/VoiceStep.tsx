@@ -12,6 +12,7 @@ import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
 import { Tones } from "./Tones";
 import { WordsToCheck } from "./WordsToCheck";
 import { languageName, VoiceList, voiceLabels } from "./VoiceList";
+import { ProposalNote } from "./VoiceProposal";
 
 /** What the voice step shows about the plan (see Props.onShown). */
 export interface VoiceArea {
@@ -253,6 +254,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         ) : (
           <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id} guest={guest}
             tile={withTile ? <div ref={tileBox}>{makeVoice("tile")}</div> : undefined}
+            note={<ProposalNote voices={voices} onChanged={() => setReload((n) => n + 1)} />}
             onVoice={(id) => { picked.current = true; setAnnounced(""); onVoice(id); }} />
         )}
         {warnings.map((w) => <p key={w} role="status" className="my-2 text-sm text-muted-foreground">{w}</p>)}

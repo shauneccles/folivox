@@ -40,6 +40,7 @@ from folivox.ui import (
     runtime_routes,
     tags_routes,
     v2_routes,
+    voice_checks,
     warm,
     words,
     words_routes,
@@ -523,6 +524,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.manager.on_gpu_done = lambda job: state.lane.lookahead(state.queue.next_options())
     state.manager.may_overlap = warm.may_start_beside  # job overlap: who may start beside a render finishing on the CPU
     state.manager.on_gpu_free = lambda job: state.queue.wake()
+    state.checks = voice_checks.Checks(state, services)
     extra_done.append(state.queue.job_done)
     # money held by a job that died with the server goes back, and an ended render that never settled (the server
     # died before, or the settle failed) settles now at what it recorded; only the waiting entries (the renders that
@@ -1042,9 +1044,9 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         return FileResponse(v.path, media_type="audio/flac")
 
     async def save_voice(f, voice_id: str, *, name: str, gender: str, lang: str, transcript: str,
-                         engine: str) -> tuple[catalog.VoiceEntry, list[str]]:
+                         engine: str, keep_source: bool = False) -> tuple[catalog.VoiceEntry, list[str]]:
         """An uploaded sample stored as a catalog voice, its transcript recognised here when none is given; with what
-        the person should check about the sample."""
+        the person should check about the sample. ``keep_source``: an upload longer than a clip is kept beside it."""
         from folivox import lang as languages
         from folivox.tts.voice import VoiceError, load_voice, transcript_warnings
 
@@ -1085,7 +1087,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             try:
                 v = await asyncio.to_thread(load_voice, audio, None, heard)
                 entry = await asyncio.to_thread(
-                    catalog.add, voice_id, audio, v.transcript, name=name, gender=gender, lang=code, overwrite=False)
+                    catalog.add, voice_id, audio, v.transcript, name=name, gender=gender, lang=code, overwrite=False,
+                    keep_source=keep_source)
             except (VoiceError, ValueError, FileExistsError) as e:
                 raise ApiError(str(e).replace(str(audio), audio.name)) from None  # never a path on this server
         finally:
@@ -2228,6 +2231,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         state.queue.stop()  # before the jobs are cancelled: no waiting entry starts in their place
         cancel_all()
         state.manager.stop_all()
+        state.checks.close()
         state.lane.close()
         state.queue.drain()  # a stopped render is kept to resume, with what it spent; what ended settles now
         end = time.time() + 8

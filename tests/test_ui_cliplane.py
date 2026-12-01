@@ -89,7 +89,7 @@ def studio(tmp_path, monkeypatch):
 
         def req(self, word="Ahriman", say=None, pid="p", opts=None, stamp=None):
             return ClipRequest(pid, "book", word, say, opts or self.opts(), "v1",
-                               stamp or cliplane.file_stamp(wav), "en")
+                               stamp or cliplane.voice_stamp(wav), "en")
 
         def lane(self, **kw):
             kw.setdefault("share", "queue")
@@ -298,8 +298,12 @@ def test_the_cache_key_changes_when_and_only_when_what_is_sent_changes(studio, t
     assert key(word="Ahriman", opts={"speed": 1.2}) != base
     st = studio.wav.stat()
     os.utime(studio.wav, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
-    assert key(word="Ahriman", stamp=cliplane.file_stamp(studio.wav)) != base
-    os.utime(studio.wav, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert key(word="Ahriman", stamp=cliplane.voice_stamp(studio.wav)) == base  # touched: the same recording is sent
+    data = studio.wav.read_bytes()
+    studio.wav.write_bytes(data[:-64] + bytes(255 - b for b in data[-64:]))
+    assert key(word="Ahriman", stamp=cliplane.voice_stamp(studio.wav)) != base  # another recording
+    studio.wav.write_bytes(data)
+    assert key(word="Ahriman", stamp=cliplane.voice_stamp(studio.wav, "Другой текст.")) != base  # another transcript
     assert key(word="Ahriman") == base
     (tmp_path / "config.toml").write_text('[runtime.native]\nweight_type = "bf16"\n', encoding="utf-8")
     config.load.cache_clear()

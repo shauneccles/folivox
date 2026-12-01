@@ -59,10 +59,15 @@ Route = Literal["cloud", "render_server", "own_server", "wait_other", "child"]
 Reason = Literal["fragment", "loading", "other_reader", "line"]
 
 
-def file_stamp(path: Path) -> str:
-    """Part of a clip's identity for a voice sample: a recording replaced under the same name is a new voice."""
-    st = Path(path).stat()
-    return f"{st.st_mtime_ns}:{st.st_size}"
+def voice_stamp(path: Path, transcript: str = "") -> str:
+    """Part of a clip's identity for a voice sample: what the recording holds and its transcript, as a render's take key
+    has them (tts.voice.Voice.id). A clip or transcript replaced under the same voice id is a new voice, even when the
+    file keeps its size and time stamp."""
+    import hashlib
+
+    h = hashlib.sha1(Path(path).read_bytes())
+    h.update(" ".join((transcript or "").split()).encode())
+    return h.hexdigest()[:16]
 
 
 @dataclass
@@ -73,9 +78,10 @@ class ClipRequest:
     say: str | None
     opts: RenderOptions
     voice_id: str
-    voice_stamp: str  # file_stamp of the voice's sample, or the provider's voice id for an online reader
+    voice_stamp: str  # voice_stamp(sample, transcript), or the provider's voice id for an online reader
     book_lang: str
     tone: tuple[str, int, str, bool] | None = None  # a sentence, a tag's place in it, the tag, with it or without
+    plain: bool = False  # `word` is a sentence said as it is written: no lexicon, never "heard" (a clip check's test)
 
 
 @dataclass(frozen=True)
@@ -222,6 +228,8 @@ class ClipLane:
         if req.tone is not None:
             sentence, at, tag, with_tag = req.tone
             text = tone_clip_text(sentence, at, tag, with_tag, opts, engine, req.book_lang)
+        elif req.plain:
+            text = ClipText(req.word, req.word, req.book_lang)
         else:
             text = clip_text(req.word, req.say, opts, engine, req.book_lang)
         key = self.cache.key(take_settings(opts, engine), req.voice_id, req.voice_stamp, opts.speed, text.text)
@@ -231,7 +239,8 @@ class ClipLane:
     def submit(self, req: ClipRequest, prep: Prepared) -> Clip:
         """A cached clip is done at once (``on_end`` runs, ``on_start`` does not); any other joins its person's line,
         and the person's earlier waiting clip is cancelled."""
-        clip = Clip(uuid.uuid4().hex[:12], req.pid, req.book_id, req.word, not req.say and req.tone is None,
+        clip = Clip(uuid.uuid4().hex[:12], req.pid, req.book_id, req.word,
+                    not req.say and req.tone is None and not req.plain,
                     created=self._clock())
         self._forget()
         if prep.cached is not None:
