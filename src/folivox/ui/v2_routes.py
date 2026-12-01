@@ -22,6 +22,7 @@ from folivox import config
 from folivox import voices as catalog
 from folivox.audio.assemble import safe_name
 from folivox.lang.ru import TRANSLIT
+from folivox.pipeline import RenderOptions
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES
 from folivox.tts.consent import is_public
@@ -492,8 +493,15 @@ def routes(ApiError, state) -> list[Route]:
         if breakdown is not None:
             state.queue.update_payload(entry, timings=breakdown)
 
+    def engine_options(entry: Entry) -> RenderOptions:
+        """What a waiting render's engine is, without reading its book: enough to know its native server."""
+        p = entry.payload
+        return RenderOptions(output=Path("next.m4b"), tts=p["engine"],
+                             tts_build=str((p.get("options") or {}).get("tts_build") or "auto"))
+
     state.queue.register("render", start_render)
     state.queue.register("preview", start_render)
+    state.queue.peeks["render"] = state.queue.peeks["preview"] = engine_options
     state.queue.spend_of = spent
     state.queue.ended.append(settle)
     state.queue.ended.append(keep_output)

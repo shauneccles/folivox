@@ -1,4 +1,5 @@
-"""One render job at a time; pipeline events are recorded for the browser.
+"""One render job on the GPU at a time; pipeline events are recorded for the browser. A render that gave the GPU back
+finishes its chapters on the CPU while the next one runs (job overlap, see JobManager.can_start).
 
 A real render runs in a child process: a native crash there (CUDA/cuDNN, out of memory) kills only the child,
 and the server reports it to the browser instead of dying with it. Its models are freed when it exits.
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import multiprocessing as mp
+import multiprocessing.connection  # noqa: F401 — mp.connection.wait
 import os
 import sys
 import threading
@@ -18,6 +20,11 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 
 from folivox.pipeline import Cancelled, CostCapReached, Events, RenderOptions
+
+# Held while a render process is started and while one's exit status is read. Process.start() reaps every child that
+# ended (multiprocessing's clean-up): with job overlap a job starts as another's process exits, and the two threads'
+# waitpid calls must not race, or the ended job loses its exit code ("crashed (exit code None)").
+_REAP = threading.Lock()
 
 
 class UIEvents(Events):
@@ -78,6 +85,9 @@ class UIEvents(Events):
     def timings(self, summary):
         self.job.emit("timings", **summary)
 
+    def gpu_free(self):
+        self.job.release_gpu()
+
 
 def new_job_id() -> str:
     return uuid.uuid4().hex[:12]
@@ -99,6 +109,14 @@ class Job:
         self.timings: dict | None = None
         self.queue_wait: float | None = None  # seconds waiting in the studio's queue
         self.spawn: float | None = None  # seconds from starting the render process to the render's first line
+        # Its render gave the GPU back (pipeline.release_gpu): only CPU work is left; the next job may start beside it
+        self.gpu_released = False
+        self.on_gpu_free: Callable[[], None] | None = None  # set by the JobManager that runs it
+
+    def release_gpu(self) -> None:
+        """The render (in this process) gave the GPU back."""
+        if self.on_gpu_free is not None:
+            self.on_gpu_free()
 
     def emit(self, type_: str, **data) -> None:
         with self.cond:
@@ -145,14 +163,28 @@ class JobManager:
         self._target = process_target  # "module:function" the render process runs (tests swap it)
         self.current: Job | None = None
         self.gen_current: Job | None = None  # a voice-generation job; never shown as the render job
+        # Renders that gave the GPU back and finish their chapters on the CPU while `current` (a later job) runs
+        self.finishing: list[Job] = []
         self.jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
         # Called with a job that finished done, before its "done" event, so a page that reads the book on that event
         # finds what the hook recorded. Its failures are logged and never fail the job.
         self.on_done: Callable[[Job], None] | None = None
         # Held while a job is being started, until it counts as busy: the studio frees the GPU there (a clip's idle
-        # server must be gone before a render's child loads its own).
-        self.before_start: Callable[[], AbstractContextManager[None]] = contextlib.nullcontext
+        # server must be gone before a render's child loads its own). Given the render's options (None for a voice
+        # job), so the server that render will use can be kept.
+        self.before_start: Callable[..., AbstractContextManager[None]] = contextlib.nullcontext
+        # Called in a render's thread before its process starts: the native server the studio keeps warm for it
+        # (folivox.ui.warm.lease), or None. The process borrows it; the lease is released when the process has ended.
+        self.keep_warm: Callable[..., object | None] = lambda opts, say: None
+        # Called once per render, on a thread of its own, when its last fragment is kept and only CPU work is left:
+        # the studio starts the next queued job's server then (folivox.ui.warm.prestart). Failures are logged.
+        self.on_gpu_done: Callable[[Job], None] | None = None
+        # Job overlap: whether a job with these options may start while other renders, which gave the GPU back, finish
+        # on the CPU (folivox.ui.warm.may_start_beside); False: it waits until they have ended, as before.
+        self.may_overlap: Callable[[object], bool] = lambda opts: False
+        # Called (on the job's thread) when a render gave the GPU back: the queue looks for its next entry at once.
+        self.on_gpu_free: Callable[[Job], None] | None = None
 
     def _done(self, job: Job) -> None:
         if self.on_done is None:
@@ -165,16 +197,42 @@ class JobManager:
             diag.event("job done hook failed", level=40, exc_info=True, job=job.id)
 
     def busy(self) -> bool:
-        return any(j is not None and j.state == "running" for j in (self.current, self.gen_current))
+        """A job is running, one that finishes on the CPU included."""
+        return bool(self.running_jobs())
+
+    def gpu_busy(self) -> bool:
+        """A running job holds the GPU: every job but a render that gave it back (see :meth:`can_start`)."""
+        return any(not j.gpu_released for j in self.running_jobs())
+
+    def can_start(self, book_id: str, opts=None) -> bool:
+        """Whether a render of ``book_id`` may start now: nothing runs, or (job overlap, FOLIVOX_JOB_OVERLAP) only
+        renders that gave the GPU back run, none of them of this book, and :attr:`may_overlap` takes these options."""
+        running = self.running_jobs()
+        if not running:
+            return not self.busy()
+        from folivox.pipeline import overlap_enabled
+
+        if not overlap_enabled() or any(not j.gpu_released or j.book_id == book_id for j in running):
+            return False
+        try:
+            return bool(self.may_overlap(opts))
+        except Exception:  # noqa: BLE001 — not known to fit: wait for the card, as before
+            return False
 
     def start(self, kind: str, book_id: str, book, opts: RenderOptions, job_id: str | None = None) -> Job:
         """Start a render; in a child process unless a test injected its own ``render``. ``job_id``: one from
-        :func:`new_job_id`, for records written before the job can run."""
-        with self.before_start(), self._lock:
-            if self.busy():
+        :func:`new_job_id`, for records written before the job can run. While renders that gave the GPU back finish
+        on the CPU, it starts only when :meth:`can_start` allows it."""
+        if not self.can_start(book_id, opts):  # refused before the hand-over: it must not free the GPU for nothing
+            raise RuntimeError("Another job is running")
+        with self.before_start(opts), self._lock:
+            if not self.can_start(book_id, opts):
                 raise RuntimeError("Another job is running")
             job = Job(kind, book_id, opts, job_id)
+            job.on_gpu_free = lambda: self._gpu_released(job)
             self.jobs[job.id] = job
+            prev = self.current
+            self.finishing = [j for j in (*self.finishing, prev) if j is not None and j.state == "running"]
             self.current = job
         target = self._run if self._render is not None else self._run_process
         threading.Thread(target=target, args=(job, book), daemon=True, name=f"folivox-job-{job.id}").start()
@@ -193,6 +251,51 @@ class JobManager:
             memory.release()  # whatever the parent picked up (the child's models went with the child)
 
     def _run_process_inner(self, job: Job, book) -> None:
+        lease = self.keep_warm(job.opts, lambda detail: job.emit("stage", name="model", detail=detail))
+        held = [lease] if lease is not None else []
+
+        def give_back() -> None:  # once: when the render gave the GPU back, or when its process has ended
+            while held:
+                held.pop().release()  # nothing of this job sends to the server any more
+        try:
+            self._run_child(job, book, (lease.key,) if lease is not None else (), give_back)
+        finally:
+            give_back()
+
+    def _gpu_released(self, job: Job, give_back: Callable[[], None] | None = None) -> None:
+        """The job's render gave the GPU back: its warm server goes back to the studio first, then the job counts as
+        finishing on the CPU, and the queue is told."""
+        if give_back is not None:
+            give_back()
+        with self._lock:
+            if job.state != "running" or job.gpu_released:
+                return
+            job.gpu_released = True
+        from folivox import diag
+
+        diag.event("job gave the GPU back", job=job.id)
+        hook = self.on_gpu_free
+        if hook is not None:
+            try:
+                hook(job)
+            except Exception:  # noqa: BLE001 — the queue also looks every half second
+                diag.event("GPU free hook failed", level=40, exc_info=True, job=job.id)
+
+    def _gpu_done(self, job: Job) -> None:
+        hook = self.on_gpu_done
+        if hook is None:
+            return
+
+        def run():
+            try:
+                hook(job)
+            except Exception:  # noqa: BLE001 — a look ahead that fails costs the next job its warm start, nothing more
+                from folivox import diag
+
+                diag.event("look ahead failed", level=40, exc_info=True, job=job.id)
+        threading.Thread(target=run, daemon=True, name=f"folivox-lookahead-{job.id}").start()
+
+    def _run_child(self, job: Job, book, borrow: tuple[str, ...], give_back: Callable[[], None] | None = None) -> None:
         from folivox import diag
 
         ctx = mp.get_context("spawn")  # never fork a process that may hold CUDA or Metal state
@@ -202,14 +305,16 @@ class JobManager:
         cancel = ctx.Event()
         log = job.opts.resolved_work_dir() / "render-process.log"
         log.parent.mkdir(parents=True, exist_ok=True)
-        args = (self._target, book, job.opts, child_end, cancel, str(log))
+        args = (self._target, book, job.opts, child_end, cancel, str(log), borrow)
         proc = ctx.Process(target=_child, args=args, daemon=True, name=f"folivox-render-{job.id}")
         diag.event("job started", job=job.id, kind=job.kind, options=diag.options_summary(job.opts), process=True)
         t0 = time.time()
-        proc.start()
+        with _REAP:  # start() reaps other ended children: not while another job's thread reads its own exit code
+            proc.start()
         job.proc = proc
         child_end.close()  # only the child holds the write end, so its death shows up as EOF
         final = None
+        gpu_done = False
         while final is None:
             if job.cancel_requested.is_set():
                 cancel.set()
@@ -223,7 +328,9 @@ class JobManager:
             except (EOFError, OSError):
                 break  # every message sent before the child died has been read
             kind, type_, data = msg
-            if kind == "event":
+            if kind == "gpu":
+                self._gpu_released(job, give_back)
+            elif kind == "event":
                 if type_ == "timings" and data.get("started"):
                     job.spawn = max(0.0, data["started"] - t0)
                 if type_ == "plan":
@@ -231,13 +338,18 @@ class JobManager:
                 elif type_ == "progress":
                     job.done_chars = data["done_chars"]
                 job.emit(type_, **data)
+                if type_ == "progress" and not gpu_done and job.total_chars and job.done_chars >= job.total_chars:
+                    gpu_done = True  # the last fragment is kept: what is left (chapters, the m4b) runs on the CPU
+                    self._gpu_done(job)
             else:
                 final = (type_, data)
         events.close()
-        proc.join(timeout=30)
+        self._reap(proc, 30)
         if proc.is_alive():  # a child stuck after its last message would keep the models in memory
             proc.terminate()
-            proc.join(timeout=5)
+            self._reap(proc, 5)
+        if give_back is not None and not proc.is_alive():
+            give_back()  # before the job is reported ended: the next job's hand-over finds the server idle
         secs = round(time.time() - t0, 1)
         _log_timings(job)
         if final is None:
@@ -245,7 +357,12 @@ class JobManager:
             tail = _tail(log)
             job.error = (f"The render process crashed (exit code {code}). Last output: {tail}" if tail else
                          f"The render process crashed (exit code {code}).")
-            diag.event("job crashed", level=40, job=job.id, exitcode=code, tail=tail, seconds=secs)
+            diag.event("job crashed", level=40, job=job.id, exitcode=code, tail=tail, seconds=secs,
+                       finishing=job.gpu_released)
+            if not job.gpu_released:  # it may have died of the GPU (a cuDNN or driver fault): test CUDA again next time
+                from folivox import gpu
+
+                gpu.selftest_failed()
             print(f"folivox: {job.error}", file=sys.stderr)
             job.finish("error", "error", message=job.error)
             return
@@ -262,6 +379,13 @@ class JobManager:
             job.error = data["message"]
             diag.event("job failed", level=40, job=job.id, error=job.error, traceback=data.get("traceback"))
             job.finish("error", "error", message=job.error)
+
+    @staticmethod
+    def _reap(proc, timeout: float) -> None:
+        """Wait up to ``timeout`` for the process to end, and read its exit status under _REAP."""
+        if mp.connection.wait([proc.sentinel], timeout):
+            with _REAP:
+                proc.join()  # it has closed its end: waitpid returns as soon as it has exited
 
     def _run(self, job: Job, book) -> None:
         render = self._render
@@ -294,7 +418,12 @@ class JobManager:
             memory.release()  # a paused studio should not keep the models (~20 GB) in memory
 
     def running_jobs(self) -> list[Job]:
-        return [j for j in (self.current, self.gen_current) if j is not None and j.state == "running"]
+        """The current render, a voice-generation job, and the renders that finish on the CPU beside them."""
+        out: list[Job] = []
+        for j in (self.current, self.gen_current, *self.finishing):
+            if j is not None and j.state == "running" and j not in out:
+                out.append(j)
+        return out
 
     def cancel_all(self) -> None:
         """Ask every running job to stop; returns at once (safe in a signal handler)."""
@@ -317,7 +446,7 @@ class JobManager:
     def start_task(self, job: Job, fn: Callable[[Job], str | None], local: bool = False) -> Job:
         """Run ``fn(job)`` in a worker thread as the current voice-generation job (events and cancel as a render).
         ``local``: it uses this computer's GPU, so it starts inside the same hand-over as a render."""
-        with (self.before_start() if local else contextlib.nullcontext()), self._lock:
+        with (self.before_start(None) if local else contextlib.nullcontext()), self._lock:
             if self.busy():
                 raise RuntimeError("Another job is running")
             self.jobs[job.id] = job
@@ -361,6 +490,9 @@ class _ChildJob:
     def emit(self, type_: str, **data) -> None:
         self._events.put(("event", type_, data))
 
+    def release_gpu(self) -> None:
+        self._events.put(("gpu", "free", {}))
+
 
 def _log_timings(job: Job) -> None:
     """One line per job in the studio's log: where its time went."""
@@ -381,9 +513,10 @@ def _tail(path: Path, lines: int = 6, limit: int = 600) -> str:
     return " | ".join(keep)[-limit:]
 
 
-def _child(target: str, book, opts: RenderOptions, conn, cancel, log: str) -> None:
+def _child(target: str, book, opts: RenderOptions, conn, cancel, log: str, borrow: tuple[str, ...] = ()) -> None:
     """Render process entry point. Native libraries write straight to fds 1 and 2: keep them in a log the
-    parent quotes if the process dies without a word."""
+    parent quotes if the process dies without a word. ``borrow``: spec keys of the native servers the studio started for
+    this render (folivox.tts.native.borrow)."""
     events = _Sender(conn)
     fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     for std in (1, 2):
@@ -392,6 +525,10 @@ def _child(target: str, book, opts: RenderOptions, conn, cancel, log: str) -> No
     sys.stderr = open(2, "w", encoding="utf-8", errors="replace", buffering=1, closefd=False)  # noqa: SIM115
     import importlib
 
+    if borrow:
+        from folivox.tts import native
+
+        native.borrow(borrow)
     mod, _, fn = target.partition(":")
     try:
         render = getattr(importlib.import_module(mod), fn)

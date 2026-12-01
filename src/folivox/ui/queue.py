@@ -70,6 +70,8 @@ class JobQueue:
     def __init__(self, manager: JobManager, path: Path):
         self.manager, self.path = manager, Path(path)
         self._kinds: dict[str, Callable[[Entry], Job]] = {}
+        # per kind: the engine options of a waiting entry (tts, build), for starting its server ahead (next_options)
+        self.peeks: dict[str, Callable[[Entry], object]] = {}
         self.ended: list[Callable[[Entry, Job | None], None]] = []  # run once an entry ends; job None: never started
         self.spend_of: Callable[[Entry, Job], float] = lambda entry, job: 0.0  # what one run spent, in USD
         self._lock = threading.Lock()
@@ -144,6 +146,26 @@ class JobQueue:
         with self._lock:
             waiting = [e.id for e in self._entries if e.state == "waiting"]
         return waiting.index(entry_id) + 1 if entry_id in waiting else None
+
+    def next_options(self):
+        """The engine options of the entry that starts next (a RenderOptions with its tts and build), or None: nothing
+        waits, or its kind has no peek. Used to start its server while the running job finishes."""
+        with self._lock:
+            entry = next((e for e in self._entries if e.state == "waiting"), None)
+        return self._peek(entry) if entry is not None else None
+
+    def _peek(self, entry: Entry):
+        peek = self.peeks.get(entry.kind)
+        if peek is None:
+            return None
+        try:
+            return peek(entry)
+        except Exception:  # noqa: BLE001 — a payload that cannot say its engine just gets no head start
+            return None
+
+    def wake(self) -> None:
+        """Look for the next entry now (a render gave the GPU back), not at the next half-second check."""
+        self._wake.set()
 
     def entries(self, pid: str | None) -> list[Entry]:
         """One person's entries, oldest first; None: everyone's."""
@@ -256,7 +278,14 @@ class JobQueue:
     def _step(self) -> None:
         self._collect()
         if self.manager.busy():
-            return
+            # Job overlap: the next entry may start while renders that gave the GPU back finish on the CPU, when it is
+            # a render or preview of another book that fits beside them (JobManager.can_start); otherwise it waits.
+            with self._lock:
+                entry = next((e for e in self._entries if e.state == "waiting"), None)
+            can_start = getattr(self.manager, "can_start", None)
+            if entry is None or entry.kind not in RESUMABLE or can_start is None \
+                    or not can_start(entry.book_id, self._peek(entry)):
+                return
         with self._lock:
             entry = next((e for e in self._entries if e.state == "waiting"), None)
             if entry is None:

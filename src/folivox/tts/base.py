@@ -32,6 +32,7 @@ class TTSEngine:
     device: str = "cpu"
     languages: tuple[str, ...] = ()  # ISO 639-1 codes the model can read
     local: bool = True  # False → a paid cloud API (the text leaves the computer)
+    in_process: bool = True  # False: the model runs in another process (an audio.cpp server, a worker), not this one
     parallel: int = 1  # fragments prepared at the same time
 
     def prepare(self, text: str, voice: Voice, seed: int = 0, lang: str = "") -> tuple[Any, float]:

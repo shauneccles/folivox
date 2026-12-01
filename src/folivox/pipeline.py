@@ -29,6 +29,14 @@ FISH_SYNTH_VERSION = "fish-1"  # Fish engines (S2 Pro, Drama 3): own counter, in
 # Measured on CosyVoice 3 (ru): good takes score 0–0.07, a take that drops one sentence of a fragment 0.15–0.25.
 QA_LEVELS = {"low": 0.14, "standard": 0.10, "high": 0.07}
 
+# Job overlap: a render gives the GPU back as soon as its last fragment is kept, so the studio starts the next queued
+# job while this one finishes its chapters on the CPU. FOLIVOX_JOB_OVERLAP=0 turns it off: the GPU is held to the end.
+OVERLAP_ENV = "FOLIVOX_JOB_OVERLAP"
+
+
+def overlap_enabled() -> bool:
+    return os.environ.get(OVERLAP_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
+
 
 @dataclass
 class RenderOptions:
@@ -121,6 +129,10 @@ class Events:
     def chunk_done(self, chunk: PlannedChunk, take: Take, attempts: list[float | None]) -> None: ...
 
     def chapter_built(self, index: int, title: str, duration: float) -> None: ...
+
+    def gpu_free(self) -> None:
+        """Synthesis is over and this process holds no model on the GPU any more (see :func:`release_gpu`): only CPU
+        work is left (chapter finishing, the m4b). The studio starts the next queued job then."""
 
     def layout(self, chapters: list[dict]) -> None:
         """Every fragment of every selected chapter: ``{index, title, fragments: [[chars, key]], done: "1010…"}``."""
@@ -574,7 +586,7 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
             if events.cancelled():
                 raise Cancelled
             _check_cap(engine, len(chunk.text))
-            for nxt in todo[pos: pos + 1 + max(LOOKAHEAD, engine.parallel)]:
+            for nxt in todo[pos: pos + 1 + max(getattr(engine, "lookahead", LOOKAHEAD), engine.parallel)]:
                 prefetch.submit(nxt.key, nxt.text, _seed(nxt.key, 0), (voices or {}).get(nxt.speaker), nxt.lang)
             events.chunk_started(chunk)
             tm = timing.current()
@@ -616,6 +628,67 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
         raise
     finally:
         prefetch.close()
+
+
+class _Relay:
+    """The render's events for code that may run on another thread: called there, an event waits until the render
+    thread calls :meth:`flush` (``Events`` are called from the render thread only)."""
+
+    def __init__(self, events: Events):
+        import threading
+
+        self._events, self._owner, self._lock, self._queue = events, threading.get_ident(), threading.Lock(), []
+
+    def __getattr__(self, name: str):
+        import threading
+
+        fn = getattr(self._events, name)
+
+        def call(*args, **kwargs):
+            if threading.get_ident() == self._owner:
+                return fn(*args, **kwargs)
+            with self._lock:
+                self._queue.append((fn, args, kwargs))
+
+        return call
+
+    def flush(self) -> None:
+        with self._lock:
+            queue, self._queue = self._queue, []
+        for fn, args, kwargs in queue:
+            fn(*args, **kwargs)
+
+
+class _Finisher:
+    """Finishes chapters (the loudness pass, the outbox's AAC encode) on one worker thread, in order, so synthesis goes
+    on with the next chapter instead of waiting for ffmpeg. The worker's events and its first error reach the render
+    thread at the next :meth:`submit` and at :meth:`close`, which waits for every chapter."""
+
+    def __init__(self, work, relay: _Relay):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.work, self.relay, self.futures = work, relay, []
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="folivox-chapter")
+
+    def submit(self, ci: int) -> None:
+        self._settle(wait=False)
+        self.futures.append(self.pool.submit(self.work, ci))
+
+    def _settle(self, wait: bool) -> None:
+        self.relay.flush()
+        for f in [f for f in self.futures if wait or f.done()]:
+            self.futures.remove(f)
+            f.result()  # the first error, as when chapters were finished inline
+        self.relay.flush()
+
+    def close(self, raise_errors: bool = True) -> None:
+        """Wait for every chapter; a chapter whose last fragment was kept is finished even when the render stops."""
+        try:
+            self.pool.shutdown(wait=True)
+            if raise_errors:
+                self._settle(wait=True)
+        finally:
+            self.relay.flush()
 
 
 def _cached_sample_rate(journal: Journal) -> int | None:
@@ -715,6 +788,10 @@ def load_engine(opts: RenderOptions, events: Events):
             raise
         except Exception as e:  # noqa: BLE001
             last = e
+            if device != "cpu":  # a GPU that failed to load the model: the next render runs the CUDA self-test again
+                from folivox import gpu
+
+                gpu.selftest_failed()
             if i + 1 < len(devices):
                 events.warning(f"Could not load the model on {device} ({e}); retrying on the CPU (slower)")
     raise RuntimeError(f"Could not load the {opts.tts} model: {last}. If the weights are damaged, delete the "
@@ -774,8 +851,9 @@ def assemble(journal: Journal, book: Book, opts: RenderOptions, sample_rate: int
         if opts.mp3:
             out_dir = opts.output if opts.output.suffix == "" else opts.output.with_suffix("")
             write_mp3s(built, out_dir, meta, cover)
-        else:
-            write_m4b(built, opts.output, meta, cover, opts.bitrate)
+        else:  # the outbox's AAC chapters joined as they are, when it holds every one: one encode, not two
+            streams = outbox.streams([ci for ci, _ in journal.chapters() if ci in published]) if outbox else None
+            write_m4b(built, opts.output, meta, cover, opts.bitrate, streams)
     if outbox is not None:  # only once the whole book is written beside it
         with timing.stage("deliver"):
             outbox.finish(published)
@@ -938,6 +1016,57 @@ def _release_speaker_voices(engine, made: list, opts: RenderOptions, journal: Jo
     journal.set_meta(cloud_speaker_voices={})
 
 
+def _gpu_left(engine) -> bool:
+    """Whether this process still holds GPU memory once its engine is closed and Whisper unloaded: an engine whose model
+    runs inside this process on a GPU (PyTorch) keeps it until the process ends, and so does memory torch holds."""
+    if engine is not None and getattr(engine, "local", True) and getattr(engine, "in_process", True) \
+            and str(getattr(engine, "device", "") or "cpu") != "cpu":
+        return True
+    import sys
+
+    torch = sys.modules.get("torch")
+    if torch is None:
+        return False
+    try:
+        return bool(torch.cuda.is_initialized() and torch.cuda.memory_reserved() > 0)
+    except Exception:  # noqa: BLE001 — not known to be free: keep the GPU counted as used
+        return True
+
+
+def release_gpu(engine, asr, events: Events) -> None:
+    """Synthesis is over: give the GPU back before the CPU work (chapter finishing, the m4b), so the studio can start
+    the next job meanwhile. A local engine is closed (a server borrowed from the studio goes back to it; one this
+    process started is drained and stopped) and Whisper is unloaded; then :meth:`Events.gpu_free` is called, unless this
+    process still holds GPU memory (an engine running in it, see :func:`_gpu_left`). A paid online engine stays open:
+    its voice is released after the book is written. Nothing happens with FOLIVOX_JOB_OVERLAP=0."""
+    if not overlap_enabled():
+        return
+    import sys
+
+    try:
+        if engine is not None and getattr(engine, "local", True):
+            close = getattr(engine, "close", None)
+            if close is not None:
+                close()
+        native = sys.modules.get("folivox.tts.native")
+        if native is not None:
+            native.drop_idle()  # this process's own server, idle now, is drained and stopped; a borrowed one forgotten
+        close_asr = getattr(asr, "close", None)
+        if close_asr is not None:
+            close_asr()
+        from folivox import memory
+
+        memory.release()
+        if _gpu_left(engine):
+            return
+    except Exception:  # noqa: BLE001 — the render goes on; the GPU is given back when its process ends, as before
+        from folivox import diag
+
+        diag.event("GPU not given back before the chapters", level=30, exc_info=True)
+        return
+    events.gpu_free()
+
+
 def render(book: Book, opts: RenderOptions, events: Events | None = None) -> Path:
     """Render the book (see :func:`_render`), timing its stages: the summary goes to ``events.timings`` and to the
     journal's runs, whether the render finishes, fails or is stopped."""
@@ -1060,7 +1189,8 @@ def _render(book: Book, opts: RenderOptions, events: Events) -> Path:
         from folivox.outbox import Outbox
 
         # None: no chapters are written for delivery (the setting is unset, a preview, or the outbox is off)
-        outbox = Outbox.open(journal, opts, lambda: (book_meta(book, opts), book_cover(book, opts)), events)
+        relay = _Relay(events)  # the outbox also writes from the chapter finisher's thread
+        outbox = Outbox.open(journal, opts, lambda: (book_meta(book, opts), book_cover(book, opts)), relay)
         if not cloud:
             for note in voice_accent_notes(journal, markup, opts):
                 events.warning(note)
@@ -1088,15 +1218,25 @@ def _render(book: Book, opts: RenderOptions, events: Events) -> Path:
                 sample_rate = engine.sample_rate
             events.stage("device", f"Device: {device_label(engine)}")
 
-            def chapter_done(ci: int) -> None:  # written as soon as it is finished
-                chapter = chapter_audio(journal, ci, dict(journal.chapters())[ci], sample_rate, events)
+            def chapter_done(ci: int) -> None:  # written as soon as it is finished, while the next one is read
+                chapter = chapter_audio(journal, ci, dict(journal.chapters())[ci], sample_rate, relay)
                 if chapter is not None:  # a chapter with no fragments makes no audio
                     outbox.publish(ci, *chapter)
 
-            synthesize_pending(journal, engine, voice, asr, opts, events, voices,
-                               chapter_done if outbox is not None else None)
+            finisher = _Finisher(chapter_done, relay) if outbox is not None else None
+            try:
+                synthesize_pending(journal, engine, voice, asr, opts, events, voices,
+                                   finisher.submit if finisher is not None else None)
+            except BaseException:
+                if finisher is not None:
+                    finisher.close(raise_errors=False)  # the render's own error is the one to report
+                raise
+            release_gpu(engine, asr, events)  # before the last chapters are finished: the next job may start
+            if finisher is not None:
+                finisher.close()
         else:
             sample_rate = _cached_sample_rate(journal) or journal.meta("sample_rate", 24000)
+            release_gpu(engine, asr, events)
         journal.set_meta(sample_rate=sample_rate)
         result = assemble(journal, book, opts, sample_rate, events, outbox)
         if cloud and owned and not opts.keep_voice:

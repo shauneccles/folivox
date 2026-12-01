@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -162,6 +163,7 @@ class FishEngine(TTSEngine):
     # numbers and dates expanded, the others go to the model almost as they are
     languages = FishAudio.languages
     sample_rate = 44100
+    in_process = False  # the model is in an audio.cpp server (native builds) or a worker process
 
     def __init__(self, build: str | None = None, device: str = "auto", runtime: str | None = None,
                  **_ignored: Any):
@@ -246,6 +248,24 @@ class FishEngine(TTSEngine):
             self._refs[voice.id] = to_reference_wav(voice.wav, Path(self._tmp.name) / f"ref-{voice.id}.wav")
         return self._refs[voice.id]
 
+    # Native builds that send the request as stage 1 (prepare), so the pipeline's Prefetcher reads fragment N+1 while
+    # the render thread checks fragment N with Whisper (see FishS2Engine). One fragment ahead: a retake, or a clip
+    # sharing the server, waits behind one fragment at most.
+    ahead = False
+    lookahead = 1
+
+    def prepare(self, text: str, voice: Voice, seed: int = 0, lang: str = "") -> tuple[Any, float]:
+        if not (self.native and self.ahead):
+            return super().prepare(text, voice, seed, lang)
+        self.start(voice)
+        audio, seconds = self._synth_native(text, voice, seed)
+        return _Made(audio), seconds
+
+    def finish(self, prepared: Any, voice: Voice, speed: float = 1.0) -> tuple[np.ndarray, float]:
+        if isinstance(prepared, _Made):
+            return prepared.audio, 0.0
+        return super().finish(prepared, voice, speed)
+
     def synthesize_audio(self, text: str, voice: Voice, seed: int, speed: float) -> tuple[np.ndarray, float]:
         # Reading speed is not a parameter of these models; the pipeline warns once.
         self.start(voice)
@@ -287,8 +307,17 @@ class FishEngine(TTSEngine):
         return audio, time.time() - t0
 
 
+@dataclass
+class _Made:
+    """A native Fish take synthesised in stage 1."""
+
+    audio: np.ndarray
+
+
 class FishS2Engine(FishEngine):
     name = "fish-s2"
+    ahead = True  # 0.3-0.7 s of Whisper per 13 s fragment hidden. Drama 3 is not: its fragments take 80-235 s, so a
+    # request ahead would gain nothing and hold a Stop, or a retake, for a whole fragment
 
 
 class FishDrama3Engine(FishEngine):

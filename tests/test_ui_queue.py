@@ -278,7 +278,7 @@ def test_a_job_starts_only_inside_the_hand_over(studio):
     seen = []
 
     @contextlib.contextmanager
-    def handoff():
+    def handoff(opts=None):
         seen.append(("enter", studio.manager.busy()))
         yield
         seen.append(("exit", studio.manager.busy()))

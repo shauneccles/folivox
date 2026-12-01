@@ -39,6 +39,7 @@ from folivox.ui import (
     outputs,
     runtime_routes,
     v2_routes,
+    warm,
     words,
     words_routes,
 )
@@ -517,6 +518,10 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.queue = JobQueue(state.manager, state.data_dir / "queue.json")  # its worker starts with the server
     state.lane = ClipLane(state.data_dir, state.manager, synth=services.get("clips"))
     state.manager.before_start = state.lane.handoff
+    state.manager.keep_warm = warm.lease  # a render's native server is the studio's, kept warm between jobs
+    state.manager.on_gpu_done = lambda job: state.lane.lookahead(state.queue.next_options())
+    state.manager.may_overlap = warm.may_start_beside  # job overlap: who may start beside a render finishing on the CPU
+    state.manager.on_gpu_free = lambda job: state.queue.wake()
     extra_done.append(state.queue.job_done)
     # money held by a job that died with the server goes back, and an ended render that never settled (the server
     # died before, or the settle failed) settles now at what it recorded; only the waiting entries (the renders that
@@ -576,8 +581,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         """Forget a book: the uploaded copy and everything the studio keeps for it (markup, characters, pronunciations,
         details, cover choice, cached model replies). Finished audiobooks and the person's voices are not touched."""
         bid = Path(request.path_params["book_id"]).name
-        cur = state.manager.current
-        if cur is not None and cur.state == "running" and cur.book_id == bid:
+        if any(j.book_id == bid for j in state.manager.running_jobs()):  # one finishing on the CPU included
             raise ApiError("A job is running for this book", 409)
         folder = state.data_dir / "uploads" / bid
         if not folder.is_dir():
