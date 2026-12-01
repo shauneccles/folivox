@@ -145,3 +145,45 @@ def test_finding_and_stopping_a_leftover_process_without_ps(tmp_path):
         assert proc.wait(timeout=10) == -15  # SIGTERM, never SIGKILL
     finally:
         proc.kill()
+
+
+def test_the_bench_holds_every_gpu_lock_in_order_and_gives_them_back(tmp_path):
+    import fcntl
+    import os
+
+    bench = load()
+    first, second = tmp_path / "homelab" / "hs-decide-gpu.lock", tmp_path / "perf-gpu.lock"
+
+    def held(path):  # another process's view: can it take the lock now?
+        fd = os.open(path, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
+
+    lock = bench.GpuLock(f"{first},{second}")
+    with lock:
+        assert lock.paths == [str(first), str(second)]
+        assert held(first) and held(second)
+    assert not held(first) and not held(second)
+
+
+def test_the_default_locks_put_homelabs_test_gate_first(monkeypatch, tmp_path):
+    bench = load()
+    seen = {}
+    monkeypatch.setenv("TALARIA_BIG_SCRATCH", str(tmp_path))
+    monkeypatch.setattr("sys.argv", ["bench", "--compare", "a", "b"])
+    monkeypatch.setattr(bench, "compare", lambda *a: "")
+    real = bench.argparse.ArgumentParser.parse_args
+
+    def capture(self, *a, **k):
+        ns = real(self, *a, **k)
+        seen["lock"] = ns.lock
+        return ns
+
+    monkeypatch.setattr(bench.argparse.ArgumentParser, "parse_args", capture)
+    bench.main()
+    assert seen["lock"].split(",") == [str(bench.HOMELAB_LOCK), str(tmp_path / "perf-gpu.lock")]

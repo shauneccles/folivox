@@ -33,8 +33,9 @@ Flags:
   --image IMAGE      default homelab/folivox:fork
   --container NAME   default perf-observe-<folder name of --src> (created when missing, removed with --cleanup)
   --voice DIR        a folder with voice.flac and voice.txt, inside the container (default the owner's voice)
-  --lock FILE        the GPU lock shared by every agent (default $TALARIA_BIG_SCRATCH/perf-gpu.lock); every render
-                     runs while it is held, and it is given back after each render
+  --lock FILES       the GPU locks, comma-separated, taken in this order (default homelab's test gate
+                     ~/.cache/homelab-tests/hs-decide-gpu.lock, then $TALARIA_BIG_SCRATCH/perf-gpu.lock); every render
+                     runs while they are held, and they are given back after each render
   --jobs-header FILE curl header file for the studio's /api/v2/jobs (never printed); unset: no studio check
   --studio NAME      the live studio container to keep clear of (default narrate-folivox-1)
   --profile          also record one render per engine under py-spy --nonblocking (speedscope JSON in the run
@@ -154,24 +155,33 @@ def wait_idle(header: str | None, studio: str) -> None:
         time.sleep(60)
 
 
+HOMELAB_LOCK = Path.home() / ".cache" / "homelab-tests" / "hs-decide-gpu.lock"  # homelab's GPU test gate
+
+
 class GpuLock:
-    def __init__(self, path: str | None):
-        self.path, self.fd = path, None
+    """Every lock in `paths` (comma-separated), taken in the order given and given back in reverse. Every GPU user
+    takes the shared ones in the same order (homelab's test gate first), so none of them can deadlock."""
+
+    def __init__(self, paths: str | None):
+        self.paths = [p for p in (paths or "").split(",") if p]
+        self.fds: list[int] = []
 
     def __enter__(self):
-        if self.path:
-            self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
-            t0 = time.time()
-            fcntl.flock(self.fd, fcntl.LOCK_EX)
-            if time.time() - t0 > 1:
-                print(f"  GPU lock after {time.time() - t0:.0f} s", file=sys.stderr, flush=True)
+        t0 = time.time()
+        for path in self.paths:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.fds.append(fd)
+        if time.time() - t0 > 1:
+            print(f"  GPU lock after {time.time() - t0:.0f} s", file=sys.stderr, flush=True)
         return self
 
     def __exit__(self, *exc):
-        if self.fd is not None:
-            fcntl.flock(self.fd, fcntl.LOCK_UN)
-            os.close(self.fd)
-            self.fd = None
+        while self.fds:
+            fd = self.fds.pop()
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
 
 
 # ---- the sandbox -----------------------------------------------------------------------------------------------------
@@ -374,7 +384,7 @@ def main() -> int:
     p.add_argument("--container", default=None)
     p.add_argument("--voice", default=VOICE)
     p.add_argument("--voice-text-file", default=None, help=argparse.SUPPRESS)
-    p.add_argument("--lock", default=str(Path(big) / "perf-gpu.lock") if big else None)
+    p.add_argument("--lock", default=",".join([str(HOMELAB_LOCK), *([str(Path(big) / "perf-gpu.lock")] if big else [])]))
     p.add_argument("--jobs-header", default=None)
     p.add_argument("--studio", default="narrate-folivox-1")
     p.add_argument("--profile", action="store_true")
