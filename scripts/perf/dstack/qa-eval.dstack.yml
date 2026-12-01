@@ -1,0 +1,75 @@
+# Folivox QA accuracy evaluation on one rented 24 GB card: the homelab dstack server's project "narrate", fleet narrate-eval.
+# For accuracy only (WER, verdicts, catch rates); speed numbers come from am5's own card. Takes are public-domain text and audio synthesised from it, never a guest's book or audio.
+#
+# Submitted through the dstack MCP (README.md beside this file), with these inline files, which land in /workflow:
+#   bench.py            required: python bench.py --takes DIR --out FILE [BENCH_ARGS]; writes one JSON file
+#   requirements.txt    optional: pip requirements for bench.py (the image has torch with CUDA 12.6)
+#   takes.tar.gz.b64    optional: a small take set, base64 of a .tar.gz whose members are the set's files (manifest.json, takes/...)
+# Without takes.tar.gz.b64, set TAKES_URL (an HTTPS URL that needs no credential) and TAKES_SHA256 (of that file) below: the
+# 89-take eval set (about 67 MB of WAV) is far over the MCP's 1 MiB of inline files.
+# The results come back in the run's logs, between QA-EVAL-RESULTS markers; decode_results.py turns them back into the JSON file.
+type: task
+# The run's name: give each submission its own (qa-eval-<model>-<date>), as a finished run's name is re-run by a resubmit.
+name: qa-eval
+image: docker.io/pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime
+fleets: [narrate-eval]
+resources:
+  gpu: 24GB..:1
+  disk: 100GB..
+max_price: 0.6
+max_duration: 3h
+# Waits up to an hour for a card, and starts again on a reclaimed spot host. Worst case 0.6 x (3 h + 1 h + 5 min) = USD 2.45.
+retry:
+  on_events: [no-capacity, interruption]
+  duration: 1h
+working_dir: /workflow
+env:
+  TAKES_URL: ""
+  TAKES_SHA256: ""
+  # Extra arguments for bench.py (which model, which backend, which languages), split by the shell.
+  BENCH_ARGS: ""
+  # Debian packages bench.py needs, if any (espeak-ng for a phoneme check, ffmpeg).
+  APT_PACKAGES: ""
+  HF_HUB_DISABLE_TELEMETRY: "1"
+commands:
+  - |
+    set -euo pipefail
+    nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
+    mkdir -p /data/takes /data/out
+    if [ -f takes.tar.gz.b64 ]; then
+      base64 -d takes.tar.gz.b64 | tar -xz -C /data/takes
+    elif [ -n "$TAKES_URL" ]; then
+      python - <<'PY'
+    import hashlib, os, sys, urllib.request
+    want = os.environ["TAKES_SHA256"].strip().lower()
+    if len(want) != 64:
+        sys.exit("TAKES_SHA256: the sha256 of the takes archive is required with TAKES_URL")
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(os.environ["TAKES_URL"], timeout=120) as response, open("/data/takes.tar", "wb") as out:
+        while chunk := response.read(1 << 20):
+            digest.update(chunk)
+            out.write(chunk)
+    if digest.hexdigest() != want:
+        sys.exit(f"takes archive: sha256 {digest.hexdigest()}, expected {want}")
+    PY
+      tar -xf /data/takes.tar -C /data/takes
+    else
+      echo "no takes: send takes.tar.gz.b64 in files, or set TAKES_URL and TAKES_SHA256" >&2
+      exit 2
+    fi
+    echo "takes: $(find /data/takes -type f | wc -l) files"
+    if [ -n "$APT_PACKAGES" ]; then
+      apt-get update -qq
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $APT_PACKAGES
+    fi
+    if [ -f requirements.txt ]; then pip install --no-cache-dir -q -r requirements.txt; fi
+    python bench.py --takes /data/takes --out /data/out/results.json $BENCH_ARGS
+    python - <<'PY'
+    import base64, gzip, hashlib, pathlib
+    data = pathlib.Path("/data/out/results.json").read_bytes()
+    blob = base64.b64encode(gzip.compress(data, mtime=0)).decode()
+    print(f"==QA-EVAL-RESULTS-BEGIN bytes={len(data)} sha256={hashlib.sha256(data).hexdigest()}==", flush=True)
+    for i in range(0, len(blob), 76):
+        print(blob[i:i + 76])
+    print("==QA-EVAL-RESULTS-END==", flush=True)
+    PY

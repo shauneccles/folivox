@@ -1,0 +1,16 @@
+{
+ "host": "127.0.0.1",
+ "port": 18080,
+ "backend": "cuda",
+ "lazy_load": false,
+ "max_loaded_models": 1,
+ "models": [
+  {
+   "id": "cosyvoice3",
+   "family": "cosyvoice3",
+   "path": "/data/share/folivox/native/models/CosyVoice3-GGUF/cosyvoice3-q8_0.gguf",
+   "task": "clon",
+   "mode": "offline"
+  }
+ ]
+}
