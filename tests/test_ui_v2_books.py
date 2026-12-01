@@ -100,7 +100,8 @@ def test_pasted_text_belongs_to_the_guest(tmp_path):
 ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/meta"), ("PUT", "/meta"), ("GET", "/pronounce"),
           ("PUT", "/pronounce"), ("GET", "/cover"), ("GET", "/audio"), ("GET", "/chapters"), ("GET", "/words"),
           ("PUT", "/words/Ahriman"), ("GET", "/words/takes/0123456789abcdef"), ("GET", "/tags"),
-          ("POST", "/tags/suggest"), ("POST", "/tags/add"), ("POST", "/tags/accept"), ("POST", "/tags/dismiss"), ("POST", "/tags/remove")]
+          ("POST", "/tags/suggest"), ("POST", "/tags/add"), ("POST", "/tags/accept"), ("POST", "/tags/dismiss"),
+          ("POST", "/tags/remove")]
 NOTHING_YET = ("/cover", "/audio", "/tags/accept", "/tags/dismiss", "/tags/remove")  # a 404 of their own until made
 
 
