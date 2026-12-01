@@ -129,11 +129,12 @@ def test_a_word_picked_by_ear_shows_its_respelling_and_a_typed_edit_drops_the_so
                 json={"say": "zar-uh-thoo-struh", "phonemes": "Z AE2 R AH0 TH UW1 S T R AH0", "scope": "book"})
     assert r.status_code == 200, r.text
     assert r.json()["say"] == "zar-uh-thoo-struh" and r.json()["tuned"] is True
+    assert r.json()["phonemes"] == "Z AE2 R AH0 TH UW1 S T R AH0"  # hidden: the sheet plays the word as saved
     assert "Zarathustra = /Z AE2 R AH0 TH UW1 S T R AH0/ | zar-uh-thoo-struh" in file.read_text("utf-8")
     assert row(ann, bid, "Zarathustra")["say"] == "zar-uh-thoo-struh"
     assert put(ann, bid, "Zarathustra", "zar-uh-thoos-truh", "book").status_code == 200
     assert "Zarathustra = zar-uh-thoos-truh\n" in file.read_text("utf-8")
-    assert "tuned" not in row(ann, bid, "Zarathustra")
+    assert "tuned" not in row(ann, bid, "Zarathustra") and "phonemes" not in row(ann, bid, "Zarathustra")
 
 
 def test_a_save_by_ear_is_checked_like_a_typed_one(tmp_path):

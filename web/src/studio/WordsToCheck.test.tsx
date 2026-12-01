@@ -42,6 +42,8 @@ function fake(extra: Partial<Api> = {}) {
     importWords: vi.fn(async (_f: File, _replace: boolean) => ({ added: 1, replaced: 0, kept: 0, refused: [] as { row: number; word: string; reason: string }[] })),
     wordsExport: vi.fn((format: string, bookId?: string) => `/api/v2/words/export?format=${format}${bookId ? `&book_id=${bookId}` : ""}`),
     cancelClip: vi.fn(async () => ({ clip_id: "c1", state: "cancelled" as const })),
+    wordUses: vi.fn(async () => ({ uses: [], total: 0 })),
+    wordChoices: vi.fn(async () => ({ choices: [] })),
   };
   return { ...spies, ...extra } as unknown as Api & typeof spies;
 }
@@ -56,7 +58,15 @@ async function open(api: Api, over: Partial<Props> = {}, n = 3) {
   return view;
 }
 const row = (w: string) => screen.getByRole("group", { name: w });
-const hear = (w: string) => within(row(w)).getByRole("button", { name: copy.words.hear(w) });
+/** The word's door: Hear it in the book. */
+const door = (w: string) => within(row(w)).getByRole("button", { name: copy.words.inBook.open(w) });
+const sheet = () => screen.queryByRole("dialog", { hidden: true });
+/** ▶ as written, at the top of the word's sheet (opened through the door when it isn't). */
+const hear = (w: string) => {
+  if (!sheet()) fireEvent.click(door(w));
+  return within(sheet()!).getByRole("button", { hidden: true, name: copy.words.hear(w) });
+};
+const stopIn = (w: string) => within(sheet()!).findByRole("button", { hidden: true, name: copy.words.stop(w) });
 const hearMine = (w: string) => within(row(w)).getByRole("button", { name: copy.words.hearMine(w) });
 const box = (w: string) => within(row(w)).getByRole("textbox", { name: copy.words.sayLabel(w) }) as HTMLInputElement;
 const type = (w: string, say: string) => fireEvent.change(box(w), { target: { value: say } });
@@ -136,11 +146,12 @@ describe("WordsToCheck", () => {
     expect(await screen.findByRole("button", { name: copy.words.heading })).toBeTruthy();
   });
 
-  it("each row has the word and its count, the Say box and two play buttons, and ▶ your way waits for a respelling", async () => {
+  it("each row has the word (its door to the book), its count, the Say box and ▶ your way, which waits for a respelling", async () => {
     await open(fake());
     const li = row("Zarathustra");
     expect(within(li).getByText(copy.words.count(36))).toBeTruthy();
-    expect(hear("Zarathustra")).toBeTruthy();
+    expect(door("Zarathustra").textContent).toBe("Zarathustra");
+    expect(within(li).queryByRole("button", { name: copy.words.hear("Zarathustra") })).toBeNull();
     const mine = hearMine("Zarathustra");
     expect(mine.getAttribute("aria-disabled")).toBe("true");
     expect(mine.hasAttribute("disabled")).toBe(false);
@@ -197,14 +208,13 @@ describe("WordsToCheck", () => {
     await open(api);
     expect(document.querySelector("audio")).toBeNull();
     const button = hear("Zarathustra");
-    button.focus();
     fireEvent.click(button);
     await waitFor(() => expect(document.querySelectorAll("audio")).toHaveLength(1));
     expect(api.clip).toHaveBeenCalledWith({ book_id: "b1", word: "Zarathustra", say: null, engine: "cosyvoice3", voice: "bella" });
     expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/clips/c1/audio");
-    const stop = within(row("Zarathustra")).getByRole("button", { name: copy.words.stop("Zarathustra") });
+    const stop = await stopIn("Zarathustra");
+    expect(stop).toBe(button);  // the same button: its name and state change, so focus stays on it
     expect(stop.getAttribute("aria-pressed")).toBe("true");
-    expect(document.activeElement).toBe(stop);
     fireEvent.click(stop);
     expect(document.querySelector("audio")).toBeNull();
   });
@@ -272,7 +282,7 @@ describe("WordsToCheck", () => {
     });
     await open(api);
     fireEvent.click(hear("Zarathustra"));
-    expect(await within(row("Zarathustra")).findByText(words)).toBeTruthy();
+    expect(await within(sheet()!).findByText(words)).toBeTruthy();
     const waiting = hear("Zarathustra");
     expect(waiting.getAttribute("aria-busy")).toBe("true");
     await waitFor(() => expect(document.querySelector("audio")).not.toBeNull());
@@ -283,7 +293,7 @@ describe("WordsToCheck", () => {
     const api = fake({ clip: vi.fn(async () => ({ clip_id: "c1", state: "waiting" as const, wait: { reason: "other_reader" as const, seconds: null } })) });
     await open(api);
     fireEvent.click(hear("Zarathustra"));
-    expect(await within(row("Zarathustra")).findByText(copy.words.waitOtherUnknown)).toBeTruthy();
+    expect(await within(sheet()!).findByText(copy.words.waitOtherUnknown)).toBeTruthy();
   });
 
   it("a second press while it waits cancels, and says nothing", async () => {
@@ -291,10 +301,10 @@ describe("WordsToCheck", () => {
     const api = fake({ clip: vi.fn(async () => waiting), clipState: vi.fn(async () => waiting) });
     await open(api);
     fireEvent.click(hear("Zarathustra"));
-    await within(row("Zarathustra")).findByText(copy.words.waitLine(30));
+    await within(sheet()!).findByText(copy.words.waitLine(30));
     fireEvent.click(hear("Zarathustra"));
     await waitFor(() => expect(api.cancelClip).toHaveBeenCalledWith("c1"));
-    expect(within(row("Zarathustra")).queryByText(copy.words.waitLine(30))).toBeNull();
+    expect(within(sheet()!).queryByText(copy.words.waitLine(30))).toBeNull();
     expect(hear("Zarathustra").getAttribute("aria-busy")).toBeNull();
     expect(document.querySelector("audio")).toBeNull();
   });
@@ -306,14 +316,14 @@ describe("WordsToCheck", () => {
     await waitFor(() => expect(api.clip).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 30));
     expect(hear("Zarathustra").getAttribute("aria-busy")).toBeNull();
-    expect(row("Zarathustra").textContent).not.toMatch(/Making|Couldn/);
+    expect(sheet()!.textContent).not.toMatch(/Making|Couldn/);
   });
 
   describe("refusals read plainly", () => {
     const refuse = async (error: unknown, expected: string) => {
       await open(fake({ clip: vi.fn(async () => { throw error; }) }));
       fireEvent.click(hear("Zarathustra"));
-      expect(await within(row("Zarathustra")).findByText(expected)).toBeTruthy();
+      expect(await within(sheet()!).findByText(expected)).toBeTruthy();
     };
     it("429 says too many", () => refuse(new ApiFailure("x", 429), copy.words.tooMany));
     it("a blocked clip says the first problem", () => {
@@ -325,7 +335,7 @@ describe("WordsToCheck", () => {
     it("a clip that ends in error says its words", async () => {
       await open(fake({ clip: vi.fn(async () => ({ clip_id: "c1", state: "error" as const, error: "Couldn't say this word. Try again." })) }));
       fireEvent.click(hear("Zarathustra"));
-      expect(await within(row("Zarathustra")).findByText("Couldn't say this word. Try again.")).toBeTruthy();
+      expect(await within(sheet()!).findByText("Couldn't say this word. Try again.")).toBeTruthy();
     });
 
     it("a refused save shows its words in the row, in red", async () => {
@@ -402,7 +412,7 @@ describe("WordsToCheck", () => {
     const api = fake();
     const view = await open(api);
     fireEvent.click(hear("Zarathustra"));
-    await within(row("Zarathustra")).findByRole("button", { name: copy.words.stop("Zarathustra") });
+    await stopIn("Zarathustra");
     view.rerender(ui(api, { voice: "adam" }));
     expect(document.querySelector("audio")).toBeNull();
     expect(hear("Zarathustra").getAttribute("aria-pressed")).toBe("false");
@@ -422,7 +432,7 @@ describe("WordsToCheck", () => {
   it("another sound stops this one", async () => {
     await open(fake());
     fireEvent.click(hear("Zarathustra"));
-    await within(row("Zarathustra")).findByRole("button", { name: copy.words.stop("Zarathustra") });
+    await stopIn("Zarathustra");
     act(() => nowPlaying.play("voice:other"));
     expect(document.querySelector("audio")).toBeNull();
     expect(hear("Zarathustra").getAttribute("aria-pressed")).toBe("false");

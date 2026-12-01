@@ -27,6 +27,8 @@ function refusal(e: unknown): string {
 /**
  * One sound of a word: asked for once per press, polled while it waits or is made, played through nowPlaying when its
  * url arrives. A press while it waits or is made cancels it. A new reader, voice, book or word forgets it.
+ * `prefetch` asks for it ahead, quietly (it plays nothing and shows nothing); a press for the same way then plays what
+ * was made at once.
  */
 export function useClip(key: string, body: Omit<ClipBody, "say">, pollMs: number) {
   const api = useApi();
@@ -38,6 +40,17 @@ export function useClip(key: string, body: Omit<ClipBody, "say">, pollMs: number
   const clipId = useRef<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const wasPlaying = useRef(false);
+  /** A clip asked for ahead: its id while it waits or is made, the turn that asked, and what it made. */
+  const early = useRef<{ id: string | null; turn: number; timer: number | undefined }>({ id: null, turn: 0, timer: undefined });
+  const ready = useRef<{ say: string | null; phonemes?: string; url: string } | null>(null);
+
+  const forgetEarly = useCallback(() => {
+    early.current.turn += 1;
+    clearTimeout(early.current.timer);
+    const id = early.current.id;
+    early.current.id = null;
+    if (id) api.cancelClip(id).catch(() => {});
+  }, [api]);
 
   const forget = useCallback(() => {
     turn.current += 1;
@@ -53,16 +66,44 @@ export function useClip(key: string, body: Omit<ClipBody, "say">, pollMs: number
     wasPlaying.current = playing;
   }, [playing]);
 
-  useEffect(() => () => { forget(); nowPlaying.stop(key); }, [forget, key]);
+  useEffect(() => () => { forget(); forgetEarly(); nowPlaying.stop(key); }, [forget, forgetEarly, key]);
   useEffect(() => {
     forget();
+    forgetEarly();
+    ready.current = null;
     nowPlaying.stop(key);
     setState({ phase: "idle", status: "", url: null });
-  }, [body.book_id, body.word, body.engine, body.voice]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [body.book_id, body.word, body.engine, body.voice, body.use]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const start = useCallback((say: string | null) => {
+  const prefetch = useCallback((say: string | null, phonemes?: string) => {
+    forgetEarly();
+    const mine = early.current.turn;
+    const settle = (clip: ClipState) => {
+      if (early.current.turn !== mine) {
+        if (clip.state === "waiting" || clip.state === "making") api.cancelClip(clip.clip_id).catch(() => {});
+        return;
+      }
+      early.current.id = null;
+      if (clip.state === "done" && clip.url) {
+        ready.current = { say, phonemes, url: clip.url };
+      } else if (clip.state === "waiting" || clip.state === "making") {
+        early.current.id = clip.clip_id;
+        early.current.timer = window.setTimeout(() => { api.clipState(clip.clip_id).then(settle, () => {}); }, pollMs);
+      }
+    };
+    api.clip({ ...body, say, ...(phonemes ? { phonemes } : {}), ahead: true }).then(settle, () => {});
+  }, [api, forgetEarly, body.book_id, body.word, body.engine, body.voice, body.use, pollMs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const start = useCallback((say: string | null, phonemes?: string) => {
     forget();
     nowPlaying.stop(key);
+    const made = ready.current;
+    if (made && made.say === say && made.phonemes === phonemes) {
+      setState({ phase: "idle", status: "", url: made.url });
+      nowPlaying.play(key);
+      return;
+    }
+    forgetEarly();
     const mine = turn.current;
     const settle = (clip: ClipState) => {
       if (turn.current !== mine) {
@@ -94,8 +135,8 @@ export function useClip(key: string, body: Omit<ClipBody, "say">, pollMs: number
       setState({ phase: "failed", status: refusal(e), url: null });
     };
     setState({ phase: "making", status: copy.words.making, url: null });
-    api.clip({ ...body, say }).then(settle, fail);
-  }, [api, forget, key, body.book_id, body.word, body.engine, body.voice, pollMs]); // eslint-disable-line react-hooks/exhaustive-deps
+    api.clip({ ...body, say, ...(phonemes ? { phonemes } : {}) }).then(settle, fail);
+  }, [api, forget, forgetEarly, key, body.book_id, body.word, body.engine, body.voice, body.use, pollMs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = useCallback(() => {
     forget();
@@ -110,7 +151,7 @@ export function useClip(key: string, body: Omit<ClipBody, "say">, pollMs: number
   }, [key]);
 
   const phase: ClipPhase = playing && state.url ? "playing" : state.phase;
-  return { phase, status: phase === "playing" ? "" : state.status, url: playing ? state.url : null, start, stop, broke };
+  return { phase, status: phase === "playing" ? "" : state.status, url: playing ? state.url : null, start, stop, broke, prefetch };
 }
 
 export type Clip = ReturnType<typeof useClip>;
@@ -127,5 +168,5 @@ export function usePart(key: string, url: string): Clip {
   const stop = useCallback(() => nowPlaying.stop(key), [key]);
   const broke = useCallback(() => { nowPlaying.stop(key); setFailed(true); }, [key]);
   const phase: ClipPhase = playing ? "playing" : failed ? "failed" : "idle";
-  return { phase, status: failed ? copy.words.failed : "", url: playing ? url : null, start, stop, broke };
+  return { phase, status: failed ? copy.words.failed : "", url: playing ? url : null, start, stop, broke, prefetch: () => {} };
 }

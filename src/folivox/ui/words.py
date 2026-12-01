@@ -550,8 +550,9 @@ def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, 
         # a word picked by ear keeps its phonemes hidden: the row shows (and a typed edit replaces) the respelling
         tuned = bool(entry and entry.phonemes and entry.plain)
         row["say"] = (entry.plain if tuned else entry.raw) if entry else ""
-        if tuned:
+        if tuned:  # how it sounds travels hidden, so the sheet can play the word as saved
             row["tuned"] = True
+            row["phonemes"] = entry.rich[1:-1].replace("][", " ")
         row["from"] = origin
         row["heard"] = key in seen
         if listen and key in listen:

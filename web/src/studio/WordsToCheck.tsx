@@ -10,6 +10,7 @@ import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
 import { shortReader } from "../shell/readers";
 import { PronunciationText } from "./Pronunciations";
+import { InBookSheet } from "./InBookSheet";
 import { ListenSheet } from "./ListenSheet";
 import { WordRow } from "./WordRow";
 import { useRemakes } from "./useRemakes";
@@ -45,6 +46,8 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   const remakes = useRemakes(pollMs);
   /** The render and word whose places the review sheet shows (from a row's Listen pill). */
   const [listening, setListening] = useState<{ entry: string; title: string; word: string } | null>(null);
+  /** The word whose Hear it in the book sheet is open. */
+  const [inBook, setInBook] = useState<string | null>(null);
   const speak = useRef<number | undefined>(undefined);
   // cleared first, so a message said twice in a row is announced twice
   const announce = useCallback((text: string) => {
@@ -131,7 +134,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
           {shown.map((w) => (
             <WordRow key={`${bookId}:${w.word}`} item={w} bookId={bookId} engine={engine} voice={voice} pollMs={pollMs}
               onSaved={saved} announce={announce} whose={whose?.name}
-              onListen={(entry, title) => setListening({ entry, title, word: w.word })}
+              onListen={(entry, title) => setListening({ entry, title, word: w.word })} onOpen={() => setInBook(w.word)}
               remake={remakes.items.filter((r) => same(r.word, w.word) && touches(r, bookId)).at(-1) ?? null} />
           ))}
         </ul>
@@ -184,6 +187,10 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
           </div>
         )}
         <p aria-live="polite" className="sr-only">{announced}</p>
+        {inBook && shown.some((w) => same(w.word, inBook)) ? (
+          <InBookSheet bookId={bookId} item={shown.find((w) => same(w.word, inBook))!} engine={engine} voice={voice} pollMs={pollMs}
+            onSaved={saved} announce={announce} onClose={() => setInBook(null)} />
+        ) : null}
         {listening ? (
           <ListenSheet open word={listening.word} onOpenChange={(o) => { if (!o) setListening(null); }} onSaved={saved} pollMs={pollMs}
             entry={{ id: listening.entry, label: listening.title, book_id: bookId, plan: { chapters: [], engine, voice, options: {} } }} />

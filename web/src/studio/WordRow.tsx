@@ -11,6 +11,13 @@ import { useClip, type Clip } from "./useClip";
 
 const CAPITALS = /[A-Z]{2}/;
 
+/** An open book, before a word that opens Hear it in the book. */
+const BOOK_ICON = (
+  <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 flex-none text-primary" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3 5.5c3-1 6-1 9 1 3-2 6-2 9-1v13c-3-1-6-1-9 1-3-2-6-2-9-1z" /><path d="M12 6.5v13" />
+  </svg>
+);
+
 /**
  * A round play button: ■ while its sound plays, a spinner while it is made or waits (a second press then cancels).
  * Disabled is aria-disabled, so the reason can be read and the button still found.
@@ -162,13 +169,15 @@ export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved
   );
 }
 
-export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose, onListen, remake = null }: {
+export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce, boxRef, whose, onListen, onOpen, remake = null }: {
   item: WordItem; bookId: string; engine: string; voice: string; pollMs: number;
   onSaved: (saved: WordSaved) => void; announce: (text: string) => void; boxRef?: Ref<HTMLInputElement>;
   /** The name of the person whose list "yours" is, when that isn't the reader (the owner on a guest's book). */
   whose?: string;
   /** Opens the places to listen to of the word's latest render (its entry and title), from the row's Listen pill. */
   onListen?: (entry: string, title: string) => void;
+  /** Opens Hear it in the book for this word: the word itself is the door (▶ as written is at the sheet's top). */
+  onOpen?: () => void;
   /** The automatic re-make of this word, shown under the row (Wave 2). */
   remake?: Remake | null;
 }) {
@@ -176,20 +185,21 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
   // the latest render's places where the name check heard the word otherwise (the server lists it first)
   const first = item.listen?.find((l) => l.entry);
   const places = first ? item.listen!.filter((l) => l.entry === first.entry).length : 0;
-  const written = useClip(`clip:${item.word}:written`, { book_id: bookId, word: item.word, engine, voice }, pollMs);
   return (
     <li role="group" aria-labelledby={id} data-word={item.word}
       className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border py-3 last:border-b-0">
       <div className="flex min-w-0 max-w-full basis-full items-center gap-3 sm:basis-auto">
-        {/* at most three controls a row (owner ruling): on a flagged row the Listen pill takes ▶ as written's place,
-            and the review sheet it opens plays the part the book really has */}
-        {places > 0 && onListen ? null : (
-          <ClipButton clip={written} label={copy.words.hear(item.word)} stopLabel={copy.words.stop(item.word)}
-            onStart={() => written.start(null)} />
-        )}
-        <span id={id} className="min-w-0 break-words font-serif text-lg">{item.word}</span>
+        {/* at most three controls a row (owner ruling): the word is the door to Hear it in the book, where ▶ as written
+            and, on a flagged row, the Listen pill now are */}
+        {onOpen ? (
+          <button type="button" aria-label={copy.words.inBook.open(item.word)} onClick={onOpen}
+            className="inline-flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-0 text-left text-foreground">
+            {BOOK_ICON}
+            <span id={id} className="min-w-0 break-words font-serif text-lg underline decoration-dotted decoration-1 underline-offset-4">{item.word}</span>
+          </button>
+        ) : <span id={id} className="min-w-0 break-words font-serif text-lg">{item.word}</span>}
         {item.count > 0 ? <span className="flex-none text-sm text-muted-foreground">{copy.words.count(item.count)}</span> : null}
-        {places > 0 && onListen ? (
+        {places > 0 && onListen && !onOpen ? (
           <button type="button" aria-label={copy.listen.pillLabel(item.word, places)} onClick={() => onListen(first!.entry!, first!.title ?? "")}
             className="inline-flex min-h-8 flex-none cursor-pointer items-center gap-1.5 rounded-full border border-primary bg-transparent px-3 font-sans text-[0.8125rem] font-medium text-primary max-sm:min-h-11">
             {EAR_SMALL}{copy.listen.pill(places)}
@@ -197,7 +207,7 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
         ) : null}
       </div>
       <SayBox bookId={bookId} word={item.word} say={item.say} from={item.from} engine={engine} voice={voice} pollMs={pollMs}
-        onSaved={onSaved} announce={announce} boxRef={boxRef} whose={whose} others={[written]} />
+        onSaved={onSaved} announce={announce} boxRef={boxRef} whose={whose} />
       {remake ? <div className="basis-full"><RemakeStrip item={remake} compact /></div> : null}
       {places > 0 && first?.title ? <p data-listen="" className="m-0 basis-full text-sm text-muted-foreground">{copy.listen.pillLine(first.title, places)}</p> : null}
     </li>

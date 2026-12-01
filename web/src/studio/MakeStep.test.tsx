@@ -1166,7 +1166,7 @@ describe("Studio", () => {
   const wordsOpen = async (rows: number, more: number, me: Me = GUEST) => {
     await guestStudio(readers(rows, more), me);
     fireEvent.click(await screen.findByRole("button", { name: copy.words.headingCount(rows + more) }));
-    await screen.findByRole("button", { name: copy.words.hear("Name0") });
+    await screen.findByRole("button", { name: copy.words.inBook.open("Name0") });
   };
 
   it("every Words to check row has at most 3 controls, a flagged one too", async () => {
@@ -1175,7 +1175,7 @@ describe("Studio", () => {
     const words = (async () => ({ words: [flagged, ...wordItems(3)], more: 0, lang: "en", clip_usd: 0 })) as Api["words"];
     await guestStudio(words);
     fireEvent.click(await screen.findByRole("button", { name: copy.words.headingCount(4) }));
-    await screen.findByRole("button", { name: copy.words.hear("Name0") });
+    await screen.findByRole("button", { name: copy.words.inBook.open("Name0") });
     const items = [...document.querySelectorAll("ul[data-words] > li")];
     const count = (li: Element) => li.querySelectorAll("button, input, textarea").length;
     const mark = items.find((li) => (li as HTMLElement).dataset.word === "Telemachus")!;

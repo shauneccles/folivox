@@ -2,7 +2,7 @@ import { createContext, createElement, useContext, useMemo, useState, type React
 import type {
   Audit, Book, BookChapters, CheckReport, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
   Invited, JobEvent, KeptReader, Me, Person, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
-  Voice, WordList, WordSaved,
+  SayChips, SayChoice, Voice, WordList, WordSaved, WordUses,
 } from "./types";
 import { copy } from "../copy";
 
@@ -69,7 +69,17 @@ export interface Api {
   /** The names the book needs the reader to get right; `all` lifts the cap on how many come. */
   words(bookId: string, engine: string, all?: boolean): Promise<WordList>;
   /** Keeps how a word is said ("" removes it), in the person's own list or the book's. */
-  putWord(bookId: string, word: string, say: string, scope: "yours" | "book"): Promise<WordSaved>;
+  putWord(bookId: string, word: string, say: string, scope: "yours" | "book", phonemes?: string): Promise<WordSaved>;
+  /** Up to 3 sentences of the book that use the word, and how many do. */
+  wordUses(bookId: string, word: string): Promise<WordUses>;
+  /** The first ways to say the word to choose from by ear (after "as written"). */
+  wordChoices(bookId: string, word: string): Promise<{ choices: SayChoice[] }>;
+  /** Ways near `pick` (null: as written) not yet `heard`. */
+  wordMore(bookId: string, word: string, pick: string | null, heard: string[]): Promise<{ choices: SayChoice[] }>;
+  /** A way to say the word as syllables (null: as written). */
+  wordChips(bookId: string, word: string, phonemes: string | null): Promise<SayChips>;
+  /** The syllables with the loud one and a syllable's sound changed. */
+  wordBuild(bookId: string, word: string, phonemes: string, stress: number, vowels: Record<number, string>): Promise<SayChips>;
   /** Where the person's own word list downloads from (an href); the book's language names a PLS file's. `person`: the
    *  owner asks for someone else's list. */
   wordsExport(format: "csv" | "pls", bookId?: string, person?: string): string;
@@ -225,7 +235,14 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     getPronounce: (bid) => call(`/books/${id(bid)}/pronounce`),
     putPronounce: (bid, text) => call(`/books/${id(bid)}/pronounce`, send("PUT", { text })),
     words: (bid, engine, all) => call(`/books/${id(bid)}/words?engine=${id(engine)}${all ? "&all=1" : ""}`),
-    putWord: (bid, word, say, scope) => call(`/books/${id(bid)}/words/${id(word)}`, send("PUT", { say, scope })),
+    putWord: (bid, word, say, scope, phonemes) =>
+      call(`/books/${id(bid)}/words/${id(word)}`, send("PUT", phonemes ? { say, scope, phonemes } : { say, scope })),
+    wordUses: (bid, word) => call(`/books/${id(bid)}/words/${id(word)}/uses`),
+    wordChoices: (bid, word) => call(`/books/${id(bid)}/words/${id(word)}/choices`),
+    wordMore: (bid, word, pick, heard) => call(`/books/${id(bid)}/words/${id(word)}/more`, send("POST", { pick, heard })),
+    wordChips: (bid, word, phonemes) => call(`/books/${id(bid)}/words/${id(word)}/chips`, send("POST", { phonemes })),
+    wordBuild: (bid, word, phonemes, stress, vowels) =>
+      call(`/books/${id(bid)}/words/${id(word)}/build`, send("POST", { phonemes, stress, vowels, consonants: {} })),
     wordsExport: (format, bid, person) =>
       `${V2}/words/export?format=${format}${bid ? `&book_id=${id(bid)}` : ""}${person ? `&person=${id(person)}` : ""}`,
     importWords: (file, replace, person) => {

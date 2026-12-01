@@ -404,6 +404,51 @@ export interface WordItem {
   heard: boolean;
   /** Fragments a render made where the word may not sound as listed; absent when there are none. */
   listen?: WordListen[];
+  /** Picked by ear: the entry keeps how it sounds hidden; `say` is its respelling. */
+  tuned?: boolean;
+  /** How a word picked by ear sounds, never shown: the sheet plays it as saved. */
+  phonemes?: string;
+}
+
+/** A sentence of the book that uses a word, named by an id the clip route takes. */
+export interface WordUse {
+  id: string;
+  chapter: number;
+  /** The sentence said before, when the one with the word is short. */
+  lead: string;
+  before: string;
+  word: string;
+  after: string;
+}
+
+export interface WordUses {
+  uses: WordUse[];
+  /** Every sentence that uses the word. */
+  total: number;
+}
+
+/** A way to say a word, to choose by ear: its respelling, how it sounds (hidden) and a rhyme to read. */
+export interface SayChoice {
+  say: string;
+  phonemes: string;
+  hint: string;
+}
+
+/** One sound to choose for a syllable (`value` is hidden). */
+export interface SoundChoice {
+  say: string;
+  value: string;
+  as_in: string;
+}
+
+/** A way to say a word as syllables, for Fine-tune. */
+export interface SayChips {
+  syllables: { text: string; vowel: string; sounds: SoundChoice[] }[];
+  /** The loud syllable. */
+  stress: number;
+  say: string;
+  phonemes: string;
+  hint: string;
 }
 
 export interface WordList {
@@ -435,6 +480,12 @@ export interface ClipBody {
   book_id: string;
   word: string;
   say: string | null;
+  /** A sentence of the book (a WordUse id), said with the word as `say`. */
+  use?: string;
+  /** How a choice by ear sounds, sent with its respelling. */
+  phonemes?: string;
+  /** Asked before it is pressed: waits behind every pressed clip and any render. */
+  ahead?: boolean;
   engine: string;
   voice: string;
   /** A sentence with an expression tag (`with`) or without it, instead of a word. */

@@ -174,7 +174,7 @@ describe("targets and text size", () => {
     for (const b of samples) expect(b.className).toMatch(/(^|\s)(size-11|h-11)(\s|$)/);
   });
 
-  it("Words to check: its trigger, its play buttons and Show all give a 44 px target", async () => {
+  it("Words to check: its trigger, a word's door, its play button and Show all give a 44 px target", async () => {
     const api = {
       ...fake(GUEST),
       words: async () => ({ words: [{ word: "Zarathustra", count: 3, say: "", from: null, heard: false }], more: 4, lang: "en", clip_usd: 0 }),
@@ -184,10 +184,10 @@ describe("targets and text size", () => {
     const trigger = await screen.findByRole("button", { name: copy.words.headingCount(5) });
     expect(trigger.className).toMatch(/(^|\s)min-h-11(\s|$)/);
     fireEvent.click(trigger);
-    for (const name of [copy.words.hear("Zarathustra"), copy.words.hearMine("Zarathustra")]) {
-      expect(screen.getByRole("button", { name }).className).toMatch(/(^|\s)size-11(\s|$)/);
-      expect(screen.getByRole("button", { name }).className).not.toMatch(/sm:size-10/);
-    }
+    expect(screen.getByRole("button", { name: copy.words.inBook.open("Zarathustra") }).className).toMatch(/(^|\s)min-h-11(\s|$)/);
+    const name = copy.words.hearMine("Zarathustra");
+    expect(screen.getByRole("button", { name }).className).toMatch(/(^|\s)size-11(\s|$)/);
+    expect(screen.getByRole("button", { name }).className).not.toMatch(/sm:size-10/);
     expect(screen.getByRole("button", { name: copy.words.showAll(5) }).className).toMatch(/(^|\s)h-11(\s|$)/);
   });
 });
