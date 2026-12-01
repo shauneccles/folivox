@@ -882,3 +882,60 @@ def test_the_phoneme_checks_flags_are_listed_after_a_restart(studio):
     other, _ = studio.guest("Bob")
     assert other.get(f"/api/v2/books/{bid}/words/takes/{key}").status_code == 404  # not Bob's book
     assert ann.get(f"/api/v2/books/{bid}/words/takes/0123456789abcdef").status_code == 404
+
+
+# -- Wave 2: truer queue words, and the owner's kept-ready reader -------------------------------------------------
+
+def test_the_next_entry_is_marked_prestarted(studio, monkeypatch):
+    from folivox.ui.app import look_ahead
+
+    first = studio.busy()
+    nxt = studio.queued(studio.owner, OWNER)
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False
+    asked = []
+    monkeypatch.setattr(studio.ui.lane, "lookahead", lambda opts: asked.append(opts) or "started")
+    assert look_ahead(studio.ui) == "started" and asked[0] is not None  # the waiting render's options
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is True
+    assert studio.entry(studio.owner, first["id"], OWNER)["prestarted"] is False
+    studio.renders.go.set()
+    until(lambda: studio.state_of(studio.owner, nxt["id"], OWNER) == "done")
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False  # it started
+
+
+def test_a_reader_that_could_not_start_ahead_is_not_called_ready(studio, monkeypatch):
+    from folivox.ui.app import look_ahead
+
+    studio.busy()
+    nxt = studio.queued(studio.owner, OWNER)
+    monkeypatch.setattr(studio.ui.lane, "lookahead", lambda opts: "wait")
+    look_ahead(studio.ui)
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False
+
+
+def test_finishing_when_progress_reaches_the_total(studio):
+    e = studio.busy()
+    job = studio.ui.manager.jobs[studio.entry(studio.owner, e["id"], OWNER)["job_id"]]
+    job.total_chars, job.done_chars = 1000, 400
+    assert studio.entry(studio.owner, e["id"], OWNER)["finishing"] is False
+    job.done_chars = 1000
+    assert studio.entry(studio.owner, e["id"], OWNER)["finishing"] is True
+    studio.renders.go.set()
+    until(lambda: studio.state_of(studio.owner, e["id"], OWNER) == "done")
+    assert studio.entry(studio.owner, e["id"], OWNER)["finishing"] is False
+
+
+def test_guests_get_403_on_warm_routes(studio, monkeypatch):
+    from folivox.ui import warm
+
+    freed = []
+    monkeypatch.setattr(warm, "kept", lambda: [{"engine": "cosyvoice3", "label": "CosyVoice 3", "frees_in_s": 540}])
+    monkeypatch.setattr(warm, "free_all", lambda: freed.append(1) or 1)
+    ann, _ = studio.guest()
+    assert ann.get("/api/v2/warm").status_code == 403
+    assert ann.post("/api/v2/warm/free").status_code == 403
+    assert freed == []
+    r = studio.owner.get("/api/v2/warm", headers=OWNER)
+    assert r.status_code == 200
+    assert r.json() == {"kept": [{"engine": "cosyvoice3", "label": "CosyVoice 3", "frees_in_s": 540}]}
+    r = studio.owner.post("/api/v2/warm/free", headers=OWNER)
+    assert r.status_code == 200 and r.json() == {"freed": 1} and freed == [1]

@@ -34,6 +34,9 @@ DEFAULT_IDLE = 600.0  # seconds a job's server stays warm after the job
 # not here (Drama 3, which takes the whole card, or one not measured) counts as the whole card.
 PEAK_MIB = {"cosyvoice3": 4813, "fish_audio": 10547}
 
+# The reader a server family is, in the studio's words (the owner's Queue: "CosyVoice 3 is kept ready…").
+FAMILY_LABEL = {"cosyvoice3": "CosyVoice 3", "fish_audio": "Fish S2", "fish_drama3": "Fish Drama 3"}
+
 
 def enabled() -> bool:
     return os.environ.get(KEEP_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
@@ -157,3 +160,27 @@ def prestart(spec: native.Spec, card_empty: bool = False) -> str:
     native.release(server, idle=idle_seconds())  # the next job takes it; if it never comes, the idle timer stops it
     diag.event("next job's server started ahead", family=spec.family)
     return "started"
+
+
+def kept() -> list[dict]:
+    """The warm servers nobody uses now, kept ready on the card until their idle timer stops them (Wave 2: the owner's
+    Queue says so, with Free it now): ``[{engine, label, frees_in_s}]``, the one that frees first first."""
+    import time
+
+    now = time.monotonic()
+    out = []
+    for s in native.servers():
+        until = s.idle_until
+        if s.users or until is None:
+            continue
+        out.append({"engine": s.spec.family, "label": FAMILY_LABEL.get(s.spec.family, s.spec.family),
+                    "frees_in_s": max(0, round(until - now))})
+    return sorted(out, key=lambda k: k["frees_in_s"])
+
+
+def free_all() -> int:
+    """Free the card now (the owner's Free it now): every idle warm server is drained and stopped; returns how many.
+    A server a job holds is left alone."""
+    freed = native.drop_idle()
+    diag.event("warm servers freed by the owner", count=freed)
+    return freed

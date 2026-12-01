@@ -232,6 +232,16 @@ def key_state(cls) -> dict:
             "key_masked": mask(stored) if stored else ""}
 
 
+def look_ahead(state) -> str:
+    """A render gave the GPU back: start the next waiting entry's server (ClipLane.lookahead), and when it is warm, mark
+    that entry pre-started, so its row says "Starting soon" until it starts (Wave 2)."""
+    entry, opts = state.queue.next_entry()
+    outcome = state.lane.lookahead(opts)
+    if entry is not None and outcome in ("started", "warm"):
+        state.queue.prestarted = entry.id
+    return outcome
+
+
 def create_app(token: str | None = None, port: int | None = None, data_dir: Path | None = None,
                render=None, services: dict | None = None, network: bool = False,
                allowed_hosts: set[str] | None = None, open_access: bool = False,
@@ -523,7 +533,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.lane = ClipLane(state.data_dir, state.manager, synth=services.get("clips"))
     state.manager.before_start = state.lane.handoff
     state.manager.keep_warm = warm.lease  # a render's native server is the studio's, kept warm between jobs
-    state.manager.on_gpu_done = lambda job: state.lane.lookahead(state.queue.next_options())
+    state.manager.on_gpu_done = lambda job: look_ahead(state)
     state.manager.may_overlap = warm.may_start_beside  # job overlap: who may start beside a render finishing on the CPU
     state.manager.on_gpu_free = lambda job: state.queue.wake()
     state.checks = voice_checks.Checks(state, services)

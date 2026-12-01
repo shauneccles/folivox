@@ -74,6 +74,7 @@ class JobQueue:
         self.peeks: dict[str, Callable[[Entry], object]] = {}
         self.ended: list[Callable[[Entry, Job | None], None]] = []  # run once an entry ends; job None: never started
         self.spend_of: Callable[[Entry, Job], float] = lambda entry, job: 0.0  # what one run spent, in USD
+        self.prestarted: str | None = None  # the waiting entry whose server was started ahead (app.look_ahead)
         self._lock = threading.Lock()
         self._entries: list[Entry] = self._load()
         now = time.time()
@@ -150,9 +151,13 @@ class JobQueue:
     def next_options(self):
         """The engine options of the entry that starts next (a RenderOptions with its tts and build), or None: nothing
         waits, or its kind has no peek. Used to start its server while the running job finishes."""
+        return self.next_entry()[1]
+
+    def next_entry(self):
+        """The entry that starts next and its engine options (see :meth:`next_options`); (None, None): none waits."""
         with self._lock:
             entry = next((e for e in self._entries if e.state == "waiting"), None)
-        return self._peek(entry) if entry is not None else None
+        return (entry, self._peek(entry)) if entry is not None else (None, None)
 
     def _peek(self, entry: Entry):
         peek = self.peeks.get(entry.kind)

@@ -26,7 +26,7 @@ from folivox.pipeline import RenderOptions
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES
 from folivox.tts.consent import is_public
-from folivox.ui import listen, outputs, plain, preflight, voice_checks
+from folivox.ui import listen, outputs, plain, preflight, voice_checks, warm
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_shared, voice_visible
 from folivox.ui.jobs import Job, new_job_id
@@ -231,6 +231,14 @@ def routes(ApiError, state) -> list[Route]:
 
     async def whole_queue(request: Request):
         return JSONResponse({"jobs": await job_items(state.queue.entries(None), False)})
+
+    async def warm_kept(request: Request):
+        """The readers kept ready on the card, for the owner's Queue (Wave 2)."""
+        return JSONResponse({"kept": await asyncio.to_thread(warm.kept)})
+
+    async def warm_free(request: Request):
+        """Free it now: the idle warm readers are drained and stopped."""
+        return JSONResponse({"freed": await asyncio.to_thread(warm.free_all)})
 
     async def list_books(request: Request):
         lib = state.core.library_read()
@@ -550,7 +558,12 @@ def routes(ApiError, state) -> list[Route]:
                 "mp3": bool((entry.payload.get("options") or {}).get("mp3")),  # its download is a zip of mp3s
                 "plan": plan_asked(entry), "missing": output_missing(entry),
                 "listen": listen.count(state, entry),  # places to listen to (Wave 2)
-                "remake_of": entry.payload.get("remake_of"), "remake": entry.payload.get("remake")}
+                "remake_of": entry.payload.get("remake_of"), "remake": entry.payload.get("remake"),
+                # Wave 2: its reader was made ready ahead ("Starting soon"), or every part is made and only the
+                # chapters' putting together is left ("Putting the chapters together…"); never stage timings
+                "prestarted": entry.state == "waiting" and state.queue.prestarted == entry.id,
+                "finishing": entry.state == "running" and summary is not None
+                and summary["total_chars"] > 0 and summary["done_chars"] >= summary["total_chars"]}
         if for_guest:
             item["error"] = plain.job_error(entry.error, entry.state)
             item["job"] = plain.job(summary) if summary else None
@@ -1033,6 +1046,8 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/people/{person_id}", owners(change_person), methods=["PATCH"]),
            Route("/api/v2/people/{person_id}", owners(revoke_person), methods=["DELETE"]),
            Route("/api/v2/queue", owners(whole_queue)),
+           Route("/api/v2/warm", owners(warm_kept)),
+           Route("/api/v2/warm/free", owners(warm_free), methods=["POST"]),
            Route("/api/v2/books", list_books),
            Route("/api/v2/books", upload_book, methods=["POST"]),
            Route("/api/v2/books/text", paste_text, methods=["POST"]),

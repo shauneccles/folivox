@@ -283,3 +283,29 @@ def test_a_pre_started_server_whose_job_was_cancelled_is_stopped_by_the_idle_tim
     pid = s2.proc.pid  # the next job never comes (cancelled)
     until(lambda: dead(pid), 10)
     assert not native.servers() and native.lookup(native.spec_key(s2.spec)) is None
+
+
+# -- the owner's kept-ready line (Wave 2) ------------------------------------------------------------------------
+
+def test_kept_lists_an_idle_warm_server_with_its_time_left(studio, monkeypatch):
+    monkeypatch.setenv(warm.IDLE_ENV, "300")
+    assert warm.kept() == []
+    studio.run(studio.opts())
+    kept = warm.kept()
+    assert [(k["engine"], k["label"]) for k in kept] == [("cosyvoice3", "CosyVoice 3")]
+    assert 290 <= kept[0]["frees_in_s"] <= 300
+    s = native.acquire(studio.server().spec)  # a job holds it: no longer kept idle
+    try:
+        assert warm.kept() == []
+    finally:
+        native.release(s, idle=300)
+
+
+def test_free_all_drains_and_stops(studio, monkeypatch):
+    monkeypatch.setenv(warm.IDLE_ENV, "300")
+    studio.run(studio.opts())
+    proc = studio.server().proc
+    assert warm.free_all() == 1
+    until(lambda: proc.poll() is not None)
+    assert studio.server() is None and warm.kept() == []
+    assert warm.free_all() == 0

@@ -161,6 +161,7 @@ class Server:
         self.timer: threading.Timer | None = None
         self.lock = threading.Lock()  # one request at a time: the server serialises them anyway
         self.borrowed: Registered | None = None  # another process's server (see borrow): requests only
+        self.idle_until: float | None = None  # time.monotonic() at which its idle timer stops it, while one runs
 
     def adopt(self, entry: Registered) -> None:
         """Send this object's requests to a server another process started and stops (see :func:`borrow`)."""
@@ -470,6 +471,7 @@ def acquire(spec: Spec) -> Server:
         if s.timer:
             s.timer.cancel()
             s.timer = None
+            s.idle_until = None
         s.users += 1
     try:
         with s.lock:
@@ -492,6 +494,7 @@ def release(s: Server, idle: float | None = None) -> None:
             return
         delay = IDLE_SECONDS if idle is None else idle
         if delay > 0:
+            s.idle_until = time.monotonic() + delay
             s.timer = threading.Timer(delay, _idle_stop, args=(s,))
             s.timer.daemon = True
             s.timer.start()
