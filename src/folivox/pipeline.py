@@ -28,6 +28,14 @@ FISH_SYNTH_VERSION = "fish-1"  # Fish engines (S2 Pro, Drama 3): own counter, in
 # Measured on CosyVoice 3 (ru): good takes score 0–0.07, a take that drops one sentence of a fragment 0.15–0.25.
 QA_LEVELS = {"low": 0.14, "standard": 0.10, "high": 0.07}
 
+# Job overlap: a render gives the GPU back as soon as its last fragment is kept, so the studio starts the next queued
+# job while this one finishes its chapters on the CPU. FOLIVOX_JOB_OVERLAP=0 turns it off: the GPU is held to the end.
+OVERLAP_ENV = "FOLIVOX_JOB_OVERLAP"
+
+
+def overlap_enabled() -> bool:
+    return os.environ.get(OVERLAP_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
+
 
 @dataclass
 class RenderOptions:
@@ -115,6 +123,10 @@ class Events:
     def chunk_done(self, chunk: PlannedChunk, take: Take, attempts: list[float | None]) -> None: ...
 
     def chapter_built(self, index: int, title: str, duration: float) -> None: ...
+
+    def gpu_free(self) -> None:
+        """Synthesis is over and this process holds no model on the GPU any more (see :func:`release_gpu`): only CPU
+        work is left (chapter finishing, the m4b). The studio starts the next queued job then."""
 
     def layout(self, chapters: list[dict]) -> None:
         """Every fragment of every selected chapter: ``{index, title, fragments: [[chars, key]], done: "1010…"}``."""
@@ -973,6 +985,57 @@ def _release_speaker_voices(engine, made: list, opts: RenderOptions, journal: Jo
     journal.set_meta(cloud_speaker_voices={})
 
 
+def _gpu_left(engine) -> bool:
+    """Whether this process still holds GPU memory once its engine is closed and Whisper unloaded: an engine whose model
+    runs inside this process on a GPU (PyTorch) keeps it until the process ends, and so does memory torch holds."""
+    if engine is not None and getattr(engine, "local", True) and getattr(engine, "in_process", True) \
+            and str(getattr(engine, "device", "") or "cpu") != "cpu":
+        return True
+    import sys
+
+    torch = sys.modules.get("torch")
+    if torch is None:
+        return False
+    try:
+        return bool(torch.cuda.is_initialized() and torch.cuda.memory_reserved() > 0)
+    except Exception:  # noqa: BLE001 — not known to be free: keep the GPU counted as used
+        return True
+
+
+def release_gpu(engine, asr, events: Events) -> None:
+    """Synthesis is over: give the GPU back before the CPU work (chapter finishing, the m4b), so the studio can start
+    the next job meanwhile. A local engine is closed (a server borrowed from the studio goes back to it; one this
+    process started is drained and stopped) and Whisper is unloaded; then :meth:`Events.gpu_free` is called, unless this
+    process still holds GPU memory (an engine running in it, see :func:`_gpu_left`). A paid online engine stays open:
+    its voice is released after the book is written. Nothing happens with FOLIVOX_JOB_OVERLAP=0."""
+    if not overlap_enabled():
+        return
+    import sys
+
+    try:
+        if engine is not None and getattr(engine, "local", True):
+            close = getattr(engine, "close", None)
+            if close is not None:
+                close()
+        native = sys.modules.get("folivox.tts.native")
+        if native is not None:
+            native.drop_idle()  # this process's own server, idle now, is drained and stopped; a borrowed one forgotten
+        close_asr = getattr(asr, "close", None)
+        if close_asr is not None:
+            close_asr()
+        from folivox import memory
+
+        memory.release()
+        if _gpu_left(engine):
+            return
+    except Exception:  # noqa: BLE001 — the render goes on; the GPU is given back when its process ends, as before
+        from folivox import diag
+
+        diag.event("GPU not given back before the chapters", level=30, exc_info=True)
+        return
+    events.gpu_free()
+
+
 def render(book: Book, opts: RenderOptions, events: Events | None = None) -> Path:
     from folivox.qa.asr import ASR_PROVIDERS
     from folivox.tts import ENGINES
@@ -1093,10 +1156,12 @@ def render(book: Book, opts: RenderOptions, events: Events | None = None) -> Pat
                 if finisher is not None:
                     finisher.close(raise_errors=False)  # the render's own error is the one to report
                 raise
+            release_gpu(engine, asr, events)  # before the last chapters are finished: the next job may start
             if finisher is not None:
                 finisher.close()
         else:
             sample_rate = _cached_sample_rate(journal) or journal.meta("sample_rate", 24000)
+            release_gpu(engine, asr, events)
         journal.set_meta(sample_rate=sample_rate)
         result = assemble(journal, book, opts, sample_rate, events, outbox)
         if cloud and owned and not opts.keep_voice:

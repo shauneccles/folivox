@@ -70,6 +70,9 @@ class ASR:
         """``language`` overrides the recogniser's own for one fragment (a stretch in another language)."""
         raise NotImplementedError
 
+    def close(self) -> None:
+        """Unload the model (the render's QA is over); the recogniser is not used after this."""
+
     def transcribe_file(self, path) -> str:
         import soundfile as sf
 
@@ -152,6 +155,16 @@ class FasterWhisper(ASR):
             self._fw = with_retries(lambda: WhisperModel(self.model, device=device,
                                                          compute_type="float16" if device == "cuda" else "int8"),
                                     f"the speech-recognition model {self.model}")
+
+    def close(self) -> None:
+        fw, self._fw = getattr(self, "_fw", None), None
+        if fw is None:
+            return
+        try:  # frees the weights on the device now, not when the garbage collector gets to the model
+            fw.model.unload_model()
+        except Exception:  # noqa: BLE001 — dropping the last reference frees them too
+            pass
+        del fw
 
     def transcribe(self, audio, sample_rate, prompt=None, language=None):
         segments, _ = self._fw.transcribe(_resample(audio, sample_rate), language=language or self.language,

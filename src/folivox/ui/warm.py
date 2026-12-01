@@ -100,6 +100,27 @@ def lease(opts, say: Callable[[str], None] = lambda detail: None) -> Lease | Non
     return Lease(server, native.spec_key(spec))
 
 
+def may_start_beside(opts) -> bool:
+    """Job overlap (JobManager.may_overlap): whether a job with these options may start while another render's process
+    finishes on the CPU. That process gave its server and Whisper back, but keeps a CUDA context until it ends, so only
+    an engine whose server has a measured peak (CosyVoice 3, Fish S2) or a paid online reader starts beside it. Drama 3
+    needs an empty card, and a PyTorch reader or an unmeasured one counts as the whole card: they wait for the process
+    to end, as before."""
+    if opts is None:
+        return False
+    from folivox.pipeline import is_cloud
+    from folivox.tts import builds, fish
+    from folivox.ui.cliplane import ClipLane
+
+    if is_cloud(getattr(opts, "tts", "") or ""):
+        return True
+    try:
+        spec = ClipLane._spec(opts)
+    except (native.NativeError, fish.FishError, builds.CatalogError, ValueError):
+        return False
+    return spec is not None and spec.family in PEAK_MIB
+
+
 def card_mib(spec: native.Spec) -> float | None:
     """Memory of the card ``spec`` runs on, MiB; None when unknown (not CUDA, or nvidia-smi did not say)."""
     if spec.backend != "cuda":

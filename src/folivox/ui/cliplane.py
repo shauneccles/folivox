@@ -636,7 +636,8 @@ class ClipLane:
             self._yielding += 1
         try:
             with self._gpu:
-                if not self.manager.busy():
+                # a render that gave the GPU back (job overlap) still runs: the card is free for the starting job
+                if not getattr(self.manager, "gpu_busy", self.manager.busy)():
                     self._clips_first()
                     native.drop_idle(keep=warm.job_spec(opts))
                     self._stop_child()

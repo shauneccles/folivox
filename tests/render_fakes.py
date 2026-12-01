@@ -66,6 +66,49 @@ def native_render(book, opts, events):
     return opts.output
 
 
+def overlap_render(book, opts, events):
+    """A render as pipeline.render runs one on the native CosyVoice 3 engine (tests/native_fakes.py): two fragments of
+    10 characters, then pipeline.release_gpu, then the CPU part (chapters, the m4b). That part waits for the file
+    <GATES>/<book title> when GATES names a folder (and stops there when the job is cancelled), and the process dies in
+    it (os._exit) when TAIL_CRASH is the book's title. Engines other than cosyvoice3 do no native work."""
+    import time
+    from pathlib import Path
+
+    from folivox import config, pipeline
+    from folivox.tts import native
+    from folivox.tts.voice import Voice
+
+    native.server_command = lambda server: [sys.executable, str(Path(__file__).with_name("native_fakes.py"))]
+    native.Server.log_tail = staticmethod(lambda n=600: "")
+    native.reference_wav = lambda voice: voice.wav
+    events.plan(20, 0, 2, 2)
+    engine = None
+    try:
+        if opts.tts == "cosyvoice3":
+            engine = native.NativeCosyVoiceEngine(threads=opts.threads, **config.native_options())
+            voice = Voice(opts.voice_wav, opts.voice_text or "x", 6.0)
+            for i in (1, 2):
+                events.job.emit("fragment", chapter=1, idx=i)
+                engine.synthesize("Ten chars.", voice, seed=i)
+                events.job.emit("progress", done_chars=10 * i, total_chars=20)
+        else:
+            events.job.emit("fragment", chapter=1, idx=1)
+            events.job.emit("progress", done_chars=20, total_chars=20)
+        pipeline.release_gpu(engine, None, events)
+        gates = os.environ.get("GATES")
+        end = time.time() + 120
+        while gates and not os.path.exists(os.path.join(gates, book.title)) and time.time() < end:
+            if events.cancelled():
+                raise pipeline.Cancelled()
+            time.sleep(0.05)
+        if os.environ.get("TAIL_CRASH") == book.title:
+            os._exit(3)
+    finally:
+        if engine is not None:
+            engine.close()
+    return opts.output
+
+
 def fail(book, opts, events):
     raise RuntimeError("no voice")
 

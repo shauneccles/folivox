@@ -158,6 +158,7 @@ class FishEngine(TTSEngine):
     # numbers and dates expanded, the others go to the model almost as they are
     languages = FishAudio.languages
     sample_rate = 44100
+    in_process = False  # the model is in an audio.cpp server (native builds) or a worker process
 
     def __init__(self, build: str | None = None, device: str = "auto", runtime: str | None = None,
                  **_ignored: Any):

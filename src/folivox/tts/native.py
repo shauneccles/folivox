@@ -632,6 +632,7 @@ class NativeCosyVoiceEngine(TTSEngine):
     name = "cosyvoice3"
     languages = ("ru", "en", "zh", "ja", "ko", "de", "es", "fr", "it")
     parallel = 1  # one request at a time: the server serialises them anyway
+    in_process = False  # the model is in the audio.cpp server
     # The request is stage 1 (prepare), so the pipeline's Prefetcher sends fragment N+1 while the render thread checks
     # fragment N with Whisper. One fragment ahead keeps the server busy; a retake, or a clip sharing this server,
     # then waits behind one fragment at most.
