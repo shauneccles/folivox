@@ -73,6 +73,7 @@ class JobQueue:
         # per kind: the engine options of a waiting entry (tts, build), for starting its server ahead (next_options)
         self.peeks: dict[str, Callable[[Entry], object]] = {}
         self.ended: list[Callable[[Entry, Job | None], None]] = []  # run once an entry ends; job None: never started
+        self.hold: Callable[[Entry], bool] | None = None  # keeps a waiting entry waiting (a re-make being finished)
         self.spend_of: Callable[[Entry, Job], float] = lambda entry, job: 0.0  # what one run spent, in USD
         self.prestarted: str | None = None  # the waiting entry whose server was started ahead (app.look_ahead)
         self._lock = threading.Lock()
@@ -285,20 +286,28 @@ class JobQueue:
             self._wake.wait(EVERY)
             self._wake.clear()
 
+    def _next_waiting(self) -> Entry | None:
+        """The first waiting entry that ``hold`` does not keep waiting (asked outside the lock: it reads the queue)."""
+        with self._lock:
+            waiting = [e for e in self._entries if e.state == "waiting"]
+        hold = self.hold
+        return next((e for e in waiting if hold is None or not hold(e)), None)
+
     def _step(self) -> None:
         self._collect()
         if self.manager.busy():
             # Job overlap: the next entry may start while renders that gave the GPU back finish on the CPU, when it is
             # a render or preview of another book that fits beside them (JobManager.can_start); otherwise it waits.
-            with self._lock:
-                entry = next((e for e in self._entries if e.state == "waiting"), None)
+            entry = self._next_waiting()
             can_start = getattr(self.manager, "can_start", None)
             if entry is None or entry.kind not in RESUMABLE or can_start is None \
                     or not can_start(entry.book_id, self._peek(entry)):
                 return
+        entry = self._next_waiting()
+        if entry is None:
+            return
         with self._lock:
-            entry = next((e for e in self._entries if e.state == "waiting"), None)
-            if entry is None:
+            if entry.state != "waiting":
                 return
             entry.state = "running"
             self._save()

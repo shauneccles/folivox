@@ -203,6 +203,7 @@ class Remakes:
                 r["held"].clear()
                 r["state"], r["ended_at"] = "cancelled", self.clock()
                 return
+            r["dropped"] = bool(r["held"])  # a held book that will now never be made again (T4, U1)
             r["held"].clear()
             r["stopping"] = True  # a held book's start that runs before the live renders stop returns (R2)
             for eid in live:
@@ -215,7 +216,7 @@ class Remakes:
             r = self._mine(pid, rid)
             if r["state"] not in ("ask", "error", "cancelled"):
                 raise LookupError(rid)
-            r["entries"], r["ended_at"], r["stopping"] = {}, None, False
+            r["entries"], r["ended_at"], r["stopping"], r["dropped"] = {}, None, False, False
             self._queue(r, paid=r["paid"])
 
     def listing(self, pid: str | None) -> list[dict]:
@@ -319,8 +320,9 @@ class Remakes:
                     or any(x["state"] in ("waiting", "running") for x in r["entries"].values()):
                 return
             ends = {x["state"] for x in r["entries"].values()}
-            r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends or r.get("stopping") \
-                else "done"  # stopped: a book it dropped was never made again, so never "done" (re-review T4)
+            r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends or r.get("dropped") \
+                else "done"  # a held book the cancel dropped was never made again (T4); a cancel that came too
+            # late for the books it had, all made again, leaves it done (U1), so Try again never pays twice
             r["ended_at"] = self.clock()
 
     def _settle(self, r: dict) -> None:
@@ -329,7 +331,7 @@ class Remakes:
                 or any(x["state"] in ("waiting", "running") for x in r["entries"].values()):
             return
         ends = {x["state"] for x in r["entries"].values()}
-        r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends or r.get("stopping") \
+        r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends or r.get("dropped") \
             else "done"
         r["ended_at"] = self.clock()
 

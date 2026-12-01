@@ -50,6 +50,7 @@ OWNERS_ONLY = "Only the studio's owner can do this."
 NOT_STARTED = "This job hasn't started yet"
 STOP_FIRST = "Stop it first."
 NOT_READY = "Not ready yet."
+DELIVERY_RETRY_SECONDS = 600.0  # a re-make's chapters that could not be delivered are tried again this often
 MISSING_TTL = 30.0  # seconds an entry's "its file is gone" answer is kept (read at call time)
 ADDED_OPTIONS = ("tts", "tts_voice", "use_markup")  # what a job's stored options hold beyond what was asked
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
@@ -634,15 +635,14 @@ def routes(ApiError, state) -> list[Route]:
         return str(Path(work).expanduser().resolve()) if work else f"entry:{eid}"
 
     def live_on(key: str) -> bool:
-        """Something that changes this journal is waiting or running, or a restart is finishing a re-make of it."""
-        if any(key_of(eid) == key for eid in list(finishing_remakes)):
-            return True
+        """Something that changes this journal is waiting or running, or a re-make of it that ended is still being
+        finished (fold forgets it at its end; a restart finishes those a crash left, U4)."""
         owners = [e for e in state.queue.entries(None) if e.kind == "render" and e.state == "done"
                   and not e.payload.get("remake_of") and key_of(e.id) == key]
         for e in state.queue.entries(None):
-            if e.state not in ("waiting", "running") or e.kind != "render":
-                continue
             of = e.payload.get("remake_of")
+            if e.kind != "render" or (e.state not in ("waiting", "running") and not of):
+                continue
             if of:
                 if key_of(of) == key:
                     return True
@@ -808,6 +808,7 @@ def routes(ApiError, state) -> list[Route]:
             return
         outcome = entry.state
         target = state.queue.get(original)
+        taken = False  # the book has the re-make's file: from here nothing undoes it (re-review U2)
 
         def step(what: str, fn) -> None:
             nonlocal outcome
@@ -815,15 +816,20 @@ def routes(ApiError, state) -> list[Route]:
                 fn()
             except Exception:  # noqa: BLE001 — the book's file and plan stay as they were
                 diag.event(f"re-make end: {what} failed", level=40, exc_info=True, entry=entry.id)
-                outcome = "error"
+                if not taken:
+                    outcome = "error"
 
         def own_work_dir() -> None:
             if not entry.payload.get("work_dir") and target is not None and target.payload.get("work_dir"):
                 state.queue.update_payload(entry, work_dir=target.payload["work_dir"])
 
         def take_over() -> None:
-            nonlocal outcome
-            if outcome == "done" and (target is None or not adopt(entry, target)):
+            nonlocal outcome, taken
+            if outcome != "done":
+                return
+            if target is not None and adopt(entry, target):
+                taken = True
+            else:
                 outcome = "error"
 
         step("work dir", own_work_dir)
@@ -831,8 +837,8 @@ def routes(ApiError, state) -> list[Route]:
         if outcome != "done" and entry.payload.get("output"):
             step("discard", lambda: outputs.discard(Path(entry.payload["output"]["path"])))
         box = entry.payload.get("outbox")
-        if box and outcome == "done":  # its chapters go out once its file is the book's (R6)
-            step("deliver", lambda: deliver_staged(Path(box["staged"]), Path(box["folder"])))
+        if box and outcome == "done" and target is not None:  # its chapters go out once its file is the book's (R6)
+            step("deliver", lambda: deliver_or_keep(target, box))
         if box and outcome != "done":
             step("staged", lambda: outputs.discard(Path(box["staged"])))
         step("plan", lambda: put_plan_back(entry, keep=outcome == "done"))
@@ -851,6 +857,56 @@ def routes(ApiError, state) -> list[Route]:
             forget(entry)
         finally:
             run_waiting(original)
+            state.queue.wake()  # a new render of the book may have waited for this (U3)
+
+    retry_timer: list = []
+
+    def deliver_or_keep(target: Entry, box: dict) -> None:
+        """Deliver a re-make's staged chapters; when that fails (a full or offline share), they stay aside, the book
+        notes it, and they are tried again later: the book itself has changed and is not undone (re-review U2)."""
+        try:
+            deliver_staged(Path(box["staged"]), Path(box["folder"]))
+        except Exception:  # noqa: BLE001 — tried again
+            diag.event("re-make's chapters not delivered; tried again later", level=30, exc_info=True,
+                       entry=target.id)
+            state.queue.update_payload(target, delivery=box)
+            state.queue.save()
+            later()
+            return
+        if target.payload.get("delivery"):
+            state.queue.update_payload(target, delivery=None)
+            state.queue.save()
+
+    def later() -> None:
+        if not retry_timer:
+            t = threading.Timer(DELIVERY_RETRY_SECONDS, retry_deliveries)
+            t.daemon = True
+            retry_timer.append(t)
+            t.start()
+
+    def retry_deliveries() -> None:
+        """Every book whose re-make's chapters wait to be delivered: tried again."""
+        retry_timer.clear()
+        for e in state.queue.entries(None):
+            box = e.payload.get("delivery")
+            if box:
+                deliver_or_keep(e, box)
+
+    state.retry_deliveries = retry_deliveries
+
+    def held_render(e: Entry) -> bool:
+        """A new render of a book waits while a re-make of it is still being finished: they share the journal (U3)."""
+        if e.kind != "render" or e.payload.get("remake_of"):
+            return False
+        for x in state.queue.entries(None):
+            of = x.payload.get("remake_of")
+            if of and x.state in ("done", "error", "cancelled"):
+                t = state.queue.get(of)
+                if t is not None and t.book_id == e.book_id and t.pid == e.pid:
+                    return True
+        return False
+
+    state.queue.hold = held_render
 
     state.queue.ended.append(fold)
 
@@ -861,10 +917,10 @@ def routes(ApiError, state) -> list[Route]:
                  if e.payload.get("remake_of") and e.state in ("done", "error", "cancelled")]
     for e in leftovers:
         finishing_remakes[e.payload["remake_of"]] = finishing_remakes.get(e.payload["remake_of"], 0) + 1
-    for e in state.queue.entries(None):
-        rec = e.payload.get("output")
-        if rec and rec.get("path") and not e.payload.get("remake_of") and e.id not in finishing_remakes:
-            outputs.sweep_record(rec)
+    books = [e for e in state.queue.entries(None) if (e.payload.get("output") or {}).get("path")
+             and not e.payload.get("remake_of") and e.id not in finishing_remakes]
+    for e in books:  # where each book's record says it is: quick; where an uploader moved it, below (U5)
+        outputs.sweep(Path(e.payload["output"]["path"]))
 
     def finish_leftovers() -> None:
         for e in leftovers:
@@ -886,8 +942,21 @@ def routes(ApiError, state) -> list[Route]:
                         outputs.sweep_record(rec)
                     run_waiting(original)
 
-    if leftovers:
-        threading.Thread(target=finish_leftovers, daemon=True, name="folivox-remake-finish").start()
+    def after_start() -> None:
+        """In the background, so the studio answers at once (T5, U5): the left over re-makes finished, the books an
+        uploader moved swept where they are now (a stat of each file in each moved folder), the chapters that could
+        not be delivered tried again."""
+        finish_leftovers()
+        if outputs.moved_dirs():
+            for e in books:
+                try:
+                    outputs.sweep_record(e.payload["output"])
+                except Exception:  # noqa: BLE001 — the next start tries again
+                    diag.event("sweep beside a moved book failed", level=30, exc_info=True, entry=e.id)
+        retry_deliveries()
+
+    if leftovers or outputs.moved_dirs() or any(e.payload.get("delivery") for e in state.queue.entries(None)):
+        threading.Thread(target=after_start, daemon=True, name="folivox-remake-finish").start()
 
     async def job_items(entries: list[Entry], for_guest: bool) -> list[dict]:
         """:func:`job_item` of each entry, off the event loop: a done render's file check reads the disk."""

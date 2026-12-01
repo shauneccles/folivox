@@ -1253,3 +1253,209 @@ def test_the_restart_answers_before_it_finishes_a_remake(studio, clock, monkeypa
     until(lambda: studio.entry(ann, eid)["finishing_remake"] is False)
     assert where.read_bytes() == b"m4b" and studio.entry(ann, eid)["last_remake"] is None
     studio.renders.go.set()
+
+
+# ---- the 2026-12-02 re-review, round 4 ----------------------------------------------------------------------------
+
+def _book(studio, ann):  # noqa: F811
+    """A finished book whose file is "old book", recorded and saved: (entry id, keys, book id, its path)."""
+    from pathlib import Path
+
+    eid, keys = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    where = Path(studio.ui.queue.get(eid).payload["output"]["path"])
+    where.write_bytes(b"old book")
+    studio.ui.queue.update_payload(studio.ui.queue.get(eid), output=_rec(where))
+    studio.ui.queue.save()
+    return eid, keys, bid, where
+
+
+def _held_landing(monkeypatch):
+    """outputs.replace held at a gate, as a copy across volumes takes its time: (gate, entered)."""
+    import threading
+
+    from folivox.ui import outputs
+
+    real = outputs.replace
+    gate, entered = threading.Event(), threading.Event()
+
+    def slow(new, dest):
+        entered.set()
+        gate.wait(10)
+        real(new, dest)
+
+    monkeypatch.setattr(outputs, "replace", slow)
+    return gate, entered
+
+
+def test_a_cancel_after_the_book_was_remade_reads_done(studio, clock, monkeypatch):  # noqa: F811
+    """U1: Cancel came while the finished re-make was landing; nothing was dropped and the book was re-made, so the
+    re-make reads done, and Try again has nothing to make again (no second charge)."""
+    ann, _ = studio.guest()
+    eid, _, bid, where = _book(studio, ann)
+    gate, entered = _held_landing(monkeypatch)
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(entered.is_set)
+    try:
+        assert ann.post(f"/api/v2/remakes/{pending['id']}/cancel").status_code == 200
+    finally:
+        gate.set()
+    until(lambda: strip(ann, pending["id"])["state"] not in ("waiting", "running"))
+    until(lambda: remakes_of(studio, eid) == [])
+    assert strip(ann, pending["id"])["state"] == "done" and where.read_bytes() == b"m4b"
+    seen = len(studio.renders.seen)
+    assert ann.post(f"/api/v2/remakes/{pending['id']}/confirm").status_code != 200
+    assert remakes_of(studio, eid) == [] and len(studio.renders.seen) == seen
+
+
+def test_a_failed_delivery_never_undoes_a_book_that_changed(studio, clock, monkeypatch):  # noqa: F811
+    """U2: the book took the re-make, then its chapters could not be delivered (the share is full): the re-make stays
+    done with its plan, the chapters stay aside, and a later try delivers them."""
+    import errno
+    import json
+
+    from folivox.ui import v2_routes
+
+    ann, _ = studio.guest(deliver_abs=True)
+    eid, _, bid, where = _book(studio, ann)
+    real_box = studio.renders.outboxes[-1]
+    real_box.mkdir(parents=True, exist_ok=True)
+    (real_box / "001 - Chapter 1.m4a").write_bytes(b"old")
+    listing = {"done": True, "chapters": [{"n": 1, "file": "001 - Chapter 1.m4a"}]}
+    (real_box / "book.json").write_text(json.dumps(listing))
+    real_deliver = v2_routes.deliver_staged
+
+    def full(staged, folder):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(v2_routes, "deliver_staged", full)
+    restored = []
+    real_restore = Journal.restore_plan
+    monkeypatch.setattr(Journal, "restore_plan",
+                        lambda self, rows: (restored.append(len(rows)), real_restore(self, rows)))
+    studio.renders.go.clear()
+    seen = len(studio.renders.seen)
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: len(studio.renders.seen) > seen)
+    staged = studio.renders.outboxes[-1]
+    staged.mkdir(parents=True, exist_ok=True)
+    (staged / "001 - Chapter 1.m4a").write_bytes(b"new")
+    (staged / "book.json").write_text(json.dumps(listing))
+    studio.renders.go.set()
+    until(lambda: remakes_of(studio, eid) == [])
+    until(lambda: strip(ann, pending["id"])["state"] not in ("waiting", "running"))
+    assert strip(ann, pending["id"])["state"] == "done" and studio.entry(ann, eid)["last_remake"] is None
+    assert restored == [] and where.read_bytes() == b"m4b" and staged.is_dir()
+    assert (real_box / "001 - Chapter 1.m4a").read_bytes() == b"old"
+    monkeypatch.setattr(v2_routes, "deliver_staged", real_deliver)  # the share has room again
+    studio.ui.retry_deliveries()
+    assert (real_box / "001 - Chapter 1.m4a").read_bytes() == b"new" and not staged.exists()
+    assert not studio.ui.queue.get(eid).payload.get("delivery")
+
+
+def _left_over(studio, ann, monkeypatch):  # noqa: F811
+    """A re-make that ended whole in the work dir, then the power went before its end was saved: queue.json then."""
+    from pathlib import Path
+
+    from folivox.ui import outputs
+
+    eid, keys, bid, where = _book(studio, ann)
+    saved = studio.ui.data_dir / "queue.json"
+    snap = {}
+    real = outputs.replace
+
+    def crash(new, dest):
+        snap["q"] = saved.read_text(encoding="utf-8")
+        raise OSError("the power went before the file moved")
+
+    monkeypatch.setattr(outputs, "replace", crash)
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock_now = studio.ui.remakes.clock
+    clock_now.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: strip(ann, pending["id"])["state"] in ("done", "error"))
+    until(lambda: remakes_of(studio, eid) == [])
+    monkeypatch.setattr(outputs, "replace", real)
+    work_file = Path(work_of(studio, eid)) / "remake" / where.name
+    work_file.parent.mkdir(parents=True, exist_ok=True)
+    work_file.write_bytes(b"m4b")
+    return eid, keys, where, snap["q"]
+
+
+def test_make_again_waits_for_a_remake_a_restart_is_finishing(studio, clock, monkeypatch):  # noqa: F811
+    """U3: the book made again shares the journal the restart is still finishing a re-make in: it waits for it."""
+    import time
+
+    ann, _ = studio.guest()
+    eid, _, where, crashed = _left_over(studio, ann, monkeypatch)
+    gate, entered = _held_landing(monkeypatch)
+    studio.renders.go.clear()
+    (ann,) = _restart_from(studio, crashed, ann)
+    until(entered.is_set)
+    seen = len(studio.renders.seen)
+    try:
+        r = ann.post(f"/api/v2/jobs/{eid}/again", json={})
+        assert r.status_code in (200, 202), r.text
+        time.sleep(0.6)
+        assert len(studio.renders.seen) == seen  # held while the re-make is finished
+    finally:
+        gate.set()
+    until(lambda: len(studio.renders.seen) > seen)  # then it runs
+    studio.renders.go.set()
+    until(lambda: studio.entry(ann, r.json()["id"])["state"] == "done")
+
+
+def test_a_retake_waits_while_a_finished_remake_is_wrapped_up(studio, clock, monkeypatch):  # noqa: F811
+    """U4: the re-make's render has ended and its file is landing: a part made again now waits for that to end."""
+    ann, _ = studio.guest()
+    eid, keys, bid, where = _book(studio, ann)
+    gate, entered = _held_landing(monkeypatch)
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(entered.is_set)
+    try:
+        r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [keys[ODYSSEY[1][0]]]})
+        assert r.status_code == 202 and r.json()["after_remake"] is True
+        assert [e.state for e in remakes_of(studio, eid)] == ["done"]
+    finally:
+        gate.set()
+    until(lambda: strip(ann, pending["id"])["state"] == "done")
+    until(lambda: remakes_of(studio, eid) == [])
+
+
+def test_the_moved_books_are_swept_after_the_studio_answers(studio, tmp_path, monkeypatch):  # noqa: F811
+    """U5: looking for each book in the uploader's folders can take seconds on a share: it runs in the background."""
+    import threading
+
+    from folivox.ui import outputs
+
+    ann, _ = studio.guest()
+    made(studio, ann)
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    monkeypatch.setenv(outputs.MOVED_ENV, str(moved))
+    gate, swept = threading.Event(), threading.Event()
+    real = outputs.sweep_record
+
+    def slow(rec):
+        gate.wait(10)
+        real(rec)
+        swept.set()
+
+    monkeypatch.setattr(outputs, "sweep_record", slow)
+    started = {}
+    t = threading.Thread(target=lambda: started.setdefault("c", _restart_from(
+        studio, (studio.ui.data_dir / "queue.json").read_text(encoding="utf-8"), ann)))
+    t.start()
+    t.join(3)
+    try:
+        assert not t.is_alive(), "the studio waited for the uploader's folders"
+    finally:
+        gate.set()
+        t.join(10)
+    until(swept.is_set)
