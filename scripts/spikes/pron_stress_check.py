@@ -1,4 +1,7 @@
-"""Stress-mark check (pronunciation in context spike, 2026-12-02): does CosyVoice 3 follow a respelling better with the
+"""Spike tool (2026-12-01): it uses the spike's throwaway module, so it runs on branch pron-context-spike; its
+results are in docs/superpowers/specs/2026-12-01-pronunciation-in-context-spike.md.
+
+Stress-mark check (pronunciation in context spike, 2026-12-02): does CosyVoice 3 follow a respelling better with the
 apostrophe after the stressed vowel (the studio's form today, "per-se'h-fuh-nee") or without any mark
 ("per-seh-fuh-nee")? 50 public-domain names (pron_stress_targets.json), two stock LibriVox voices, the carrier sentence
 "Then {} came in.", each take scored by qa-word-check's phoneme scorer against the target phones (GOP, 0 = exactly the

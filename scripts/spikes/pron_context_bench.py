@@ -1,4 +1,7 @@
-"""Pronunciation in context spike (2026-12-01): latency of a sentence of the book said with a respelling, through the
+"""Spike tool (2026-12-01): it uses the spike's throwaway module, so it runs on branch pron-context-spike; its
+results are in docs/superpowers/specs/2026-12-01-pronunciation-in-context-spike.md.
+
+Pronunciation in context spike (2026-12-01): latency of a sentence of the book said with a respelling, through the
 real clip lane (ClipLane.prepare/submit, its own native server, its cache), and the cost of finding the word's time
 span with Whisper. Public-domain text only (E. M. Berens, Myths and Legends of Ancient Greece and Rome, Project
 Gutenberg 22381); stock LibriVox voices. Run inside the spike's sandbox, under the GPU locks:
