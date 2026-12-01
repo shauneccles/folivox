@@ -34,9 +34,12 @@ from folivox.text import pronounce as pronunciations
 from folivox.ui import (
     PRIVATE_NETS,
     fish_routes,
+    inbook_routes,
     lifecycle,
+    listen,
     markup_routes,
     outputs,
+    remake,
     runtime_routes,
     tags_routes,
     v2_routes,
@@ -143,15 +146,25 @@ class _ZipSink:
 
 
 def _zip_stream(files: list[Path], chunk: int = 1 << 20):
-    """A zip of ``files`` (stored: mp3 does not compress), produced as it is sent."""
+    """A zip of ``files`` (stored: mp3 does not compress), produced as it is sent. Every file is opened before the
+    first byte goes, so a re-make that swaps the folder meanwhile leaves this zip all the old version (re-review R5):
+    an open file is read to its end after its name is gone."""
     sink = _ZipSink()
-    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED) as zf:
+    opened = []
+    try:
         for f in files:
-            with open(f, "rb") as src, zf.open(zipfile.ZipInfo.from_file(f, f.name), "w", force_zip64=True) as dst:
-                while data := src.read(chunk):
-                    dst.write(data)
-                    yield sink.take()
-    yield sink.take()
+            src = open(f, "rb")  # noqa: SIM115 — closed below, once sent
+            opened.append((src, zipfile.ZipInfo.from_file(f, f.name)))
+        with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED) as zf:
+            for src, info in opened:
+                with zf.open(info, "w", force_zip64=True) as dst:
+                    while data := src.read(chunk):
+                        dst.write(data)
+                        yield sink.take()
+        yield sink.take()
+    finally:
+        for src, _ in opened:
+            src.close()
 
 
 def audio_download(rec: dict, found: Path):
@@ -228,6 +241,16 @@ def key_state(cls) -> dict:
     stored = config.keychain_get(env)
     return {"key_env": env, "key_in_env": config.env_key_set(env), "key_saved": bool(stored),
             "key_masked": mask(stored) if stored else ""}
+
+
+def look_ahead(state) -> str:
+    """A render gave the GPU back: start the next waiting entry's server (ClipLane.lookahead), and when it is warm, mark
+    that entry pre-started, so its row says "Starting soon" until it starts (Wave 2)."""
+    entry, opts = state.queue.next_entry()
+    outcome = state.lane.lookahead(opts)
+    if entry is not None and outcome in ("started", "warm"):
+        state.queue.prestarted = entry.id
+    return outcome
 
 
 def create_app(token: str | None = None, port: int | None = None, data_dir: Path | None = None,
@@ -521,7 +544,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.lane = ClipLane(state.data_dir, state.manager, synth=services.get("clips"))
     state.manager.before_start = state.lane.handoff
     state.manager.keep_warm = warm.lease  # a render's native server is the studio's, kept warm between jobs
-    state.manager.on_gpu_done = lambda job: state.lane.lookahead(state.queue.next_options())
+    state.manager.on_gpu_done = lambda job: look_ahead(state)
     state.manager.may_overlap = warm.may_start_beside  # job overlap: who may start beside a render finishing on the CPU
     state.manager.on_gpu_free = lambda job: state.queue.wake()
     state.checks = voice_checks.Checks(state, services)
@@ -2197,7 +2220,10 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         *markup_routes.routes(ApiError, state, services),
         *v2_routes.routes(ApiError, state),
         *words_routes.routes(ApiError, state),
-        *tags_routes.routes(ApiError, state),
+        *inbook_routes.routes(ApiError, state),
+        *tags_routes.routes(ApiError, state, services),
+        *listen.routes(ApiError, state),
+        *remake.routes(ApiError, state),
     ]
     app = Starlette(routes=routes, exception_handlers={ApiError: api_error, ValueError: bad_request,
                                                       TypeError: bad_request, KeyError: bad_request})
@@ -2212,6 +2238,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     app.state.request_exit = None  # set by `folivox ui`: asks uvicorn to stop
     app.state.watchdog = lifecycle.Watchdog(state, presence)
     app.state.batch_sweeper = markup_routes.BatchSweeper(state, services)  # started with the server (`folivox ui`)
+    state.remakes = remake.Remakes(state)  # its settle thread starts with the server (`folivox ui`)
 
     def cancel_all() -> None:
         """Non-blocking: ask every running job to stop (called from the signal handler)."""
@@ -2228,6 +2255,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         """Stop everything the server started: render children, markup threads (and their model), generation."""
         app.state.watchdog.stop()
         app.state.batch_sweeper.stop()
+        state.remakes.stop()
         state.queue.stop()  # before the jobs are cancelled: no waiting entry starts in their place
         cancel_all()
         state.manager.stop_all()

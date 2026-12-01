@@ -6,6 +6,8 @@ import pytest
 pytest.importorskip("starlette")
 pytest.importorskip("multipart")
 import test_ui_clips as clips  # noqa: E402
+import test_ui_listen as listen  # noqa: E402
+import test_ui_remake as remakes  # noqa: E402
 import test_ui_v2_books as books  # noqa: E402
 import test_ui_v2_jobs as jobs  # noqa: E402
 import test_ui_v2_people as people  # noqa: E402
@@ -19,11 +21,13 @@ from folivox.ui.app import create_app  # noqa: E402
 MATRICES = [("/api/v2/books/x", books.ROUTES),
             ("/api/v2/clips/x", clips.CLIP_ROUTES),
             ("/api/v2/jobs/x", jobs.JOB_ROUTES),
+            ("/api/v2/jobs/x", [(m, s.format(key="0123456789abcdef")) for m, s in listen.LISTEN_ROUTES]),
             ("/api/v2/voices/x", [(m, s) for m, s, _ in voices.VOICE_ROUTES]),
             ("/api/v2/voices/x", voice_checks.CHECK_ROUTES),
             ("/api/v2/voices/checks/x", voice_checks.DRAFT_ROUTES),
             ("/api/v2/voices/design/x", [(m, s) for m, s, _ in voices.DESIGN_ROUTES]),
-            ("/api/v2/people/x", [(m, s) for m, s, _ in people.PEOPLE_ROUTES])]
+            ("/api/v2/people/x", [(m, s) for m, s, _ in people.PEOPLE_ROUTES]),
+            ("/api/v2/remakes/x", remakes.REMAKE_ROUTES)]
 
 
 def test_every_v2_route_with_an_id_is_in_a_404_matrix(tmp_path):

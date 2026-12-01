@@ -598,6 +598,24 @@ describe("links are not kept", () => {
 });
 
 describe("Queue", () => {
+  it("the owner's queue shows the kept-ready line and frees it", async () => {
+    let kept = [{ engine: "fish_audio", label: "Fish S2 Pro", frees_in_s: 470 }];
+    const freeWarm = vi.fn(async () => { kept = []; return 1; });
+    page(fake({ queue: async () => [entry({})], warm: async () => kept, freeWarm }), <Queue pollMs={20} />);
+    const line = await screen.findByText((_, el) => el?.tagName === "P" && el.textContent === copy.queue.kept("Fish S2 Pro", 8));
+    expect(within(line).getByText("Fish S2 Pro").tagName).toBe("STRONG");
+    fireEvent.click(screen.getByRole("button", { name: copy.queue.free }));
+    await waitFor(() => expect(freeWarm).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText(/is kept ready/)).toBeNull());
+    expect(screen.getByRole("status").textContent).toBe(copy.queue.freed);
+  });
+
+  it("a prestarted queue entry says Starting soon", async () => {
+    page(fake({ queue: async () => [entry({ prestarted: true })], warm: async () => [] }), <Queue pollMs={20} />);
+    const row = await screen.findByRole("row", { name: /Gina/ });
+    expect(within(row).getByText(copy.make.startingSoon)).toBeTruthy();
+  });
+
   it("each queue entry shows the person's initials in its row header, hidden from screen readers", async () => {
     page(fake({ queue: async () => [entry({ person: { id: "g1", name: "Gina Rossi" } })] }), <Queue pollMs={20} />);
     const row = await screen.findByRole("row", { name: /Gina Rossi/ });

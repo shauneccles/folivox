@@ -4,15 +4,20 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { Input } from "@ui-sdk/react/input";
 import { ApiFailure, useApi } from "../api/client";
-import type { ImportResult, Me, WordItem, WordList, WordSaved } from "../api/types";
+import type { ImportResult, Me, Remake, WordItem, WordList, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
 import { shortReader } from "../shell/readers";
 import { PronunciationText } from "./Pronunciations";
+import { InBookSheet } from "./InBookSheet";
+import { ListenSheet } from "./ListenSheet";
 import { WordRow } from "./WordRow";
+import { useRemakes } from "./useRemakes";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** A re-make shows on this book's rows only when it re-makes this book (review I9). */
+const touches = (r: Remake, bookId: string) => r.books.some((b) => (b.book_id ?? r.book_id) === bookId);
 
 /**
  * The names the reader might say wrong, each with a play button as written and a box to spell it as it sounds. Closed
@@ -38,6 +43,11 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   const [loaded, setLoaded] = useState<{ file: File; result: ImportResult } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const rows = useRef<HTMLUListElement>(null);
+  const remakes = useRemakes(pollMs);
+  /** The render and word whose places the review sheet shows (from a row's Listen pill). */
+  const [listening, setListening] = useState<{ entry: string; title: string; word: string } | null>(null);
+  /** The word whose Hear it in the book sheet is open. */
+  const [inBook, setInBook] = useState<string | null>(null);
   const speak = useRef<number | undefined>(undefined);
   // cleared first, so a message said twice in a row is announced twice
   const announce = useCallback((text: string) => {
@@ -79,7 +89,8 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   }, [focusWord, shown.length]);
 
   function saved(out: WordSaved) {
-    const { warnings: _, ...item } = out; // eslint-disable-line @typescript-eslint/no-unused-vars
+    const { warnings: _, remake, ...item } = out; // eslint-disable-line @typescript-eslint/no-unused-vars
+    remakes.add(remake);
     setList((l) => (l ? { ...l, words: l.words.map((w) => (w.word === item.word ? item : w)) } : l));
     setAdded((a) => a.map((w) => (w.word === item.word ? item : w)));
     if (item.from !== null) kept.current.add(item.word); else kept.current.delete(item.word);
@@ -107,6 +118,14 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
     }
   }
 
+  /** A flagged word's Listen pill, in its Hear it in the book sheet: the latest render's places (the server lists it first). */
+  function listenOf(w: WordItem): { places: number; open: () => void } | undefined {
+    const first = w.listen?.find((l) => l.entry);
+    if (!first) return undefined;
+    const places = w.listen!.filter((l) => l.entry === first.entry).length;
+    return { places, open: () => { setInBook(null); setListening({ entry: first.entry!, title: first.title ?? "", word: w.word }); } };
+  }
+
   const caps = me.engines.find((e) => e.name === engine);
   const cost = caps?.paid && list?.clip_usd != null ? copy.words.paidNote(shortReader(caps.label), list.clip_usd) : null;
   return (
@@ -122,7 +141,9 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
         <ul data-words="" ref={rows} className="m-0 list-none p-0">
           {shown.map((w) => (
             <WordRow key={`${bookId}:${w.word}`} item={w} bookId={bookId} engine={engine} voice={voice} pollMs={pollMs}
-              onSaved={saved} announce={announce} whose={whose?.name} canListen={me.role === "owner"} />
+              onSaved={saved} announce={announce} whose={whose?.name}
+              onListen={(entry, title) => setListening({ entry, title, word: w.word })} onOpen={() => setInBook(w.word)}
+              remake={remakes.items.filter((r) => same(r.word, w.word) && touches(r, bookId)).at(-1) ?? null} />
           ))}
         </ul>
         {list && list.more > 0 ? (
@@ -174,6 +195,14 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
           </div>
         )}
         <p aria-live="polite" className="sr-only">{announced}</p>
+        {inBook && shown.some((w) => same(w.word, inBook)) ? (
+          <InBookSheet bookId={bookId} item={shown.find((w) => same(w.word, inBook))!} engine={engine} voice={voice} pollMs={pollMs}
+            onSaved={saved} announce={announce} onClose={() => setInBook(null)} listen={listenOf(shown.find((w) => same(w.word, inBook))!)} />
+        ) : null}
+        {listening ? (
+          <ListenSheet open word={listening.word} onOpenChange={(o) => { if (!o) setListening(null); }} onSaved={saved} pollMs={pollMs}
+            entry={{ id: listening.entry, label: listening.title, book_id: bookId, plan: { chapters: [], engine, voice, options: {} } }} />
+        ) : null}
       </CollapsiblePanel>
     </Collapsible>
   );

@@ -8,6 +8,7 @@ without it.
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 from pathlib import Path
 
@@ -18,9 +19,31 @@ from starlette.routing import Route
 from folivox import markup as mk
 from folivox import tag_suggest as ts
 from folivox.ui.ownership import require
+from folivox.ui.sessions import person_of
 
 CHANGED = "The book's text changed since these tags were made."
 NOT_FOUND = "Not found"
+ONLY_BOOK_OWNER = "Only the book's owner can ask the model for tags."
+OVER_CAP = ("This chapter would cost about {usd}, and the markup spending cap has {left} left. Suggest tags still "
+            "works, free, on this computer.")
+NO_PRICE = "The price of this language model isn't known, so it can't be paid for from your allowance."
+NO_SPEECH = "This chapter has no lines of speech for the model to read."
+NO_MODEL = "The book's model can't be asked right now. Suggest tags still works, free, on this computer."
+BUSY = "The language model is already working on this book."
+NOT_FREE = "This reader only takes the tags in its list."
+MAX_LINES = 8  # sentences Add a tag lists for a search
+TAGS_SPEND = "tags:"  # a ledger entry's ``what`` for a model run's spend
+
+
+def ceil_cent(usd: float) -> float:
+    """``usd`` rounded up to the next cent: the spending cap of a run whose estimate was shown."""
+    return math.ceil(round(usd * 100, 6)) / 100
+
+
+def money(usd: float, up: bool = True) -> str:
+    """Cents under a dollar ("3¢"), else dollars ("$1.20"); rounded up for a price, down for what is left."""
+    cents = math.ceil(round(usd * 100, 6)) if up else math.floor(round(usd * 100, 6))
+    return f"{cents}¢" if cents < 100 else f"${cents / 100:.2f}"
 _lock = threading.RLock()  # one change to a book's markup file at a time
 
 
@@ -72,16 +95,20 @@ def tone_of(state, book_id: str, tone: object, ApiError) -> tuple[str, int, str,
     return text[a:e].strip(), at - a - (len(text[a:e]) - len(text[a:e].lstrip())), tag, bool(tone.get("with", True))
 
 
-def routes(ApiError, state) -> list[Route]:
+def routes(ApiError, state, services: dict | None = None) -> list[Route]:
+    services = services or {}
     def item(n: int, ch, d: dict, state_name: str, engine: str) -> dict:
         from folivox.tts import tags
 
         text = ch.blocks[d["b"]].text
         a, e = ts.sentence_of(text, d["at"])
         word = text[d["at"]:].split(maxsplit=1)[0].strip(".,;:!?\"“”‘’()") if text[d["at"]:].strip() else ""
+        given = tags.render(engine, d["tag"]) if engine else ""
+        # CosyVoice 3 reads laughter, a sigh or a breath as its own sound token: the row says so
+        own_sound = given[1:-1] if engine == "cosyvoice3" and given.startswith("[") else None
         return {"chapter": n, "b": d["b"], "at": d["at"], "tag": d["tag"], "state": state_name, "by": d.get("by", ""),
                 "why": d.get("why", ""), "before": text[a:d["at"]].lstrip(), "after": text[d["at"]:e].rstrip(),
-                "word": word, "used_here": bool(tags.render(engine, d["tag"])) if engine else True}
+                "word": word, "used_here": bool(given) if engine else True, "own_sound": own_sound}
 
     async def get_tags(request: Request):
         bid = request.path_params["book_id"]
@@ -101,7 +128,10 @@ def routes(ApiError, state) -> list[Route]:
                  if m.block < len(ch.blocks) and m.at < len(ch.blocks[m.block].text)]
                 + [item(n, ch, d, "suggested", engine) for d in cm.suggestions])
             items.sort(key=lambda x: (x["b"], x["at"]))
-            return {"chapter": n, "chapters": len(chapters), "title": ch.title, "stale": bool(stale), "items": items}
+            owner = state.owners.owner_of("book", bid)
+            known = state.people.get(owner)
+            return {"chapter": n, "chapters": len(chapters), "title": ch.title, "stale": bool(stale), "items": items,
+                    "person": {"id": owner, "name": known.name if known else owner}}  # whose book: the model button's
 
         return JSONResponse(await asyncio.to_thread(read))
 
@@ -148,7 +178,12 @@ def routes(ApiError, state) -> list[Route]:
         return {"ok": True}
 
     def add(markup, ch, body, _lang):
+        from folivox.tts import tags
+
         b, at, tag = _place(body, ch, ApiError)
+        engine = body.get("engine")
+        if engine is not None and not tags.takes(str(engine), tag):  # free words on Fish S2 and Fish online only
+            raise ApiError(NOT_FREE, 400)
         markup.add_mark(body["chapter"], b, at, tag)
         return {"ok": True}
 
@@ -161,7 +196,191 @@ def routes(ApiError, state) -> list[Route]:
         cm.marks.remove(mark)
         return {"ok": True}
 
+
+    # ---- Add a tag: each reader's list, and finding a line (Wave 2) -------------------------------------------------
+
+    async def vocabulary(request: Request):
+        from folivox.tts import tags
+
+        return JSONResponse(tags.vocabulary(request.query_params.get("engine", "")))
+
+    async def lines(request: Request):
+        bid = request.path_params["book_id"]
+        require(request, "book", bid)
+        n = chapter_q(request)
+        wanted = [w for w in (x.strip(".,;:!?\"“”‘’()").lower() for x in request.query_params.get("q", "").split())
+                  if len(w) >= 2]
+
+        def find() -> dict:
+            import re
+
+            markup = _load(state, bid)
+            _, ch, _ = _chapter(state, bid, markup, n, ApiError)
+            out: list[dict] = []
+            if not wanted:
+                return {"lines": out}
+            for b, block in enumerate(ch.blocks):
+                text = block.text
+                if "\n" in text:
+                    continue
+                at = 0
+                while at < len(text) and len(out) < MAX_LINES:
+                    a, e = ts.sentence_of(text, at)
+                    e = min(e, len(text))
+                    sentence = text[a:e]
+                    if all(w in sentence.lower() for w in wanted):
+                        lead = len(sentence) - len(sentence.lstrip())
+                        out.append({"b": b, "start": a + lead, "text": sentence.strip(),
+                                    "words": [{"at": a + m.start(), "word": m.group(0)}
+                                              for m in re.finditer(r"\w[\w'’-]*", sentence)]})
+                    at = e if e > at else at + 1
+                if len(out) >= MAX_LINES:
+                    break
+            return {"lines": out}
+
+        return JSONResponse(await asyncio.to_thread(find))
+
+    # ---- the book's markup model, for the book's owner (Wave 2, owner decision Q4) ---------------------------------
+
+    def own(request: Request) -> tuple[str, object]:
+        """The book and the person asking, who must be the book's owner: 404 for a book they can't see, 403 for the
+        studio's owner on a guest's book (only a book's owner sends its text to a model)."""
+        bid = request.path_params["book_id"]
+        require(request, "book", bid)
+        person = person_of(request)
+        if state.owners.owner_of("book", bid) != person.id:
+            raise ApiError(ONLY_BOOK_OWNER, 403)
+        return bid, person
+
+    def model_of():
+        """(llm, provider, model, label, price) of the book's markup model, as the markup editor asks it."""
+        from folivox import config
+        from folivox import markup_cost as mc
+        from folivox import markup_llm as ml
+        from folivox.llm import LLMS
+
+        provider = config.provider("llm") or LLMS.default
+        model = mc.default_model(provider)
+        if "llm" in services:
+            llm = services["llm"](None)
+        else:
+            llm, model = ml.make_llm(None, model or None)
+        price = mc.price_of(provider, model)
+        return llm, provider, model, mc.model_label(model) or provider, price
+
+    def plan_of(bid: str, n: int, person) -> dict:
+        """What one model run over chapter ``n`` would cost, and why it can't run (None: it can)."""
+        from folivox import markup_cost as mc
+        from folivox.llm import LLMS
+
+        markup = _load(state, bid)
+        chapters, _, _ = _chapter(state, bid, markup, n, ApiError)
+        why, llm, label, price, model = None, None, "", None, ""
+        try:
+            from folivox import config
+
+            provider = config.provider("llm") or LLMS.default
+            label = mc.model_label(mc.default_model(provider)) or provider
+            llm, provider, model, label, price = model_of()
+        except Exception as e:  # noqa: BLE001 — a missing key, an unknown provider, a bad price in config.toml
+            from folivox import diag
+
+            diag.event("the book's markup model can't be asked", level=30, error=str(e))
+            why = NO_MODEL  # plain words: the error itself is in the log (review M7)
+        usd = ts.model_estimate(chapters, state.book(bid)["book"].lang, price, {n})
+        left = state.ledger.left(person)
+        if why is None and usd is not None and usd == 0 and not (price and price.free):
+            why = NO_SPEECH
+        if why is None and usd is None and left is not None:
+            why = NO_PRICE
+        return {"label": label, "usd": None if usd is None else round(usd, 4), "left": left, "why": why,
+                "llm": llm, "model": model, "price": price, "depth": markup.depth}
+
+    def chapter_q(request: Request) -> int:
+        try:
+            return int(request.query_params.get("chapter", "0"))
+        except ValueError:
+            raise ApiError("chapter must be a number", 400) from None
+
+    async def model_get(request: Request):
+        bid, person = own(request)
+        p = await asyncio.to_thread(plan_of, bid, chapter_q(request), person)
+        return JSONResponse({k: p[k] for k in ("label", "usd", "left", "why")})
+
+    async def model_start(request: Request):
+        from folivox import markup_cost as mc
+        from folivox.ui import markup_routes
+
+        bid, person = own(request)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ApiError("The request body must be a JSON object", 400)
+        n = _int(body, "chapter", ApiError)
+        p = await asyncio.to_thread(plan_of, bid, n, person)
+        if p["why"]:
+            raise ApiError(p["why"], 409)
+        usd, left = p["usd"], p["left"]
+        cap = ceil_cent(usd) if usd else None
+        if left is not None and usd is not None and cap is not None and cap > left + 1e-9:
+            return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_CAP.format(
+                usd=money(usd), left=money(left, up=False))}]}, status_code=422)
+        t = state.markup_tasks.get(bid)
+        if t is not None and t.state == "running":
+            raise ApiError(BUSY, 409)
+        rid = None
+        if left is not None and cap:  # a guest's spend comes from their allowance, as a paid clip's does
+            from folivox.ui.allowance import OverAllowance
+
+            try:
+                rid = state.ledger.reserve(person, cap, f"{TAGS_SPEND}{bid}")
+            except OverAllowance as e:
+                return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_CAP.format(
+                    usd=money(usd), left=money(e.left, up=False))}]}, status_code=422)
+        budget = mc.Budget(p["price"], cap, hint="the chapter's estimate was reached")
+
+        def settle(task) -> None:
+            if rid is None:
+                return
+            spent = budget.usd or 0.0
+            if spent > 0:
+                state.ledger.settle(rid, min(spent, cap))
+            else:
+                state.ledger.release(rid)
+
+        try:
+            markup_routes.run_tags(state, bid, {n}, p["llm"], p["model"], budget, depth=p["depth"], on_end=settle)
+        except markup_routes.Busy:
+            if rid is not None:
+                state.ledger.release(rid)
+            raise ApiError(BUSY, 409) from None
+        except BaseException:  # it never started: nothing is held for it (review M12)
+            if rid is not None:
+                state.ledger.release(rid)
+            raise
+        return JSONResponse({"state": "running"}, status_code=202)
+
+    async def model_state(request: Request):
+        bid, _ = own(request)
+        t = state.markup_tasks.get(bid)
+        if t is None or t.task != "tags":
+            return JSONResponse({"state": "idle", "message": "", "stats": {}})
+        snap = t.snapshot()
+        return JSONResponse({k: snap[k] for k in ("state", "message", "stats", "reason")})
+
+    async def model_cancel(request: Request):
+        bid, _ = own(request)
+        t = state.markup_tasks.get(bid)
+        if t is not None and t.task == "tags":
+            t.cancel.set()
+        return JSONResponse({"ok": True})
+
     return [Route("/api/v2/books/{book_id}/tags", get_tags),
+            Route("/api/v2/tags/vocabulary", vocabulary),
+            Route("/api/v2/books/{book_id}/tags/lines", lines),
+            Route("/api/v2/books/{book_id}/tags/model", model_get),
+            Route("/api/v2/books/{book_id}/tags/model", model_start, methods=["POST"]),
+            Route("/api/v2/books/{book_id}/tags/model/state", model_state),
+            Route("/api/v2/books/{book_id}/tags/model/cancel", model_cancel, methods=["POST"]),
             Route("/api/v2/books/{book_id}/tags/suggest", changing(suggest), methods=["POST"]),
             Route("/api/v2/books/{book_id}/tags/accept", changing(accept), methods=["POST"]),
             Route("/api/v2/books/{book_id}/tags/dismiss", changing(dismiss), methods=["POST"]),

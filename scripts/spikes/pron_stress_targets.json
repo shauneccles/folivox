@@ -1,0 +1,206 @@
+{
+ "note": "Stress-mark check (2026-12-02): 50 public-domain names (mythology, classics, British place names) with target readings as IPA syllables (dots, a stress mark), following common English dictionary readings.",
+ "carrier": "Then {} came in.",
+ "names": [
+  {
+   "word": "Persephone",
+   "target": "pɚ.ˈsɛ.fə.ni"
+  },
+  {
+   "word": "Hephaestus",
+   "target": "hɪ.ˈfiː.stəs"
+  },
+  {
+   "word": "Tiresias",
+   "target": "taɪ.ˈɹiː.siː.əs"
+  },
+  {
+   "word": "Clytemnestra",
+   "target": "klaɪ.təm.ˈnɛs.tɹə"
+  },
+  {
+   "word": "Iphigenia",
+   "target": "ɪ.fɪ.dʒɪ.ˈnaɪ.ə"
+  },
+  {
+   "word": "Eurydice",
+   "target": "jʊ.ˈɹɪ.dɪ.siː"
+  },
+  {
+   "word": "Ganymede",
+   "target": "ˈɡæ.nɪ.miːd"
+  },
+  {
+   "word": "Ahriman",
+   "target": "ˈɑː.ɹɪ.mən"
+  },
+  {
+   "word": "Thucydides",
+   "target": "θuː.ˈsɪ.dɪ.diːz"
+  },
+  {
+   "word": "Aeschylus",
+   "target": "ˈɛs.kɪ.ləs"
+  },
+  {
+   "word": "Xerxes",
+   "target": "ˈzɜːk.siːz"
+  },
+  {
+   "word": "Cuchulain",
+   "target": "kuː.ˈhʌ.lɪn"
+  },
+  {
+   "word": "Taliesin",
+   "target": "tæl.ˈjɛ.sɪn"
+  },
+  {
+   "word": "Leicester",
+   "target": "ˈlɛs.tɚ"
+  },
+  {
+   "word": "Worcester",
+   "target": "ˈwʊs.tɚ"
+  },
+  {
+   "word": "Penelope",
+   "target": "pə.ˈnɛ.lə.pi"
+  },
+  {
+   "word": "Hermione",
+   "target": "hɚ.ˈmaɪ.ə.ni"
+  },
+  {
+   "word": "Odysseus",
+   "target": "oʊ.ˈdɪ.siː.əs"
+  },
+  {
+   "word": "Achilles",
+   "target": "ə.ˈkɪ.liːz"
+  },
+  {
+   "word": "Antigone",
+   "target": "æn.ˈtɪ.ɡə.ni"
+  },
+  {
+   "word": "Oedipus",
+   "target": "ˈɛ.dɪ.pəs"
+  },
+  {
+   "word": "Sisyphus",
+   "target": "ˈsɪ.sɪ.fəs"
+  },
+  {
+   "word": "Prometheus",
+   "target": "pɹə.ˈmiː.θiː.əs"
+  },
+  {
+   "word": "Dionysus",
+   "target": "daɪ.ə.ˈnaɪ.səs"
+  },
+  {
+   "word": "Aphrodite",
+   "target": "æ.fɹə.ˈdaɪ.ti"
+  },
+  {
+   "word": "Demeter",
+   "target": "dɪ.ˈmiː.tɚ"
+  },
+  {
+   "word": "Hecate",
+   "target": "ˈhɛ.kə.ti"
+  },
+  {
+   "word": "Nemesis",
+   "target": "ˈnɛ.mə.sɪs"
+  },
+  {
+   "word": "Ariadne",
+   "target": "æ.ɹiː.ˈæd.ni"
+  },
+  {
+   "word": "Cassiopeia",
+   "target": "kæ.siː.ə.ˈpiː.ə"
+  },
+  {
+   "word": "Socrates",
+   "target": "ˈsɑː.kɹə.tiːz"
+  },
+  {
+   "word": "Euripides",
+   "target": "jʊ.ˈɹɪ.pɪ.diːz"
+  },
+  {
+   "word": "Sophocles",
+   "target": "ˈsɑː.fə.kliːz"
+  },
+  {
+   "word": "Herodotus",
+   "target": "hɪ.ˈɹɑː.də.təs"
+  },
+  {
+   "word": "Pericles",
+   "target": "ˈpɛ.ɹɪ.kliːz"
+  },
+  {
+   "word": "Thermopylae",
+   "target": "θɚ.ˈmɑː.pɪ.liː"
+  },
+  {
+   "word": "Mycenae",
+   "target": "maɪ.ˈsiː.niː"
+  },
+  {
+   "word": "Boudicca",
+   "target": "buː.ˈdɪ.kə"
+  },
+  {
+   "word": "Cholmondeley",
+   "target": "ˈtʃʌm.liː"
+  },
+  {
+   "word": "Beaulieu",
+   "target": "ˈbjuː.liː"
+  },
+  {
+   "word": "Gloucester",
+   "target": "ˈɡlɑː.stɚ"
+  },
+  {
+   "word": "Edinburgh",
+   "target": "ˈɛ.dɪn.bə.ɹə"
+  },
+  {
+   "word": "Marylebone",
+   "target": "ˈmɑː.lɪ.bən"
+  },
+  {
+   "word": "Hermes",
+   "target": "ˈhɜː.miːz"
+  },
+  {
+   "word": "Mousehole",
+   "target": "ˈmaʊ.zəl"
+  },
+  {
+   "word": "Ptolemy",
+   "target": "ˈtɑː.lə.mi"
+  },
+  {
+   "word": "Penthesilea",
+   "target": "pɛn.θɛ.sɪ.ˈliː.ə"
+  },
+  {
+   "word": "Philoctetes",
+   "target": "fɪ.lək.ˈtiː.tiːz"
+  },
+  {
+   "word": "Bellerophon",
+   "target": "bə.ˈlɛ.ɹə.fɑːn"
+  },
+  {
+   "word": "Callisto",
+   "target": "kə.ˈlɪs.toʊ"
+  }
+ ]
+}

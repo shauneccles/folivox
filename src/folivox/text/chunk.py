@@ -60,6 +60,7 @@ class ChunkOptions:
     speak_headings: bool = True
     lexicon: Lexicon | None = None  # the book's custom pronunciations
     local_engine: bool = True  # False: an online or Fish engine, which takes respellings, no stress marks or phonemes
+    phoneme_tags: bool = False  # Fish S2: a one-word entry's phonemes in Fish's own tag
     mixed: bool = True  # find stretches of another script (Latin in Russian text, …) and read them in their language
     speaks: frozenset[str] | None = None  # languages the engine can read (None: not checked)
     fallbacks: Counter = field(default_factory=Counter)  # {language: fragments the engine cannot read in it}
@@ -203,7 +204,7 @@ def finalize(text: str, opts: ChunkOptions) -> tuple[str, str]:
     tts = languages.get(opts.lang).stress(text, opts.stress)
     source = strip_marks(tts)
     if opts.lexicon:
-        tts = opts.lexicon.apply(tts, local=opts.local_engine)
+        tts = opts.lexicon.apply(tts, local=opts.local_engine, phoneme_tags=opts.phoneme_tags)
         source = opts.lexicon.apply(source, quality_control=True)
     return tts, source
 
@@ -223,7 +224,8 @@ def fragment_lang(seg, opts: ChunkOptions) -> str:
     if not known or (opts.speaks is not None and lang not in opts.speaks):
         opts.fallbacks[lang] += 1
         return ""
-    if opts.lexicon and opts.lexicon.apply(seg.text, local=opts.local_engine) != seg.text:
+    if opts.lexicon and opts.lexicon.apply(seg.text, local=opts.local_engine,
+                                           phoneme_tags=opts.phoneme_tags) != seg.text:
         return ""
     return lang
 

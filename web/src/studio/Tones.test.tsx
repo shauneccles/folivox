@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiProvider, type Api } from "../api/client";
-import type { ClipState, EngineCaps, Me, ToneList, ToneTag } from "../api/types";
+import { ApiProvider, Blocked, type Api } from "../api/client";
+import type { ClipState, EngineCaps, Me, ToneList, ToneModel, ToneModelState, ToneTag } from "../api/types";
 import { copy } from "../copy";
 import { Tones } from "./Tones";
 
@@ -19,9 +19,10 @@ const tag = (over: Partial<ToneTag>): ToneTag => ({
 });
 const list = (items: ToneTag[], over: Partial<ToneList> = {}): ToneList =>
   ({ chapter: 0, chapters: 1, title: "", stale: false, items, ...over });
+const MODEL: ToneModel = { label: "Claude Sonnet 5.5", usd: 0.004, left: 0.42, why: null };
 const DONE: ClipState = { clip_id: "c1", state: "done", url: "/api/v2/clips/c1/audio" };
 
-function fake(items: ToneTag[], over: Partial<ToneList> = {}) {
+function fake(items: ToneTag[], over: Partial<ToneList> = {}, engine = "fish-s2") {
   let now = items;
   const spies = {
     tones: vi.fn(async () => list(now, over)),
@@ -33,15 +34,21 @@ function fake(items: ToneTag[], over: Partial<ToneList> = {}) {
     clip: vi.fn(async () => DONE),
     clipState: vi.fn(async () => DONE),
     cancelClip: vi.fn(async () => ({ clip_id: "c1", state: "cancelled" as const })),
+    tonesModel: vi.fn(async (): Promise<ToneModel> => MODEL),
+    startTonesModel: vi.fn(async () => undefined),
+    tonesModelState: vi.fn(async (): Promise<ToneModelState> => ({ state: "done", message: "", stats: { suggested: 2 } })),
+    cancelTonesModel: vi.fn(async () => undefined),
+    tagVocabulary: vi.fn(async () => (engine === "cosyvoice3" ? { groups: [{ name: "sounds", tags: ["laugh", "sigh", "breath", "stress"] }], free: false } : { groups: [], free: true })),
+    tagLines: vi.fn(async () => ({ lines: [] })),
   };
   return spies as unknown as Api & typeof spies;
 }
 
-const ui = (api: Api, engine = "fish-s2") =>
-  <ApiProvider api={api}><Tones bookId="b1" engine={engine} voice="bella" me={ME} pollMs={10} /></ApiProvider>;
+const ui = (api: Api, engine = "fish-s2", ownBook = true) =>
+  <ApiProvider api={api}><Tones bookId="b1" engine={engine} voice="bella" me={ME} ownBook={ownBook} pollMs={10} /></ApiProvider>;
 
-async function open(api: Api, n: number, engine?: string) {
-  render(ui(api, engine));
+async function open(api: Api, n: number, engine?: string, ownBook = true) {
+  render(ui(api, engine, ownBook));
   fireEvent.click(await screen.findByRole("button", { name: n ? copy.tones.headingCount(n) : copy.tones.heading }));
 }
 const row = (t: string, w: string) => screen.getByRole("group", { name: copy.tones.rowLabel(t, w) });
@@ -66,9 +73,31 @@ describe("Tones", () => {
   it("turns a suggestion down", async () => {
     const api = fake([tag({})]);
     await open(api, 1);
-    fireEvent.click(within(row("angry", "I'm")).getByRole("button", { name: copy.tones.notThis }));
+    fireEvent.click(within(row("angry", "I'm")).getByRole("button", { name: copy.tones.moreFor("angry", "I'm") }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.tones.notThis, hidden: true }));
     await screen.findByText(copy.tones.none);
     expect(api.toneAction).toHaveBeenCalledWith("b1", "dismiss", { chapter: 0, b: 1, at: 1, tag: "angry" });
+  });
+
+  it("every row has at most three controls, a suggestion's ▶ labelled", async () => {
+    await open(fake([tag({}), tag({ b: 4, at: 0, tag: "whisper", state: "used", by: "", word: "Hush", after: "Hush!" })]), 2);
+    for (const r of [row("angry", "I'm"), row("whisper", "Hush")]) {
+      expect(r.querySelectorAll("button, input, select, a[href]").length, r.outerHTML).toBeLessThanOrEqual(3);
+    }
+    expect(within(row("angry", "I'm")).getByText(copy.tones.withTag)).toBeTruthy(); // words beside ▶ from 640 px
+  });
+
+  it("a failed model run says so plainly, never the raw error", async () => {
+    const api = fake([]);
+    api.tonesModelState.mockResolvedValue({ state: "error", message: "KeyError: 'ANTHROPIC_API_KEY'", stats: {} });
+    await open(api, 0);
+    fireEvent.click(await screen.findByRole("button", { name: "Suggest with Claude Sonnet 5.5" }));
+    expect(await screen.findByText(copy.tones.failed)).toBeTruthy();
+    expect(screen.queryByText(/KeyError/)).toBeNull();
+  });
+
+  it("a model id that is no name reads as the book's model", () => {
+    expect(copy.tones.modelLineFree("gemma4:31b-it-qat")).toBe("The book's model reads this chapter's lines of speech on this computer. Free.");
   });
 
   it("asks for suggestions for the chapter", async () => {
@@ -85,7 +114,8 @@ describe("Tones", () => {
     const r = row("angry", "I'm");
     fireEvent.click(within(r).getByRole("button", { name: copy.tones.hearWith("angry") }));
     await waitFor(() => expect(api.clip).toHaveBeenCalledTimes(1));
-    fireEvent.click(within(r).getByRole("button", { name: copy.tones.hearWithout }));
+    fireEvent.click(within(r).getByRole("button", { name: copy.tones.moreFor("angry", "I'm") }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.tones.hearWithout, hidden: true }));
     await waitFor(() => expect(api.clip).toHaveBeenCalledTimes(2));
     const sent = api.clip.mock.calls.map((c) => (c as unknown as [{ tone: { with: boolean } }])[0].tone);
     expect(sent).toEqual([{ chapter: 0, b: 1, at: 1, tag: "angry", with: true }, { chapter: 0, b: 1, at: 1, tag: "angry", with: false }]);
@@ -100,5 +130,90 @@ describe("Tones", () => {
     await open(fake([], { stale: true }), 0);
     expect(screen.getByText(copy.tones.stale)).toBeTruthy();
     expect((screen.getByRole("button", { name: copy.tones.suggest }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  describe("the book's model (owner decision Q4)", () => {
+    it("the book's owner sees Suggest with the model and its price", async () => {
+      await open(fake([]), 0);
+      expect(await screen.findByRole("button", { name: "Suggest with Claude Sonnet 5.5" })).toBeTruthy();
+      expect(screen.getByText(/About 1¢ for this chapter, from your allowance \(\$0\.42 left\)\./)).toBeTruthy();
+    });
+
+    it("someone else's book has no model button", async () => {
+      const api = fake([]);
+      await open(api, 0, "fish-s2", false);
+      expect(screen.getByRole("button", { name: copy.tones.suggest })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Suggest with/ })).toBeNull();
+      expect(api.tonesModel).not.toHaveBeenCalled();
+    });
+
+    it("asking shows Asking and Stop, then reloads the list", async () => {
+      const api = fake([]);
+      let state: ToneModelState = { state: "running", message: "", stats: {} };
+      api.tonesModelState.mockImplementation(async () => state);
+      await open(api, 0);
+      fireEvent.click(await screen.findByRole("button", { name: "Suggest with Claude Sonnet 5.5" }));
+      await waitFor(() => expect(api.startTonesModel).toHaveBeenCalledWith("b1", 0));
+      expect(await screen.findByRole("button", { name: "Asking Claude…" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: copy.tones.stopModel }));
+      expect(api.cancelTonesModel).toHaveBeenCalledWith("b1");
+      const before = api.tones.mock.calls.length;
+      state = { state: "done", message: "", stats: { suggested: 2 } };
+      await waitFor(() => expect(api.tones.mock.calls.length).toBeGreaterThan(before));
+      await waitFor(() => expect(screen.getByText("2 tags suggested.")).toBeTruthy());
+      expect(screen.getByRole("button", { name: "Suggest with Claude Sonnet 5.5" })).toBeTruthy();
+    });
+
+    it("over the cap shows the plain words and keeps the rules button", async () => {
+      const OVER = "This chapter would cost about 3¢, and the markup spending cap has 1¢ left. Suggest tags still works, free, on this computer.";
+      const api = fake([]);
+      api.startTonesModel.mockRejectedValue(new Blocked([{ code: "over_cap", message: OVER, blocking: true, fix: null }]));
+      await open(api, 0);
+      fireEvent.click(await screen.findByRole("button", { name: "Suggest with Claude Sonnet 5.5" }));
+      const note = await screen.findByText(OVER);
+      expect(note.closest("[role=alert]")).toBeNull();
+      expect(note.className).toContain("text-muted-foreground");
+      expect((screen.getByRole("button", { name: copy.tones.suggest }) as HTMLButtonElement).disabled).toBe(false);
+      expect(api.tonesModelState).not.toHaveBeenCalled();
+    });
+
+    it("a model suggestion says who suggested it", async () => {
+      await open(fake([tag({ by: "model", why: "half thrilled", b: 1 }), tag({ by: "rules", why: "“to itself”", b: 2, tag: "sad", word: "Oh" })]), 2);
+      expect(await screen.findByText("Suggested by Claude: half thrilled")).toBeTruthy();
+      expect(screen.getByText("Suggested by the rules: “to itself”.")).toBeTruthy();
+    });
+  });
+
+  describe("rows that follow the reader", () => {
+    const COSY: EngineCaps = { ...FISH, name: "cosyvoice3", label: "CosyVoice 3" };
+    const ui3 = (api: Api) => <ApiProvider api={api}><Tones bookId="b1" engine="cosyvoice3" voice="bella" me={{ ...ME, engines: [FISH, COSY] }} ownBook={false} pollMs={10} /></ApiProvider>;
+
+    it("a dropped tag is struck through and says why", async () => {
+      render(ui3(fake([tag({ state: "used", tag: "whisper", used_here: false })], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      const r = row("whisper", "I'm");
+      expect(within(r).getByLabelText(copy.tones.chip("whisper")).className).toContain("line-through");
+      expect(within(r).getByText(copy.tones.notUsed("CosyVoice 3"))).toBeTruthy();
+    });
+
+    it("a CosyVoice 3 sound says it is the reader's own", async () => {
+      render(ui3(fake([tag({ state: "used", tag: "laughing", used_here: true, own_sound: "laughter" })], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      expect(within(row("laughing", "I'm")).getByText("CosyVoice 3 reads this as its own laughter sound.")).toBeTruthy();
+      expect(within(row("laughing", "I'm")).getByLabelText(copy.tones.chip("laughing")).className).not.toContain("line-through");
+    });
+
+    it("the reader note shows only when a tag is dropped", async () => {
+      render(ui3(fake([tag({ state: "used", tag: "laughing", used_here: true })], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      expect(screen.queryByRole("note")).toBeNull();
+      cleanup();
+      render(ui3(fake([tag({ state: "used", tag: "whisper", used_here: false })], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      expect(screen.getByRole("note").textContent).toBe(copy.tones.readerNoteCosy);
+      cleanup();
+      await open(fake([tag({ used_here: false })]), 1, "fish-s2");
+      expect(screen.queryByRole("note")).toBeNull(); // Fish S2 takes any words: nothing to say about the reader
+    });
   });
 });

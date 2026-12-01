@@ -384,7 +384,8 @@ describe("VoiceStep", () => {
     const api = fake();
     const view = render(<Harness api={api} card={{ state: "open", onOpen: () => {} }} />);
     fireEvent.click(await screen.findByRole("button", { name: copy.voice.sample("Bella") }));
-    expect(document.querySelector("audio")).not.toBeNull();
+    // a press right after ▶ appeared is heard once that commit's effects run (see MakeStep's audioStarted)
+    await waitFor(() => expect(document.querySelector("audio")).not.toBeNull());
     view.rerender(<Harness api={api} card={{ state: "folded", onOpen: () => {} }} />);
     await waitFor(() => expect(document.querySelector("audio")).toBeNull());
   });
@@ -394,7 +395,7 @@ describe("VoiceStep", () => {
     await screen.findByRole("radio", { name: /Bella/ });
     expect(document.querySelector("audio")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: copy.voice.sample("Bella") }));
-    expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/voices/bella/sample");
+    await waitFor(() => expect(document.querySelector("audio")?.getAttribute("src")).toBe("/api/v2/voices/bella/sample"));
   });
 
   it("More voices lists other languages' voices, each with a sample", async () => {

@@ -149,6 +149,29 @@ def with_model(chapters: list, lang: str, runner, chapter_filter: set[int] | Non
     return out
 
 
+def model_estimate(chapters: list, lang: str, price, only: set[int]) -> float | None:
+    """USD for one :func:`with_model` run over the chapters in ``only``: the paragraphs with speech it sends, each
+    window priced as the spending cap prices a run's first call (its reply as long as FIRST_OUTPUT_SHARE of the
+    prompt). The run's cap is this rounded up; a run whose replies run long can still stop at the cap with part of
+    the chapter suggested (the spending cap predicts later calls from the longest reply so far). None when the price
+    is unknown."""
+    import math
+
+    from folivox import markup_cost as mc
+    from folivox import markup_llm as ml
+
+    if price is None:
+        return None
+    usd = 0.0
+    for w in ml.windows(chapters, only_speech=True):
+        if w.chapter not in only:
+            continue
+        prompt = PROMPT.format(lang=ml.LANG_NAMES.get(lang, lang), tags=", ".join(TAGS), text=w.text())
+        tokens = math.ceil((len(SYSTEM) + len(prompt)) / mc.CHARS_PER_TOKEN)
+        usd += price.usd(mc.Usage(1, tokens, math.ceil(tokens * mc.FIRST_OUTPUT_SHARE)))
+    return usd
+
+
 def _word_at(text: str, word: str) -> int | None:
     """Where ``word`` starts in ``text`` as a whole word, inside a line of speech when it is there too."""
     if not word or not text:

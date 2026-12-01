@@ -120,6 +120,74 @@ def test_your_word_is_used_by_every_book_and_the_book_wins(tmp_path):
     assert opts.pronounce == (words.person_file(ui.data_dir, ann_p.id), words.book_file(ui.data_dir, b2))
 
 
+def test_a_word_picked_by_ear_shows_its_respelling_and_a_typed_edit_drops_the_sound(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = paste(ann, lecture(MYSTERY))
+    file = words.book_file(app.state.ui.data_dir, bid)
+    r = ann.put(f"/api/v2/books/{bid}/words/Zarathustra",
+                json={"say": "zar-uh-thoo-struh", "phonemes": "Z AE2 R AH0 TH UW1 S T R AH0", "scope": "book"})
+    assert r.status_code == 200, r.text
+    assert r.json()["say"] == "zar-uh-thoo-struh" and r.json()["tuned"] is True
+    assert r.json()["phonemes"] == "Z AE2 R AH0 TH UW1 S T R AH0"  # hidden: the sheet plays the word as saved
+    assert r.json()["loud"] == "thoo"  # for "loud on thoo" when a choice has the same respelling
+    assert "Zarathustra = /Z AE2 R AH0 TH UW1 S T R AH0/ | zar-uh-thoo-struh" in file.read_text("utf-8")
+    assert row(ann, bid, "Zarathustra")["say"] == "zar-uh-thoo-struh"
+    assert put(ann, bid, "Zarathustra", "zar-uh-thoos-truh", "book").status_code == 200
+    assert "Zarathustra = zar-uh-thoos-truh\n" in file.read_text("utf-8")
+    assert "tuned" not in row(ann, bid, "Zarathustra") and "phonemes" not in row(ann, bid, "Zarathustra")
+
+
+def test_a_word_set_by_sound_alone_never_shows_its_phonemes(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = paste(ann, lecture(MYSTERY))
+    file = words.book_file(app.state.ui.data_dir, bid)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("Zarathustra = /Z AE2 R AH0 TH UW1 S T R AH0/\n",
+                    "utf-8")
+    got = row(ann, bid, "Zarathustra")
+    assert got["say"] == "" and got["by_sound"] is True and got["tuned"] is True
+    assert got["phonemes"] == "Z AE2 R AH0 TH UW1 S T R AH0"  # hidden: the sheet and ▶ play it by its sound
+
+
+def test_a_long_name_picked_by_ear_round_trips_through_download_and_load(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = paste(ann, lecture(MYSTERY))
+    sounds = "N EH2 B Y AH0 K AH0 D N EH1 Z ER0 AH0 S T R AH0 T AH0 S"  # 7 syllables
+    say = "neb-yuh-kuhd-nez-er-uh-struh-tuhs"
+    r = ann.put(f"/api/v2/books/{bid}/words/Nebuchadnezzarastratus",
+                json={"say": say, "phonemes": sounds, "scope": "book"})
+    assert r.status_code == 200, r.text
+    file = words.book_file(app.state.ui.data_dir, bid)
+    (got,) = [x for x in words.listed(file) if x.word == "Nebuchadnezzarastratus"]
+    assert got.say == f"/{sounds}/ | {say}" and len(got.say) > words.SAY_LIMIT
+    rows, refused = words.read_import(words.to_csv([got]).encode("utf-8"))
+    assert refused == [] and rows[0].say == got.say
+
+
+def test_a_respelling_cannot_carry_a_readers_control_tag():
+    for bad in ("x | <|phoneme_start|>K<|phoneme_end|>", "zar<|"):
+        with pytest.raises(words.WordError):
+            words.check_say("Zarathustra", bad)
+
+
+def test_a_save_by_ear_is_checked_like_a_typed_one(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = paste(ann, lecture(MYSTERY))
+    bad = ann.put(f"/api/v2/books/{bid}/words/Zarathustra", json={"say": "zar", "phonemes": "Z XX", "scope": "book"})
+    assert bad.status_code == 400 and "XX" in bad.text
+    long = ann.put(f"/api/v2/books/{bid}/words/Zarathustra",
+                   json={"say": "zar", "phonemes": " ".join(["Z AE1"] * 40), "scope": "book"})
+    assert long.status_code == 400
+    # the respelling has the limit it always had; the sounds have their own
+    ok = ann.put(f"/api/v2/books/{bid}/words/Zarathustra",
+                 json={"say": "zar-uh-thoo-struh", "phonemes": " ".join(["Z AE1"] * 8), "scope": "book"})
+    assert ok.status_code == 200, ok.text
+
+
 def test_a_render_reads_the_book_owners_lists_whoever_makes_it(tmp_path):
     app, _ = make(tmp_path)
     ann, ann_p = guest_client(app, "Ann")
@@ -156,7 +224,8 @@ def test_removing_a_word_that_was_never_listed_answers_a_zero_row(tmp_path):
     bid = paste(ann, lecture(MYSTERY))
     r = put(ann, bid, "Zorblat", "", "yours")
     assert r.status_code == 200
-    assert r.json() == {"word": "Zorblat", "count": 0, "say": "", "from": None, "heard": False, "warnings": []}
+    assert r.json() == {"word": "Zorblat", "count": 0, "say": "", "from": None, "heard": False, "warnings": [],
+                        "remake": None}  # no book of hers reads it: nothing to make again
 
 
 def test_a_listed_word_the_finder_missed_counts_its_matches(tmp_path):
@@ -341,8 +410,17 @@ def test_a_listed_word_the_phoneme_check_flagged_comes_first_with_its_fragments(
     ui.manager.jobs[job.id] = job
     got = listed(c, bid, "", OWNER)["words"]
     assert got[0]["word"] == "Golgotha"
-    assert got[0]["listen"] == [{"job": job.id, "key": key, "chapter": 1, "fragment": 1, "score": -1.6}]
+    assert got[0]["listen"] == [{"job": job.id, "key": key, "chapter": 1, "fragment": 1, "score": -1.6,
+                                  "entry": None, "title": None}]
     assert all("listen" not in r for r in got[1:])
+    # the render's queue entry names it: the row's Listen pill opens that render's places (Wave 2)
+    from types import SimpleNamespace
+    kept = SimpleNamespace(id="e1", job_id=job.id, label="The Mystery", book_id=bid, created=0.0, payload={})
+    entries = ui.queue.entries
+    ui.queue.entries = lambda pid=None: [kept, *entries(pid)]
+    got = listed(c, bid, "", OWNER)["words"]
+    assert got[0]["listen"][0]["entry"] == "e1" and got[0]["listen"][0]["title"] == "The Mystery"
+    ui.queue.entries = entries
     j = Journal(opts.work_dir)
     j.flag_words(key, [])  # the fragment rendered again and heard right
     j.close()

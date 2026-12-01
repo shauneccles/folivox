@@ -73,7 +73,9 @@ class JobQueue:
         # per kind: the engine options of a waiting entry (tts, build), for starting its server ahead (next_options)
         self.peeks: dict[str, Callable[[Entry], object]] = {}
         self.ended: list[Callable[[Entry, Job | None], None]] = []  # run once an entry ends; job None: never started
+        self.hold: Callable[[Entry], bool] | None = None  # keeps a waiting entry waiting (a re-make being finished)
         self.spend_of: Callable[[Entry, Job], float] = lambda entry, job: 0.0  # what one run spent, in USD
+        self.prestarted: str | None = None  # the waiting entry whose server was started ahead (app.look_ahead)
         self._lock = threading.Lock()
         self._entries: list[Entry] = self._load()
         now = time.time()
@@ -105,6 +107,11 @@ class JobQueue:
                          if e.kind in KEPT and e.state in ("done", "error", "cancelled")]
         part.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
         os.replace(part, self.path)
+
+    def save(self) -> None:
+        """Save now (a payload changed that a restart must see); a failure is logged, never raised."""
+        with self._lock:
+            self._save_ended()
 
     def _save_ended(self) -> None:
         """Save after a running entry ended, so a restart does not run it again; a failure is logged, never raised:
@@ -150,9 +157,13 @@ class JobQueue:
     def next_options(self):
         """The engine options of the entry that starts next (a RenderOptions with its tts and build), or None: nothing
         waits, or its kind has no peek. Used to start its server while the running job finishes."""
+        return self.next_entry()[1]
+
+    def next_entry(self):
+        """The entry that starts next and its engine options (see :meth:`next_options`); (None, None): none waits."""
         with self._lock:
             entry = next((e for e in self._entries if e.state == "waiting"), None)
-        return self._peek(entry) if entry is not None else None
+        return (entry, self._peek(entry)) if entry is not None else (None, None)
 
     def _peek(self, entry: Entry):
         peek = self.peeks.get(entry.kind)
@@ -275,20 +286,28 @@ class JobQueue:
             self._wake.wait(EVERY)
             self._wake.clear()
 
+    def _next_waiting(self) -> Entry | None:
+        """The first waiting entry that ``hold`` does not keep waiting (asked outside the lock: it reads the queue)."""
+        with self._lock:
+            waiting = [e for e in self._entries if e.state == "waiting"]
+        hold = self.hold
+        return next((e for e in waiting if hold is None or not hold(e)), None)
+
     def _step(self) -> None:
         self._collect()
         if self.manager.busy():
             # Job overlap: the next entry may start while renders that gave the GPU back finish on the CPU, when it is
             # a render or preview of another book that fits beside them (JobManager.can_start); otherwise it waits.
-            with self._lock:
-                entry = next((e for e in self._entries if e.state == "waiting"), None)
+            entry = self._next_waiting()
             can_start = getattr(self.manager, "can_start", None)
             if entry is None or entry.kind not in RESUMABLE or can_start is None \
                     or not can_start(entry.book_id, self._peek(entry)):
                 return
+        entry = self._next_waiting()
+        if entry is None:
+            return
         with self._lock:
-            entry = next((e for e in self._entries if e.state == "waiting"), None)
-            if entry is None:
+            if entry.state != "waiting":
                 return
             entry.state = "running"
             self._save()

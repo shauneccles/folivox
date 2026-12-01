@@ -28,6 +28,8 @@ WORD_TOO_LONG = f"A word is at most {WORD_LIMIT} characters."
 WORD_BAD = "A word is letters, with ' - . or spaces between them."
 SAY_BAD = "Write how to say it on one line, without #."
 SAY_TOO_LONG = f"Say it like is at most {SAY_LIMIT} characters."
+SOUNDS_LIMIT = 160  # the hidden phonemes of a word picked by ear
+SOUNDS_TOO_LONG = "That word is too long to pick by ear."
 SAY_EMPTY = "Type how to say it first."
 SCOPE_BAD = "scope must be yours or book"
 FILE_TOO_BIG = f"The file is too big: {PRONOUNCE_LIMIT} characters at most."
@@ -90,15 +92,24 @@ def check_word(word: str) -> str:
     return word
 
 
-def check_say(word: str, say: str) -> None:
-    if "#" in say or "\n" in say or "\r" in say:
+def check_say(word: str, say: str, phonemes: str | None = None) -> str:
+    """The value to write for `say` (a respelling, or a value as the file has it), with `phonemes` (ARPAbet, from
+    a pick by ear) kept hidden in front: `/phonemes/ | say`. Raises WordError."""
+    if "#" in say or "\n" in say or "\r" in say or any(c in (phonemes or "") for c in "#/|\n\r") \
+            or "<|" in say or "|>" in say:  # a reader's own control tags are never typed
         raise WordError(SAY_BAD)
-    if len(say) > SAY_LIMIT:
+    stored, shown = _parts(say) if phonemes is None else (phonemes, say)
+    # a value as the file holds it (`/phonemes/ | respelling`): each part has its own limit
+    if len(shown or "") > SAY_LIMIT or (stored is None and len(say) > SAY_LIMIT):
         raise WordError(SAY_TOO_LONG)
+    if stored is not None and len(stored) > SOUNDS_LIMIT:
+        raise WordError(SOUNDS_TOO_LONG)
+    value = say if phonemes is None else f"/{phonemes.strip()}/ | {say}" if say else f"/{phonemes.strip()}/"
     try:
-        Lexicon._entry(word, say, 1)
+        Lexicon._entry(word, value, 1)
     except PronounceError as e:
         raise WordError(str(e)) from None
+    return value
 
 
 # ---------------------------------------------------------------- reading and writing a list
@@ -504,6 +515,19 @@ _books = _Books()
 
 # ---------------------------------------------------------------- the rows
 
+def saved_as(data_dir: Path, book_id: str, owner_pid: str, word: str) -> tuple[str, str | None, str | None]:
+    """How ``word`` is saved for this book, as Words to check shows it: (the value as written, phonemes kept; its
+    respelling, None when there is none to show; "book" or "yours", None when it is not saved)."""
+    key = word.lower()
+    for path, origin in ((book_file(data_dir, book_id), "book"), (person_file(data_dir, owner_pid), "yours")):
+        if not path.is_file():
+            continue
+        e = next((e for e in Lexicon.load([path]).entries if e.word.lower() == key), None)
+        if e is not None:
+            return e.raw, e.plain or None, origin
+    return "", None, None
+
+
 def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, found: list[Found], show_all: bool,
              keep: tuple[str, ...] = (), listen: dict[str, list[dict]] | None = None) -> dict:
     """Every name found, and every word on either list that the book uses, each with how it is said now and whether it
@@ -526,7 +550,23 @@ def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, 
                 rows[key] = {"word": e.word, "count": counts.get(key, 0)}
     for key, row in rows.items():
         entry, origin = (books[key], "book") if key in books else (yours.get(key), "yours" if key in yours else None)
-        row["say"] = entry.raw if entry else ""
+        # a word picked by ear keeps its phonemes hidden: the row shows (and a typed edit replaces) the respelling
+        # a word set by sound alone (typed in the file as phonemes) shows no respelling: never its phonemes
+        tuned = bool(entry and entry.phonemes)
+        row["say"] = (entry.plain or "" if tuned else entry.raw) if entry else ""
+        if tuned:  # how it sounds travels hidden, so the sheet can play the word as saved
+            row["tuned"] = True
+            row["phonemes"] = entry.rich[1:-1].replace("][", " ")
+            try:  # its loud part, for "loud on …" when a choice has the same respelling
+                from folivox.text import readings
+
+                r = readings.from_arpabet(row["phonemes"])
+                parts = (entry.plain or "").lower().split("-")  # a part of the respelling shown, when it splits so
+                row["loud"] = parts[r.stress] if len(parts) == len(r.syls) else readings.loud(r)
+            except ValueError:
+                pass
+            if not entry.plain:
+                row["by_sound"] = True
         row["from"] = origin
         row["heard"] = key in seen
         if listen and key in listen:

@@ -87,9 +87,9 @@ def studio(tmp_path, monkeypatch):
                         voice_text="Привет, мир.")
             return RenderOptions(**{**base, **kw})
 
-        def req(self, word="Zarathustra", say=None, pid="p", opts=None, stamp=None):
+        def req(self, word="Zarathustra", say=None, pid="p", opts=None, stamp=None, **kw):
             return ClipRequest(pid, "book", word, say, opts or self.opts(), "v1",
-                               stamp or cliplane.voice_stamp(wav), "en")
+                               stamp or cliplane.voice_stamp(wav), "en", **kw)
 
         def lane(self, **kw):
             kw.setdefault("share", "queue")
@@ -355,6 +355,152 @@ def test_one_in_flight_per_person_and_people_take_turns(studio):
         assert clip.done.wait(5) and clip.state == "done"
     assert made == ["Alpha", "Delta", "Gamma"]
     assert lane.get(a.id) is a and lane.cancel(a.id) is a and a.state == "done"
+
+
+def test_clips_asked_ahead_never_cancel_or_get_cancelled_and_wait_behind_the_persons_own(studio):
+    gate, made = threading.Event(), []
+
+    def synth(req, text):
+        made.append(req.word)
+        assert gate.wait(10)
+        return pcm(), 24000, 0.0
+    lane = studio.lane(synth=synth)
+    a, _ = studio.make(lane, studio.req("Alpha", pid="p"))
+    until(lambda: a.state == "making")
+    ahead = [studio.make(lane, studio.req("Use", pid="p", ahead=True, context=f"Use{i} was said."))[0]
+             for i in range(3)]  # one sheet's batch: three sentences with the same word
+    b, _ = studio.make(lane, studio.req("Beta", pid="p"))
+    assert [x.state for x in ahead] == ["waiting"] * 3
+    c, _ = studio.make(lane, studio.req("Gamma", pid="p"))
+    assert b.state == "cancelled" and [x.state for x in ahead] == ["waiting"] * 3
+    gate.set()
+    for clip in (a, c, *ahead):
+        assert clip.done.wait(5) and clip.state == "done"
+    assert made == ["Alpha", "Gamma", "Use", "Use", "Use"]
+
+
+def test_one_batch_asked_ahead_per_person_and_a_new_sheets_batch_replaces_it(studio):
+    gate = threading.Event()
+    lane = studio.lane(synth=lambda req, text: (gate.wait(10), (pcm(), 24000, 0.0))[1])
+    hold, _ = studio.make(lane, studio.req("Hold", pid="p"))
+    until(lambda: hold.state == "making")
+    first = [studio.make(lane, studio.req("Telemachus", pid="p", ahead=True, context=f"Telemachus {i}."))[0]
+             for i in range(3)]
+    with pytest.raises(cliplane.AheadSkipped):  # a fourth for the same sheet is not asked
+        studio.make(lane, studio.req("Telemachus", pid="p", ahead=True, context="Telemachus 3."))
+    other, _ = studio.make(lane, studio.req("Ahriman", pid="q", ahead=True, context="Ahriman spoke."))
+    assert [c.state for c in first] == ["waiting"] * 3  # someone else's sheet cancels nothing of p's
+    second = [studio.make(lane, studio.req("Eurydice", pid="p", ahead=True, context=f"Eurydice {i}."))[0]
+              for i in range(3)]
+    assert [c.state for c in first] == ["cancelled"] * 3 and [c.state for c in second] == ["waiting"] * 3
+    gate.set()
+    for clip in (hold, other, *second):
+        assert clip.done.wait(5) and clip.state == "done"
+
+
+def test_a_press_joins_the_same_clip_asked_ahead_instead_of_making_a_second(studio):
+    gate, made = threading.Event(), []
+
+    def synth(req, text):
+        made.append(text)
+        assert gate.wait(10)
+        return pcm(), 24000, 0.0
+    lane = studio.lane(synth=synth)
+    hold, _ = studio.make(lane, studio.req("Hold", pid="p"))
+    until(lambda: hold.state == "making")
+    early = [studio.make(lane, studio.req("Telemachus", pid="p", ahead=True, context=f"Telemachus {i}."))[0]
+             for i in range(2)]
+    pressed, _ = studio.make(lane, studio.req("Telemachus", pid="p", context="Telemachus 1."))
+    assert pressed is early[1] and early[0].state == "waiting"  # joined, and the other one is left alone
+    gate.set()
+    for clip in (hold, *early):
+        assert clip.done.wait(5) and clip.state == "done"
+    assert len(made) == 3 and made[1].source == "Telemachus one."  # the pressed one was made first, once
+    again, _ = studio.make(lane, studio.req("Telemachus", pid="p", ahead=True, context="Telemachus 1."))
+    assert again.state == "done" and len(made) == 3
+
+
+def test_a_clip_someone_else_made_meanwhile_is_taken_from_the_cache(studio):
+    gate, made = threading.Event(), []
+
+    def synth(req, text):
+        made.append(req.pid)
+        assert gate.wait(10)
+        return pcm(), 24000, 0.0
+    lane = studio.lane(synth=synth)
+    ends = []
+    lane.on_end = lambda clip: ends.append((clip.pid, clip.cached))
+    hold, _ = studio.make(lane, studio.req("Hold", pid="p"))
+    until(lambda: hold.state == "making")
+    mine, _ = studio.make(lane, studio.req("Telemachus", pid="p", ahead=True, context="Telemachus wept."))
+    theirs, _ = studio.make(lane, studio.req("Telemachus", pid="q", context="Telemachus wept."))
+    gate.set()
+    for clip in (hold, mine, theirs):
+        assert clip.done.wait(5) and clip.state == "done"
+    assert made == ["p", "q"] and mine.cached and ("p", True) in ends
+
+
+def test_a_pressed_clip_is_not_told_to_wait_for_others_clips_asked_ahead(studio):
+    gate = threading.Event()
+    lane = studio.lane(synth=lambda req, text: (gate.wait(10), (pcm(), 24000, 0.0))[1])
+    hold, _ = studio.make(lane, studio.req("Hold", pid="p"))
+    until(lambda: hold.state == "making")
+    lane.cancel(studio.make(lane, studio.req("Gamma", pid="q"))[0].id)  # q comes before r in the round robin
+    before, _ = studio.make(lane, studio.req("Alpha", pid="r"))
+    lane.cancel(before.id)
+    for i in range(3):
+        studio.make(lane, studio.req("Use", pid="q", ahead=True, context=f"Use {i}."))
+    after, _ = studio.make(lane, studio.req("Beta", pid="r"))
+    assert after.seconds == before.seconds
+    gate.set()
+    assert after.done.wait(5)
+
+
+def test_anyones_clip_goes_before_clips_asked_ahead(studio):
+    gate, made = threading.Event(), []
+
+    def synth(req, text):
+        made.append(req.word)
+        assert gate.wait(10)
+        return pcm(), 24000, 0.0
+    lane = studio.lane(synth=synth)
+    hold, _ = studio.make(lane, studio.req("Hold", pid="r"))
+    until(lambda: hold.state == "making")
+    early, _ = studio.make(lane, studio.req("Use0", pid="p", ahead=True))
+    later, _ = studio.make(lane, studio.req("Delta", pid="q"))
+    gate.set()
+    for clip in (hold, early, later):
+        assert clip.done.wait(5) and clip.state == "done"
+    assert made == ["Hold", "Delta", "Use0"]
+
+
+def test_a_clip_asked_ahead_waits_for_a_render_instead_of_sharing_its_server(studio):
+    lane = studio.lane()
+    server = native.acquire(lane.prepare(studio.req()).spec)  # what a render child holds
+    try:
+        studio.busy = True
+        clip, _ = studio.make(lane, studio.req(ahead=True))
+        time.sleep(0.4)
+        assert clip.state == "waiting" and studio.requests() == []
+    finally:
+        native.release(server, idle=0)
+        studio.busy = False
+    assert clip.done.wait(5) and clip.state == "done"
+
+
+def test_a_job_starting_does_not_make_clips_asked_ahead(studio, monkeypatch):
+    monkeypatch.setattr(cliplane, "POLL", 60.0)
+    made = []
+    lane = studio.lane(synth=lambda req, text: (made.append(req.word), (pcm(), 24000, 0.0))[1])
+    studio.busy = True
+    normal, _ = studio.make(lane, studio.req("Alpha", pid="p"))
+    early, _ = studio.make(lane, studio.req("Use0", pid="q", ahead=True))
+    studio.busy = False  # the render ended
+    with lane.handoff():
+        studio.busy = True  # the next job counts as running
+        assert made == ["Alpha"] and normal.state == "done" and early.state == "waiting"
+    studio.busy = False
+    assert early.done.wait(5) and made == ["Alpha", "Use0"]
 
 
 def test_a_waiting_clip_can_be_cancelled_and_old_ones_are_forgotten(studio):

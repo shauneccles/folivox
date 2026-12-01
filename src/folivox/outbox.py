@@ -65,7 +65,9 @@ class Outbox:
         root = os.environ.get(ENV, "").strip()
         if not root or opts.preview or not opts.outbox:
             return None
-        return cls(Path(root).expanduser() / opts.output.stem, journal, *details(), opts.bitrate, events)
+        stem = getattr(opts, "outbox_stem", "") or opts.output.stem
+        base = getattr(opts, "outbox_staging", None) or Path(root).expanduser()  # a re-make's chapters wait aside
+        return cls(Path(base) / stem, journal, *details(), opts.bitrate, events)
 
     def _warn(self, what: str, error: Exception) -> None:
         self.events.warning(f"{what}: {' '.join(str(error).split())[:500]}")
@@ -155,3 +157,31 @@ class Outbox:
         part = self.folder / ".book.json.part"
         part.write_text(json.dumps(book, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(part, self.folder / "book.json")
+
+
+def deliver(staged: Path, folder: Path) -> None:
+    """A re-make's chapters, written aside (``RenderOptions.outbox_staging``), delivered once its file became the book
+    (re-review R6): each chapter lands under a hidden name and is renamed, book.json goes last, and the chapters it no
+    longer lists go after it. Nothing staged (delivery off, or nothing written): nothing changes."""
+    import shutil
+
+    listed = staged / "book.json"
+    if not listed.is_file():
+        shutil.rmtree(staged, ignore_errors=True)
+        return
+    book = json.loads(listed.read_text(encoding="utf-8"))
+    keep = {c.get("file") for c in book.get("chapters", [])}
+    folder.mkdir(parents=True, exist_ok=True)
+    for f in sorted(staged.iterdir()):
+        if f.name == "book.json" or f.name.startswith(".") or not f.is_file():
+            continue
+        part = folder / f".{f.name}.part"
+        shutil.copyfile(f, part)
+        os.replace(part, folder / f.name)
+    part = folder / ".book.json.part"
+    shutil.copyfile(listed, part)
+    os.replace(part, folder / "book.json")
+    for f in folder.iterdir():
+        if f.is_file() and not f.name.startswith(".") and f.name != "book.json" and f.name not in keep:
+            f.unlink(missing_ok=True)
+    shutil.rmtree(staged, ignore_errors=True)

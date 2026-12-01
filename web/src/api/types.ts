@@ -256,6 +256,83 @@ export interface Entry {
   missing?: boolean;
   /** A render's or preview's plan as it was asked, to check before trying it again; null for another kind. */
   plan?: { chapters: number[]; engine: string; voice: string; options: Record<string, unknown> } | null;
+  /** A render's places to listen to (so far, while it runs). */
+  listen?: number;
+  /** Waiting, and its reader was made ready ahead: "Starting soon" (Wave 2). */
+  prestarted?: boolean;
+  /** Running with every part made: only putting the chapters together is left (Wave 2). */
+  finishing?: boolean;
+  /** A re-make or a part made again: the entry of the book it remakes; its row shows inside that one. */
+  remake_of?: string | null;
+  /** What a re-make makes again: the word and its new way ("" for Make this part again), and how many parts; or the
+   *  voice whose better recording the whole book is made again with (clip quality, Q8). */
+  remake?: { word: string; say: string; parts: number } | { voice: string } | null;
+  /** The last re-make or part made again that failed or was stopped, until one ends well (the book is as it was). */
+  /** A restart is finishing this book's re-make (left by a crash): the book is changing. */
+  finishing_remake?: boolean;
+  last_remake?: { state: "error" | "cancelled" | "unpaid" | "dropped"; word: string; voice?: string | null; keys: string[]; at: number } | null;
+}
+
+/** A part of a finished render to listen to: a name the name check heard otherwise, or a word the word check found
+ *  wrong after every retake. */
+export interface Place {
+  kind: "name" | "word";
+  key: string;
+  chapter: number;
+  minute: number;
+  before: string;
+  word: string;
+  after: string;
+  say: string;
+  heard: string | null;
+  book_word: string | null;
+  tries: number;
+  /** The part's sound was cleaned away: it can be made again, not heard. */
+  gone: boolean;
+  /** How many parts of the book read the word. */
+  parts?: number;
+  /** A name: what is saved for it as written (phonemes kept), its respelling to show (null: none), and the list it
+   *  is saved in (null: not saved). The sheet's box starts from these and saves back to that list. */
+  stored?: string;
+  stored_plain?: string | null;
+  from?: "yours" | "book" | null;
+}
+
+export interface Places {
+  places: Place[];
+  /** The owner's line per place (what was heard, the level, the tries); null for a guest. */
+  owner_details: string[] | null;
+}
+
+/** An automatic re-make of the parts that read a respelled word (Wave 2, Q3), as its strip shows it. */
+export interface Remake {
+  id: string;
+  word: string;
+  say: string;
+  before: string;
+  state: "soon" | "ask" | "waiting" | "running" | "done" | "cancelled" | "error";
+  /** The book the respelling was saved on, and the list it went to: Put back the old way saves there. */
+  book_id: string;
+  scope: "yours" | "book";
+  books: { title: string; parts: number; entry_id: string; book_id?: string }[];
+  /** When the settle ends (seconds since the epoch), and how long it is. */
+  due: number;
+  settle: number;
+  /** A paid reader's price, asked before it starts; null on a free one, or a paid one whose price can't be known. */
+  usd: number | null;
+  /** On a paid reader: it asks first, with its price or "can't be known". */
+  paid?: boolean;
+  /** Seconds of the settle left when the list was read (the browser's clock may differ from the server's). */
+  left?: number;
+  reader: string;
+  done: number;
+  total: number;
+  position: number | null;
+  /** It replaced a re-make of the same word that was running, whose parts were set aside. */
+  again: boolean;
+  set_aside: number;
+  /** Its renders' entries. */
+  entries: string[];
 }
 
 /** One event of a job's stream; the fields depend on `type`. */
@@ -313,6 +390,9 @@ export interface WordListen {
   chapter: number;
   fragment: number;
   score: number;
+  /** The render's entry and title, to open its places to listen to; null when the queue no longer keeps it. */
+  entry?: string | null;
+  title?: string | null;
 }
 
 /** A name from the book, with the way the person says it (empty: as written) and where that is kept. */
@@ -324,6 +404,60 @@ export interface WordItem {
   heard: boolean;
   /** Fragments a render made where the word may not sound as listed; absent when there are none. */
   listen?: WordListen[];
+  /** Picked by ear: the entry keeps how it sounds hidden; `say` is its respelling. */
+  tuned?: boolean;
+  /** How a word picked by ear sounds, never shown: the sheet plays it as saved. */
+  phonemes?: string;
+  /** Set by sound alone (phonemes typed in the file): `say` is empty, and the box says "(set by sound)". */
+  by_sound?: boolean;
+  /** A word picked by ear: its loud part, shown ("loud on fee") when a choice has the same respelling. */
+  loud?: string;
+}
+
+/** A sentence of the book that uses a word, named by an id the clip route takes. */
+export interface WordUse {
+  id: string;
+  chapter: number;
+  /** The sentence said before, when the one with the word is short. */
+  lead: string;
+  before: string;
+  word: string;
+  after: string;
+}
+
+export interface WordUses {
+  uses: WordUse[];
+  /** Every sentence that uses the word. */
+  total: number;
+  /** The sentence the choices play in: one whose form of the word the saved entry changes, or "say" (a short built
+   *  sentence, "Say it: <word>."). */
+  choose_in?: string;
+}
+
+/** A way to say a word, to choose by ear: its respelling, how it sounds (hidden) and a rhyme to read. */
+export interface SayChoice {
+  say: string;
+  phonemes: string;
+  hint: string;
+  /** The loud part as the respelling writes it: shown ("loud on rih") when another row has the same respelling. */
+  loud?: string;
+}
+
+/** One sound to choose for a syllable (`value` is hidden). */
+export interface SoundChoice {
+  say: string;
+  value: string;
+  as_in: string;
+}
+
+/** A way to say a word as syllables, for Fine-tune. */
+export interface SayChips {
+  syllables: { text: string; vowel: string; sounds: SoundChoice[] }[];
+  /** The loud syllable. */
+  stress: number;
+  say: string;
+  phonemes: string;
+  hint: string;
 }
 
 export interface WordList {
@@ -347,12 +481,20 @@ export interface ImportResult {
 
 export interface WordSaved extends WordItem {
   warnings: string[];
+  /** The re-make this save started (null: no finished book reads the word). */
+  remake?: Remake | null;
 }
 
 export interface ClipBody {
   book_id: string;
   word: string;
   say: string | null;
+  /** A sentence of the book (a WordUse id), said with the word as `say`. */
+  use?: string;
+  /** How a choice by ear sounds, sent with its respelling. */
+  phonemes?: string;
+  /** Asked before it is pressed: waits behind every pressed clip and any render. */
+  ahead?: boolean;
   engine: string;
   voice: string;
   /** A sentence with an expression tag (`with`) or without it, instead of a word. */
@@ -379,6 +521,8 @@ export interface ToneTag extends TonePlace {
   word: string;
   /** Whether the chosen reader acts on this tag; one that doesn't reads the sentence plain. */
   used_here: boolean;
+  /** The reader's own sound the tag becomes (CosyVoice 3: "laughter", "sigh", "breath"); null or absent otherwise. */
+  own_sound?: string | null;
 }
 
 export interface ToneList {
@@ -388,13 +532,55 @@ export interface ToneList {
   /** The book's text changed since its tags were made: they are not used, and can't be changed here. */
   stale: boolean;
   items: ToneTag[];
+  /** The book's owner: only they may ask the book's model for tags. Absent from an older server. */
+  person?: PersonRef;
+}
+
+/** The book's markup model, as its owner may ask it for a chapter's tags: its name, the price of one chapter (null:
+ *  not known), what is left of the person's allowance (null: the studio's owner, who has none) and why it can't run. */
+export interface ToneModel {
+  label: string;
+  usd: number | null;
+  left: number | null;
+  why: string | null;
+}
+
+/** The tags a reader acts on, as Add a tag offers them; `free`: it also takes a person's own words (Fish S2). */
+export interface TagVocabulary {
+  groups: { name: string; tags: string[] }[];
+  free: boolean;
+}
+
+/** A sentence that has the searched words, with each word's place in its paragraph (where a tag can go). */
+export interface TagLine {
+  b: number;
+  start: number;
+  text: string;
+  words: { at: number; word: string }[];
+}
+
+/** The model's run over a chapter: running, done, cancelled or error, with how many tags it suggested. */
+export interface ToneModelState {
+  state: string;
+  message: string;
+  stats?: { suggested?: number };
+  reason?: string;
 }
 
 export interface ClipState {
   clip_id: string;
-  state: "waiting" | "making" | "done" | "error" | "cancelled";
+  /** "skipped": a clip asked ahead that the studio didn't ask (clip_id is "" then) */
+  state: "waiting" | "making" | "done" | "error" | "cancelled" | "skipped";
   url?: string;
   cached?: boolean;
   wait?: { reason: "fragment" | "loading" | "other_reader" | "line"; seconds: number | null };
   error?: string;
+}
+
+/** A reader kept ready on the graphics card between jobs (the owner's Queue, Wave 2). */
+export interface KeptReader {
+  engine: string;
+  label: string;
+  /** Seconds until it frees itself. */
+  frees_in_s: number;
 }

@@ -129,10 +129,9 @@ A text file next to the book, [cyan]book.pronounce.txt[/] (or [cyan]pronounce.tx
   [cyan]Tolkien* = Tolkeen[/]               [cyan]*[/] keeps any ending: Tolkien's, Tolkiens
   [cyan]Kvothe = /K W OW1 TH/ | Quothe[/]   phonemes for the local engine | respelling for the online ones
 
-Stress: [cyan]+[/] before the stressed vowel ([cyan]Mir+andel[/]) or [cyan]'[/] right after it ([cyan]Mira'ndel[/]).
-Russian works the same way (and also takes one capital letter). Not an apostrophe after the syllable.
-Enter each form of a word yourself: stress can move between forms. Online engines ignore stress marks and
-phonemes. Check by ear: [cyan]folivox book.epub --preview 400 -c 1[/].
+Respell in lower case with hyphens between the syllables ([cyan]Mirandel = mir-an-del[/]), no stress marks.
+Enter each form of a word yourself: the sound can change between forms. Online engines ignore phonemes.
+Check by ear: [cyan]folivox book.epub --preview 400 -c 1[/].
 
   [cyan]folivox names book.epub[/]           list the names in the book (a start for the file)
   [cyan]folivox names book.epub --write[/]   add them to book.pronounce.txt

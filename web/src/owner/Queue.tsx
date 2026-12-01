@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { useApi } from "../api/client";
-import type { Entry } from "../api/types";
+import type { Entry, KeptReader } from "../api/types";
 import { copy } from "../copy";
 import { shortReader } from "../shell/readers";
 import { useMe } from "../shell/useMe";
@@ -26,6 +26,17 @@ export function Queue({ pollMs = 2000, undoMs = UNDO_MS }: { pollMs?: number; un
   usePoll(async () => {
     setEntries(await api.queue());
   }, pollMs);
+  /** The readers kept ready on the card (Wave 2, Q6): one line above the cards, with Free it now. */
+  const [kept, setKept] = useState<KeptReader[]>([]);
+  const [said, setSaid] = useState("");
+  usePoll(async () => {
+    setKept(await api.warm());
+  }, pollMs);
+  const free = () => act(async () => {
+    await api.freeWarm();
+    setKept([]);
+    setSaid(copy.queue.freed);
+  });
 
   async function act(work: () => Promise<void>) {
     setError(null);
@@ -56,6 +67,16 @@ export function Queue({ pollMs = 2000, undoMs = UNDO_MS }: { pollMs?: number; un
     <div className="mx-auto max-w-[1040px] px-4 pb-10">
       <h1 className="mb-5 mt-0 font-serif text-3xl font-medium">{copy.menu.queue}</h1>
       {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+      {kept.map((k) => {
+        const line = copy.queue.kept(k.label, Math.max(1, Math.ceil(k.frees_in_s / 60)));
+        return (
+          <div key={k.engine} data-kept="" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-card-elevated px-4 py-3 text-sm shadow-elevated">
+            <p className="m-0 min-w-0 flex-1"><strong>{k.label}</strong>{line.slice(k.label.length)}</p>
+            <button type="button" className={button.secondarySmall} onClick={() => void free()}>{copy.queue.free}</button>
+          </div>
+        );
+      })}
+      <p role="status" className="sr-only">{said}</p>
       {entries === null ? (
         <p>{copy.loading}</p>
       ) : entries.length === 0 ? (
@@ -137,11 +158,12 @@ function QueueRow({ entry: e, reader, mine, paid, act, undoMs, onCancel, onRemov
       </th>
       <td role="cell" className={more ? "order-last flex basis-full flex-wrap items-center gap-x-3 gap-y-2" : "flex"}>
         {gone ? <span className="text-sm text-muted-foreground">{copy.make.fileGone}</span>
-          : <span className={`${PILL} ${pillColours(e.state)}`}>{copy.queue.states[e.state]}</span>}
+          : <span className={`${PILL} ${pillColours(e.state)}`}>{e.state === "waiting" && e.prestarted ? copy.make.startingSoon : copy.queue.states[e.state]}</span>}
         {why !== null ? <div className="min-w-0 flex-1 text-sm"><Failure raw={why} owner /></div> : null}
         {e.state === "running" ? (
           <div className="min-w-40 flex-1">
             <Progress label={copy.make.making(null)} value={share(e.job?.done_chars, e.job?.total_chars) ?? undefined} />
+            {e.finishing ? <p className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">{copy.make.finishing}</p> : null}
           </div>
         ) : null}
       </td>

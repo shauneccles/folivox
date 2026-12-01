@@ -318,15 +318,19 @@ def _lexicon_opts(tmp_path, text, **kw):
     return RenderOptions(output=tmp_path / "b.m4b", pronounce=(lex,), **kw)
 
 
-def test_fish_reads_respellings_not_cosyvoice_markup(tmp_path):
+def test_fish_reads_phonemes_in_its_own_tag_not_cosyvoice_markup(tmp_path):
     from folivox.pipeline import chunk_options
     from folivox.text.chunk import finalize
 
     text = "Kvothe = /K W OW1 TH/ | Quothe\nMirandel = Mir+andel\n"
     fish = _lexicon_opts(tmp_path, text, tts="fish-s2")
     cosy = _lexicon_opts(tmp_path, text, tts="cosyvoice3")
-    assert finalize("Kvothe met Mirandel.", chunk_options(fish, None, "en"))[0] == "Quothe met Mirandel."
+    assert finalize("Kvothe met Mirandel.", chunk_options(fish, None, "en"))[0] == (
+        "<|phoneme_start|>K W OW1 TH<|phoneme_end|> met Mirandel.")
     assert finalize("Kvothe met Mirandel.", chunk_options(cosy, None, "en"))[0] == "[K][W][OW1][TH] met Mira'ndel."
+    # Fish Drama 3 isn't known to follow the tag: it gets the respelling
+    drama = _lexicon_opts(tmp_path, text, tts="fish-drama3")
+    assert finalize("Kvothe met Mirandel.", chunk_options(drama, None, "en"))[0] == "Quothe met Mirandel."
 
 
 def test_a_russian_respelling_on_fish_carries_no_stress_mark(tmp_path):
@@ -357,12 +361,38 @@ def test_a_phoneme_only_entry_on_fish_is_reported(tmp_path, monkeypatch):
         def warning(self, message):
             self.warnings.append(message)
 
-    opts = _lexicon_opts(tmp_path, "Kvothe = /K W OW1 TH/\n", tts="fish-s2")
-    book = Book(title="T", lang="en", sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Kvothe.")])])
+    # one word per tag: a phrase given as phonemes only can't be read
+    opts = _lexicon_opts(tmp_path, "Kvothe Arliden = /K W OW1 TH AA1 R L IH0 D AH0 N/\n", tts="fish-s2")
+    book = Book(title="T", lang="en",
+                sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Kvothe Arliden.")])])
     ev, j = Rec(), Journal(tmp_path / "j")
     plan(book, opts, j, "v", ev)
     j.close()
-    assert "Pronunciations: «Kvothe» is given as phonemes only; Fish engines read it as written" in ev.warnings
+    assert "Pronunciations: «Kvothe Arliden» is given as phonemes only; Fish engines read it as written" in ev.warnings
+
+
+def test_a_split_fragment_checks_text_without_the_fish_tag():
+    from folivox.pipeline import _PHONEMES
+
+    assert _PHONEMES.sub("", "Then <|phoneme_start|>HH IH0 F IY1<|phoneme_end|> came") == "Then  came"
+    assert _PHONEMES.sub("", "Then [HH][IH0] came") == "Then  came"
+
+
+def test_a_sentence_of_the_book_is_said_with_the_word_as_asked(tmp_path):
+    from folivox.pipeline import context_clip_text
+
+    lex = "Hephaestus = Hef-eye-stus\nAthena = /AH0 TH IY1 N AH0/ | uh-thee-nuh\n"
+    cosy = _lexicon_opts(tmp_path, lex, tts="cosyvoice3", stress="none")
+    fish = _lexicon_opts(tmp_path, lex, tts="fish-s2", stress="none")
+    passage = "Athena came to the forge. There Hephaestus's hammer rang."
+    tuned = "/HH IH0 F IY1 S T AH0 S/ | hih-fee-stuhs"
+    said = context_clip_text(passage, "Hephaestus", tuned, cosy, None, "en")
+    assert said.text == ("[AH0][TH][IY1][N][AH0] came to the forge. There [HH][IH0][F][IY1][S][T][AH0][S]'s "
+                         "hammer rang.")
+    assert said.source == "Uh-thee-nuh came to the forge. There Hih-fee-stuhs's hammer rang."  # the book's capitals
+    assert "<|phoneme_start|>HH IH0 F IY1 S T AH0 S<|phoneme_end|>'s" in context_clip_text(
+        passage, "Hephaestus", tuned, fish, None, "en").text
+    assert "There Hephaestus's" in context_clip_text(passage, "Hephaestus", None, cosy, None, "en").text
 
 
 def test_a_clip_reads_the_word_as_the_render_does(tmp_path):
@@ -418,3 +448,67 @@ def test_a_local_engine_joins_paragraphs_only_when_asked(tmp_path):
                                            "Nobody in the village slept again."]
         assert len(joined) == 1 and joined[0].text == "\n\n".join(c.text for c in apart)
         assert joined[0].pause_after == apart[-1].pause_after
+
+
+class _SeedEngine:
+    """Notes the seed of each part it is asked for; says nothing."""
+
+    sample_rate = 1000
+    local = True
+    parallel = 1
+    max_chars = 300
+
+    def __init__(self):
+        self.seeds = []
+
+    def prepare(self, text, voice, seed=0, **kw):
+        self.seeds.append(seed)
+        return None, 0.0
+
+    def finish(self, prepared, voice, speed=1.0):
+        return np.ones(100, np.float32), 0.0
+
+
+def test_a_part_made_again_starts_at_its_recorded_seed(tmp_path):
+    """Make this part again (Wave 2) records retake_<key>: the new take skips the seeds the earlier takes used."""
+    from folivox.pipeline import Events, RenderOptions, _seed, synthesize_pending
+
+    j = Journal(tmp_path)
+    j.set_plan([("Ch", _chunks(["Telemachus sat among the suitors.", "The swineherd answered him."]))], "v", "s")
+    first, second = j.chunks()
+    j.set_meta(**{f"retake_{second.key}": 3})
+    opts = RenderOptions.__new__(RenderOptions)
+    opts.__dict__.update(qa_threshold=0.2, max_takes=1, lang="en", speed=1.0)
+    engine = _SeedEngine()
+    synthesize_pending(j, engine, object(), None, opts, Events())
+    assert sorted(engine.seeds) == sorted([_seed(first.key, 0), _seed(second.key, 3)])
+    j.close()
+
+
+
+def test_a_remake_never_assembles_a_book_missing_a_part(tmp_path):
+    """Review C1: a re-make (``whole``) whose journal lacks a part fails before it writes anything or delivers a
+    chapter, where a first render skips the chapter with a warning."""
+    from folivox.book import Book
+    from folivox.pipeline import Events, RenderOptions, assemble
+
+    j = Journal(tmp_path / "work")
+    j.set_plan([("One", [Chunk(0, "Alice sat on the bank.", "Alice sat on the bank.", 0.3)]),
+                ("Two", [Chunk(0, "The Pigeon said nothing more.", "The Pigeon said nothing more.", 0.3)])], "v", "s")
+    first = j.chunks()[0]
+    j.record(Take(first.key, 1.0, 0.0, first.text, 1, 1.0))
+    j.audio_path(first.key).write_bytes(b"x")
+
+    class Outbox:
+        published: list = []
+
+        def publish(self, *a):
+            self.published.append(a)
+
+    out = tmp_path / "Alice.m4b"
+    opts = RenderOptions(output=out, whole=True)
+    with pytest.raises(RuntimeError, match="was not made"):
+        assemble(j, Book(title="Alice"), opts, 24000, Events(), Outbox())
+    assert not out.exists() and Outbox.published == []
+    assert not (tmp_path / "work" / "chapters").exists()
+    j.close()

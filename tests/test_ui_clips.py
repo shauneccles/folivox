@@ -119,6 +119,239 @@ def test_the_audio_is_not_ready_before_the_clip_is_done(clips, synth, monkeypatc
     synth.gate.set()
 
 
+def a_use(clips, bid, word="Zarathustra"):
+    from folivox.text.uses import uses
+
+    found, _ = uses(clips.app.state.ui.book(bid)["book"], word)
+    return found[0]
+
+
+def test_a_sentence_of_the_book_is_said_with_the_respelling_and_cached(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    use = a_use(clips, bid)
+    body = {"book_id": bid, "word": "Zarathustra", "say": "zar-uh-thoo-struh", "use": use.id, "engine": "cosyvoice3",
+            "voice": EN_VOICE}
+    r = ann.post("/api/v2/clips", json=body)
+    assert r.status_code == 200, r.text
+    assert synth.seen[-1][2] == use.text.replace("Zarathustra", "Zar-uh-thoo-struh")
+    assert ann.post("/api/v2/clips", json=body).json()["cached"] is True
+    assert row(ann, bid, "Zarathustra")["heard"] is False
+
+
+def test_a_sentence_id_that_does_not_name_a_sentence_with_the_word_is_refused(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    real = a_use(clips, bid).id
+    golgotha = a_use(clips, bid, "Golgotha").id
+    for word, use in (("Zarathustra", golgotha), ("Golgotha", real), ("Zarathustra", "c0.b0.999999"),
+                      ("Zarathustra", "c99.b0.0"), ("Zarathustra", "the whole book"), ("Zarathustra", 7)):
+        r = ann.post("/api/v2/clips", json={"book_id": bid, "word": word, "use": use, "engine": "cosyvoice3",
+                                             "voice": EN_VOICE})
+        assert r.status_code in (400, 404), (word, use, r.text)
+    assert synth.seen == []
+
+
+def test_with_no_sentence_to_play_in_the_word_is_said_in_a_short_one(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    r = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": "zar-uh-thoo-struh", "use": "say",
+                                         "engine": "cosyvoice3", "voice": EN_VOICE})
+    assert r.status_code == 200, r.text
+    assert synth.seen[-1][2] == "Say it: Zar-uh-thoo-struh."
+
+
+def test_a_word_set_by_sound_alone_plays_by_its_sound(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    r = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": None,
+                                         "phonemes": "Z AE2 R AH0 TH UW1 S T R AH0", "engine": "cosyvoice3",
+                                         "voice": EN_VOICE})
+    assert r.status_code == 200, r.text
+    assert synth.seen[-1][2].startswith("[Z][AE2][R]")
+
+
+def test_a_pick_by_ear_is_said_with_its_phonemes(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    r = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": "zar-uh-thoo-struh",
+                                         "phonemes": "Z AE2 R AH0 TH UW1 S T R AH0", "engine": "cosyvoice3",
+                                         "voice": EN_VOICE})
+    assert r.status_code == 200, r.text
+    assert synth.seen[-1][2].startswith("[Z][AE2][R][AH0][TH][UW1][S][T][R][AH0]")
+
+
+def test_clips_asked_ahead_leave_the_one_pressed_alone(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    synth.hold()
+    post(ann, bid, word="Lucifer")  # being made
+    assert synth.started.wait(5)
+    pressed = post(ann, bid, word="Golgotha").json()["clip_id"]  # waits behind it
+    early = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "use": a_use(clips, bid).id,
+                                             "ahead": True, "engine": "cosyvoice3", "voice": EN_VOICE}).json()
+    assert ann.get(f"/api/v2/clips/{pressed}").json()["state"] == "waiting"
+    synth.gate.set()
+    until(lambda: ann.get(f"/api/v2/clips/{early['clip_id']}").json()["state"] == "done")
+    assert ann.get(f"/api/v2/clips/{pressed}").json()["state"] == "done"
+
+
+def ahead(c, bid, use, say=None, word="Zarathustra"):
+    return c.post("/api/v2/clips", json={"book_id": bid, "word": word, "say": say, "use": use, "ahead": True,
+                                         "engine": "cosyvoice3", "voice": EN_VOICE})
+
+
+def test_a_clip_asked_ahead_is_answered_at_once(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    synth.hold()
+    began = time.monotonic()
+    r = ahead(ann, bid, a_use(clips, bid).id)
+    assert r.status_code == 202 and time.monotonic() - began < words_routes.INLINE_WAIT / 3  # no thread held for it
+    assert r.json()["state"] in ("waiting", "making")
+    synth.gate.set()
+    until(lambda: ann.get(f"/api/v2/clips/{r.json()['clip_id']}").json()["state"] == "done")
+
+
+def test_clips_asked_ahead_count_only_when_they_are_played(clips, synth, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(words_routes, "clock", lambda: now[0])
+    names = letters(60)
+    for who, say, mine, plays in (("Ann", None, names[:30], True), ("Bob", "zar-uh-thoo-struh", names[30:], False)):
+        g, _ = clips.guest(who)
+        bid = clips.book(g, text=lecture(MYSTERY))
+        cid = ahead(g, bid, a_use(clips, bid).id, say=say).json()["clip_id"]
+        until(lambda g=g, cid=cid: g.get(f"/api/v2/clips/{cid}").json()["state"] == "done")
+        for w in mine[:29]:
+            assert post(g, bid, w).status_code == 200
+        if plays:
+            for _ in range(2):  # played twice, counted once
+                assert g.get(f"/api/v2/clips/{cid}/audio").status_code == 200
+        assert post(g, bid, mine[29]).status_code == (429 if plays else 200), who
+
+
+def test_no_more_is_asked_ahead_than_a_sheets_batch_or_past_twenty_clips(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    use = a_use(clips, bid).id
+    synth.hold()
+    post(ann, bid, word="Lucifer")
+    assert synth.started.wait(5)
+    batch = [ahead(ann, bid, use, say=f"zar-uh-{s}") for s in ("thoo", "thoh", "thuh")]
+    assert all(r.status_code == 202 for r in batch)
+    r = ahead(ann, bid, use, say="zar-uh-thee")
+    assert r.status_code == 200 and r.json() == {"clip_id": "", "state": "skipped"}  # quietly, nothing made
+    synth.gate.set()
+    for r in batch:
+        until(lambda r=r: ann.get(f"/api/v2/clips/{r.json()['clip_id']}").json()["state"] == "done")
+    for w in letters(19):
+        assert post(ann, bid, w).status_code == 200  # 20 used with Lucifer
+    seen = len(synth.seen)
+    assert ahead(ann, bid, use, say="zar-uh-thay").json() == {"clip_id": "", "state": "skipped"}
+    assert len(synth.seen) == seen and post(ann, bid, "Zedzz").status_code == 200  # pressed clips keep their room
+
+
+def say_of(i):
+    return f"zar-uh-t{letters(60)[i][3:].lower()}"
+
+
+def test_clips_asked_ahead_and_never_played_stop_at_twenty(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "clock", lambda: 1000.0)
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    use = a_use(clips, bid).id
+    asked = []
+    for i in range(30):  # each made and waited for, never played
+        r = ahead(ann, bid, use, say=say_of(i)).json()
+        asked.append(r["state"])
+        if r["clip_id"]:
+            until(lambda cid=r["clip_id"]: ann.get(f"/api/v2/clips/{cid}").json()["state"] == "done")
+    assert asked.index("skipped") == words_routes.AHEAD_STOP and set(asked[words_routes.AHEAD_STOP:]) == {"skipped"}
+    assert len(synth.seen) == words_routes.AHEAD_STOP
+
+
+def test_a_clip_asked_ahead_and_played_from_the_cache_counts(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "clock", lambda: 1000.0)
+    ann, _ = clips.guest()
+    bob, _ = clips.guest("Bob")
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    use = a_use(clips, bid).id
+    refused = None
+    for i in range(40):  # ask ahead, let it be made, press the same sentence (a cache hit) and play that
+        r = ahead(ann, bid, use, say=say_of(i)).json()
+        if r["clip_id"]:
+            until(lambda cid=r["clip_id"]: ann.get(f"/api/v2/clips/{cid}").json()["state"] == "done")
+        p = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": say_of(i), "use": use,
+                                             "engine": "cosyvoice3", "voice": EN_VOICE})
+        if p.status_code == 429:
+            refused = i
+            break
+        assert ann.get(p.json()["url"]).status_code == 200
+    assert refused == words_routes.RATE  # the 31st press
+    # someone else's clip, cached, played by Bob: Bob never asked for it to be made, so it never counts for him
+    bid_b = clips.book(bob, text=lecture(MYSTERY))
+    for i in range(words_routes.RATE):
+        p = bob.post("/api/v2/clips", json={"book_id": bid_b, "word": "Zarathustra", "say": say_of(i),
+                                             "use": a_use(clips, bid_b).id, "engine": "cosyvoice3", "voice": EN_VOICE})
+        assert p.status_code == 200 and p.json()["cached"] is True
+        assert bob.get(p.json()["url"]).status_code == 200
+    assert post(bob, bid_b, "Zedzz").status_code == 200
+
+
+def test_a_clip_asked_ahead_counts_toward_twenty_while_it_is_made(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "clock", lambda: 1000.0)
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    use = a_use(clips, bid).id
+    for w in letters(words_routes.AHEAD_STOP - 1):
+        assert post(ann, bid, w).status_code == 200
+    synth.hold()
+    first = ahead(ann, bid, use, say="zar-uh-thoo")
+    assert first.status_code == 202 and synth.started.wait(5)
+    assert ahead(ann, bid, use, say="zar-uh-thoh").json()["state"] == "skipped"  # filed when asked, not when made
+    synth.gate.set()
+
+
+def test_a_clip_asked_ahead_that_joins_a_pressed_one_counts_once(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "clock", lambda: 1000.0)
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    use = a_use(clips, bid).id
+    synth.hold()
+    pressed = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": "zar-uh-thoo", "use": use,
+                                               "engine": "cosyvoice3", "voice": EN_VOICE}).json()
+    assert synth.started.wait(5)
+    joined = ahead(ann, bid, use, say="zar-uh-thoo").json()  # the sheet reopened while its press is made
+    assert joined["clip_id"] == pressed["clip_id"]
+    synth.gate.set()
+    until(lambda: ann.get(f"/api/v2/clips/{pressed['clip_id']}").json()["state"] == "done")
+    assert ann.get(f"/api/v2/clips/{pressed['clip_id']}/audio").status_code == 200
+    names = letters(words_routes.RATE)
+    for w in names[:words_routes.RATE - 1]:  # the press counted once, at its start
+        assert post(ann, bid, w).status_code == 200, w
+    assert post(ann, bid, names[-1]).status_code == 429
+
+
+def test_a_press_on_a_sentence_asked_ahead_joins_it(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    use = a_use(clips, bid).id
+    synth.hold()
+    early = ahead(ann, bid, use).json()
+    assert synth.started.wait(5)
+    pressed = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": None, "use": use,
+                                               "engine": "cosyvoice3", "voice": EN_VOICE})
+    assert pressed.json()["clip_id"] == early["clip_id"]
+    synth.gate.set()
+    until(lambda: ann.get(f"/api/v2/clips/{early['clip_id']}").json()["state"] == "done")
+    assert len(synth.seen) == 1
+
+
 CLIP_ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/audio")]  # for the 404 matrix of test_ui_v2_routes
 
 
@@ -143,9 +376,12 @@ def test_thirty_clips_in_ten_minutes_then_429(clips, monkeypatch):
     for w in names[:30]:
         assert post(ann, bid, w).status_code == 200
     r = post(ann, bid, names[30])
-    assert r.status_code == 429 and r.json() == {"error": words_routes.TOO_MANY} and r.headers["retry-after"] == "600"
+    assert r.status_code == 429 and r.headers["retry-after"] == "600"
+    assert r.json() == {"error": "That's a lot of clips. Try again in 10 minutes."}  # the real wait
     now[0] += 100
-    assert post(ann, bid, names[30]).headers["retry-after"] == "500"
+    r = post(ann, bid, names[30])
+    assert r.headers["retry-after"] == "500" and r.json()["error"] == words_routes.too_many(500)
+    assert words_routes.too_many(500).endswith("in 9 minutes.") and words_routes.too_many(40).endswith("in a minute.")
     again = post(ann, bid, names[0])  # a clip already made costs nothing and is not counted
     assert again.status_code == 200 and again.json()["cached"] is True
     now[0] += 501
@@ -162,7 +398,7 @@ def test_paid_clips_count_towards_the_thirty_too(clips):
     for n in names[:30]:
         assert post(ann, bid, n, engine="openai", voice="alloy").status_code == 200
     r = post(ann, bid, names[30], engine="openai", voice="alloy")
-    assert r.status_code == 429 and r.json() == {"error": words_routes.TOO_MANY}
+    assert r.status_code == 429 and r.json() == {"error": words_routes.too_many(int(r.headers["retry-after"]))}
     assert clips.ui.ledger.open_reservations() == []  # nothing was held for the refused clip
     assert post(ann, bid, names[0], engine="openai", voice="alloy").json()["cached"] is True
 

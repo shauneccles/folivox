@@ -322,6 +322,7 @@ def run(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True, re
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     app.state.watchdog.start()
     app.state.batch_sweeper.start()  # in the background: the studio does not wait for it
+    app.state.ui.remakes.start()  # the automatic re-make's settle (Wave 2)
     app.state.ui.queue.start()  # the restored waiting entries run once the manager is free
     try:
         server.run()

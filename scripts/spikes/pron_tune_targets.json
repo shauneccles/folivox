@@ -1,0 +1,81 @@
+{
+ "note": "Pronunciation in context spike (2026-12-01): 15 public-domain names (mythology, classics, places) with the target reading the simulated listener wants, as IPA syllables (dots, a stress mark), and a carrier sentence written for the spike. Targets follow common English dictionary readings.",
+ "carrier": "Then {} came in.",
+ "names": [
+  {
+   "word": "Persephone",
+   "target": "pɚ.ˈsɛ.fə.ni",
+   "kind": "myth"
+  },
+  {
+   "word": "Hephaestus",
+   "target": "hɪ.ˈfiː.stəs",
+   "kind": "myth"
+  },
+  {
+   "word": "Tiresias",
+   "target": "taɪ.ˈɹiː.siː.əs",
+   "kind": "myth"
+  },
+  {
+   "word": "Clytemnestra",
+   "target": "klaɪ.təm.ˈnɛs.tɹə",
+   "kind": "myth"
+  },
+  {
+   "word": "Iphigenia",
+   "target": "ɪ.fɪ.dʒɪ.ˈnaɪ.ə",
+   "kind": "myth"
+  },
+  {
+   "word": "Eurydice",
+   "target": "jʊ.ˈɹɪ.dɪ.siː",
+   "kind": "myth"
+  },
+  {
+   "word": "Ganymede",
+   "target": "ˈɡæ.nɪ.miːd",
+   "kind": "myth"
+  },
+  {
+   "word": "Ahriman",
+   "target": "ˈɑː.ɹɪ.mən",
+   "kind": "myth"
+  },
+  {
+   "word": "Thucydides",
+   "target": "θuː.ˈsɪ.dɪ.diːz",
+   "kind": "classical"
+  },
+  {
+   "word": "Aeschylus",
+   "target": "ˈɛs.kɪ.ləs",
+   "kind": "classical"
+  },
+  {
+   "word": "Xerxes",
+   "target": "ˈzɜːk.siːz",
+   "kind": "classical"
+  },
+  {
+   "word": "Cuchulain",
+   "target": "kuː.ˈhʌ.lɪn",
+   "kind": "myth"
+  },
+  {
+   "word": "Taliesin",
+   "target": "tæl.ˈjɛ.sɪn",
+   "kind": "myth"
+  },
+  {
+   "word": "Leicester",
+   "target": "ˈlɛs.tɚ",
+   "kind": "place"
+  },
+  {
+   "word": "Worcester",
+   "target": "ˈwʊs.tɚ",
+   "kind": "place"
+  }
+ ]
+}

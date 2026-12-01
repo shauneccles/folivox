@@ -2,13 +2,17 @@ import { useEffect, useRef, useState, type Ref, type RefObject } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { ApiFailure, Blocked, useApi, useEnded } from "../api/client";
-import type { Entry } from "../api/types";
+import type { Entry, Remake } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { Failure } from "../shell/Failure";
 import { useTabTitle } from "../shell/useTabTitle";
 import { Progress } from "../shell/Progress";
 import { PILL, pillColours, share } from "../shell/status";
+import { ListenSheet } from "./ListenSheet";
+import { EAR_SMALL } from "./Marked";
+import { RemakeStrip } from "./RemakeStrip";
+import { remakeStore, useRemakeActions, useRemakes } from "./useRemakes";
 
 /** How long a removed audiobook waits, with Undo, before the removal is sent. */
 export const UNDO_MS = 6000;
@@ -62,7 +66,9 @@ function announcement(was: string, entry: Entry): string | null {
 /** The person's audiobooks: live ones first, then the newest. Each row has at most two controls and a More menu:
  *  Cancel while it can; Download once made; Try again once failed or stopped; Remove from More, with Undo. */
 export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain, paid, owner, undoMs = UNDO_MS }: Props) {
-  const books = libraryOrder(entries.filter((e) => e.kind === "render"));
+  // a re-make (or a part made again) shows inside its book's row, never as a row of its own
+  const books = libraryOrder(entries.filter((e) => e.kind === "render" && !e.remake_of));
+  const { items: remakes } = useRemakes();
   const before = useRef(new Map<string, string>());
   const [said, setSaid] = useState("");
   // one polite line for the latest change seen since this page opened; the first list and progress say nothing
@@ -84,7 +90,8 @@ export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain,
         <ul className="m-0 grid list-none gap-2.5 p-0">
           {books.map((e) => (
             <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} onAgain={onAgain} paid={paid} owner={owner}
-              undoMs={undoMs} focus={focus} />
+              undoMs={undoMs} focus={focus} child={entries.find((c) => c.remake_of === e.id && LIVE.has(c.state)) ?? null}
+              remakes={remakes.filter((r) => r.books.some((b) => b.entry_id === e.id))} />
           ))}
         </ul>
       )}
@@ -92,9 +99,13 @@ export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain,
   );
 }
 
-function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, focus }: {
+function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, focus, child = null, remakes = [] }: {
   entry: Entry; onEntry: (entry: Entry) => void; onRemoved: (entryId: string) => void; onAgain: (entry: Entry) => void;
   paid: (engine: string) => boolean; owner: boolean; undoMs: number; focus: RowFocus | null;
+  /** Its live re-make (or part made again): the row says "Re-making", keeps Download and offers Cancel re-making. */
+  child?: Entry | null;
+  /** The automatic re-makes that touch this book, for the review sheet's footer. */
+  remakes?: Remake[];
 }) {
   const api = useApi();
   const ended = useEnded();
@@ -110,6 +121,64 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   const live = LIVE.has(entry.state);
   const gone = entry.state === "done" && !!entry.missing;
   const asked = focus?.id === entry.id ? focus.n : 0;
+  const places = entry.listen ?? 0;
+  const [listening, setListening] = useState(false);
+  const remaking = entry.state === "done" && child !== null;
+  const strip = remakes.find((r) => child !== null && r.entries.includes(child.id)) ?? remakes.at(-1) ?? null;
+  const childMade = child ? share(child.job?.done_chars, child.job?.total_chars) : null;
+  const what = child?.remake ?? null;
+  const remakeLine = !remaking || !what ? null
+    // the whole book again with a voice's better recording: its place in line, then how far it is
+    : !("word" in what) ? (child!.state === "waiting" ? child!.status ?? copy.make.waiting : copy.make.making(childMade))
+    : what.word === "" ? copy.listen.remaking(Math.floor(((childMade ?? 0) / 100) * what.parts), what.parts)
+    : child!.state === "waiting" ? copy.remake.waiting(what.word, what.parts)
+    : copy.remake.running(what.word, what.say, strip && strip.entries.includes(child!.id) ? strip.done : 0, what.parts);
+  // the re-make's status line on the row when no render of it is live: settling, asking a paid reader, done, stopped
+  // or failed. Its own Undo only; its other choices are in the row's More (owner ruling, 2026-12-02)
+  // a re-make waiting with no render of this book is held behind another change of the book (re-review N2)
+  const rowStrip = !remaking && strip && strip.state !== "running" ? strip : null;
+  const last = entry.state === "done" && !remaking ? entry.last_remake ?? null : null;
+  /** Try again on a paid reader: its price, asked before it is spent (re-review m1). */
+  const [retry, setRetry] = useState<{ usd: number | null; reader: string } | null>(null);
+  const lastLine = !last ? null
+    : retry ? (retry.usd ? copy.listen.againPaid(retry.usd, retry.reader) : copy.listen.againPaidUnknown(retry.reader))
+    : last.voice ? copy.listen.failedVoice
+    : last.state === "dropped" ? (last.word ? copy.listen.droppedRemake(last.word) : copy.listen.droppedRetake)
+    : last.word ? copy.listen.failedRemake(last.word)
+    : last.state === "unpaid" ? copy.listen.unpaidRetake
+    : last.state === "cancelled" ? copy.listen.stoppedRetake : copy.listen.failedRetake;
+  const remakeActions = useRemakeActions();
+  const choices: { label: string; run: () => Promise<unknown> }[] = [];
+  if (rowStrip?.state === "ask") {
+    choices.push({ label: rowStrip.usd != null ? copy.remake.confirm(rowStrip.usd) : copy.remake.confirmUnknown, run: () => remakeActions.confirm(rowStrip.id) });
+    choices.push({ label: copy.remake.notNow, run: () => remakeActions.cancel(rowStrip.id) });
+  } else if (rowStrip?.state === "error" || rowStrip?.state === "cancelled") {
+    choices.push({ label: copy.remake.tryAgain, run: () => remakeActions.confirm(rowStrip.id) });
+  } else if (rowStrip?.state === "waiting") {
+    choices.push({ label: copy.remake.cancel, run: () => remakeActions.cancel(rowStrip.id) });
+  } else if (rowStrip?.state === "done") {
+    choices.push({ label: copy.remake.putBack, run: async () => {
+      remakeActions.add((await api.putWord(rowStrip.book_id, rowStrip.word, rowStrip.before, rowStrip.scope)).remake);
+    } });
+  }
+  if (last && !last.word && !last.voice && last.keys.length && !rowStrip) {
+    if (retry) {
+      choices.push({ label: copy.listen.againConfirm(retry.usd), run: async () => {
+        setRetry(null);
+        onEntry(await api.retake(entry.id, last.keys, true));
+      } });
+      choices.push({ label: copy.listen.notNow, run: async () => setRetry(null) });
+    } else {
+      choices.push({ label: copy.remake.tryAgain, run: async () => {
+        try {
+          onEntry(await api.retake(entry.id, last.keys));
+        } catch (e) {
+          if (!(e instanceof Blocked && e.problems.some((p) => p.code === "confirm_cost"))) throw e;
+          setRetry({ usd: typeof e.detail.usd === "number" ? e.detail.usd : null, reader: String(e.detail.reader ?? "") });
+        }
+      } });
+    }
+  }
 
   useEffect(() => {
     if (asked === 0) return;
@@ -150,8 +219,10 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   const made = progress ?? share(entry.job?.done_chars, entry.job?.total_chars);
   const position = layout && chapter !== null ? layout.findIndex((i) => i + 1 === chapter) + 1 : 0;
   useTabTitle(running ? copy.make.tabTitle(made, entry.label) : null);
+  const soon = entry.state === "waiting" && !!entry.prestarted;
   const status =
-    entry.state === "waiting" ? entry.status ?? copy.make.waiting
+    soon ? copy.make.startingSoon
+    : entry.state === "waiting" ? entry.status ?? copy.make.waiting
     : entry.state === "running" ? copy.make.making(made)
     : entry.state === "done" ? copy.make.ready
     : entry.state === "cancelled" ? copy.make.stopped
@@ -166,15 +237,27 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
             <div className="flex min-w-0 flex-1 flex-col">
               <strong className="font-serif text-base font-medium">{entry.label}</strong>
               <small className="text-[0.8125rem] text-muted-foreground">{copy.make.madeAt(entry.created)}</small>
+              {remakeLine ? <small className="mt-1 text-[0.8125rem] text-muted-foreground">{remakeLine}</small> : null}
+              {soon ? <small className="mt-1 text-[0.8125rem] text-muted-foreground">{copy.make.gettingReady}</small> : null}
+              {entry.state === "done" && !gone && places > 0 && !remaking ? (
+                <small className="mt-1 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">{EAR_SMALL}{copy.listen.rowLine(places)}</small>
+              ) : null}
             </div>
-            {gone ? null : <span className={`mt-px ${PILL} ${pillColours(entry.state)}`}>{status}</span>}
+            {gone ? null : remaking ? (
+              <span className={`mt-px ${PILL} ${pillColours("running")}`}>{child!.state === "waiting" && child!.position ? copy.remake.pillLine(child!.position) : copy.remake.pill}</span>
+            ) : <span className={`mt-px ${PILL} ${pillColours(entry.state)}`}>{status}</span>}
           </div>
           {live ? (
             <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2.5">
               {running ? (
                 <div className="min-w-40 flex-1">
                   <Progress label={copy.make.making(null)} value={made ?? undefined} />
-                  {position > 0 ? <p className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">{copy.make.chapterOf(position, layout!.length)}</p> : null}
+                  {entry.finishing || position > 0 || places > 0 ? (
+                    <p data-progress-line="" className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">
+                      {[entry.finishing ? copy.make.finishing : position > 0 ? copy.make.chapterOf(position, layout!.length) : null,
+                        places > 0 ? copy.listen.soFar(places) : null].filter(Boolean).join(" · ")}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
               <button type="button" aria-label={copy.make.cancel(entry.label)} className={button.secondarySmall}
@@ -204,9 +287,22 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
                   ) : (
                     <TryAgain entry={entry} label={entry.label} paid={paid} act={act} onAgain={onAgain} onRemoved={onRemoved} />
                   )}
+                  {remaking ? (
+                    <button type="button" aria-label={copy.remake.cancel} className={button.secondarySmall}
+                      onClick={() => act(async () => onEntry(await api.cancelJob(child!.id)))}>
+                      {copy.remake.cancel}
+                    </button>
+                  ) : entry.state === "done" && places > 0 ? (
+                    <button type="button" className={button.secondarySmall} onClick={() => setListening(true)}>
+                      {EAR_SMALL}{copy.listen.rowButton(places)}
+                    </button>
+                  ) : null}
                   <Menu>
                     <MenuTrigger className={button.quiet} aria-label={copy.make.moreFor(entry.label)}>{copy.make.moreText}</MenuTrigger>
                     <MenuContent align="end">
+                      {choices.map((c) => (
+                        <MenuItem key={c.label} value={c.label} onSelect={() => void act(async () => { await c.run(); })}>{c.label}</MenuItem>
+                      ))}
                       <MenuItem value="remove" onSelect={remove}>{copy.make.removeText}</MenuItem>
                     </MenuContent>
                   </Menu>
@@ -221,6 +317,14 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
             </>
           ) : null}
           {error ? <p role="alert" className="mb-0 mt-2 text-destructive">{error}</p> : null}
+          {rowStrip ? <div className="mt-2.5"><RemakeStrip item={rowStrip} compact /></div> : null}
+          {entry.finishing_remake ? <p role="status" className="mb-0 mt-2.5 text-sm text-muted-foreground">{copy.remake.finishing}</p> : null}
+          {lastLine && !rowStrip ? <p className="mb-0 mt-2.5 text-sm text-muted-foreground">{lastLine}</p> : null}
+          {/* kept while open: the last Sounds right leaves "Nothing left to listen to" on screen (review I8) */}
+          {places > 0 || listening ? (
+            <ListenSheet entry={entry} open={listening} onOpenChange={setListening} onSaved={(s) => remakeStore.add(s.remake)}
+              footer={strip ? <RemakeStrip item={strip} /> : undefined} />
+          ) : null}
         </>
       )}
     </li>

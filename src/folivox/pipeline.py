@@ -100,6 +100,11 @@ class RenderOptions:
     keep_voice: bool = False  # keep a voice made in the provider account (and list it for other books)
     tts_voice_name: str = ""  # the name a kept voice is listed under
     outbox: bool = True  # False: chapters are not written for delivery (see folivox.outbox), whatever the setting
+    outbox_stem: str = ""  # the outbox folder's name when the output is written elsewhere first (a re-make)
+    outbox_staging: Path | None = None  # chapters written here, not the outbox, until the book is this (a re-make)
+    # A re-make (Wave 2): every chapter whole or nothing is written, and chapters for delivery only at the end, so a
+    # stopped or short re-make never changes the book that was made
+    whole: bool = False
 
     def resolved_work_dir(self) -> Path:
         if self.work_dir:
@@ -245,6 +250,11 @@ def engine_languages(name: str, engine=None) -> frozenset[str] | None:
     return frozenset(langs) or None
 
 
+# engines measured to follow Fish's <|phoneme_start|> tag (the 2026-12-01 spike, the 2026-12-02 check); Fish Drama 3
+# gets the respelling until a check shows it follows the tag
+PHONEME_TAG_ENGINES = frozenset({"fish-s2"})
+
+
 def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOptions:
     """How the text is cut and read for this engine. `engine` is None for a local reader. Emits nothing."""
     cloud = engine is not None and not engine.local
@@ -260,7 +270,8 @@ def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOp
     copts = ChunkOptions(max_chars=max_chars, min_chars=min(opts.chunk.min_chars, max_chars), stress=stress,
                          lang=opts.lang or book_lang or "ru", pauses=opts.chunk.pauses,
                          speak_headings=opts.chunk.speak_headings,
-                         local_engine=not cloud and not is_fish(opts.tts), mixed=opts.chunk.mixed,
+                         local_engine=not cloud and not is_fish(opts.tts), phoneme_tags=opts.tts in PHONEME_TAG_ENGINES,
+                         mixed=opts.chunk.mixed,
                          join_paragraphs=(cloud and max_chars > 300) or (not cloud and opts.join_paragraphs),
                          speaks=engine_languages(opts.tts, engine))
     if opts.pronounce:
@@ -301,7 +312,7 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
     if copts.lexicon is not None:
         for w in copts.lexicon.warnings:
             events.warning(f"Pronunciations: {w}")
-        for w in copts.lexicon.unusable_here(copts.local_engine):
+        for w in copts.lexicon.unusable_here(copts.local_engine, copts.phoneme_tags):
             if is_fish(opts.tts):
                 events.warning(f"Pronunciations: «{w}» is given as phonemes only; Fish engines read it as written")
             else:
@@ -346,6 +357,17 @@ def clip_text(word: str, say: str | None, opts: RenderOptions, engine, book_lang
     copts = chunk_options(opts, engine, book_lang)
     copts.lexicon = (copts.lexicon or Lexicon()).with_entry(word, say)
     chunks = plan_chapter(Chapter("", [Block(BlockKind.PARAGRAPH, word.rstrip(".") + ".")]), copts)
+    return ClipText(" ".join(c.text for c in chunks), " ".join(c.source for c in chunks),
+                    chunks[0].lang if chunks else "")
+
+
+def context_clip_text(passage: str, word: str, say: str | None, opts: RenderOptions, engine,
+                      book_lang: str) -> ClipText:
+    """What the engine is given to say a passage of the book with `word` said as `say` (a lexicon value; None:
+    as written): the render's own text path, so the book's other entries apply too and Fish gets its phoneme tag."""
+    copts = chunk_options(opts, engine, book_lang)
+    copts.lexicon = (copts.lexicon or Lexicon()).with_entry(word, say)
+    chunks = plan_chapter(Chapter("", [Block(BlockKind.PARAGRAPH, passage)]), copts)
     return ClipText(" ".join(c.text for c in chunks), " ".join(c.source for c in chunks),
                     chunks[0].lang if chunks else "")
 
@@ -398,6 +420,15 @@ def _language_name(code: str) -> str:
 
 def _seed(key: str, attempt: int) -> int:
     return zlib.crc32(key.encode()) + attempt * 7919
+
+
+def retake_base(journal: Journal, key: str) -> int:
+    """The first attempt of a part someone asked to make again (Wave 2's Make this part again): the seeds its earlier
+    takes used are skipped, so the new take is not the old one again. 0 for any other part."""
+    try:
+        return int(journal.meta(f"retake_{key}", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _prose_start(chunks) -> int:
@@ -483,12 +514,14 @@ def _mostly_foreign(source: str, lang: str) -> bool:
     return sum("a" <= c.lower() <= "z" for c in letters) / len(letters) >= FOREIGN_SHARE
 
 
-_PHONEMES = re.compile(r"(?:\[[A-Z]{1,2}[0-2]?\])+")  # custom-pronunciation markup, not text to compare with
+# custom-pronunciation markup (CosyVoice 3's and Fish S2's), not text to compare with
+_PHONEMES = re.compile(r"(?:\[[A-Z]{1,2}[0-2]?\])+|<\|phoneme_start\|>[^<]*<\|phoneme_end\|>")
 SPLIT_PAUSE = 0.25  # seconds between the halves of a fragment split after failed takes
 
 
 def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: str, depth: int = 0,
-               events: Events | None = None, voice=None, fragment_lang: str = "", kept: dict | None = None):
+               events: Events | None = None, voice=None, fragment_lang: str = "", kept: dict | None = None,
+               first: int = 0):
     """Synthesise ``text`` up to ``opts.max_takes`` times, keep the best take by QA score.
 
     If every take fails QA and the fragment has several sentences, split it in two at a
@@ -526,7 +559,7 @@ def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: 
         if fragment_lang:
             extra["lang"] = fragment_lang
         with timing.stage("synth"):
-            syn = prefetch.synthesize(key, text, _seed(key, attempt), speed=opts.speed, **extra)
+            syn = prefetch.synthesize(key, text, _seed(key, first + attempt), speed=opts.speed, **extra)
         with timing.stage("post"):
             audio = postprocess(syn.audio, syn.sample_rate)
         dur = len(audio) / syn.sample_rate
@@ -581,7 +614,7 @@ def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: 
     # a half's check text is rebuilt from the model input: expression tags and the phoneme markup of custom
     # pronunciations are dropped
     results = [_best_take(prefetch, asr, opts, f"{key}/{i}", h, _PHONEMES.sub("", strip_marks(without_tags(h))),
-                          depth + 1, events, voice, fragment_lang)
+                          depth + 1, events, voice, fragment_lang, first=first)
                for i, h in enumerate(halves)]
     sr = prefetch.engine.sample_rate
     audio = np.concatenate([results[0][1], np.zeros(int(sr * SPLIT_PAUSE), np.float32), results[1][1]])
@@ -702,6 +735,7 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
     from folivox.tts.cloud import CostCapReached as CapHit
 
     prefetch = Prefetcher(engine, voice)
+    firsts = {c.key: retake_base(journal, c.key) for c in todo}
     try:
         clock = time.time()
         for pos, chunk in enumerate(todo):
@@ -709,14 +743,15 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
                 raise Cancelled
             _check_cap(engine, len(chunk.text))
             for nxt in todo[pos: pos + 1 + max(getattr(engine, "lookahead", LOOKAHEAD), engine.parallel)]:
-                prefetch.submit(nxt.key, nxt.text, _seed(nxt.key, 0), (voices or {}).get(nxt.speaker), nxt.lang)
+                prefetch.submit(nxt.key, nxt.text, _seed(nxt.key, firsts.get(nxt.key, 0)),
+                                (voices or {}).get(nxt.speaker), nxt.lang)
             events.chunk_started(chunk)
             tm = timing.current()
             before = (tm.total("synth") + tm.total("post"), tm.total("qa")) if tm is not None else None
             kept: dict = {}
             sc, audio, hyp, attempts = _best_take(prefetch, asr, opts, chunk.key, chunk.text, chunk.source,
                                                   events=events, voice=(voices or {}).get(chunk.speaker),
-                                                  fragment_lang=chunk.lang, kept=kept)
+                                                  fragment_lang=chunk.lang, kept=kept, first=firsts.get(chunk.key, 0))
             sr = engine.sample_rate
             if not len(audio):
                 # an empty take (the model or the trimmer left nothing) would be written as a 0-byte file that
@@ -957,6 +992,10 @@ def book_cover(book: Book, opts: RenderOptions) -> bytes | None:
 
 def assemble(journal: Journal, book: Book, opts: RenderOptions, sample_rate: int, events: Events,
              outbox=None) -> Path:
+    if opts.whole:  # a re-make: a book missing a part is never written
+        for ci, title in journal.chapters():
+            if any(not journal.is_done(c.key) for c in journal.chunks(ci)):
+                raise RuntimeError(f"A part of “{title}” was not made, so the book was left as it was")
     built: list[ChapterAudio] = []
     published: set[int] = set()
     for ci, title in journal.chapters():
@@ -1362,7 +1401,7 @@ def _render(book: Book, opts: RenderOptions, events: Events) -> Path:
                 if chapter is not None:  # a chapter with no fragments makes no audio
                     outbox.publish(ci, *chapter)
 
-            finisher = _Finisher(chapter_done, relay) if outbox is not None else None
+            finisher = _Finisher(chapter_done, relay) if outbox is not None and not opts.whole else None
             try:
                 synthesize_pending(journal, engine, voice, asr, opts, events, voices,
                                    finisher.submit if finisher is not None else None)

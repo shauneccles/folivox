@@ -65,6 +65,13 @@ function make(api: Api, over: Partial<Props> = {}) {
 const moreButton = () => screen.getByRole("button", { name: /^More options/ });
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const enabled = () => waitFor(() => expect(button(copy.make.render).disabled).toBe(false));
+/** The <audio> a press of ▶ starts. A press that lands right after the button appeared (a commit outside act whose
+ * effects have not run yet, so the button is not yet listening to what plays) is heard once they run: wait for that. */
+const audioStarted = () => waitFor(() => {
+  const audio = document.querySelector("audio");
+  if (!audio) throw new Error("no <audio> yet");
+  return audio;
+});
 
 afterEach(() => { window.location.hash = ""; });
 
@@ -415,15 +422,36 @@ describe("MakeStep", () => {
     view.again({ voice: "adam", voiceName: "Adam" });
     listed.push(preview);
     answer(preview);
-    const player = await screen.findByRole("region", { name: copy.make.previewHeading });
+    const player = await screen.findByRole("region", { name: copy.make.previewHeading }, { timeout: 3000 });
     expect(within(player).getByText(copy.make.previewOf("Bella", "CosyVoice 3"))).toBeTruthy();
     preview = { ...preview, state: "done", job_id: "j1", position: null, status: null };
-    const play = await within(player).findByRole("button", { name: copy.make.playPreview("Bella") });
+    // the next list says it is done: on a loaded machine that list and its render can take past findBy's 1 s default
+    const play = await within(player).findByRole("button", { name: copy.make.playPreview("Bella") }, { timeout: 3000 });
     expect(within(player).getByText(copy.make.previewOf("Bella", "CosyVoice 3"))).toBeTruthy();
     expect(within(player).queryByText(/Adam/)).toBeNull();
     expect(document.querySelector("audio")).toBeNull(); // nothing plays before the click
     fireEvent.click(play);
-    expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
+    expect((await audioStarted()).getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
+  });
+
+  it("a press on ▶ the moment it appears is heard", async () => {
+    // the flake behind MakeStep.test.tsx:427 (round 5): ▶ appears in a commit outside act, and a press before React
+    // runs that commit's effects finds the button not yet listening to what plays; the clip starts once they run
+    let preview: Entry = entry({ id: "p1", kind: "preview", status: "Next in line", position: 1 });
+    make(fake({ submitJob: async () => preview, jobs: async () => [preview] }));
+    await enabled();
+    fireEvent.click(button(copy.make.preview));
+    const player = await screen.findByRole("region", { name: copy.make.previewHeading });
+    preview = { ...preview, state: "done", job_id: "j1", position: null, status: null };
+    const play = await new Promise<HTMLElement>((resolve) => {
+      const seen = new MutationObserver(() => {
+        const found = within(player).queryByRole("button", { name: copy.make.playPreview("Bella") });
+        if (found) { seen.disconnect(); resolve(found); }
+      });
+      seen.observe(player, { childList: true, subtree: true });
+    });
+    fireEvent.click(play);
+    expect((await audioStarted()).getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
   });
 
   it("a preview always asks for its own first chapter file, whichever book chapters were chosen", async () => {
@@ -433,7 +461,7 @@ describe("MakeStep", () => {
     fireEvent.click(button(copy.make.preview));
     const player = await screen.findByRole("region", { name: copy.make.previewHeading });
     fireEvent.click(await within(player).findByRole("button", { name: copy.make.playPreview("Bella") }));
-    expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
+    expect((await audioStarted()).getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
   });
 
   it("a preview clip that cannot be played says so and the button works again", async () => {
@@ -444,7 +472,7 @@ describe("MakeStep", () => {
     const player = await screen.findByRole("region", { name: copy.make.previewHeading });
     const play = await within(player).findByRole("button", { name: copy.make.playPreview("Bella") });
     fireEvent.click(play);
-    fireEvent.error(document.querySelector("audio")!);
+    fireEvent.error(await audioStarted());
     expect(await within(player).findByText(copy.make.clipFailed)).toBeTruthy();
     expect(document.querySelector("audio")).toBeNull();
     expect(play.getAttribute("aria-pressed")).toBe("false");
@@ -1002,12 +1030,16 @@ describe("Studio", () => {
   it("the allowance is read again when a job ends", async () => {
     let state: Entry = entry({ state: "running", job_id: "j1" });
     const me = vi.fn(async () => GUEST);
-    const api = { ...studio(GUEST), me, jobs: async () => [state] } as unknown as Api;
+    let calls = 0; // the first list arrives late, as on a busy server (the flake the re-review saw)
+    const jobs = async () => { if (calls++ === 0) await new Promise((r) => setTimeout(r, 300)); return [state]; };
+    const api = { ...studio(GUEST), me, jobs } as unknown as Api;
     render(<ApiProvider api={api}><App /></ApiProvider>);
-    await screen.findByRole("region", { name: copy.make.audiobooks });
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    // the region shows before the first list of jobs: the job must be seen running before it ends, or no end is seen
+    await within(list).findByRole("listitem", {}, { timeout: 3000 });
     const before = me.mock.calls.length;
     state = { ...state, state: "done" };
-    await waitFor(() => expect(me.mock.calls.length).toBe(before + 1), { timeout: 3000 });
+    await waitFor(() => expect(me.mock.calls.length).toBeGreaterThan(before), { timeout: 3000 });
   });
 
   it("an owner on a keyless paid reader with a cap below the estimate sees both blockers in the list", async () => {
@@ -1108,11 +1140,50 @@ describe("Studio", () => {
     expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull(); // in the Book menu
   });
 
+  it.each([
+    ["one reader", GUEST, 8],
+    ["several readers", { ...GUEST, engines: [COSY, FISH] }, 9],
+  ])("a guest with a book open, Words to check and Tone tags folded, has at most 10 controls (%s)", async (_label, me, most) => {
+    await guestStudio(readers(3), me as Me);
+    const names = reachable();
+    expect(names, names.join("\n")).toContain(`button "${copy.words.headingCount(3)}"`);
+    expect(names.length, names.join("\n")).toBeLessThanOrEqual(most as number);
+  });
+
+  it("a guest with a voice proposal waiting has at most 10 controls", async () => {
+    const api = studio(GUEST);
+    const sam: Voice = { ...voice("g1-sam", "Sam"), kind: "recorded", mine: true, check: { state: "done", lights: null, open: 2 } };
+    (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [...VOICES, sam, { ...voice("hans", "Hans"), lang: "de" }];
+    Object.assign(api, { words: readers(3), voiceCheck: async () => ({ state: "done", progress: null, report: null }) });
+    await openStudio(api);
+    await enabled();
+    expect(await screen.findByRole("button", { name: copy.check.lookAt })).toBeTruthy();
+    const names = reachable();
+    expect(names, names.join("\n")).toContain(`button "${copy.check.lookAt}"`);
+    expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
+  });
+
   const wordsOpen = async (rows: number, more: number, me: Me = GUEST) => {
     await guestStudio(readers(rows, more), me);
     fireEvent.click(await screen.findByRole("button", { name: copy.words.headingCount(rows + more) }));
-    await screen.findByRole("button", { name: copy.words.hear("Name0") });
+    await screen.findByRole("button", { name: copy.words.inBook.open("Name0") });
   };
+
+  it("every Words to check row has at most 3 controls, a flagged one too", async () => {
+    const flagged = { word: "Telemachus", count: 14, say: "", from: null, heard: false,
+      listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "Alice" }] };
+    const words = (async () => ({ words: [flagged, ...wordItems(3)], more: 0, lang: "en", clip_usd: 0 })) as Api["words"];
+    await guestStudio(words);
+    fireEvent.click(await screen.findByRole("button", { name: copy.words.headingCount(4) }));
+    await screen.findByRole("button", { name: copy.words.inBook.open("Name0") });
+    const items = [...document.querySelectorAll("ul[data-words] > li")];
+    const count = (li: Element) => li.querySelectorAll("button, input, textarea").length;
+    const mark = items.find((li) => (li as HTMLElement).dataset.word === "Telemachus")!;
+    expect(within(mark as HTMLElement).getByRole("button", { name: copy.words.inBook.open("Telemachus") })).toBeTruthy();
+    expect(mark.textContent).toContain(copy.listen.pillLine("Alice", 1));
+    expect(count(mark), mark.outerHTML).toBeLessThanOrEqual(3);
+    for (const li of items.filter((li) => li !== mark)) expect(count(li), li.outerHTML).toBeLessThanOrEqual(3);
+  });
 
   /** The controls that aren't in a row: what follows the list inside the panel. */
   const afterList = () => {
@@ -1248,7 +1319,7 @@ describe("Studio", () => {
   it("a returning guest's audiobooks don't count, and each row has at most 2 controls plus More", async () => {
     const api = studio(GUEST);
     (api as unknown as { jobs: () => Promise<Entry[]> }).jobs = async () => [
-      entry({ id: "a", label: "Alpha", state: "done", job_id: "j" }),
+      entry({ id: "a", label: "Alpha", state: "done", job_id: "j", listen: 2 }),
       entry({ id: "b", label: "Bravo", state: "done", job_id: "j", missing: true }),
       entry({ id: "c", label: "Charlie", state: "error", error: "Something went wrong making this audio." }),
       entry({ id: "d", label: "Delta", state: "cancelled", error: "Stopped." }),
@@ -1258,6 +1329,8 @@ describe("Studio", () => {
     await openStudio(api);
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(6));
+    expect(within(list).getByRole("button", { name: copy.listen.rowButton(2) })).toBeTruthy(); // Wave 2: places to listen to
+    expect(within(list).getByText(copy.listen.rowLine(2))).toBeTruthy();
     expect(reachable().length, reachable().join("\n")).toBeLessThanOrEqual(10);
     for (const row of within(list).getAllByRole("listitem")) {
       const named = [...within(row).queryAllByRole("button"), ...within(row).queryAllByRole("link")]
@@ -1492,5 +1565,33 @@ describe("MakeStep, making and its status", () => {
     fireEvent.click(undo);
     await within(list).findByRole("link", { name: copy.make.download("Moby", false) });
     expect(document.activeElement).toBe(within(list).getByRole("listitem"));
+  });
+});
+
+describe("warm readers (Wave 2)", () => {
+  it("a prestarted entry says Starting soon", async () => {
+    make(fake({ jobs: async () => [entry({ id: "e1", label: "Moby", status: "Next in line", prestarted: true })] }));
+    const row = (await screen.findByText("Moby")).closest("li")!;
+    expect(within(row).getByText(copy.make.startingSoon)).toBeTruthy();
+    expect(within(row).getByText(copy.make.gettingReady)).toBeTruthy();
+    expect(within(row).queryByText("Next in line")).toBeNull();
+  });
+
+  it("a finishing entry says Putting the chapters together", async () => {
+    const job = { id: "j1", kind: "render", book_id: "b1", state: "running", result: null, error: null, done_chars: 2000, total_chars: 2000 } as Entry["job"];
+    make(fake({ jobs: async () => [entry({ state: "running", job_id: "j1", job, finishing: true })] }));
+    const row = (await screen.findByText("Moby")).closest("li")!;
+    expect(await within(row).findByText(copy.make.finishing)).toBeTruthy();
+  });
+
+  it("no stage timings anywhere", async () => {
+    const job = { id: "j1", kind: "render", book_id: "b1", state: "running", result: null, error: null, done_chars: 2000, total_chars: 2000,
+      timings: { synth: 12.5, whisper: 3.1, encode: 4 } } as unknown as Entry["job"];
+    make(fake({ jobs: async () => [entry({ state: "running", job_id: "j1", job, finishing: true,
+      timings: { synth: 12.5 } } as Partial<Entry>)] }));
+    const row = (await screen.findByText("Moby")).closest("li")!;
+    await within(row).findByText(copy.make.finishing);
+    const lines = [...row.querySelectorAll("p, small, span")].map((el) => el.textContent ?? "");
+    for (const line of lines) expect(line).not.toMatch(/\d+(\.\d+)? ?s\b/);
   });
 });

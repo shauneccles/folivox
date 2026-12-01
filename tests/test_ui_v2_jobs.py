@@ -50,6 +50,8 @@ class Renders:
     def __init__(self):
         self.go, self.seen, self.outboxes, self.spend = threading.Event(), [], [], [0.05, 0.12]
         self.timings: dict | None = None  # reported as the render ends, when set
+        self.parts = True  # makes the parts its journal still lacks (a retake's), when it has one
+        self.fail: str | None = None  # raised as the render's error, when set
 
     def __call__(self, book, opts, events):
         self.seen.append(opts)
@@ -61,6 +63,20 @@ class Renders:
         while not self.go.wait(0.02):
             if events.cancelled():
                 raise Cancelled()
+        if self.fail:
+            raise RuntimeError(self.fail)
+        journal = opts.resolved_work_dir() / "journal.sqlite"
+        if self.parts and journal.exists():
+            from folivox.journal import Journal, Take
+
+            j = Journal(opts.resolved_work_dir())
+            try:
+                for c in j.chunks():
+                    if not j.is_done(c.key):
+                        j.record(Take(c.key, 5.0, 0.0, c.source, 1, 1.0))
+                        j.audio_path(c.key).write_bytes(b"fLaC take")
+            finally:
+                j.close()
         chapters = opts.resolved_work_dir() / "chapters"
         chapters.mkdir(parents=True, exist_ok=True)
         (chapters / "1.flac").write_text(" ".join(b.text for c in book.chapters(2) for b in c.blocks))
@@ -68,6 +84,7 @@ class Renders:
             opts.output.mkdir(parents=True, exist_ok=True)
             (opts.output / "01.mp3").write_bytes(b"mp3")
         else:
+            opts.output.parent.mkdir(parents=True, exist_ok=True)
             opts.output.write_bytes(b"m4b")
         if self.timings is not None:
             events.timings(self.timings)
@@ -882,3 +899,76 @@ def test_the_phoneme_checks_flags_are_listed_after_a_restart(studio):
     other, _ = studio.guest("Bob")
     assert other.get(f"/api/v2/books/{bid}/words/takes/{key}").status_code == 404  # not Bob's book
     assert ann.get(f"/api/v2/books/{bid}/words/takes/0123456789abcdef").status_code == 404
+
+
+# -- Wave 2: truer queue words, and the owner's kept-ready reader -------------------------------------------------
+
+def test_the_next_entry_is_marked_prestarted(studio, monkeypatch):
+    from folivox.ui.app import look_ahead
+
+    first = studio.busy()
+    nxt = studio.queued(studio.owner, OWNER)
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False
+    asked = []
+    monkeypatch.setattr(studio.ui.lane, "lookahead", lambda opts: asked.append(opts) or "started")
+    assert look_ahead(studio.ui) == "started" and asked[0] is not None  # the waiting render's options
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is True
+    assert studio.entry(studio.owner, first["id"], OWNER)["prestarted"] is False
+    studio.renders.go.set()
+    until(lambda: studio.state_of(studio.owner, nxt["id"], OWNER) == "done")
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False  # it started
+
+
+def test_a_reader_that_could_not_start_ahead_is_not_called_ready(studio, monkeypatch):
+    from folivox.ui.app import look_ahead
+
+    studio.busy()
+    nxt = studio.queued(studio.owner, OWNER)
+    monkeypatch.setattr(studio.ui.lane, "lookahead", lambda opts: "wait")
+    look_ahead(studio.ui)
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False
+
+
+def test_finishing_when_progress_reaches_the_total(studio):
+    e = studio.busy()
+    job = studio.ui.manager.jobs[studio.entry(studio.owner, e["id"], OWNER)["job_id"]]
+    job.total_chars, job.done_chars = 1000, 400
+    assert studio.entry(studio.owner, e["id"], OWNER)["finishing"] is False
+    job.done_chars = 1000
+    assert studio.entry(studio.owner, e["id"], OWNER)["finishing"] is True
+    studio.renders.go.set()
+    until(lambda: studio.state_of(studio.owner, e["id"], OWNER) == "done")
+    assert studio.entry(studio.owner, e["id"], OWNER)["finishing"] is False
+
+
+def test_guests_get_403_on_warm_routes(studio, monkeypatch):
+    from folivox.ui import warm
+
+    freed = []
+    monkeypatch.setattr(warm, "kept", lambda: [{"engine": "cosyvoice3", "label": "CosyVoice 3", "frees_in_s": 540}])
+    monkeypatch.setattr(warm, "free_all", lambda: freed.append(1) or 1)
+    ann, _ = studio.guest()
+    assert ann.get("/api/v2/warm").status_code == 403
+    assert ann.post("/api/v2/warm/free").status_code == 403
+    assert freed == []
+    r = studio.owner.get("/api/v2/warm", headers=OWNER)
+    assert r.status_code == 200
+    assert r.json() == {"kept": [{"engine": "cosyvoice3", "label": "CosyVoice 3", "frees_in_s": 540}]}
+    r = studio.owner.post("/api/v2/warm/free", headers=OWNER)
+    assert r.status_code == 200 and r.json() == {"freed": 1} and freed == [1]
+
+
+def test_free_it_now_ends_starting_soon(studio, monkeypatch):
+    """Review M11: the pre-started reader is freed, so the next entry no longer says Starting soon."""
+    from folivox.ui import warm
+    from folivox.ui.app import look_ahead
+
+    monkeypatch.setattr(warm, "free_all", lambda: 1)
+    studio.busy()
+    nxt = studio.queued(studio.owner, OWNER)
+    monkeypatch.setattr(studio.ui.lane, "lookahead", lambda opts: "started")
+    look_ahead(studio.ui)
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is True
+    assert studio.owner.post("/api/v2/warm/free", headers=OWNER).status_code == 200
+    assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False
+    studio.renders.go.set()

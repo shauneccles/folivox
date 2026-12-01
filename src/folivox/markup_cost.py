@@ -160,6 +160,25 @@ def default_model(provider: str) -> str:
         return ""
 
 
+def model_label(model: str) -> str:
+    """A model's name as people read it: ``claude-sonnet-5-5`` (or ``anthropic/claude-sonnet-5.5``) is "Claude Sonnet
+    5.5", ``gpt-6.2-sol`` is "GPT 6.2 Sol"; a local model keeps its own name."""
+    import re
+
+    name = str(model or "").strip().rsplit("/", 1)[-1]
+    if ":" in name or not name:  # an Ollama tag (gemma4:31b-it-qat) is shown as it is
+        return name
+    words = [w for w in re.split(r"[-_ ]+", name) if w]
+    out: list[str] = []
+    for w in words:
+        if out and re.fullmatch(r"\d+", w) and re.fullmatch(r"[\d.]+", out[-1]):
+            out[-1] += "." + w  # "5", "5" -> "5.5"
+        else:
+            out.append(w)
+    return " ".join("GPT" if w.lower() == "gpt" else w if any(c.isdigit() for c in w) else w.capitalize()
+                    for w in out)
+
+
 # -- the spending cap -----------------------------------------------------------------------------------------------
 
 class Budget:

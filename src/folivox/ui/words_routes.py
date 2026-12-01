@@ -19,6 +19,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from folivox.providers import ProviderError
+from folivox.text.uses import SAY_IT, say_it, use_by_id
 from folivox.ui import cliplane, preflight, tags_routes, v2_routes, words
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps
@@ -33,7 +34,15 @@ CLIP_CAP_USD = 0.25  # what a guest may spend a calendar month hearing words wit
 INLINE_WAIT = 15.0  # seconds a request waits for its clip before answering 202
 CLIP_PREFIX = "Clip: "  # what a clip's ledger entry starts with
 MIN_CLIP_USD = 0.0001  # a paid clip is never free in the books: the provider's price rounds a word down to nothing
-TOO_MANY = "That's a lot of clips. Try again in a minute."
+AHEAD_STOP = 20  # a guest who has used this many of the RATE gets no more clips asked ahead: pressed ones keep room
+SKIPPED = {"clip_id": "", "state": "skipped"}  # a clip asked ahead that isn't asked: nothing is said to the person
+
+
+def too_many(seconds: int) -> str:
+    """The refusal of a clip past the limit, with the real wait."""
+    minutes = math.ceil(seconds / 60)
+    return f"That's a lot of clips. Try again in {'a minute' if minutes <= 1 else f'{minutes} minutes'}."
+USE_GONE = "That sentence isn't in the book any more."
 CLIP_CAP_REACHED = "You've used this month's $0.25 for hearing words with paid readers."
 clock = time.monotonic  # tests move it
 
@@ -75,7 +84,15 @@ def routes(ApiError, state) -> list[Route]:
         found = names.of(book_id, entry["path"], entry["book"])
         stamp = entry["path"].stat().st_mtime_ns
         listen = words.listen_of(works_of(book_id))
-        return words.words_of(state.data_dir, book_id, owner, entry["book"], stamp, found, show_all, keep, listen)
+        out = words.words_of(state.data_dir, book_id, owner, entry["book"], stamp, found, show_all, keep, listen)
+        if any(r.get("listen") for r in out["words"]):
+            # each place names its render's entry and title, so the row's Listen pill opens that render's places
+            renders = {e.job_id: e for e in state.queue.entries(None) if e.job_id and e.book_id == book_id}
+            for r in out["words"]:
+                for item in r.get("listen", ()):
+                    e = renders.get(item["job"])
+                    item["entry"], item["title"] = (e.id, e.label) if e is not None else (None, None)
+        return out
 
     async def get_words(request: Request):
         bid = request.path_params["book_id"]
@@ -87,18 +104,23 @@ def routes(ApiError, state) -> list[Route]:
         person = {"id": owner, "name": known.name if known else owner}  # whose list "yours" is: the book's owner's
         return JSONResponse({**out, "clip_usd": usd, "person": person})
 
-    def save(bid: str, word: str, say: str, scope: str) -> dict:
+    def save(bid: str, word: str, say: str, scope: str, who: str | None = None, phonemes: str | None = None) -> dict:
         state.book(bid)
         owner = state.owners.owner_of("book", bid)
         path = words.person_file(state.data_dir, owner) if scope == "yours" else words.book_file(state.data_dir, bid)
-        if say:
-            words.check_say(word, say)
+        if say:  # a typed respelling replaces the whole entry, hidden phonemes too; a pick by ear writes both
+            say = words.check_say(word, say, phonemes)
+        before = next((r.say for r in words.listed(path) if r.word.lower() == word.lower()), "")
         warnings = words.set_entry(path, word, say)
+        # the automatic re-make (Wave 2, Q3): a changed respelling makes the parts that read it again, after a settle.
+        # Only the book's owner starts one: the studio owner editing a guest's words re-makes nothing (review I2)
+        pending = state.remakes.saved(owner, word, before, say, scope, bid) \
+            if before != say and (who is None or who == owner) else None
         row = next((r for r in rows_of(bid, True, (word,))["words"] if r["word"].lower() == word.lower()), None)
         if row is None:  # a word taken off that was never listed
             heard = word.lower() in words.heard(state.data_dir, bid)
             row = {"word": word, "count": 0, "say": "", "from": None, "heard": heard}
-        return {**row, "warnings": warnings}
+        return {**row, "warnings": warnings, "remake": pending}
 
     async def put_word(request: Request):
         bid = request.path_params["book_id"]
@@ -106,11 +128,15 @@ def routes(ApiError, state) -> list[Route]:
         body = await request.json()
         if not isinstance(body, dict) or not isinstance(body.get("say", ""), str):
             raise ApiError("say must be text", 400)
+        phonemes = body.get("phonemes")
+        if phonemes is not None and (not isinstance(phonemes, str) or not phonemes.strip()):
+            raise ApiError("phonemes must be text", 400)
         try:
             word = words.check_word(request.path_params["word"])
             if body.get("scope") not in ("yours", "book"):
                 raise ApiError(words.SCOPE_BAD, 400)
-            out = await asyncio.to_thread(save, bid, word, body.get("say", "").strip(), body["scope"])
+            out = await asyncio.to_thread(save, bid, word, body.get("say", "").strip(), body["scope"],
+                                          person_of(request).id, phonemes)
         except words.WordError as e:
             raise ApiError(str(e), 400) from None
         return JSONResponse(out)
@@ -169,30 +195,64 @@ def routes(ApiError, state) -> list[Route]:
     # ---- clips ------------------------------------------------------------------------------------------------------
     lane = state.lane
     book_lock = threading.RLock()  # held from a clip's submit until its bookkeeping is registered: its hooks wait
-    infos: dict[str, dict] = {}  # clip id -> {"rid": a held reservation or None, "limited": counts to the rate}
+    # clip id -> {"rid": a held reservation or None, "limited": when it counts to the rate: "start" (pressed), "play"
+    # (asked ahead: when its audio is fetched) or None (the owner's)}
+    infos: dict[str, dict] = {}
     cached: set[str] = set()  # clips that were already made: they ended without starting
+    # a guest's clips asked ahead and not played yet, filed when asked: (person, cache key) -> when, and the clips that
+    # play that sound (the one asked ahead, and any later cache hit on it, pressed or asked ahead); counted once, when
+    # one of them is first played, and toward AHEAD_STOP until then
+    owed: dict[tuple[str, str], dict] = {}
+    owed_by: dict[str, tuple[str, str]] = {}  # clip id -> its (person, cache key) in owed
+
+    def owe(clip_id: str, pid: str, key: str, fresh: bool) -> None:
+        """File a clip under its sound (call with book_lock held): a new one asked ahead, or a hit on one owed."""
+        k = (pid, key)
+        if fresh:
+            owed.setdefault(k, {"t": clock(), "ids": set()})
+        if k in owed:
+            owed[k]["ids"].add(clip_id)
+            owed_by[clip_id] = k
+        if len(owed) > 2000:  # forget sounds whose clips the lane has forgotten
+            for gone in [x for x, e in owed.items() if all(lane.get(c) is None for c in e["ids"])]:
+                for c in owed.pop(gone)["ids"]:
+                    owed_by.pop(c, None)
+
+    def unowe(clip_id: str) -> tuple[str, str] | None:
+        """A clip that won't be played (cancelled, failed) leaves its sound; the sound goes with its last clip."""
+        k = owed_by.pop(clip_id, None)
+        if k is not None and k in owed:
+            owed[k]["ids"].discard(clip_id)
+            if not owed[k]["ids"]:
+                del owed[k]
+        return k
     made: dict[str, list[float]] = {}  # person id -> when each of their rate-limited clips began
 
     def on_start(clip) -> None:
         with book_lock:
             info = infos.get(clip.id)
-            if info is not None and info["limited"]:
+            if info is not None and info["limited"] == "start":
                 made.setdefault(clip.pid, []).append(clock())
 
     def on_end(clip) -> None:
         with book_lock:
             info = infos.pop(clip.id, None)
-            if info is None:
-                cached.add(clip.id)  # a cached clip ends with no start: nothing was held, nothing is counted
+            if clip.state != "done":
+                unowe(clip.id)
+            if info is None or clip.cached:
+                cached.add(clip.id)  # a cached clip ends with no start: nothing is counted, a hold is let go
                 if len(cached) > 2000:
                     cached.intersection_update(c for c in list(cached) if lane.get(c) is not None)
-            elif info["rid"]:
-                if clip.state == "done":
-                    state.ledger.settle(info["rid"], max(clip.usd, MIN_CLIP_USD))
-                elif clip.usd > 0:  # failed after the provider made the audio: what it recorded was spent
-                    state.ledger.settle(info["rid"], clip.usd)
-                else:
+                if info is not None and info["rid"]:
                     state.ledger.release(info["rid"])
+            else:
+                if info["rid"]:
+                    if clip.state == "done":
+                        state.ledger.settle(info["rid"], max(clip.usd, MIN_CLIP_USD))
+                    elif clip.usd > 0:  # failed after the provider made the audio: what it recorded was spent
+                        state.ledger.settle(info["rid"], clip.usd)
+                    else:
+                        state.ledger.release(info["rid"])
         if clip.state == "done" and clip.as_written:
             words.mark_heard(state.data_dir, clip.book_id, clip.word)
 
@@ -221,6 +281,18 @@ def routes(ApiError, state) -> list[Route]:
                 stamp = ""
         return opts, voice, stamp
 
+    def used(pid: str) -> int:
+        """The person's rate-limited clips in the window."""
+        now = clock()
+        with book_lock:
+            return sum(1 for t in made.get(pid, ()) if t > now - WINDOW)
+
+    def owing(pid: str) -> int:
+        """The person's clips asked ahead in the window and not played yet: made, being made or waiting."""
+        now = clock()
+        with book_lock:
+            return sum(1 for (p, _), e in owed.items() if p == pid and e["t"] > now - WINDOW)
+
     def wait_of(pid: str) -> int | None:
         """Whole seconds until the oldest rate-limited clip of this person leaves the window (None: not limited)."""
         now = clock()
@@ -241,8 +313,11 @@ def routes(ApiError, state) -> list[Route]:
             if say is not None and not isinstance(say, str):
                 raise ApiError("say must be text", 400)
             say = (say or "").strip()
-            if say:
-                words.check_say(word, say)
+            phonemes = body.get("phonemes")
+            if phonemes is not None and (not isinstance(phonemes, str) or not phonemes.strip()):
+                raise ApiError("phonemes must be text", 400)
+            if say or phonemes:  # a pick by ear (or a word set by sound alone): its phonemes, as the entry holds them
+                say = words.check_say(word, say, phonemes)
         except words.WordError as e:
             raise ApiError(str(e), 400) from None
         return (word, say or None, *reader_of(person, body))
@@ -285,19 +360,34 @@ def routes(ApiError, state) -> list[Route]:
         entry = state.book(bid)
         opts, voice_id, stamp = clip_options(person, bid, engine, voice)
         tone = tags_routes.tone_of(state, bid, body.get("tone"), ApiError) if body.get("tone") is not None else None
-        req = cliplane.ClipRequest(person.id, bid, word, say, opts, voice_id, stamp, entry["book"].lang, tone)
+        context = None
+        if body.get("use") is not None:  # a sentence of the book, named by id: the browser never sends book text
+            if tone is not None or not isinstance(body["use"], str):
+                raise ApiError("use must be a sentence id", 400)
+            if body["use"] == SAY_IT:  # no sentence of the book takes the entry: a short one built to say it in
+                context = say_it(word)
+            else:
+                found = use_by_id(entry["book"], word, body["use"])
+                if found is None:
+                    raise ApiError(USE_GONE, 404)
+                context = found.text
+        req = cliplane.ClipRequest(person.id, bid, word, say, opts, voice_id, stamp, entry["book"].lang, tone,
+                                   context=context, ahead=body.get("ahead") is True)
         guest = person.id != OWNER_ID
         try:
             prep = lane.prepare(req)
         except cliplane.NotReady:
             raise ApiError(preflight.ENGINE_NOT_INSTALLED if guest else preflight.ENGINE_NOT_INSTALLED_OWNER,
                            412) from None
-        rid, limited = None, False
+        rid, limited = None, None
         if prep.cached is None:
-            limited = guest  # a guest's clips on any reader count to the 30; the owner has no limit
-            retry = wait_of(person.id) if guest else None
-            if retry is not None:
-                return JSONResponse({"error": TOO_MANY}, status_code=429, headers={"Retry-After": str(retry)})
+            # a guest's clips on any reader count to the 30 (one asked ahead when it is played); the owner has no limit
+            limited = ("play" if req.ahead else "start") if guest else None
+            if req.ahead:
+                if guest and used(person.id) + owing(person.id) >= AHEAD_STOP:  # made and unplayed bound it too
+                    return JSONResponse(SKIPPED)
+            elif guest and (retry := wait_of(person.id)) is not None:
+                return JSONResponse({"error": too_many(retry)}, status_code=429, headers={"Retry-After": str(retry)})
             if not caps.local:
                 from folivox.tts import cost
 
@@ -315,8 +405,19 @@ def routes(ApiError, state) -> list[Route]:
         try:
             with book_lock:
                 clip = lane.submit(req, prep)
-                if clip.id not in cached:
+                new = not clip.cached and clip.id not in infos  # not made before, not joined to a clip already asked
+                if not new:  # made before, or joined to the same clip: nothing new is held
+                    if rid:
+                        state.ledger.release(rid)
+                else:
                     infos[clip.id] = {"rid": rid, "limited": limited}
+                # asked ahead: owed from now, before its audio can be fetched; a hit on an owed sound joins it
+                if guest:
+                    owe(clip.id, person.id, prep.key, fresh=limited == "play" and new)
+        except cliplane.AheadSkipped:
+            if rid:
+                state.ledger.release(rid)
+            return JSONResponse(SKIPPED)
         except BaseException as e:
             if rid:
                 state.ledger.release(rid)
@@ -328,7 +429,7 @@ def routes(ApiError, state) -> list[Route]:
     def item(clip, person: Person) -> dict:
         out: dict = {"clip_id": clip.id, "state": clip.state}
         if clip.state == "done":
-            out.update(url=f"/api/v2/clips/{clip.id}/audio", cached=clip.id in cached)
+            out.update(url=f"/api/v2/clips/{clip.id}/audio", cached=clip.cached or clip.id in cached)
         elif clip.state == "error":
             out["error"] = clip.error or cliplane.FAILED  # always one of the lane's own strings, for everyone
         elif clip.state in ("waiting", "making"):
@@ -351,7 +452,8 @@ def routes(ApiError, state) -> list[Route]:
         clip = await asyncio.to_thread(start_clip, person, body)
         if isinstance(clip, JSONResponse):
             return clip
-        await asyncio.to_thread(clip.done.wait, INLINE_WAIT)
+        if body.get("ahead") is not True:  # one asked ahead is answered at once: no thread waits for it
+            await asyncio.to_thread(clip.done.wait, INLINE_WAIT)
         return JSONResponse(item(clip, person), status_code=200 if clip.done.is_set() else 202)
 
     async def get_clip(request: Request):
@@ -361,6 +463,12 @@ def routes(ApiError, state) -> list[Route]:
         clip = clip_of(request)
         if clip.state != "done":
             raise ApiError(v2_routes.NOT_READY, 409)
+        with book_lock:
+            k = owed_by.get(clip.id)
+            if k is not None and k in owed:  # a sound asked ahead counts once, when one of its clips is first played
+                for c in owed.pop(k)["ids"]:
+                    owed_by.pop(c, None)
+                made.setdefault(k[0], []).append(clock())
         if clip.path is None or not Path(clip.path).exists():
             raise ApiError("Not found", 404)
         return FileResponse(clip.path, media_type="audio/flac", headers={"Cache-Control": "private, max-age=86400"})
