@@ -1,4 +1,6 @@
-"""Parakeet TDT 0.6B v3 (audio.cpp) as the QA recogniser: speed and verdict agreement with Whisper (perf-qa, 2026-12-01).
+"""Parakeet TDT 0.6B v3 (audio.cpp) as the QA recogniser: speed and verdict agreement with Whisper.
+
+perf-qa, 2026-12-01.
 
 Runs inside the perf-qa sandbox on the take set qa_takes.py builds. It starts audiocpp_server with one parakeet_tdt
 model (the audio.cpp-gguf package, downloaded into the sandbox, never into /data), sends every take after Folivox's
@@ -41,7 +43,7 @@ def start(gguf: str, log: Path):
     out = log.open("ab")
     proc = subprocess.Popen([str(SERVER), "--config", str(tmp / "server.json"), "--no-ui", "--log", "--log-file",
                              str(log)], stdout=out, stderr=out, cwd=str(tmp), env=native_setup.server_env(SERVER))
-    for _ in range(600):
+    for _ in range(1200):  # up to 10 min to load
         if proc.poll() is not None:
             raise SystemExit(f"server exited {proc.returncode}: {log.read_text()[-2000:]}")
         try:
@@ -52,8 +54,8 @@ def start(gguf: str, log: Path):
         except OSError:
             pass
         time.sleep(0.5)
-    proc.kill()
-    raise SystemExit("server did not load")
+    # left running: a CUDA process is never killed mid-work (resume-rules-after-reboot.md); report it instead
+    raise SystemExit(f"server pid {proc.pid} did not load in 10 min; left running")
 
 
 def transcribe(port: int, t) -> str:
@@ -66,7 +68,7 @@ def transcribe(port: int, t) -> str:
     body, ctype = _multipart({"model": "parakeet_tdt", "response_format": "json"}, ("file", "take.wav", buf.getvalue()))
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/audio/transcriptions", data=body, method="POST",
                                  headers={"Content-Type": ctype})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(req, timeout=600) as r:
         return json.loads(r.read())["text"].strip()
 
 
@@ -86,6 +88,7 @@ def main():
     t0 = time.perf_counter()
     proc, port = start(a.gguf, out / "server.log")
     res = {"gguf": a.gguf, "load_s": round(time.perf_counter() - t0, 2), "passes": []}
+    hung = False
     try:
         for t in takes[:3]:
             transcribe(port, t)
@@ -100,9 +103,13 @@ def main():
                 rows[t["id"]] = {"s": round(dt, 4), "hyp": hyp, "score": sc, "v": v}
             res["passes"].append(rows)
             print(json.dumps({"rep": rep, "pass_s": round(sum(r["s"] for r in rows.values()), 2)}), flush=True)
+    except OSError:  # a request timed out or the server went away: leave the server alone, report
+        hung = True
+        raise
     finally:
-        proc.terminate()
-        proc.wait(10)
+        if not hung:  # idle now: no request in flight
+            proc.terminate()
+            proc.wait(60)
     ids = [t["id"] for t in takes]
     p0 = res["passes"][0]
     per_pass = [statistics.median(p[i]["s"] for i in ids) for p in res["passes"]]

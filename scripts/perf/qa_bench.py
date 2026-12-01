@@ -65,7 +65,7 @@ def proc_mib() -> dict:
     r = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
                        capture_output=True, text=True)
     out = {}
-    for line in r.stdout.splitlines():
+    for line in (r.stdout if r.returncode == 0 else "").splitlines():
         p = [x.strip() for x in line.split(",")]
         if len(p) == 2 and p[1].isdigit():
             out[int(p[0])] = int(p[1])
@@ -73,9 +73,13 @@ def proc_mib() -> dict:
 
 
 def gpu_used() -> int:
+    """Card memory in use (MiB), sampled at the start and end of a group only; -1 when nvidia-smi fails (NVML down)."""
     r = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
                        capture_output=True, text=True)
-    return int(r.stdout.split()[0])
+    try:
+        return int(r.stdout.split()[0])
+    except (IndexError, ValueError):
+        return -1
 
 
 def load_takes(root: Path):
@@ -185,7 +189,8 @@ def run(a):
     for n in names:
         by_ct.setdefault(VARIANTS[n][0], []).append(n)
     path = sorted(glob.glob(WHISPER_GLOB))[-1]
-    res = {"device": res_device, "takes": [{k: v for k, v in t.items() if k not in ("audio",)} for t in takes], "variants": {}, "vram": {}}
+    res = {"device": res_device, "takes": [{k: v for k, v in t.items() if k != "audio"} for t in takes],
+           "variants": {}, "vram": {}}
     for ct, group in by_ct.items():
         before = gpu_used()
         t0 = time.perf_counter()
@@ -238,11 +243,12 @@ def summarise(res, takes):
         per_pass_good = [statistics.median(p["rows"][i]["s"] for i in good) for p in v["passes"]]
         dis = {lvl: sorted({i for p in v["passes"] for i in ids if p["rows"][i]["v"][lvl] != ref0[i]["v"][lvl]})
                for lvl in LEVELS}
-        unstable = sorted({i for i in ids for p in v["passes"][1:] if p["rows"][i]["v"] != v["passes"][0]["rows"][i]["v"]})
-        hypdiff = sorted({i for i in ids if v["passes"][0]["rows"][i]["hyp"] != ref0[i]["hyp"]})
-        caught = {lvl: f"{sum(1 for t in takes if t['expect'] == 'fail' and not v['passes'][0]['rows'][t['id']]['v'][lvl])}"
-                       f"/{sum(1 for t in takes if t['expect'] == 'fail')}" for lvl in LEVELS}
-        false_fail = {lvl: [t["id"] for t in takes if t["expect"] == "pass" and not v["passes"][0]["rows"][t["id"]]["v"][lvl]]
+        first = v["passes"][0]["rows"]
+        unstable = sorted({i for i in ids for p in v["passes"][1:] if p["rows"][i]["v"] != first[i]["v"]})
+        hypdiff = sorted({i for i in ids if first[i]["hyp"] != ref0[i]["hyp"]})
+        bad = [t["id"] for t in takes if t["expect"] == "fail"]
+        caught = {lvl: f"{sum(1 for i in bad if not first[i]['v'][lvl])}/{len(bad)}" for lvl in LEVELS}
+        false_fail = {lvl: [t["id"] for t in takes if t["expect"] == "pass" and not first[t["id"]]["v"][lvl]]
                       for lvl in LEVELS}
         summ[n] = {"compute_type": v["compute_type"], "median_take_s": round(statistics.median(per_pass_med), 4),
                    "median_good_take_s": round(statistics.median(per_pass_good), 4),
