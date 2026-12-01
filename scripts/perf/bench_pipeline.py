@@ -107,6 +107,21 @@ def studio_busy(header: str | None, studio: str) -> str | None:
     return None
 
 
+DXG_FAULTS = ("create_process failed", "did not find packet", "iospace_region failed")
+
+
+def gpu_fault(dmesg: str | None = None) -> str | None:
+    """Why the WSL GPU bridge looks broken (the dxg faults of the 2026-12-01 incident in the kernel log), or None.
+    A non-zero count means stop all GPU work and leave the card alone: no driver, WSL or container restarts."""
+    if dmesg is None:
+        r = sh(["dmesg"], check=False, capture_output=True)
+        if r.returncode != 0:
+            return f"dmesg could not be read (exit {r.returncode}), so the GPU's health is unknown"
+        dmesg = r.stdout
+    hits = [line for line in dmesg.splitlines() if any(f in line for f in DXG_FAULTS)]
+    return f"{len(hits)} dxg fault(s) in dmesg, the last: {hits[-1].strip()}" if hits else None
+
+
 def wait_idle(header: str | None, studio: str) -> None:
     while (why := studio_busy(header, studio)) is not None:
         print(f"  waiting: {why}", file=sys.stderr, flush=True)
@@ -342,27 +357,29 @@ def main() -> int:
     results = {"label": label, "rev": rev, "src": str(a.src), "qa": a.qa, "chapters": a.chapters,
                "when": dt.datetime.now().isoformat(timespec="seconds"), "engines": {}}
     root = a.sandbox / "runs" / label
-    try:
-        for engine in engines:
-            runs = []
-            for i in [*range(1, a.repeats + 1), *(["profile"] if pyspy else [])]:
-                wait_idle(a.jobs_header, a.studio)
-                with GpuLock(a.lock):  # one render per turn: others get the card between renders
-                    if studio_busy(a.jobs_header, a.studio):  # a studio job slipped in: give the lock back
-                        wait_idle(a.jobs_header, a.studio)
-                        continue
-                    try:
-                        r = render(name, root / f"{engine}-{i}", engine, a, profile=pyspy if i == "profile" else None)
-                    finally:
-                        free_gpu(name)
-                print(f"  {engine} #{i}: exit {r['exit']}, {r['host_wall']:.1f} s"
-                      + (f", RTF {r['timings'].get('rtf')}" if "timings" in r else ""), file=sys.stderr, flush=True)
-                if i != "profile":
-                    runs.append(r)
-            results["engines"][engine] = {**summarize(runs), "each": runs}
-    finally:
-        if a.cleanup:
-            sh(["docker", "rm", "-f", name], check=False, capture_output=True)
+    for engine in engines:
+        runs = []
+        for i in [*range(1, a.repeats + 1), *(["profile"] if pyspy else [])]:
+            wait_idle(a.jobs_header, a.studio)
+            with GpuLock(a.lock):  # one render per turn: others get the card between renders
+                if (fault := gpu_fault()) is not None:  # never start GPU work on a broken bridge
+                    print(f"  stopping all GPU work: {fault}", file=sys.stderr, flush=True)
+                    return 2
+                if studio_busy(a.jobs_header, a.studio):  # a studio job slipped in: give the lock back
+                    wait_idle(a.jobs_header, a.studio)
+                    continue
+                r = render(name, root / f"{engine}-{i}", engine, a, profile=pyspy if i == "profile" else None)
+                # Only once the render has ended: its leftovers are idle then. An interrupted render is left to
+                # finish, never killed mid-request (on WSL that can break the GPU bridge).
+                free_gpu(name)
+            print(f"  {engine} #{i}: exit {r['exit']}, {r['host_wall']:.1f} s"
+                  + (f", RTF {r['timings'].get('rtf')}" if "timings" in r else ""), file=sys.stderr, flush=True)
+            if i != "profile":
+                runs.append(r)
+        results["engines"][engine] = {**summarize(runs), "each": runs}
+    if a.cleanup:  # reached only when every render has ended, so nothing is mid-request
+        sh(["docker", "stop", "-t", "30", name], check=False, capture_output=True)
+        sh(["docker", "rm", name], check=False, capture_output=True)
     path = a.sandbox / "results" / f"{label}.json"
     path.write_text(json.dumps(results, indent=1), encoding="utf-8")
     print(table(results))

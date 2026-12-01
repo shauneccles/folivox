@@ -66,5 +66,11 @@ gives it back with no server left running. Each render records the GPU memory in
 (`vram_used_at_start_mib` in the results), since another process on the card changes the numbers. Timings taken
 without the lock, or beside a studio job, are not comparable.
 
+On WSL the bench reads the kernel log before each render, inside the lock, and stops all GPU work (exit 2) if it finds
+the dxg faults that marked the 2026-12-01 GPU bridge failure (`create_process failed`, `did not find packet`,
+`iospace_region failed`). Leave the card alone then: no driver, WSL or container restarts. It never kills a render
+mid-request: leftover servers are stopped only after the render has ended, and `--cleanup` stops the container only
+when every render has ended. Routine `dxgkio_escape: Ioctl failed: -22` lines are not faults.
+
 Reading the results: compare medians, not single runs; a change smaller than the spread (the `[min .. max]` the table
 prints) is noise. `host_wall` includes the CLI's start-up, `wall` is the render alone.

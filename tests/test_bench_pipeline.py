@@ -56,3 +56,35 @@ def test_a_journal_from_before_the_timings_still_gives_rtf(tmp_path):
     assert got == {"takes_only": {"fragments": 2, "audio": 30.0, "synth_seconds": 7.0, "takes": 3}}
     s = bench.summarize([{"exit": 0, "host_wall": 15.0, **got}])
     assert s["rtf"]["median"] == 0.5
+
+
+
+# dmesg as it read on am5 on 2026-12-01: escape -22 is routine noise after every boot; the last two lines are the
+# incident (a CUDA process killed mid-call at 00:15 UTC, then no process could open the GPU from 00:19).
+HEALTHY = """[Tue Dec  1 11:47:02 2026] misc dxg: dxgk: dxgkio_query_adapter_info: Ioctl failed: -2
+[Tue Dec  1 11:47:02 2026] misc dxg: dxgk: dxgkio_escape: Ioctl failed: -22
+"""
+BROKEN = HEALTHY + """[Tue Dec  1 11:15:47 2026] misc dxg: dxgk: process_completion_packet: did not find packet to complete
+[Tue Dec  1 11:19:24 2026] misc dxg: dxgk: dxgvmb_send_create_process: create_process failed -75
+"""
+
+
+def test_routine_dxg_noise_is_not_a_gpu_fault_but_the_incidents_lines_are():
+    bench = load()
+    assert bench.gpu_fault(HEALTHY) is None
+    why = bench.gpu_fault(BROKEN)
+    assert why.startswith("2 dxg fault(s)") and "create_process failed -75" in why
+
+
+def test_the_bench_renders_nothing_once_the_gpu_bridge_is_broken(tmp_path, monkeypatch):
+    bench = load()
+    rendered = []
+    monkeypatch.setattr(bench, "gpu_fault", lambda dmesg=None: bench.DXG_FAULTS[0])
+    monkeypatch.setattr(bench, "prepare", lambda sb: None)
+    monkeypatch.setattr(bench, "ensure_container", lambda *a: None)
+    monkeypatch.setattr(bench, "studio_busy", lambda *a: None)
+    monkeypatch.setattr(bench, "render", lambda *a, **k: rendered.append(a))
+    monkeypatch.setattr(bench, "free_gpu", lambda name: rendered.append(("free", name)))
+    monkeypatch.setattr("sys.argv", ["bench", "--sandbox", str(tmp_path), "--lock", str(tmp_path / "lock")])
+    assert bench.main() == 2
+    assert rendered == []
