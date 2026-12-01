@@ -283,6 +283,13 @@ class FishEngine(TTSEngine):
         return audio, float(rep["seconds"])
 
 
+    def cut_at_budget(self, audio: np.ndarray, sr: int) -> bool:
+        """Whether a native take stopped at the server's generation budget (its end may be missing): the render
+        fails such a take whatever the recogniser hears (folivox.pipeline._best_take)."""
+        from folivox.tts import native
+
+        return bool(self.native) and native.at_budget(len(audio), sr)
+
     def _synth_native(self, text: str, voice: Voice, seed: int) -> tuple[np.ndarray, float]:
         from folivox.tts import native
         from folivox.tts.native_setup import NativeError

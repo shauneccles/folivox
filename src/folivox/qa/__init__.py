@@ -68,6 +68,7 @@ def threshold_for(reference: str, base: float, lang: str = "ru") -> float:
 
 
 TAG_READ_ALOUD = 1.0  # added to a take's score when it says the words of its own tag: always a failed take
+CUT_AT_BUDGET = 1.0  # added when the engine's generation stopped at its frame budget: always a failed take
 _TAG = re.compile(r"\[([^\[\]\n<>|]{1,80})\]|</?(strong|laughter)>")
 _PHONEME_MARKUP = re.compile(r"(?:[A-Z]{1,2}[0-2]?\s*)+")  # a custom pronunciation's phonemes: [T AH0]
 

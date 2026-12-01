@@ -967,3 +967,55 @@ def test_a_busy_fake_refuses_and_a_serial_one_queues(fake_engine, monkeypatch, s
             assert sorted(map(str, (r[0] for r in results))) == ["503", "ok"]
     finally:
         eng.close()
+
+
+# Aesop's Fables (Townsend, 1867; public domain): three fragments of scripts/perf/aesop_fragments.json joined
+AESOP_586 = (
+    "In a field one summer's day a Grasshopper was hopping about, chirping and singing to its heart's "
+    "content. An Ant passed by, bearing along with great toil an ear of corn he was taking to the nest. A "
+    "Dog, crossing a bridge over a stream with a piece of flesh in his mouth, saw his own shadow in the "
+    "water and took it for that of another Dog, with a piece of meat double his own in size. The Mice "
+    "once called a meeting to decide on a plan to free themselves of their enemy, the Cat. At least they "
+    "wished to find some way of knowing when she was coming, so they might have time to run away."
+)
+
+
+def _capture_speech(monkeypatch):
+    """The bodies speech_request sends; the server answers one second of silence."""
+    bodies = []
+
+    class Answer:
+        headers = {"Content-Type": "audio/wav"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(44100)
+                w.writeframes(b"\0\0" * 44100)
+            return buf.getvalue()
+
+    def urlopen(req, timeout=None):
+        bodies.append(json.loads(req.data))
+        return Answer()
+
+    monkeypatch.setattr(native.urllib.request, "urlopen", urlopen)
+    return bodies
+
+
+def test_drama3_requests_keep_tags_whole_in_chunks_of_200(tmp_path, monkeypatch):
+    """2026-12-02 (docs/perf/2026-12-01/phase1-bench.md, q8): one Drama 3 generation per fragment of up to 600
+    characters stopped at the server's 1,024-frame budget, losing the last words of a 486- and a 586-character
+    fragment, and its codec, which decodes a whole generation at once, filled the 12 GB card. Drama 3 goes back to the
+    server's 200-character chunks, still cut only between tags."""
+    bodies = _capture_speech(monkeypatch)
+    assert len(AESOP_586) == 586
+    native.speech_request(1, "fish_drama3", AESOP_586, tmp_path / "ref.wav", "Reference.", 7, 0)
+    assert bodies[0]["options"] == {"text_chunk_mode": "tag_aware", "text_chunk_size": "200"}

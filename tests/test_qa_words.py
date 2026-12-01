@@ -303,6 +303,56 @@ def test_a_swapped_word_is_retaken_from_the_standard_level(level, takes):
     assert ("bridge" in hyp) is (takes == 2)
 
 
+def test_a_take_cut_at_the_generation_budget_fails_whatever_whisper_hears():
+    """2026-12-02 (docs/perf/2026-12-01/phase1-bench.md, q8): Drama 3 stopped a 486-character fragment at exactly
+    1,024 frames (2,097,152 samples at 44.1 kHz) and lost "kindness"; at the low level Whisper's score passed it. A
+    take of exactly the budget is failed and retaken even when the recogniser hears every word."""
+    from folivox.pipeline import QA_LEVELS, RenderOptions, _best_take
+    from folivox.qa import CUT_AT_BUDGET
+    from folivox.tts import native
+
+    ref = (  # Aesop (Townsend, 1867; public domain): fragments f02 and f05 of scripts/perf/aesop_fragments.json
+           "The Hare one day ridiculed the short feet and slow pace of the Tortoise, who replied, laughing: "
+           "\"Though you be swift as the wind, I will beat you in a race.\" The Hare, believing her assertion to "
+           "be simply impossible, assented to the proposal. A Lion was awakened from sleep by a Mouse running "
+           "over his face. Rising up angrily, he caught him and was about to kill him, when the Mouse piteously "
+           "entreated, saying: \"If you would only spare my life, I would be sure to repay your kindness.\"")
+    synth = _SaysWrongFirst(("kindness", "kindness"))  # every take reads the text; the recogniser hears it all
+    lengths = iter([native.FISH_BUDGET_FRAMES * native.FISH_FRAME_SAMPLES, 44100 * 49])
+
+    class Cuts(synth.engine):
+        sample_rate = 44100
+
+        @staticmethod
+        def cut_at_budget(audio, sr):
+            return native.at_budget(len(audio), sr)
+
+    synth.engine = Cuts
+
+    def synthesize(key, text, seed, speed=1.0):
+        s = _Synth()
+        s.sample_rate = 44100
+        s.audio = (0.5 * np.sin(np.arange(next(lengths)) / 3)).astype(np.float32)
+        synth.last = text
+        return s
+
+    synth.synthesize = synthesize
+    opts = RenderOptions(output=Path("x.m4b"), voice_wav=Path("v.wav"), max_takes=3, qa_level="low",
+                         qa_threshold=QA_LEVELS["low"], lang="en")
+    sc, audio, _, attempts = _best_take(synth, _Echo(synth), opts, "k", ref, ref)
+    assert len(attempts) == 2 and attempts[0] >= CUT_AT_BUDGET
+    assert abs(len(audio) - 44100 * 49) < 44100  # the second, whole take is kept
+
+
+def test_fish_budget_length_at_any_sample_rate():
+    from folivox.tts import native
+
+    assert native.at_budget(2_097_152, 44100)
+    assert native.at_budget(round(2_097_152 * 24000 / 44100), 24000)  # resampled
+    assert not native.at_budget(2_097_152 - 2048, 44100)  # a frame short: the text ended first
+    assert not native.at_budget(0, 0)
+
+
 def test_a_misread_name_is_retaken_at_high_only():
     from folivox.pipeline import QA_LEVELS, RenderOptions, _best_take
 

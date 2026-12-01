@@ -369,6 +369,20 @@ class Server:
 
 FISH_TEXT_CHUNK = 600  # code points the server may give one Fish generation; Fish fragments are never longer
 FISH_FAMILIES = ("fish_audio", "fish_drama3")
+# The server's chunk of a Fish request, per family, cut only between tags (tag_aware). Drama 3 keeps the server's
+# own 200: as one generation of up to 600 characters it stopped at its 1,024-frame budget (the last words of a 486-
+# and a 586-character fragment lost) and its codec, which decodes a whole generation at once (about 5.8 MiB a
+# frame), filled the 12 GB card (2026-12-02, docs/perf/2026-12-01/phase1-bench.md, q8).
+FISH_SERVER_CHUNK = {"fish_audio": FISH_TEXT_CHUNK, "fish_drama3": 200}
+FISH_BUDGET_FRAMES = 1024  # the server's default max_tokens for a Fish generation, S2 and Drama 3 alike
+FISH_FRAME_SAMPLES = 2048  # samples of 44.1 kHz audio a Fish codec frame decodes to
+
+
+def at_budget(samples: int, sr: int) -> bool:
+    """Whether a Fish take of ``samples`` at ``sr`` Hz is exactly FISH_BUDGET_FRAMES long: its generation stopped at the
+    budget, not at the end of its text, and its last words may be missing (the server only logs "generation budget
+    reached; audio may be incomplete")."""
+    return sr > 0 and abs(samples * 44100 / sr - FISH_BUDGET_FRAMES * FISH_FRAME_SAMPLES) <= 44100 / sr
 
 
 def speech_request(port: int, family: str, text: str, ref_wav: Path, ref_text: str, seed: int,
@@ -377,13 +391,14 @@ def speech_request(port: int, family: str, text: str, ref_wav: Path, ref_text: s
     :class:`Refused`; a timeout or a failed connection raises what urllib does.
 
     A Fish request keeps tags whole (``tag_aware``: by default S2 cut "[whisper in small voice]" at its 200-character
-    chunk and read "small voice" aloud) and is one generation, so a tag in front covers the whole fragment."""
+    chunk and read "small voice" aloud), in chunks of FISH_SERVER_CHUNK: one generation for S2, so a tag in front covers
+    the whole fragment; 200 characters for Drama 3."""
     body = {"model": family, "input": text, "voice_ref": str(ref_wav), "reference_text": ref_text,
             "seed": int(seed), "response_format": "wav"}
     if family == "cosyvoice3":
         body["options"] = {"template_name": "zero_shot"}
     elif family in FISH_FAMILIES:
-        body["options"] = {"text_chunk_mode": "tag_aware", "text_chunk_size": str(FISH_TEXT_CHUNK)}
+        body["options"] = {"text_chunk_mode": "tag_aware", "text_chunk_size": str(FISH_SERVER_CHUNK[family])}
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/audio/speech",
                                  json.dumps(body, ensure_ascii=False).encode("utf-8"),
                                  {"Content-Type": "application/json"})

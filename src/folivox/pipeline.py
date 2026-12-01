@@ -499,7 +499,7 @@ def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: 
     ``kept``: filled with ``words``, the recogniser's words of the kept take with their times, when the fragment has a
     word for the phoneme check and the recogniser gives times (None otherwise).
     """
-    from folivox.qa import TAG_READ_ALOUD, score, tags_read_aloud, threshold_for, without_tags
+    from folivox.qa import CUT_AT_BUDGET, TAG_READ_ALOUD, score, tags_read_aloud, threshold_for, without_tags
     from folivox.text.chunk import sentences
     from folivox.text.stress import strip_marks
 
@@ -548,6 +548,13 @@ def _best_take(prefetch, asr, opts: RenderOptions, key: str, text: str, source: 
             except Exception as e:  # noqa: BLE001 — a failed check must not lose an hour of synthesis
                 events.warning(f"Speech recognition failed for one fragment ({e}); keeping it unchecked")
                 hyp = sc = None
+        cut = getattr(prefetch.engine, "cut_at_budget", None)
+        if callable(cut) and cut(syn.audio, syn.sample_rate):
+            # 2026-12-02: Drama 3 stopped 486- and 586-character fragments at 1,024 frames, their last words lost,
+            # and Whisper's score at the low level passed them (docs/perf/2026-12-01/phase1-bench.md, q8)
+            events.warning("A take stopped at the engine's generation budget and may miss its last words")
+            if asr is not None:
+                sc = (sc or 0.0) + CUT_AT_BUDGET
         if attempt:
             timing.retake(time.perf_counter() - a0)
         attempts.append(sc)
