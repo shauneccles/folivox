@@ -203,7 +203,9 @@ class Remakes:
                 r["held"].clear()
                 r["state"], r["ended_at"] = "cancelled", self.clock()
                 return
-            r["dropped"] = bool(r["held"])  # a held book that will now never be made again (T4, U1)
+            # a held book that will now never be made again (T4, U1); a second press finds nothing held and keeps what
+            # the first recorded (V1)
+            r["dropped"] = r.get("dropped") or bool(r["held"])
             r["held"].clear()
             r["stopping"] = True  # a held book's start that runs before the live renders stop returns (R2)
             for eid in live:

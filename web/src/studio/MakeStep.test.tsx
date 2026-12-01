@@ -65,6 +65,13 @@ function make(api: Api, over: Partial<Props> = {}) {
 const moreButton = () => screen.getByRole("button", { name: /^More options/ });
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const enabled = () => waitFor(() => expect(button(copy.make.render).disabled).toBe(false));
+/** The <audio> a press of ▶ starts. A press that lands right after the button appeared (a commit outside act whose
+ * effects have not run yet, so the button is not yet listening to what plays) is heard once they run: wait for that. */
+const audioStarted = () => waitFor(() => {
+  const audio = document.querySelector("audio");
+  if (!audio) throw new Error("no <audio> yet");
+  return audio;
+});
 
 afterEach(() => { window.location.hash = ""; });
 
@@ -424,7 +431,27 @@ describe("MakeStep", () => {
     expect(within(player).queryByText(/Adam/)).toBeNull();
     expect(document.querySelector("audio")).toBeNull(); // nothing plays before the click
     fireEvent.click(play);
-    expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
+    expect((await audioStarted()).getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
+  });
+
+  it("a press on ▶ the moment it appears is heard", async () => {
+    // the flake behind MakeStep.test.tsx:427 (round 5): ▶ appears in a commit outside act, and a press before React
+    // runs that commit's effects finds the button not yet listening to what plays; the clip starts once they run
+    let preview: Entry = entry({ id: "p1", kind: "preview", status: "Next in line", position: 1 });
+    make(fake({ submitJob: async () => preview, jobs: async () => [preview] }));
+    await enabled();
+    fireEvent.click(button(copy.make.preview));
+    const player = await screen.findByRole("region", { name: copy.make.previewHeading });
+    preview = { ...preview, state: "done", job_id: "j1", position: null, status: null };
+    const play = await new Promise<HTMLElement>((resolve) => {
+      const seen = new MutationObserver(() => {
+        const found = within(player).queryByRole("button", { name: copy.make.playPreview("Bella") });
+        if (found) { seen.disconnect(); resolve(found); }
+      });
+      seen.observe(player, { childList: true, subtree: true });
+    });
+    fireEvent.click(play);
+    expect((await audioStarted()).getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
   });
 
   it("a preview always asks for its own first chapter file, whichever book chapters were chosen", async () => {
@@ -434,7 +461,7 @@ describe("MakeStep", () => {
     fireEvent.click(button(copy.make.preview));
     const player = await screen.findByRole("region", { name: copy.make.previewHeading });
     fireEvent.click(await within(player).findByRole("button", { name: copy.make.playPreview("Bella") }));
-    expect(document.querySelector("audio")!.getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
+    expect((await audioStarted()).getAttribute("src")).toBe("/api/v2/jobs/p1/chapters/1");
   });
 
   it("a preview clip that cannot be played says so and the button works again", async () => {
@@ -445,7 +472,7 @@ describe("MakeStep", () => {
     const player = await screen.findByRole("region", { name: copy.make.previewHeading });
     const play = await within(player).findByRole("button", { name: copy.make.playPreview("Bella") });
     fireEvent.click(play);
-    fireEvent.error(document.querySelector("audio")!);
+    fireEvent.error(await audioStarted());
     expect(await within(player).findByText(copy.make.clipFailed)).toBeTruthy();
     expect(document.querySelector("audio")).toBeNull();
     expect(play.getAttribute("aria-pressed")).toBe("false");

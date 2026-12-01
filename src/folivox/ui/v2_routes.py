@@ -949,11 +949,26 @@ def routes(ApiError, state) -> list[Route]:
         finish_leftovers()
         if outputs.moved_dirs():
             for e in books:
-                try:
-                    outputs.sweep_record(e.payload["output"])
-                except Exception:  # noqa: BLE001 — the next start tries again
-                    diag.event("sweep beside a moved book failed", level=30, exc_info=True, entry=e.id)
+                sweep_moved(e)
         retry_deliveries()
+
+    def sweep_moved(e: Entry) -> None:
+        """One book swept where an uploader moved it, holding its journal as a change of it does (round 5, V2): a
+        re-make of it waits for the sweep (when_free), and the sweep skips a book something is changing, whose
+        landing may have its new file beside the book right now (the next start sweeps it)."""
+        key = key_of(e.id)
+        with book_lock:
+            if live_on(key) or after_book.get(key) or key in starting:
+                return
+            starting.add(key)
+        try:
+            outputs.sweep_record(e.payload["output"])
+        except Exception:  # noqa: BLE001 — the next start tries again
+            diag.event("sweep beside a moved book failed", level=30, exc_info=True, entry=e.id)
+        finally:
+            with book_lock:
+                starting.discard(key)
+            run_key(key)  # what waited for the sweep
 
     if leftovers or outputs.moved_dirs() or any(e.payload.get("delivery") for e in state.queue.entries(None)):
         threading.Thread(target=after_start, daemon=True, name="folivox-remake-finish").start()

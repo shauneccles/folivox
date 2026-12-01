@@ -221,7 +221,8 @@ describe("the steps unfold in turn", () => {
     await waitFor(() => expect(previewButton.disabled).toBe(false));
     fireEvent.click(previewButton);
     fireEvent.click(await screen.findByRole("button", { name: copy.make.playPreview("Bella") }));
-    expect(document.querySelector("audio")).not.toBeNull();
+    // a press right after ▶ appeared is heard once that commit's effects run (see MakeStep's audioStarted)
+    await waitFor(() => expect(document.querySelector("audio")).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: /^Voice: / }));
     await screen.findByRole("heading", { name: copy.voice.heading });
     await waitFor(() => expect(document.querySelector("audio")).toBeNull());

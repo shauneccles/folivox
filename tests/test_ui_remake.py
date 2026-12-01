@@ -1200,6 +1200,33 @@ def test_a_cancel_too_late_for_one_book_reads_cancelled(studio, clock, monkeypat
     studio.renders.go.set()
 
 
+def test_a_second_cancel_keeps_the_held_book_dropped(studio, clock, monkeypatch):  # noqa: F811
+    """PA1 (round 5, V1): Cancel pressed again while the live book still runs finds nothing held; the book the first
+    press dropped is still never made again, so the re-make still reads cancelled, never done."""
+    from types import SimpleNamespace
+
+    ann, _ = studio.guest()
+    eid_a, _ = made(studio, ann)
+    eid_b, keys_b = made(studio, ann, text=TALE.replace("Tell me", "Sing to me"), name="Tale2.txt")
+    bid_a = studio.ui.queue.get(eid_a).book_id
+    studio.renders.go.clear()
+    assert ann.post(f"/api/v2/jobs/{eid_b}/retake", json={"keys": [keys_b[ODYSSEY[1][0]]]}).status_code == 202
+    pending = respell(ann, bid_a, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    r = studio.ui.remakes._items[pending["id"]]
+    [live] = list(r["entries"])
+    assert r["held"]
+    real_cancel = studio.ui.queue.cancel
+    monkeypatch.setattr(studio.ui.queue, "cancel", lambda i: None)  # A's stop arrives after its last stop point
+    assert ann.post(f"/api/v2/remakes/{pending['id']}/cancel").status_code == 200
+    assert ann.post(f"/api/v2/remakes/{pending['id']}/cancel").status_code == 200  # the strip still offers Cancel
+    monkeypatch.setattr(studio.ui.queue, "cancel", real_cancel)
+    studio.ui.remakes._entry_ended(SimpleNamespace(id=live, state="done"), "done")
+    assert r["state"] == "cancelled"
+    studio.renders.go.set()
+
+
 def test_the_restart_answers_before_it_finishes_a_remake(studio, clock, monkeypatch):  # noqa: F811
     """T5: a re-make left unfinished by a crash is finished in the background: the studio answers at once, and the
     book says it is finishing a re-make until it is done."""
@@ -1459,3 +1486,48 @@ def test_the_moved_books_are_swept_after_the_studio_answers(studio, tmp_path, mo
         gate.set()
         t.join(10)
     until(swept.is_set)
+
+
+def test_the_moved_folder_sweep_holds_a_remake_of_the_book_it_sweeps(studio, clock, tmp_path, monkeypatch):  # noqa: F811
+    """PA2 (round 5, V2): the sweep beside books an uploader moved runs in the background once the studio answers.
+    A re-make of the book it is sweeping waits for it, as for any change of the book, rather than landing while
+    the sweep clears the file beside the book that the re-make is about to move in."""
+    import threading
+
+    from folivox.ui import outputs
+
+    ann, _ = studio.guest()
+    eid, _, bid, where = _book(studio, ann)
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    monkeypatch.setenv(outputs.MOVED_ENV, str(moved))
+    sweeping, gate, swept, landing = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+    real_sweep, real_swap = outputs.sweep_record, outputs._swap
+
+    def gated(rec):  # the background sweep has reached this book and takes its time (a share, many moved books)
+        sweeping.set()
+        gate.wait(10)
+        real_sweep(rec)
+        swept.set()
+
+    def swap(tmp, dest):  # the re-make's file is beside the book: the sweep, if it runs now, clears it
+        landing.set()
+        gate.set()
+        swept.wait(10)
+        real_swap(tmp, dest)
+
+    monkeypatch.setattr(outputs, "sweep_record", gated)
+    monkeypatch.setattr(outputs, "_swap", swap)
+    (ann,) = _restart_from(studio, (studio.ui.data_dir / "queue.json").read_text(encoding="utf-8"), ann)
+    assert sweeping.wait(10)
+    studio.ui.remakes.clock = clock
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    r = studio.ui.remakes._items[pending["id"]]
+    until(lambda: landing.is_set() or eid in r["held"])  # it landed meanwhile, or it waits for the sweep
+    gate.set()
+    until(lambda: strip(ann, pending["id"])["state"] not in ("soon", "waiting", "running"), timeout=10)
+    assert strip(ann, pending["id"])["state"] == "done"
+    assert where.read_bytes() != b"old book"
+    assert (studio.entry(ann, eid).get("last_remake") or {}).get("state") is None
