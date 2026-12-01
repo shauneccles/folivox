@@ -279,15 +279,25 @@ def server_env(server: Path, base: dict | None = None) -> dict[str, str]:
 
 
 @_ttl_cached(NVIDIA_TTL)
-def nvidia_memory_gb(index: int | None = None) -> float | None:
-    """Total memory of an NVIDIA GPU (the first one, or ``index``) from nvidia-smi, in GiB; None if unknown."""
+def _nvidia_memory_mib() -> tuple[float, ...]:
+    """Total memory of every NVIDIA GPU (MiB), from one nvidia-smi call; () if unknown."""
     try:
         r = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],  # noqa: S603, S607
                            capture_output=True, text=True, timeout=15)
-        rows = [float(x) for x in r.stdout.split()] if r.returncode == 0 else []
-        return rows[index or 0] / 1024 if len(rows) > (index or 0) else None
+        return tuple(float(x) for x in r.stdout.split()) if r.returncode == 0 else ()
     except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+        return ()
+
+
+def nvidia_memory_gb(index: int | None = None) -> float | None:
+    """Total memory of an NVIDIA GPU (the first one, or ``index``) in GiB; None if unknown. One nvidia-smi call
+    answers every card and every spelling of the index (None, 0, 1): on WSL each nvidia-smi leaks host driver
+    objects (microsoft/WSL#42371), and a Drama 3 render used to ask twice, as () and as (None,)."""
+    rows = _nvidia_memory_mib()
+    return rows[index or 0] / 1024 if len(rows) > (index or 0) else None
+
+
+nvidia_memory_gb.cache_clear = _nvidia_memory_mib.cache_clear
 
 
 DRAMA3_EXPERT_SHARE = 0.85  # part of a Drama 3 GGUF that is routed experts, spread over its 40 layers
