@@ -73,7 +73,8 @@ export interface Api {
   /** Up to 3 sentences of the book that use the word, and how many do. */
   wordUses(bookId: string, word: string): Promise<WordUses>;
   /** The first ways to say the word to choose from by ear (after "as written"). */
-  wordChoices(bookId: string, word: string): Promise<{ choices: SayChoice[] }>;
+  /** `now`: how the saved way sounds (a pick by ear), never offered again. */
+  wordChoices(bookId: string, word: string, now?: string): Promise<{ choices: SayChoice[] }>;
   /** Ways near `pick` (null: as written) not yet `heard`. */
   wordMore(bookId: string, word: string, pick: string | null, heard: string[]): Promise<{ choices: SayChoice[] }>;
   /** A way to say the word as syllables (null: as written). */
@@ -238,7 +239,7 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     putWord: (bid, word, say, scope, phonemes) =>
       call(`/books/${id(bid)}/words/${id(word)}`, send("PUT", phonemes ? { say, scope, phonemes } : { say, scope })),
     wordUses: (bid, word) => call(`/books/${id(bid)}/words/${id(word)}/uses`),
-    wordChoices: (bid, word) => call(`/books/${id(bid)}/words/${id(word)}/choices`),
+    wordChoices: (bid, word, now) => call(`/books/${id(bid)}/words/${id(word)}/choices${now ? `?now=${encodeURIComponent(now)}` : ""}`),
     wordMore: (bid, word, pick, heard) => call(`/books/${id(bid)}/words/${id(word)}/more`, send("POST", { pick, heard })),
     wordChips: (bid, word, phonemes) => call(`/books/${id(bid)}/words/${id(word)}/chips`, send("POST", { phonemes })),
     wordBuild: (bid, word, phonemes, stress, vowels) =>

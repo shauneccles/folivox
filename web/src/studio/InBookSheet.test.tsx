@@ -144,6 +144,15 @@ describe("InBookSheet", () => {
     expect(dialog().textContent).not.toMatch(/ˈ|IH1/); // no stress mark, no sounds
   });
 
+  it("a saved pick isn't offered again, and Your way now says its loud part when a choice looks like it", async () => {
+    const twin: SayChoice = { say: "hih-fee-stuhs", phonemes: "HH IH1 F IY0 S T AH0 S", hint: "", loud: "hih" };
+    const api = fake({ wordChoices: vi.fn(async () => ({ choices: [twin] })) });
+    await sheet(api, { item: { ...ITEM, say: "hih-fee-stuhs", from: "yours", tuned: true, phonemes: "HH IH0 F IY1 S T AH0 S", loud: "fee" } });
+    await waitFor(() => expect(api.wordChoices).toHaveBeenCalledWith("b1", "Hephaestus", "HH IH0 F IY1 S T AH0 S"));
+    expect(await within(dialog()).findByText(copy.words.inBook.loudOn("hih"))).toBeTruthy();
+    expect(within(dialog()).getByText(copy.words.inBook.loudOn("fee"))).toBeTruthy();
+  });
+
   it("a word set by sound alone is offered as it is now without showing its sounds", async () => {
     await sheet(fake(), { item: { ...ITEM, say: "", from: "book", tuned: true, by_sound: true, phonemes: "HH IH0 F IY1 S T AH0 S" } });
     expect(await within(dialog()).findByText(copy.words.inBook.yourWay(copy.words.setBySound))).toBeTruthy();

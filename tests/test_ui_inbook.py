@@ -57,6 +57,40 @@ def test_choices_are_three_plain_respellings_with_their_sounds(inbook):
     assert choices[0]["loud"] in choices[0]["say"].split("-")
 
 
+def test_the_first_round_never_offers_the_way_saved_now(inbook):
+    from folivox.text import candidates, readings
+
+    ann, _ = inbook.guest()
+    bid = inbook.book(ann, text=lecture(FORGE))
+    first = ann.get(base(bid) + "/choices").json()["choices"]
+    saved = first[1]["phonemes"]
+    again = ann.get(base(bid) + "/choices", params={"now": saved}).json()["choices"]
+    label = candidates.label(readings.from_arpabet(saved))
+    assert saved not in {c["phonemes"] for c in again}
+    assert label not in {(c["say"], c["loud"]) for c in again} and len(again) == 3
+    assert ann.get(base(bid) + "/choices", params={"now": "HH XX"}).status_code == 400
+
+
+def test_no_choice_is_offered_that_could_not_be_saved(inbook, monkeypatch):
+    from folivox.text import candidates, readings
+    from folivox.ui import words
+
+    ann, _ = inbook.guest()
+    bid = inbook.book(ann, text=lecture(FORGE))
+    long = readings.from_arpabet(" ".join(["T AE1"] + ["T AH0"] * 25))  # 26 syllables: over 60 letters
+    assert len(readings.respell(long)) > words.SAY_LIMIT
+    ok = readings.from_arpabet("HH IH0 F IY1 S T AH0 S")
+    monkeypatch.setattr(candidates, "first_round", lambda *a, **k: [long, ok])
+    monkeypatch.setattr(candidates, "more_like", lambda *a, **k: [long, ok])
+    assert [c["say"] for c in ann.get(base(bid) + "/choices").json()["choices"]] == ["hih-fee-stuhs"]
+    more = ann.post(base(bid) + "/more", json={"pick": None, "heard": []}).json()["choices"]
+    assert [c["say"] for c in more] == ["hih-fee-stuhs"]
+    twenty = "T AE1" + " T AH0" * 19  # short enough as sounds, too long as a respelling
+    assert len(twenty) <= words.SOUNDS_LIMIT
+    built = ann.post(base(bid) + "/build", json={"phonemes": twenty, "stress": 0})
+    assert built.status_code == 400 and built.json()["error"] == inbook_routes.TOO_LONG
+
+
 def test_more_like_a_pick_never_repeats_what_was_heard(inbook):
     ann, _ = inbook.guest()
     bid = inbook.book(ann, text=lecture(FORGE))

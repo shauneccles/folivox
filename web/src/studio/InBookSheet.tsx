@@ -147,7 +147,7 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
   const written: Way = { key: "written", label: copy.words.inBook.asWritten, say: null };
   // a word set by sound alone has no respelling to show: never its sounds
   const now: Way | null = item.say || (item.by_sound && item.phonemes)
-    ? { key: "now", label: copy.words.inBook.yourWay(item.say || copy.words.setBySound), say: item.say || null,
+    ? { key: "now", label: copy.words.inBook.yourWay(item.say || copy.words.setBySound), say: item.say || null, loud: item.loud,
         ...(item.phonemes ? { phonemes: item.phonemes } : {}) }
     : null;
   /** The way the sheet opens with: the word as the book is read now. */
@@ -160,8 +160,11 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
     ...(tuned ? [{ key: "tuned", label: copy.words.inBook.yourTuning(tuned.say), say: tuned.say, phonemes: tuned.phonemes, hint: tuned.hint, loud: tuned.loud }] : []),
   ];
   // never two rows alike: the same respelling twice is told apart by its loud part, or shown once
-  const twice = (w: Way) => all.some((o) => o !== w && o.label === w.label);
-  const ways = all.filter((w, i) => !all.slice(0, i).some((o) => o.label === w.label && (!twice(w) || o.loud === w.loud)));
+  // never two rows alike: rows with the same respelling (Your way now among them) say their loud part, and a choice
+  // that sounds like a row before it is shown once
+  const twice = (w: Way) => w.say !== null && all.some((o) => o !== w && o.say === w.say);
+  const ways = all.filter((w, i) => !w.key.startsWith("c:")
+    || !all.slice(0, i).some((o) => o.say === w.say && (!twice(w) || o.loud === w.loud)));
   const way = ways.find((w) => w.key === picked) ?? written;
   const alone = useClip(`clip:${word}:written`, { book_id: bookId, word, engine, voice }, pollMs);
   /** The sentence the choices play in (one the saved entry changes), or "say" for a short built one. */
@@ -171,7 +174,7 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
   useEffect(() => {
     let live = true;
     api.wordUses(bookId, word).then((u) => { if (live) setUses(u); }, (e) => { if (live) setUsesError(said(e)); });
-    api.wordChoices(bookId, word).then((c) => {
+    api.wordChoices(bookId, word, item.phonemes).then((c) => {
       if (!live) return;
       heard.current = c.choices.map((x) => x.phonemes);
       setChoices(c.choices);

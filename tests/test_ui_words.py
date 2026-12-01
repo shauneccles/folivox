@@ -130,6 +130,7 @@ def test_a_word_picked_by_ear_shows_its_respelling_and_a_typed_edit_drops_the_so
     assert r.status_code == 200, r.text
     assert r.json()["say"] == "zar-uh-thoo-struh" and r.json()["tuned"] is True
     assert r.json()["phonemes"] == "Z AE2 R AH0 TH UW1 S T R AH0"  # hidden: the sheet plays the word as saved
+    assert r.json()["loud"] == "thoo"  # for "loud on thoo" when a choice has the same respelling
     assert "Zarathustra = /Z AE2 R AH0 TH UW1 S T R AH0/ | zar-uh-thoo-struh" in file.read_text("utf-8")
     assert row(ann, bid, "Zarathustra")["say"] == "zar-uh-thoo-struh"
     assert put(ann, bid, "Zarathustra", "zar-uh-thoos-truh", "book").status_code == 200

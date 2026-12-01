@@ -63,6 +63,8 @@ def test_choices_play_in_a_sentence_the_saved_entry_applies_to():
     only_plural = _book(["The two Ahrimans of the old tales stood at the gate and waited for the dawn to come."])
     assert U.choose_in(only_plural, "Ahriman", U.uses(only_plural, "Ahriman")[0]) == U.SAY_IT
     assert U.say_it("Ahriman") == "Say it: Ahriman."
+    # a wildcard entry changes every ending: a plural is a sentence it applies to
+    assert U.choose_in(only_plural, "Ahriman*", U.uses(only_plural, "Ahriman")[0]) != U.SAY_IT
 
 
 def test_ids_round_trip():

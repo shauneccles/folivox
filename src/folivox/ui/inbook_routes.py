@@ -29,6 +29,11 @@ RUN: Callable[[str], str] | None = None  # espeak-ng's output for a word; None r
 HEARD_LIMIT = 200
 
 
+def _fits(r: readings.Reading) -> bool:
+    """Whether a reading could be saved: its sounds and its respelling within what a save takes."""
+    return len(readings.to_arpabet(r)) <= words.SOUNDS_LIMIT and len(readings.respell(r)) <= words.SAY_LIMIT
+
+
 def _choice(r: readings.Reading) -> dict:
     return {"say": readings.respell(r), "phonemes": readings.to_arpabet(r), "hint": readings.hint(r, RUN),
             "loud": readings.loud(r)}
@@ -82,7 +87,7 @@ def routes(ApiError, state) -> list[Route]:
         word, book = word_of(request)
         def found():
             picked, total = uses(book, word.rstrip("*"))
-            return picked, total, choose_in(book, word.rstrip("*"), picked)
+            return picked, total, choose_in(book, word, picked)  # a wildcard entry changes every ending
         picked, total, where = await asyncio.to_thread(found)
         return JSONResponse({"uses": [{"id": u.id, "chapter": u.chapter, "lead": u.lead, "before": u.before,
                                        "word": u.word, "after": u.after} for u in picked], "total": total,
@@ -91,12 +96,17 @@ def routes(ApiError, state) -> list[Route]:
     async def get_choices(request: Request):
         word = english(request)
 
+        now = request.query_params.get("now")  # the way saved now (a pick by ear): never offered again as a choice
+
         def offered():
             written = readings.espeak_reading(word, "en", run=RUN)  # espeak-ng is needed: its reading, the rhymes
-            if len(readings.to_arpabet(written)) > words.SOUNDS_LIMIT \
-                    or len(readings.respell(written)) > words.SAY_LIMIT:
+            if not _fits(written):
                 raise ApiError(TOO_LONG, 409)  # before any clip: a pick by ear of it couldn't be saved
-            return [_choice(r) for r in candidates.first_round(word, "en", run=RUN)]
+            saved = reading(now, word) if now else None
+            got = candidates.first_round(word, "en", run=RUN, n=4 if saved else 3)
+            if saved is not None:
+                got = [r for r in got if r.key() != saved.key() and candidates.label(r) != candidates.label(saved)]
+            return [_choice(r) for r in got if _fits(r)][:3]  # whatever built it, only what a save would take
         return JSONResponse({"choices": await run(request, offered)})
 
     async def post_more(request: Request):
@@ -110,7 +120,7 @@ def routes(ApiError, state) -> list[Route]:
             pick = reading(body.get("pick"), word)
             were = [reading(h, word) for h in heard]
             return [_choice(r) for r in candidates.more_like(pick, {r.key() for r in were}, word=word, run=RUN,
-                                                             shown={candidates.label(r) for r in were})]
+                                                             shown={candidates.label(r) for r in were}) if _fits(r)]
         return JSONResponse({"choices": await run(request, offered)})
 
     async def post_chips(request: Request):
@@ -133,6 +143,8 @@ def routes(ApiError, state) -> list[Route]:
                                    {str(k): str(v) for k, v in consonants.items()})
             except ValueError as e:
                 raise ApiError(str(e), 400) from None
+            if not _fits(r):
+                raise ApiError(TOO_LONG, 400)
             return readings.chips(r, RUN)
         return JSONResponse(await run(request, built))
 

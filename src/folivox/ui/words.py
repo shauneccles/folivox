@@ -557,6 +557,14 @@ def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, 
         if tuned:  # how it sounds travels hidden, so the sheet can play the word as saved
             row["tuned"] = True
             row["phonemes"] = entry.rich[1:-1].replace("][", " ")
+            try:  # its loud part, for "loud on …" when a choice has the same respelling
+                from folivox.text import readings
+
+                r = readings.from_arpabet(row["phonemes"])
+                parts = (entry.plain or "").lower().split("-")  # a part of the respelling shown, when it splits so
+                row["loud"] = parts[r.stress] if len(parts) == len(r.syls) else readings.loud(r)
+            except ValueError:
+                pass
             if not entry.plain:
                 row["by_sound"] = True
         row["from"] = origin

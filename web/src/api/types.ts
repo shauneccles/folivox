@@ -410,6 +410,8 @@ export interface WordItem {
   phonemes?: string;
   /** Set by sound alone (phonemes typed in the file): `say` is empty, and the box says "(set by sound)". */
   by_sound?: boolean;
+  /** A word picked by ear: its loud part, shown ("loud on fee") when a choice has the same respelling. */
+  loud?: string;
 }
 
 /** A sentence of the book that uses a word, named by an id the clip route takes. */

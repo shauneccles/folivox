@@ -199,7 +199,33 @@ def routes(ApiError, state) -> list[Route]:
     # (asked ahead: when its audio is fetched) or None (the owner's)}
     infos: dict[str, dict] = {}
     cached: set[str] = set()  # clips that were already made: they ended without starting
-    unplayed: dict[str, str] = {}  # clip id -> person, for a clip asked ahead that is made and not played yet
+    # a guest's clips asked ahead and not played yet, filed when asked: (person, cache key) -> when, and the clips that
+    # play that sound (the one asked ahead, and any later cache hit on it, pressed or asked ahead); counted once, when
+    # one of them is first played, and toward AHEAD_STOP until then
+    owed: dict[tuple[str, str], dict] = {}
+    owed_by: dict[str, tuple[str, str]] = {}  # clip id -> its (person, cache key) in owed
+
+    def owe(clip_id: str, pid: str, key: str, fresh: bool) -> None:
+        """File a clip under its sound (call with book_lock held): a new one asked ahead, or a hit on one owed."""
+        k = (pid, key)
+        if fresh:
+            owed.setdefault(k, {"t": clock(), "ids": set()})
+        if k in owed:
+            owed[k]["ids"].add(clip_id)
+            owed_by[clip_id] = k
+        if len(owed) > 2000:  # forget sounds whose clips the lane has forgotten
+            for gone in [x for x, e in owed.items() if all(lane.get(c) is None for c in e["ids"])]:
+                for c in owed.pop(gone)["ids"]:
+                    owed_by.pop(c, None)
+
+    def unowe(clip_id: str) -> tuple[str, str] | None:
+        """A clip that won't be played (cancelled, failed) leaves its sound; the sound goes with its last clip."""
+        k = owed_by.pop(clip_id, None)
+        if k is not None and k in owed:
+            owed[k]["ids"].discard(clip_id)
+            if not owed[k]["ids"]:
+                del owed[k]
+        return k
     made: dict[str, list[float]] = {}  # person id -> when each of their rate-limited clips began
 
     def on_start(clip) -> None:
@@ -211,6 +237,8 @@ def routes(ApiError, state) -> list[Route]:
     def on_end(clip) -> None:
         with book_lock:
             info = infos.pop(clip.id, None)
+            if clip.state != "done":
+                unowe(clip.id)
             if info is None or clip.cached:
                 cached.add(clip.id)  # a cached clip ends with no start: nothing is counted, a hold is let go
                 if len(cached) > 2000:
@@ -218,11 +246,6 @@ def routes(ApiError, state) -> list[Route]:
                 if info is not None and info["rid"]:
                     state.ledger.release(info["rid"])
             else:
-                if info["limited"] == "play" and clip.state == "done":
-                    unplayed[clip.id] = clip.pid  # counted when the person plays it
-                    if len(unplayed) > 2000:
-                        for c in [c for c in unplayed if lane.get(c) is None]:
-                            del unplayed[c]
                 if info["rid"]:
                     if clip.state == "done":
                         state.ledger.settle(info["rid"], max(clip.usd, MIN_CLIP_USD))
@@ -263,6 +286,12 @@ def routes(ApiError, state) -> list[Route]:
         now = clock()
         with book_lock:
             return sum(1 for t in made.get(pid, ()) if t > now - WINDOW)
+
+    def owing(pid: str) -> int:
+        """The person's clips asked ahead in the window and not played yet: made, being made or waiting."""
+        now = clock()
+        with book_lock:
+            return sum(1 for (p, _), e in owed.items() if p == pid and e["t"] > now - WINDOW)
 
     def wait_of(pid: str) -> int | None:
         """Whole seconds until the oldest rate-limited clip of this person leaves the window (None: not limited)."""
@@ -355,7 +384,7 @@ def routes(ApiError, state) -> list[Route]:
             # a guest's clips on any reader count to the 30 (one asked ahead when it is played); the owner has no limit
             limited = ("play" if req.ahead else "start") if guest else None
             if req.ahead:
-                if guest and used(person.id) >= AHEAD_STOP:
+                if guest and used(person.id) + owing(person.id) >= AHEAD_STOP:  # made and unplayed bound it too
                     return JSONResponse(SKIPPED)
             elif guest and (retry := wait_of(person.id)) is not None:
                 return JSONResponse({"error": too_many(retry)}, status_code=429, headers={"Retry-After": str(retry)})
@@ -381,6 +410,9 @@ def routes(ApiError, state) -> list[Route]:
                         state.ledger.release(rid)
                 else:
                     infos[clip.id] = {"rid": rid, "limited": limited}
+                # asked ahead: owed from now, before its audio can be fetched; a hit on an owed sound joins it
+                if guest:
+                    owe(clip.id, person.id, prep.key, fresh=limited == "play" and clip.id in infos)
         except cliplane.AheadSkipped:
             if rid:
                 state.ledger.release(rid)
@@ -431,8 +463,11 @@ def routes(ApiError, state) -> list[Route]:
         if clip.state != "done":
             raise ApiError(v2_routes.NOT_READY, 409)
         with book_lock:
-            if unplayed.pop(clip.id, None) is not None:  # a clip asked ahead counts when it is first played
-                made.setdefault(clip.pid, []).append(clock())
+            k = owed_by.get(clip.id)
+            if k is not None and k in owed:  # a sound asked ahead counts once, when one of its clips is first played
+                for c in owed.pop(k)["ids"]:
+                    owed_by.pop(c, None)
+                made.setdefault(k[0], []).append(clock())
         if clip.path is None or not Path(clip.path).exists():
             raise ApiError("Not found", 404)
         return FileResponse(clip.path, media_type="audio/flac", headers={"Cache-Control": "private, max-age=86400"})

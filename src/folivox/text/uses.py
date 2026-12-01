@@ -114,7 +114,9 @@ def say_it(word: str) -> str:
 
 def _takes_entry(form: str, word: str) -> bool:
     """Whether a saved entry for ``word`` changes this form of it: the word itself and its 's, not a plural."""
-    w = word.strip().rstrip("*").lower()
+    if word.strip().endswith("*"):  # a wildcard entry changes the word with any ending
+        return True
+    w = word.strip().lower()
     return form.lower().replace("’", "'") in (w, w + "'s")
 
 
