@@ -316,8 +316,60 @@ def nvidia_memory_gb(index: int | None = None) -> float | None:
 nvidia_memory_gb.cache_clear = _nvidia_memory_mib.cache_clear
 
 
+def nvidia_free_gb(index: int | None = None) -> float | None:
+    """Free memory of an NVIDIA GPU (the first one, or ``index``) right now in GiB; None if unknown. Read in this
+    process through the driver's NVML library (nvmlDeviceGetMemoryInfo_v2, which counts the driver's reserve as used,
+    as nvidia-smi does), not by starting nvidia-smi: on WSL each nvidia-smi leaks host driver objects
+    (microsoft/WSL#42371). What the desktop, browsers and other programs hold is not free."""
+    import ctypes
+
+    class MemV1(ctypes.Structure):
+        _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+    class MemV2(ctypes.Structure):
+        _fields_ = [("version", ctypes.c_uint), ("total", ctypes.c_ulonglong), ("reserved", ctypes.c_ulonglong),
+                    ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+    names = ["nvml.dll"] if sys.platform == "win32" else ["libnvidia-ml.so.1", "libnvidia-ml.so"]
+    lib = None
+    for name in names:
+        try:
+            lib = ctypes.CDLL(name)
+            break
+        except OSError:
+            continue
+    if lib is None:
+        return None
+    try:
+        if lib.nvmlInit_v2() != 0:
+            return None
+    except AttributeError:
+        return None
+    try:
+        handle = ctypes.c_void_p()
+        if lib.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(index or 0), ctypes.byref(handle)) != 0:
+            return None
+        v2 = getattr(lib, "nvmlDeviceGetMemoryInfo_v2", None)  # drivers from 510 on
+        if v2 is not None:
+            mem2 = MemV2(version=ctypes.sizeof(MemV2) | (2 << 24))
+            if v2(handle, ctypes.byref(mem2)) == 0:
+                return mem2.free / 2**30
+        mem = MemV1()
+        return mem.free / 2**30 if lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem)) == 0 else None
+    except (AttributeError, OSError):
+        return None
+    finally:
+        lib.nvmlShutdown()
+
+
 DRAMA3_EXPERT_SHARE = 0.85  # part of a Drama 3 GGUF that is routed experts, spread over its 40 layers
 DRAMA3_OVERHEAD_GB = 3.0  # GiB: context, activations, codec and the CUDA runtime on the GPU
+# GiB kept free on top: what other programs may take of the card after the server has loaded (a browser tab, the
+# desktop). The server is sized from the card's free memory when it loads (nvidia_free_gb), not from its total.
+DRAMA3_MARGIN_GB = 0.5
+# GiB the desktop and other programs are assumed to hold when the free memory cannot be read: 426-615 MiB on the
+# 12 GB RTX 3080 Ti of 2026-12-02, which with the QA's Whisper int8_float16 gives 31 layers for the Q3 build.
+DRAMA3_OTHERS_GB = 0.5
 
 
 def drama3_cpu_expert_layers(model_gb: float, gpu_gb: float | None, resident_gb: float = 0.0) -> int | None:
@@ -334,7 +386,8 @@ def drama3_cpu_expert_layers(model_gb: float, gpu_gb: float | None, resident_gb:
 
 def drama3_residents_gb(gpu_gb: float | None) -> float:
     """GiB the render's quality check holds on the card next to Drama 3, at the measured peaks in folivox.qa.phonemes:
-    Whisper (large-v3-turbo, float16) when the card is large enough for the QA to put it there
+    Whisper (large-v3-turbo, at the compute type it will load with: int8_float16 unless FOLIVOX_WHISPER_COMPUTE says
+    float16) when the card is large enough for the QA to put it there
     (folivox.gpu.whisper_device), and the phoneme model when its own rule puts it there (phonemes.device_for; next to
     Drama 3 that is the CPU).
 
@@ -347,10 +400,28 @@ def drama3_residents_gb(gpu_gb: float | None) -> float:
     from folivox.qa import phonemes
 
     whisper = gpu_gb * 2**30 / 1e9 >= gpu.MIN_WHISPER_VRAM_GB  # whisper_device's rule, in its decimal GB
-    mib = phonemes.WHISPER_PEAK_MIB if whisper else 0
+    mib = phonemes.whisper_peak_mib() if whisper else 0
     if phonemes.device_for("fish-drama3", gpu_gb * 1024, whisper) == "cuda":
         mib += phonemes.PEAK_MIB
     return mib / 1024
+
+
+def drama3_budget_gb(gpu_gb: float | None, device: int | None = None) -> float | None:
+    """GiB of the card Drama 3 and the render's QA may share: its free memory now, plus what this process's Whisper
+    already took of it (counted again in drama3_residents_gb at its peak); when the free memory cannot be read, the
+    card's total less DRAMA3_OTHERS_GB.
+
+    Sized from the total alone, Drama 3 counted on memory the desktop, browsers and other programs hold: 0.4 to 1.7 GB
+    of the 12 GB RTX 3080 Ti before a render on 2026-12-01 and -02, the difference between spilling into the host's
+    shared memory and not."""
+    if not gpu_gb:
+        return None
+    free = nvidia_free_gb(device)
+    if free is None:
+        return gpu_gb - DRAMA3_OTHERS_GB
+    from folivox.qa import asr
+
+    return min(gpu_gb, free + asr.card_held_mib() / 1024)
 
 
 def drama3_options(model: Path, backend: str, device: int | None, configured=None) -> tuple:
@@ -364,7 +435,8 @@ def drama3_options(model: Path, backend: str, device: int | None, configured=Non
         except OSError:
             return ()
         gpu_gb = nvidia_memory_gb(device)
-        value = drama3_cpu_expert_layers(size, gpu_gb, drama3_residents_gb(gpu_gb))
+        value = drama3_cpu_expert_layers(size, drama3_budget_gb(gpu_gb, device),
+                                         drama3_residents_gb(gpu_gb) + DRAMA3_MARGIN_GB)
         if value is None:
             return ()
     return (("fish_drama3.cpu_expert_layers", int(value)),)

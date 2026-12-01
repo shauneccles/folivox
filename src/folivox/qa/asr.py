@@ -13,6 +13,7 @@ import platform
 import sys
 import urllib.request
 import uuid
+import weakref
 
 import numpy as np
 
@@ -20,10 +21,33 @@ from folivox.providers import Registry
 
 MLX_MODEL = "mlx-community/whisper-large-v3-turbo"
 FW_MODEL = "large-v3-turbo"
+# faster-whisper's weights on a CUDA card: int8 weights with float16 compute by default, plain float16 on request.
+# On the 2026-12-01/02 take set both gave the same verdict and the same score on every take, at the same speed, and
+# int8_float16 holds about 1 GB less of the card (folivox.qa.phonemes.WHISPER_PEAK_MIB), which Drama 3 uses.
+WHISPER_COMPUTE_ENV = "FOLIVOX_WHISPER_COMPUTE"
+WHISPER_CUDA_COMPUTE = ("int8_float16", "float16")
 
 
 class ASRUnavailable(RuntimeError):
     pass
+
+
+_ON_CARD: weakref.WeakSet = weakref.WeakSet()  # FasterWhisper models of this process loaded on a CUDA card
+
+
+def card_held_mib() -> float:
+    """What this process's Whisper models took of the card when they loaded, MiB (the drop in the card's free memory
+    across each load): a Drama 3 server sized from the card's free memory after that must not count them twice."""
+    return sum(getattr(m, "card_mib", 0.0) for m in list(_ON_CARD))
+
+
+def whisper_cuda_compute() -> str:
+    """faster-whisper's compute type on a CUDA card: ``FOLIVOX_WHISPER_COMPUTE`` (int8_float16 or float16), unset
+    int8_float16. The CPU always uses int8."""
+    raw = os.environ.get(WHISPER_COMPUTE_ENV, "").strip().lower() or WHISPER_CUDA_COMPUTE[0]
+    if raw not in WHISPER_CUDA_COMPUTE:
+        raise ValueError(f"{WHISPER_COMPUTE_ENV} must be one of {', '.join(WHISPER_CUDA_COMPUTE)} (got {raw!r})")
+    return raw
 
 
 def installed() -> bool:
@@ -133,9 +157,12 @@ def _fw_repo(model: str) -> str | None:
 class FasterWhisper(ASR):
     name = "faster-whisper"
 
-    def __init__(self, language: str = "ru", model: str | None = None, device: str | None = None):
+    def __init__(self, language: str = "ru", model: str | None = None, device: str | None = None,
+                 compute_type: str | None = None):
         super().__init__(language)
         from folivox import gpu
+
+        self.compute_type = compute_type or whisper_cuda_compute()  # on CUDA; checked before anything loads
 
         # before ctranslate2 is imported, even for the CPU: on Windows it ships a bare cudnn64_9.dll of another
         # version, and once that is loaded torch's own cuDNN sub-libraries fail (cudnnGetLibConfig, error 127)
@@ -159,10 +186,19 @@ class FasterWhisper(ASR):
         def load(dev: str):
             with watch_repo("Speech recognition model", _fw_repo(self.model)):
                 return with_retries(lambda: WhisperModel(self.model, device=dev,
-                                                         compute_type="float16" if dev == "cuda" else "int8"),
+                                                         compute_type=self.compute_type if dev == "cuda" else "int8"),
                                     f"the speech-recognition model {self.model}")
         try:
-            self._fw = load(device)
+            if device == "cuda":
+                from folivox.tts.native_setup import nvidia_free_gb
+
+                before = nvidia_free_gb()
+                self._fw = load(device)
+                after = nvidia_free_gb()
+                self.card_mib = max(0.0, (before - after) * 1024) if before is not None and after is not None else 0.0
+                _ON_CARD.add(self)
+            else:
+                self._fw = load(device)
         except Exception:
             if device != "cuda":
                 raise

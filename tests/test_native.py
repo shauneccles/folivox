@@ -714,18 +714,50 @@ def test_drama3_cpu_expert_layers(model_gb, gpu_gb, expect):
 def test_drama3_layers_leave_room_for_the_quality_check(tmp_path, monkeypatch):
     """2026-12-01, RTX 3080 Ti (12,288 MiB), Q3 build: Folivox kept 25 expert layers on the CPU and forgot the Whisper
     model the render's QA holds on the same card; the card spilled into the host's shared memory and a pass of three
-    fragments took 202 s against 101 s at 30 layers. Whisper's measured peak (2,348 MiB) now counts; the phoneme model
-    stays on the CPU next to Drama 3, and a card under 8 GB keeps Whisper on the CPU too."""
+    fragments took 202 s against 101 s at 30 layers. Whisper's measured peak now counts, at the compute type the QA
+    loads it with: int8_float16 by default (1,451 MiB), float16 when chosen (2,348 MiB). The phoneme model stays on
+    the CPU next to Drama 3, and a card under 8 GB keeps Whisper on the CPU too. When the card's free memory cannot be
+    read, 0.5 GB is taken as the desktop's and 0.5 GB kept free: 31 layers with int8 (drama3_budget_gb)."""
     monkeypatch.delenv("FOLIVOX_DRAMA3_CPU_EXPERT_LAYERS", raising=False)
+    monkeypatch.delenv("FOLIVOX_WHISPER_COMPUTE", raising=False)
     q3 = 20_325_204_480  # drama-3-backbone-8bit-experts-Q3_K_S.gguf, bytes
+    assert ns.drama3_residents_gb(12.0) == pytest.approx(1451 / 1024)
+    assert ns.drama3_cpu_expert_layers(q3 / 2**30, 12.0, ns.drama3_residents_gb(12.0)) == 29
+    monkeypatch.setenv("FOLIVOX_WHISPER_COMPUTE", "float16")
     assert ns.drama3_residents_gb(12.0) == pytest.approx(2348 / 1024)
     assert ns.drama3_cpu_expert_layers(q3 / 2**30, 12.0, ns.drama3_residents_gb(12.0)) == 31
+    monkeypatch.delenv("FOLIVOX_WHISPER_COMPUTE")
     assert ns.drama3_residents_gb(6.0) == 0 and ns.drama3_residents_gb(None) == 0
     gguf = tmp_path / "d.gguf"
     with gguf.open("wb") as f:
         f.truncate(q3)  # sparse: only its size is read
     monkeypatch.setattr(ns, "nvidia_memory_gb", lambda index=None: 12.0)
+    monkeypatch.setattr(ns, "nvidia_free_gb", lambda index=None: None)  # no NVML: the total less the desktop's
     assert ns.drama3_options(gguf, "cuda", 0) == (("fish_drama3.cpu_expert_layers", 31),)
+
+
+def test_drama3_layers_follow_the_cards_free_memory(tmp_path, monkeypatch):
+    """2026-12-02: the desktop and browsers held 0.4 to 1.7 GB of the 12 GB card before a render, and sizing from the
+    card's total counted on it. Drama 3 is sized from the free memory when its server loads (NVML), less the QA's
+    Whisper at its peak and a 0.5 GB margin; a Whisper this process already loaded is in neither twice."""
+    from folivox.qa import asr
+
+    monkeypatch.delenv("FOLIVOX_DRAMA3_CPU_EXPERT_LAYERS", raising=False)
+    monkeypatch.delenv("FOLIVOX_WHISPER_COMPUTE", raising=False)
+    gguf = tmp_path / "d.gguf"
+    with gguf.open("wb") as f:
+        f.truncate(20_325_204_480)  # drama-3-backbone-8bit-experts-Q3_K_S.gguf
+    monkeypatch.setattr(ns, "nvidia_memory_gb", lambda index=None: 12.0)
+    monkeypatch.setattr(asr, "card_held_mib", lambda: 0.0)
+
+    def layers(free_gb):
+        monkeypatch.setattr(ns, "nvidia_free_gb", lambda index=None: free_gb)
+        return dict(ns.drama3_options(gguf, "cuda", 0))["fish_drama3.cpu_expert_layers"]
+
+    assert layers(11.56) == 31  # 2026-12-02: 426-615 MiB held by others
+    assert layers(10.4) == 34  # a browser holding 1.6 GB more: 3 more layers on the CPU
+    monkeypatch.setattr(asr, "card_held_mib", lambda: 760.0)  # Whisper loaded first, as a render does
+    assert layers(11.56 - 760 / 1024) == 31
 
 
 def test_drama3_options_follow_setting(tmp_path, monkeypatch):

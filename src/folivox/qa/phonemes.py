@@ -34,7 +34,10 @@ THRESHOLD = -1.25  # docs/perf/2026-12-01/qa-word-check.md: the curve and why
 # Where the model runs by default (device_for): the GPU (fp16, 0.04-0.07 s a word; the CPU took 0.2-0.4 s) when the
 # render's engine leaves room on the card for its measured peak, else the CPU (docs/perf/2026-12-01/qa-word-check.md).
 PEAK_MIB = 838  # torch peak of the model in fp16 while scoring (622 MiB once loaded)
-WHISPER_PEAK_MIB = 2348  # faster-whisper large-v3-turbo f16 on the card next to the engine (qa-asr-bench.md)
+# faster-whisper large-v3-turbo on the card next to the engine, by compute type (folivox.qa.asr.whisper_cuda_compute):
+# float16 2,348 MiB (qa-asr-bench.md); int8_float16 1,451 MiB, card memory while transcribing less before loading,
+# the same in two runs on the 12 GB RTX 3080 Ti (2026-12-01 and -02, docs/perf/2026-12-01/phase1-bench.md, section q8)
+WHISPER_PEAK_MIB = {"float16": 2348, "int8_float16": 1451}
 # Measured peaks of a render's engine on the card, MiB: audio.cpp v0.9.4 on a 12 GB RTX 3080 Ti, the studio's
 # warm-server fit table (CosyVoice 3, Fish S2; folivox.ui.clip_facts' spike). Fish Drama 3 peaks at 12,201 of
 # 12,288 MiB, and an engine not measured is not trusted with the room: both keep the model on the CPU. An online
@@ -178,6 +181,13 @@ def listed_words(source: str, lexicon) -> list[Listed]:
     return list(out.values())
 
 
+def whisper_peak_mib() -> int:
+    """What the render's Whisper holds on a CUDA card at the compute type it will load with, MiB."""
+    from folivox.qa.asr import whisper_cuda_compute
+
+    return WHISPER_PEAK_MIB[whisper_cuda_compute()]
+
+
 def device_for(engine: str, card_mib: float | None, whisper_on_card: bool, choice: str = "auto") -> str:
     """Where the model runs during a render on §§engine§§ (a folivox.tts.ENGINES name), on a card of §§card_mib§§
     (None: no CUDA card). §§choice§§ "cpu" or "cuda" is the person's own; "auto" takes the card only when the engine's
@@ -195,7 +205,7 @@ def device_for(engine: str, card_mib: float | None, whisper_on_card: bool, choic
         return "cpu"
     if local and engine not in ENGINE_PEAK_MIB:
         return "cpu"  # Fish Drama 3 fills the card; an engine not measured is not trusted with it
-    need = (ENGINE_PEAK_MIB[engine] if local else 0) + (WHISPER_PEAK_MIB if whisper_on_card else 0) + PEAK_MIB
+    need = (ENGINE_PEAK_MIB[engine] if local else 0) + (whisper_peak_mib() if whisper_on_card else 0) + PEAK_MIB
     return "cuda" if need <= card_mib else "cpu"
 
 
