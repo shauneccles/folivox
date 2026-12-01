@@ -205,33 +205,46 @@ def respell(r: Reading) -> str:
 # ---------------------------------------------------------------- a reading from the spelling (classical names)
 
 _VOWEL_DIGRAPHS = {"ae": "IY", "oe": "IY", "ei": "AY", "au": "AO", "ou": "UW", "ai": "AY", "ee": "IY", "oo": "UW"}
-_CONS_DIGRAPHS = {"ph": "F", "ch": "K", "th": "TH", "rh": "R", "sh": "SH", "gh": "G", "ck": "K", "qu": "K W"}
+_CONS_DIGRAPHS = {"sch": "S K", "ph": "F", "ch": "K", "th": "TH", "rh": "R", "sh": "SH", "gh": "G", "ck": "K",
+                  "qu": "K W"}
+# letters an English reader could say another way, and the other ways, most likely first
+_OTHERWISE = {"sch": ("SH",), "ch": ("HH", "CH")}
 _LETTER = {"b": "B", "d": "D", "f": "F", "h": "HH", "j": "JH", "k": "K", "l": "L", "m": "M", "n": "N", "p": "P",
            "q": "K", "r": "R", "s": "S", "t": "T", "v": "V", "w": "W", "z": "Z"}
 _LONG = {"a": "EY", "e": "IY", "i": "AY", "o": "OW", "u": "UW", "y": "AY"}
 _SHORT = {"a": "AE", "e": "EH", "i": "IH", "o": "AA", "u": "AH", "y": "IH"}
+_REDUCED = {"a": "AH", "e": "IH", "i": "IH", "o": "AH", "u": "AH", "y": "IH"}
 _FINAL = {"a": "AH", "e": "IY", "i": "IY", "o": "OW", "u": "UW", "y": "IY"}
+_V = "aeiouy"
 
 
-def _units(w: str) -> list[tuple[str, str]]:
-    """(phones or a vowel letter, "c" | "v" | "d"): consonants, vowel letters, vowel digraphs."""
+def _units(w: str, letters: dict[str, str]) -> list[tuple[str, str]]:
+    """(phones or a vowel letter, "c" | "v" | "d"): consonants, vowel letters, vowel digraphs (and er, ir, ur, yr
+    before a consonant, said as one sound)."""
+    clusters = {**_CONS_DIGRAPHS, **letters}
     units: list[tuple[str, str]] = []
     i = 0
     while i < len(w):
         two, c, nxt = w[i:i + 2], w[i], w[i + 1:i + 2]
+        cluster = next((k for k in sorted(clusters, key=len, reverse=True) if w.startswith(k, i)), None)
         if two == "eu":
             units += [("Y", "c"), ("UW", "d")]
             i += 2
         elif two in _VOWEL_DIGRAPHS:
             units.append((_VOWEL_DIGRAPHS[two], "d"))
             i += 2
-        elif two in _CONS_DIGRAPHS:
-            units += [(p, "c") for p in _CONS_DIGRAPHS[two].split()]
+        elif cluster is not None:
+            units += [(p, "c") for p in clusters[cluster].split()]
+            i += len(cluster)
+        elif c in "eiuy" and nxt == "r" and (i + 2 == len(w) or w[i + 2] not in _V + "r") and i > 0:
+            units.append(("ER", "d"))
             i += 2
-        elif len(two) == 2 and two[0] == two[1] and c not in "aeiouy":
+        elif len(two) == 2 and two[0] == two[1] and c not in _V:
             i += 1  # a doubled consonant is said once
+        elif c == "h" and i > 0 and w[i - 1] in _V and nxt not in tuple(_V):
+            i += 1  # ah, oh: the h is silent
         else:
-            if c in "aeiou" or (c == "y" and not (i == 0 and nxt in tuple("aeiou"))):
+            if c in "aeiou" or (c == "y" and not (i == 0 and nxt in tuple(_V))):
                 units.append((c, "v"))
             elif c == "y":
                 units.append(("Y", "c"))
@@ -247,51 +260,71 @@ def _units(w: str) -> list[tuple[str, str]]:
     return units
 
 
-def spelling_reading(word: str) -> Reading:
-    """A reading from the letters with the English rules for classical names: ph = f, ch = k, ae = ee, a final e
-    said (Persephone), c and g soft before e, i, y, a final -es after a consonant said "eez" (Thucydides), the stress
-    on the last syllable but one when it is heavy, else the one before (the Latin rule), a stressed open syllable three
-    from the end short (Thu-CYD-i-des), and unstressed vowels inside the word reduced."""
+def spelling_alternatives(word: str) -> list[dict[str, str]]:
+    """The other ways an English reader could say the word's letters ([{"ch": "HH"}, {"ch": "CH"}]), for
+    ``spelling_reading(word, letters=...)``; the first letter group that has any."""
+    w = word.lower()
+    for cluster in sorted(_OTHERWISE, key=len, reverse=True):
+        if cluster in w:
+            return [{cluster: p} for p in _OTHERWISE[cluster]]
+    return []
+
+
+def spelling_reading(word: str, stress: int | None = None, letters: dict[str, str] | None = None) -> Reading:
+    """A reading from the letters with the English rules for classical names: ph = f, ch = k, ae = ee, er before a
+    consonant one sound, a final e said (Persephone), c and g soft before e, i, y, a final -es after a consonant said
+    "eez" (Thucydides). The stress goes on the last syllable but one when it is heavy, else the one before (the
+    Latin rule), unless ``stress`` says where. A stressed vowel is long before another vowel (Iphigenia), and short
+    in any syllable but the last in a word of three or more (Thu-CYD-i-des, koo-HULL-in). Unstressed: an i, u or y
+    opening the word after a consonant stays long (Ti-RE-si-as), an i or e before a vowel is "ee", the rest are
+    reduced, a final closed syllable too.
+    ``letters`` reads a letter group another way ({"ch": "HH"})."""
     import re
 
     w = re.sub(r"['’]s$", "", word.lower().strip("'’*"))
-    units = _units(w)
+    units = _units(w, letters or {})
     vowels = [k for k, (_, t) in enumerate(units) if t != "c"]
     if not vowels:
         return syllabify([u for u, _ in units] + ["AH"])
-    phones: list[str] = []
-    letters: list[str] = []
-    heavy: list[bool] = []
-    for pos, k in enumerate(vowels):
+    n = len(vowels)
+    after = [len([u for u in units[k + 1:(vowels[p + 1] if p + 1 < n else len(units))]]) for p, k in enumerate(vowels)]
+    hiatus = [after[p] == 0 and p + 1 < n for p in range(n)]
+    heavy = [units[k][1] == "d" or after[p] >= 2 for p, k in enumerate(vowels)]
+    if stress is None:
+        stress = (n - 2 if heavy[n - 2] else n - 3) if n >= 3 else 0
+    if not 0 <= stress < n:
+        raise ValueError("no such syllable")
+    nuclei = []
+    for p, k in enumerate(vowels):
         u, t = units[k]
-        end = vowels[pos + 1] if pos + 1 < len(vowels) else len(units)
-        between = [units[j][0] for j in range(k + 1, end)]
-        phones += [units[j][0] for j in range((vowels[pos - 1] + 1) if pos else 0, k)]
+        last = p + 1 == n
         if t == "d":
-            p = u
-        elif pos + 1 == len(vowels):
-            p = _FINAL[u] if not between else (_SHORT[u] if u != "u" else "AH")
+            v = "IH" if last and after[p] and p != stress and u in ("AY", "EY") else u  # Cuchu-lain: "lin"
+        elif p == stress:
+            if hiatus[p]:
+                v = _LONG[u] if u in "iy" else ("IY" if u == "e" else _LONG[u])
+            elif last:
+                v = _SHORT[u] if after[p] else _FINAL[u]
+            else:
+                v = _SHORT[u] if after[p] >= 2 or n >= 3 else _LONG[u]
+        elif last:
+            v = _REDUCED[u] if after[p] else _FINAL[u]
+        elif hiatus[p] and u in "iey":
+            v = "IY"
+        elif p == 0 and p < stress and k > 0 and u in "iuy" and after[p] <= 1:
+            v = _LONG[u]
         else:
-            p = _LONG[u] if len(between) <= 1 else _SHORT[u]
-        phones.append(p)
-        letters.append(u if t == "v" else "")
-        heavy.append(t == "d" or len(between) >= 2)
+            v = _REDUCED[u]
+        nuclei.append(v)
+    phones = []
+    for p, k in enumerate(vowels):
+        phones += [units[j][0] for j in range((vowels[p - 1] + 1) if p else 0, k)]
+        phones.append(nuclei[p])
     phones += [units[j][0] for j in range(vowels[-1] + 1, len(units))]
-    if len(vowels) >= 3 and re.search(r"[^aeiouy]es$", w) and phones[-2:] == ["EH", "S"]:
+    if n >= 2 and re.search(r"[^aeiouy]es$", w) and phones[-2:] in (["IH", "S"], ["EH", "S"]):
         phones[-2:] = ["IY", "Z"]
     r = syllabify(phones)
-    n = len(r.syls)
-    stress = (n - 2 if heavy[n - 2] else n - 3) if n >= 3 else 0
-    syls = list(r.syls)
-    for k, s in enumerate(syls):
-        letter = letters[k] if k < len(letters) else ""
-        if not letter:
-            continue
-        if k == stress and k < n - 2 and not s.coda and s.nucleus == _LONG[letter]:
-            syls[k] = Syl(s.onset, _SHORT[letter], s.coda)
-        elif k != stress and k < n - 1 and s.nucleus in (_LONG[letter], _SHORT[letter]):
-            syls[k] = Syl(s.onset, "IH" if letter in "eiy" else "AH", s.coda)
-    return Reading(tuple(syls), stress)
+    return Reading(r.syls, stress)
 
 
 # ---------------------------------------------------------------- rhymes and syllable chips

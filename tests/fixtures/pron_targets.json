@@ -1,0 +1,20 @@
+{
+ "note": "The 15 public-domain names of the pronunciation spike (scripts/spikes/pron_tune_targets.json) with their target readings in ARPAbet: common English dictionary readings.",
+ "names": {
+  "Persephone": "P ER0 S EH1 F AH0 N IY0",
+  "Hephaestus": "HH IH0 F IY1 S T AH0 S",
+  "Tiresias": "T AY0 R IY1 S IY0 AH0 S",
+  "Clytemnestra": "K L AY0 T AH0 M N EH1 S T R AH0",
+  "Iphigenia": "IH0 F IH0 JH IH0 N AY1 AH0",
+  "Eurydice": "Y UH0 R IH1 D IH0 S IY0",
+  "Ganymede": "G AE1 N IH0 M IY0 D",
+  "Ahriman": "AA1 R IH0 M AH0 N",
+  "Thucydides": "TH UW0 S IH1 D IH0 D IY0 Z",
+  "Aeschylus": "EH1 S K IH0 L AH0 S",
+  "Xerxes": "Z ER1 K S IY0 Z",
+  "Cuchulain": "K UW0 HH AH1 L IH0 N",
+  "Taliesin": "T AE0 L Y EH1 S IH0 N",
+  "Leicester": "L EH1 S T ER0",
+  "Worcester": "W UH1 S T ER0"
+ }
+}
