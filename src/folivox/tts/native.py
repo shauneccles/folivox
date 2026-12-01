@@ -296,14 +296,23 @@ class Server:
                 raise NativeError(f"The native engine did not answer: {e}") from None
 
 
+FISH_TEXT_CHUNK = 600  # code points the server may give one Fish generation; Fish fragments are never longer
+FISH_FAMILIES = ("fish_audio", "fish_drama3")
+
+
 def speech_request(port: int, family: str, text: str, ref_wav: Path, ref_text: str, seed: int,
                    timeout: float) -> tuple[np.ndarray, int]:
     """One speech request to the server on ``port``, the same body for a render and for a clip. A refusal raises
-    :class:`Refused`; a timeout or a failed connection raises what urllib does."""
+    :class:`Refused`; a timeout or a failed connection raises what urllib does.
+
+    A Fish request keeps tags whole (``tag_aware``: by default S2 cut "[whisper in small voice]" at its 200-character
+    chunk and read "small voice" aloud) and is one generation, so a tag in front covers the whole fragment."""
     body = {"model": family, "input": text, "voice_ref": str(ref_wav), "reference_text": ref_text,
             "seed": int(seed), "response_format": "wav"}
     if family == "cosyvoice3":
         body["options"] = {"template_name": "zero_shot"}
+    elif family in FISH_FAMILIES:
+        body["options"] = {"text_chunk_mode": "tag_aware", "text_chunk_size": str(FISH_TEXT_CHUNK)}
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/audio/speech",
                                  json.dumps(body, ensure_ascii=False).encode("utf-8"),
                                  {"Content-Type": "application/json"})

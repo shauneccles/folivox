@@ -415,7 +415,9 @@ def test_native_fish_engine_round_trip(fake_engine, tmp_path, monkeypatch):
         s = eng.synthesize("Это Fish.", voice, seed=3)
         assert len(s.audio) > 0 and eng.sample_rate == 24000 and eng.device.startswith("native:")
         r = requests()[0]
-        assert r["model"] == "fish_audio" and r["seed"] == 3 and "options" not in r
+        assert r["model"] == "fish_audio" and r["seed"] == 3
+        # tags stay whole and a fragment is one generation, so a leading tag covers all of it
+        assert r["options"] == {"text_chunk_mode": "tag_aware", "text_chunk_size": str(native.FISH_TEXT_CHUNK)}
     finally:
         eng.close()
 
