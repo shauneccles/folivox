@@ -97,6 +97,32 @@ def test_plan_chapter_uses_the_lexicon_for_the_model_and_qc(tmp_path):
     assert online.text == "Quothe walked on."
 
 
+FISH = "<|phoneme_start|>{}<|phoneme_end|>"
+
+
+def test_fish_gets_the_phoneme_tag_for_a_one_word_entry(tmp_path):
+    lex = lexicon(tmp_path, "Hephaestus = /HH IH0 F IY1 S T AH0 S/ | hih-fee-stuhs\n"
+                            "Mount Ida = /M AW1 N T AY1 D AH0/ | Mount Eye-duh\nIda* = /AY1 D AH0/ | Eye-duh\n"
+                            "Kvothe = /K W OW1 TH/\n")
+    fish = {"local": False, "phoneme_tags": True}
+    assert lex.apply("Then Hephaestus came.", **fish) == f"Then {FISH.format('HH IH0 F IY1 S T AH0 S')} came."
+    assert lex.apply("Hephaestus's forge", **fish) == f"{FISH.format('HH IH0 F IY1 S T AH0 S')}'s forge"
+    assert lex.apply("To Mount Ida.", **fish) == "To Mount Eye-duh."  # one word per tag: a phrase gets the respelling
+    assert lex.apply("Idaean hills", **fish) == "Eye-duhean hills"  # and so does a wildcard
+    assert lex.apply("Kvothe", **fish) == FISH.format("K W OW1 TH")
+    assert lex.apply("Then Hephaestus came.", local=False) == "Then Hih-fee-stuhs came."  # an online engine
+    assert lex.unusable_here(False, phoneme_tags=True) == []
+    assert lex.unusable_here(False) == ["Kvothe"]
+
+
+def test_plan_chapter_gives_fish_the_phoneme_tag_and_qc_the_respelling(tmp_path):
+    lex = lexicon(tmp_path, "Kvothe = /K W OW1 TH/ | Quothe\n")
+    chapter = Chapter("c", [Block(BlockKind.PARAGRAPH, "Kvothe walked on.")])
+    (fish,) = plan_chapter(chapter, ChunkOptions(lang="en", lexicon=lex, local_engine=False, phoneme_tags=True))
+    assert fish.text == f"{FISH.format('K W OW1 TH')} walked on."
+    assert fish.source == "Quothe walked on."
+
+
 NAMES_BOOK = ("Chapter 1\n\nThe old road ran north, and Kvothe followed it alone. Kvothe did not look back. "
               "At dusk he reached Ebrokh, where Kvothe's friend Denna waited. Denna smiled at him. "
               "He saw Ebrokh again, "

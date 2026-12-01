@@ -95,12 +95,12 @@ def routes(ApiError, state) -> list[Route]:
         person = {"id": owner, "name": known.name if known else owner}  # whose list "yours" is: the book's owner's
         return JSONResponse({**out, "clip_usd": usd, "person": person})
 
-    def save(bid: str, word: str, say: str, scope: str, who: str | None = None) -> dict:
+    def save(bid: str, word: str, say: str, scope: str, who: str | None = None, phonemes: str | None = None) -> dict:
         state.book(bid)
         owner = state.owners.owner_of("book", bid)
         path = words.person_file(state.data_dir, owner) if scope == "yours" else words.book_file(state.data_dir, bid)
-        if say:
-            words.check_say(word, say)
+        if say:  # a typed respelling replaces the whole entry, hidden phonemes too; a pick by ear writes both
+            say = words.check_say(word, say, phonemes)
         before = next((r.say for r in words.listed(path) if r.word.lower() == word.lower()), "")
         warnings = words.set_entry(path, word, say)
         # the automatic re-make (Wave 2, Q3): a changed respelling makes the parts that read it again, after a settle.
@@ -119,12 +119,15 @@ def routes(ApiError, state) -> list[Route]:
         body = await request.json()
         if not isinstance(body, dict) or not isinstance(body.get("say", ""), str):
             raise ApiError("say must be text", 400)
+        phonemes = body.get("phonemes")
+        if phonemes is not None and (not isinstance(phonemes, str) or not phonemes.strip()):
+            raise ApiError("phonemes must be text", 400)
         try:
             word = words.check_word(request.path_params["word"])
             if body.get("scope") not in ("yours", "book"):
                 raise ApiError(words.SCOPE_BAD, 400)
             out = await asyncio.to_thread(save, bid, word, body.get("say", "").strip(), body["scope"],
-                                          person_of(request).id)
+                                          person_of(request).id, phonemes)
         except words.WordError as e:
             raise ApiError(str(e), 400) from None
         return JSONResponse(out)

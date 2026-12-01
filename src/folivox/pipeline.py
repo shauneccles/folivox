@@ -265,7 +265,8 @@ def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOp
     copts = ChunkOptions(max_chars=max_chars, min_chars=min(opts.chunk.min_chars, max_chars), stress=stress,
                          lang=opts.lang or book_lang or "ru", pauses=opts.chunk.pauses,
                          speak_headings=opts.chunk.speak_headings,
-                         local_engine=not cloud and not is_fish(opts.tts), mixed=opts.chunk.mixed,
+                         local_engine=not cloud and not is_fish(opts.tts), phoneme_tags=is_fish(opts.tts),
+                         mixed=opts.chunk.mixed,
                          join_paragraphs=(cloud and max_chars > 300) or (not cloud and opts.join_paragraphs),
                          speaks=engine_languages(opts.tts, engine))
     if opts.pronounce:
@@ -306,7 +307,7 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
     if copts.lexicon is not None:
         for w in copts.lexicon.warnings:
             events.warning(f"Pronunciations: {w}")
-        for w in copts.lexicon.unusable_here(copts.local_engine):
+        for w in copts.lexicon.unusable_here(copts.local_engine, copts.phoneme_tags):
             if is_fish(opts.tts):
                 events.warning(f"Pronunciations: «{w}» is given as phonemes only; Fish engines read it as written")
             else:
@@ -497,7 +498,8 @@ def _mostly_foreign(source: str, lang: str) -> bool:
     return sum("a" <= c.lower() <= "z" for c in letters) / len(letters) >= FOREIGN_SHARE
 
 
-_PHONEMES = re.compile(r"(?:\[[A-Z]{1,2}[0-2]?\])+")  # custom-pronunciation markup, not text to compare with
+# custom-pronunciation markup (CosyVoice 3's and Fish S2's), not text to compare with
+_PHONEMES = re.compile(r"(?:\[[A-Z]{1,2}[0-2]?\])+|<\|phoneme_start\|>[^<]*<\|phoneme_end\|>")
 SPLIT_PAUSE = 0.25  # seconds between the halves of a fragment split after failed takes
 
 

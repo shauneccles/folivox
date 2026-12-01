@@ -120,6 +120,37 @@ def test_your_word_is_used_by_every_book_and_the_book_wins(tmp_path):
     assert opts.pronounce == (words.person_file(ui.data_dir, ann_p.id), words.book_file(ui.data_dir, b2))
 
 
+def test_a_word_picked_by_ear_shows_its_respelling_and_a_typed_edit_drops_the_sound(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = paste(ann, lecture(MYSTERY))
+    file = words.book_file(app.state.ui.data_dir, bid)
+    r = ann.put(f"/api/v2/books/{bid}/words/Zarathustra",
+                json={"say": "zar-uh-thoo-struh", "phonemes": "Z AE2 R AH0 TH UW1 S T R AH0", "scope": "book"})
+    assert r.status_code == 200, r.text
+    assert r.json()["say"] == "zar-uh-thoo-struh" and r.json()["tuned"] is True
+    assert "Zarathustra = /Z AE2 R AH0 TH UW1 S T R AH0/ | zar-uh-thoo-struh" in file.read_text("utf-8")
+    assert row(ann, bid, "Zarathustra")["say"] == "zar-uh-thoo-struh"
+    assert put(ann, bid, "Zarathustra", "zar-uh-thoos-truh", "book").status_code == 200
+    assert "Zarathustra = zar-uh-thoos-truh\n" in file.read_text("utf-8")
+    assert "tuned" not in row(ann, bid, "Zarathustra")
+
+
+def test_a_save_by_ear_is_checked_like_a_typed_one(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = paste(ann, lecture(MYSTERY))
+    bad = ann.put(f"/api/v2/books/{bid}/words/Zarathustra", json={"say": "zar", "phonemes": "Z XX", "scope": "book"})
+    assert bad.status_code == 400 and "XX" in bad.text
+    long = ann.put(f"/api/v2/books/{bid}/words/Zarathustra",
+                   json={"say": "zar", "phonemes": " ".join(["Z AE1"] * 40), "scope": "book"})
+    assert long.status_code == 400
+    # the respelling has the limit it always had; the sounds have their own
+    ok = ann.put(f"/api/v2/books/{bid}/words/Zarathustra",
+                 json={"say": "zar-uh-thoo-struh", "phonemes": " ".join(["Z AE1"] * 8), "scope": "book"})
+    assert ok.status_code == 200, ok.text
+
+
 def test_a_render_reads_the_book_owners_lists_whoever_makes_it(tmp_path):
     app, _ = make(tmp_path)
     ann, ann_p = guest_client(app, "Ann")

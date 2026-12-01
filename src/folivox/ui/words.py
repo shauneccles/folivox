@@ -28,6 +28,8 @@ WORD_TOO_LONG = f"A word is at most {WORD_LIMIT} characters."
 WORD_BAD = "A word is letters, with ' - . or spaces between them."
 SAY_BAD = "Write how to say it on one line, without #."
 SAY_TOO_LONG = f"Say it like is at most {SAY_LIMIT} characters."
+SOUNDS_LIMIT = 160  # the hidden phonemes of a word picked by ear
+SOUNDS_TOO_LONG = "That word is too long to pick by ear."
 SAY_EMPTY = "Type how to say it first."
 SCOPE_BAD = "scope must be yours or book"
 FILE_TOO_BIG = f"The file is too big: {PRONOUNCE_LIMIT} characters at most."
@@ -90,15 +92,21 @@ def check_word(word: str) -> str:
     return word
 
 
-def check_say(word: str, say: str) -> None:
-    if "#" in say or "\n" in say or "\r" in say:
+def check_say(word: str, say: str, phonemes: str | None = None) -> str:
+    """The value to write for `say` (a respelling, or a value as the file has it), with `phonemes` (ARPAbet, from
+    a pick by ear) kept hidden in front: `/phonemes/ | say`. Raises WordError."""
+    if "#" in say or "\n" in say or "\r" in say or any(c in (phonemes or "") for c in "#/|\n\r"):
         raise WordError(SAY_BAD)
     if len(say) > SAY_LIMIT:
         raise WordError(SAY_TOO_LONG)
+    if phonemes is not None and len(phonemes) > SOUNDS_LIMIT:
+        raise WordError(SOUNDS_TOO_LONG)
+    value = f"/{phonemes.strip()}/ | {say}" if phonemes is not None else say
     try:
-        Lexicon._entry(word, say, 1)
+        Lexicon._entry(word, value, 1)
     except PronounceError as e:
         raise WordError(str(e)) from None
+    return value
 
 
 # ---------------------------------------------------------------- reading and writing a list
@@ -539,7 +547,11 @@ def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, 
                 rows[key] = {"word": e.word, "count": counts.get(key, 0)}
     for key, row in rows.items():
         entry, origin = (books[key], "book") if key in books else (yours.get(key), "yours" if key in yours else None)
-        row["say"] = entry.raw if entry else ""
+        # a word picked by ear keeps its phonemes hidden: the row shows (and a typed edit replaces) the respelling
+        tuned = bool(entry and entry.phonemes and entry.plain)
+        row["say"] = (entry.plain if tuned else entry.raw) if entry else ""
+        if tuned:
+            row["tuned"] = True
         row["from"] = origin
         row["heard"] = key in seen
         if listen and key in listen:

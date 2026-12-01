@@ -175,11 +175,13 @@ class Lexicon:
 
     # ---------------------------------------------------------------- applying
 
-    def apply(self, text: str, *, local: bool = True, quality_control: bool = False) -> str:
+    def apply(self, text: str, *, local: bool = True, quality_control: bool = False, phoneme_tags: bool = False) -> str:
         """Substitute the entries in ``text``.
 
         ``local``: the engine takes stress marks and phonemes. ``quality_control``: the text the recording is
         compared with, so no markup at all and phonemes are replaced by their respelling (or left as written).
+        ``phoneme_tags``: the engine (Fish S2) takes ARPAbet in its own tag, one word per tag: an entry for one word
+        with phonemes is written that way; a phrase or a wildcard gets its respelling.
         """
         if not self.entries or not text:
             return text
@@ -196,6 +198,8 @@ class Lexicon:
                     value = strip_stress(e.plain) if e.plain else m.group(1)
                 elif local:
                     value = e.rich if e.phonemes else normalize_stress(e.rich)
+                elif phoneme_tags and _taggable(e):
+                    value = FISH_PHONEMES.format(e.rich[1:-1].replace("][", " "))
                 elif e.plain is not None:
                     value = strip_stress(e.plain)
                 else:
@@ -239,15 +243,23 @@ class Lexicon:
             kept.append(Lexicon._entry(word, say, 0))
         return Lexicon(sorted(kept, key=lambda e: -len(e.word)), list(self.warnings))
 
-    def unusable_here(self, local: bool) -> list[str]:
-        """Entries that cannot be used with this engine (phonemes only, an online engine)."""
+    def unusable_here(self, local: bool, phoneme_tags: bool = False) -> list[str]:
+        """Entries that cannot be used with this engine (phonemes only, an online engine; on Fish, a phrase or a
+        wildcard given as phonemes only)."""
         if local:
             return []
-        return [e.word for e in self.entries if e.plain is None]
+        return [e.word for e in self.entries if e.plain is None and not (phoneme_tags and _taggable(e))]
+
+
+FISH_PHONEMES = "<|phoneme_start|>{}<|phoneme_end|>"  # Fish S2's ARPAbet, one word per tag
+
+
+def _taggable(e: Entry) -> bool:
+    return e.phonemes and not e.wildcard and not re.search(r"\s", e.word.strip())
 
 
 def _match_case(original: str, value: str) -> str:
-    if value.startswith("["):  # phonemes
+    if value.startswith(("[", "<|")):  # phonemes
         return value
     if len(original) > 1 and original.isupper():
         return value.upper()

@@ -318,14 +318,15 @@ def _lexicon_opts(tmp_path, text, **kw):
     return RenderOptions(output=tmp_path / "b.m4b", pronounce=(lex,), **kw)
 
 
-def test_fish_reads_respellings_not_cosyvoice_markup(tmp_path):
+def test_fish_reads_phonemes_in_its_own_tag_not_cosyvoice_markup(tmp_path):
     from folivox.pipeline import chunk_options
     from folivox.text.chunk import finalize
 
     text = "Kvothe = /K W OW1 TH/ | Quothe\nMirandel = Mir+andel\n"
     fish = _lexicon_opts(tmp_path, text, tts="fish-s2")
     cosy = _lexicon_opts(tmp_path, text, tts="cosyvoice3")
-    assert finalize("Kvothe met Mirandel.", chunk_options(fish, None, "en"))[0] == "Quothe met Mirandel."
+    assert finalize("Kvothe met Mirandel.", chunk_options(fish, None, "en"))[0] == (
+        "<|phoneme_start|>K W OW1 TH<|phoneme_end|> met Mirandel.")
     assert finalize("Kvothe met Mirandel.", chunk_options(cosy, None, "en"))[0] == "[K][W][OW1][TH] met Mira'ndel."
 
 
@@ -357,12 +358,21 @@ def test_a_phoneme_only_entry_on_fish_is_reported(tmp_path, monkeypatch):
         def warning(self, message):
             self.warnings.append(message)
 
-    opts = _lexicon_opts(tmp_path, "Kvothe = /K W OW1 TH/\n", tts="fish-s2")
-    book = Book(title="T", lang="en", sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Kvothe.")])])
+    # one word per tag: a phrase given as phonemes only can't be read
+    opts = _lexicon_opts(tmp_path, "Kvothe Arliden = /K W OW1 TH AA1 R L IH0 D AH0 N/\n", tts="fish-s2")
+    book = Book(title="T", lang="en",
+                sections=[Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, "Kvothe Arliden.")])])
     ev, j = Rec(), Journal(tmp_path / "j")
     plan(book, opts, j, "v", ev)
     j.close()
-    assert "Pronunciations: «Kvothe» is given as phonemes only; Fish engines read it as written" in ev.warnings
+    assert "Pronunciations: «Kvothe Arliden» is given as phonemes only; Fish engines read it as written" in ev.warnings
+
+
+def test_a_split_fragment_checks_text_without_the_fish_tag():
+    from folivox.pipeline import _PHONEMES
+
+    assert _PHONEMES.sub("", "Then <|phoneme_start|>HH IH0 F IY1<|phoneme_end|> came") == "Then  came"
+    assert _PHONEMES.sub("", "Then [HH][IH0] came") == "Then  came"
 
 
 def test_a_clip_reads_the_word_as_the_render_does(tmp_path):
