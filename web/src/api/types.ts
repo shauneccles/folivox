@@ -264,8 +264,9 @@ export interface Entry {
   finishing?: boolean;
   /** A re-make or a part made again: the entry of the book it remakes; its row shows inside that one. */
   remake_of?: string | null;
-  /** What a re-make makes again: the word and its new way ("" for Make this part again), and how many parts. */
-  remake?: { word: string; say: string; parts: number } | null;
+  /** What a re-make makes again: the word and its new way ("" for Make this part again), and how many parts; or the
+   *  voice whose better recording the whole book is made again with (clip quality, Q8). */
+  remake?: { word: string; say: string; parts: number } | { voice: string } | null;
 }
 
 /** A part of a finished render to listen to: a name the name check heard otherwise, or a word the word check found

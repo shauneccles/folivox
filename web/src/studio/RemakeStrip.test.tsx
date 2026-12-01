@@ -121,4 +121,20 @@ describe("RemakeStrip", () => {
     fireEvent.click(within(row).getByRole("button", { name: copy.remake.cancel }));
     await waitFor(() => expect(api.cancelJob).toHaveBeenCalledWith("e2"));
   });
+
+  it("a book made again with a voice's better recording shows Re-making in its own row", async () => {
+    const original: Entry = {
+      id: "e1", pid: "g1", kind: "render", label: "Alice", book_id: "b1", created: 0, state: "done", job_id: "j1",
+      error: null, person: { id: "g1", name: "Gina" }, job: null, position: null, status: null, kept: null,
+    };
+    const child: Entry = { ...original, id: "e2", state: "waiting", job_id: null, remake_of: "e1", status: "2nd in line",
+      remake: { voice: "v1" } };
+    render(<ApiProvider api={fake([[]])}><Audiobooks entries={[original, child]} onEntry={() => {}} onRemoved={() => {}} onAgain={() => {}} paid={() => false} owner={false} /></ApiProvider>);
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]!).getByText(copy.remake.pill)).toBeTruthy();
+    expect(within(rows[0]!).getByText("2nd in line")).toBeTruthy();
+    expect(rows[0]!.textContent).not.toMatch(/undefined/);
+    expect(within(rows[0]!).getByRole("link", { name: copy.make.download("Alice", false) })).toBeTruthy();
+  });
 });

@@ -126,10 +126,13 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   const remaking = entry.state === "done" && child !== null;
   const strip = remakes.find((r) => child !== null && r.entries.includes(child.id)) ?? remakes.at(-1) ?? null;
   const childMade = child ? share(child.job?.done_chars, child.job?.total_chars) : null;
-  const remakeLine = !remaking || !child?.remake ? null
-    : child.remake.word === "" ? copy.listen.remaking(Math.floor(((childMade ?? 0) / 100) * child.remake.parts), child.remake.parts)
-    : child.state === "waiting" ? copy.remake.waiting(child.remake.word, child.remake.parts)
-    : copy.remake.running(child.remake.word, child.remake.say, strip && strip.entries.includes(child.id) ? strip.done : 0, child.remake.parts);
+  const what = child?.remake ?? null;
+  const remakeLine = !remaking || !what ? null
+    // the whole book again with a voice's better recording: its place in line, then how far it is
+    : !("word" in what) ? (child!.state === "waiting" ? child!.status ?? copy.make.waiting : copy.make.making(childMade))
+    : what.word === "" ? copy.listen.remaking(Math.floor(((childMade ?? 0) / 100) * what.parts), what.parts)
+    : child!.state === "waiting" ? copy.remake.waiting(what.word, what.parts)
+    : copy.remake.running(what.word, what.say, strip && strip.entries.includes(child!.id) ? strip.done : 0, what.parts);
 
   useEffect(() => {
     if (asked === 0) return;
