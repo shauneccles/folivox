@@ -119,6 +119,65 @@ def test_the_audio_is_not_ready_before_the_clip_is_done(clips, synth, monkeypatc
     synth.gate.set()
 
 
+def a_use(clips, bid, word="Zarathustra"):
+    from folivox.text.uses import uses
+
+    found, _ = uses(clips.app.state.ui.book(bid)["book"], word)
+    return found[0]
+
+
+def test_a_sentence_of_the_book_is_said_with_the_respelling_and_cached(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    use = a_use(clips, bid)
+    body = {"book_id": bid, "word": "Zarathustra", "say": "zar-uh-thoo-struh", "use": use.id, "engine": "cosyvoice3",
+            "voice": EN_VOICE}
+    r = ann.post("/api/v2/clips", json=body)
+    assert r.status_code == 200, r.text
+    assert synth.seen[-1][2] == use.text.replace("Zarathustra", "Zar-uh-thoo-struh")
+    assert ann.post("/api/v2/clips", json=body).json()["cached"] is True
+    assert row(ann, bid, "Zarathustra")["heard"] is False
+
+
+def test_a_sentence_id_that_does_not_name_a_sentence_with_the_word_is_refused(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    real = a_use(clips, bid).id
+    golgotha = a_use(clips, bid, "Golgotha").id
+    for word, use in (("Zarathustra", golgotha), ("Golgotha", real), ("Zarathustra", "c0.b0.999999"),
+                      ("Zarathustra", "c99.b0.0"), ("Zarathustra", "the whole book"), ("Zarathustra", 7)):
+        r = ann.post("/api/v2/clips", json={"book_id": bid, "word": word, "use": use, "engine": "cosyvoice3",
+                                             "voice": EN_VOICE})
+        assert r.status_code in (400, 404), (word, use, r.text)
+    assert synth.seen == []
+
+
+def test_a_pick_by_ear_is_said_with_its_phonemes(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    r = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": "zar-uh-thoo-struh",
+                                         "phonemes": "Z AE2 R AH0 TH UW1 S T R AH0", "engine": "cosyvoice3",
+                                         "voice": EN_VOICE})
+    assert r.status_code == 200, r.text
+    assert synth.seen[-1][2].startswith("[Z][AE2][R][AH0][TH][UW1][S][T][R][AH0]")
+
+
+def test_clips_asked_ahead_leave_the_one_pressed_alone(clips, synth, monkeypatch):
+    monkeypatch.setattr(words_routes, "INLINE_WAIT", 0.2)
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    synth.hold()
+    post(ann, bid, word="Lucifer")  # being made
+    assert synth.started.wait(5)
+    pressed = post(ann, bid, word="Golgotha").json()["clip_id"]  # waits behind it
+    early = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "use": a_use(clips, bid).id,
+                                             "ahead": True, "engine": "cosyvoice3", "voice": EN_VOICE}).json()
+    assert ann.get(f"/api/v2/clips/{pressed}").json()["state"] == "waiting"
+    synth.gate.set()
+    until(lambda: ann.get(f"/api/v2/clips/{early['clip_id']}").json()["state"] == "done")
+    assert ann.get(f"/api/v2/clips/{pressed}").json()["state"] == "done"
+
+
 CLIP_ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/audio")]  # for the 404 matrix of test_ui_v2_routes
 
 

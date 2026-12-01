@@ -31,6 +31,7 @@ from folivox.pipeline import (
     _cloud_voice,
     _seed,
     clip_text,
+    context_clip_text,
     is_cloud,
     is_fish,
     load_engine,
@@ -82,6 +83,9 @@ class ClipRequest:
     book_lang: str
     tone: tuple[str, int, str, bool] | None = None  # a sentence, a tag's place in it, the tag, with it or without
     plain: bool = False  # `word` is a sentence said as it is written: no lexicon, never "heard" (a clip check's test)
+    context: str | None = None  # a passage of the book, said with `word` as `say` (Hear it in the book)
+    ahead: bool = False  # asked before it is pressed: cancels nothing, is never cancelled by a press, waits behind
+    #                      everyone's pressed clips and for any render (never shares its server, never at a hand-over)
 
 
 @dataclass(frozen=True)
@@ -230,6 +234,8 @@ class ClipLane:
             text = tone_clip_text(sentence, at, tag, with_tag, opts, engine, req.book_lang)
         elif req.plain:
             text = ClipText(req.word, req.word, req.book_lang)
+        elif req.context is not None:
+            text = context_clip_text(req.context, req.word, req.say, opts, engine, req.book_lang)
         else:
             text = clip_text(req.word, req.say, opts, engine, req.book_lang)
         key = self.cache.key(take_settings(opts, engine), req.voice_id, req.voice_stamp, opts.speed, text.text)
@@ -240,7 +246,7 @@ class ClipLane:
         """A cached clip is done at once (``on_end`` runs, ``on_start`` does not); any other joins its person's line,
         and the person's earlier waiting clip is cancelled."""
         clip = Clip(uuid.uuid4().hex[:12], req.pid, req.book_id, req.word,
-                    not req.say and req.tone is None and not req.plain,
+                    not req.say and req.tone is None and not req.plain and req.context is None,
                     created=self._clock())
         self._forget()
         if prep.cached is not None:
@@ -256,8 +262,12 @@ class ClipLane:
             if self._closed:
                 raise ClipError(STOPPING)
             queue = self._queues.setdefault(req.pid, [])
-            superseded = [self._cancel_locked(old) for old in queue[:]]
-            queue.append(item)
+            if req.ahead:  # behind everything the person waits for
+                superseded = []
+                queue.append(item)
+            else:  # in front of the clips asked ahead; an earlier pressed clip still waiting goes
+                superseded = [self._cancel_locked(old) for old in queue[:] if not old.req.ahead]
+                queue.insert(next((i for i, x in enumerate(queue) if x.req.ahead), len(queue)), item)
             if req.pid not in self._people:
                 self._people.append(req.pid)
             self._clips[clip.id] = clip
@@ -385,8 +395,8 @@ class ClipLane:
                         self._cv.wait(POLL)  # a job that a clip waits for may end
 
     def _candidates(self) -> list[_Item]:
-        """Each person's next clip, the person after the one served last first (call with the lock held). A person
-        with a clip being made waits for it."""
+        """Each person's next clip, the person after the one served last first, clips asked ahead after every pressed
+        one (call with the lock held). A person with a clip being made waits for it."""
         n = len(self._people)
         start = (self._people.index(self._last) + 1) if self._last in self._people else 0
         out = []
@@ -397,7 +407,7 @@ class ClipLane:
             if queue[0].online and self._online_active >= ONLINE_POOL:
                 continue
             out.append(queue[0])
-        return out
+        return sorted(out, key=lambda item: item.req.ahead)
 
     def _try(self, item: _Item) -> bool:
         """Make the clip if it can be made now; True when it was taken."""
@@ -429,6 +439,8 @@ class ClipLane:
         with self._cv:
             if item.clip.state != "waiting":
                 return False
+            if item.req.ahead and r == "render_server":  # a render is never slowed for a clip nobody pressed yet
+                r = "wait_other"
             self._describe(item, r, queued=item.online or r == "wait_other")
             if r == "wait_other":
                 return False
@@ -681,7 +693,7 @@ class ClipLane:
         with self._cv:
             if self._closed:
                 return
-            waiting = [item for item in self._candidates() if not item.online]
+            waiting = [item for item in self._candidates() if not item.online and not item.req.ahead]
         began = self._clock()
         for item in waiting:
             if self._clock() - began >= HANDOFF_FOR:

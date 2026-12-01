@@ -19,6 +19,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from folivox.providers import ProviderError
+from folivox.text.uses import use_by_id
 from folivox.ui import cliplane, preflight, tags_routes, v2_routes, words
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps
@@ -34,6 +35,7 @@ INLINE_WAIT = 15.0  # seconds a request waits for its clip before answering 202
 CLIP_PREFIX = "Clip: "  # what a clip's ledger entry starts with
 MIN_CLIP_USD = 0.0001  # a paid clip is never free in the books: the provider's price rounds a word down to nothing
 TOO_MANY = "That's a lot of clips. Try again in a minute."
+USE_GONE = "That sentence isn't in the book any more."
 CLIP_CAP_REACHED = "You've used this month's $0.25 for hearing words with paid readers."
 clock = time.monotonic  # tests move it
 
@@ -258,8 +260,11 @@ def routes(ApiError, state) -> list[Route]:
             if say is not None and not isinstance(say, str):
                 raise ApiError("say must be text", 400)
             say = (say or "").strip()
+            phonemes = body.get("phonemes")
+            if phonemes is not None and (not isinstance(phonemes, str) or not say):
+                raise ApiError("phonemes need say", 400)
             if say:
-                words.check_say(word, say)
+                say = words.check_say(word, say, phonemes)  # a pick by ear: its phonemes, as the entry would hold them
         except words.WordError as e:
             raise ApiError(str(e), 400) from None
         return (word, say or None, *reader_of(person, body))
@@ -302,7 +307,16 @@ def routes(ApiError, state) -> list[Route]:
         entry = state.book(bid)
         opts, voice_id, stamp = clip_options(person, bid, engine, voice)
         tone = tags_routes.tone_of(state, bid, body.get("tone"), ApiError) if body.get("tone") is not None else None
-        req = cliplane.ClipRequest(person.id, bid, word, say, opts, voice_id, stamp, entry["book"].lang, tone)
+        context = None
+        if body.get("use") is not None:  # a sentence of the book, named by id: the browser never sends book text
+            if tone is not None or not isinstance(body["use"], str):
+                raise ApiError("use must be a sentence id", 400)
+            found = use_by_id(entry["book"], word, body["use"])
+            if found is None:
+                raise ApiError(USE_GONE, 404)
+            context = found.text
+        req = cliplane.ClipRequest(person.id, bid, word, say, opts, voice_id, stamp, entry["book"].lang, tone,
+                                   context=context, ahead=body.get("ahead") is True)
         guest = person.id != OWNER_ID
         try:
             prep = lane.prepare(req)

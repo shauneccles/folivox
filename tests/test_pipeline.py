@@ -375,6 +375,23 @@ def test_a_split_fragment_checks_text_without_the_fish_tag():
     assert _PHONEMES.sub("", "Then [HH][IH0] came") == "Then  came"
 
 
+def test_a_sentence_of_the_book_is_said_with_the_word_as_asked(tmp_path):
+    from folivox.pipeline import context_clip_text
+
+    lex = "Hephaestus = Hef-eye-stus\nAthena = /AH0 TH IY1 N AH0/ | uh-thee-nuh\n"
+    cosy = _lexicon_opts(tmp_path, lex, tts="cosyvoice3", stress="none")
+    fish = _lexicon_opts(tmp_path, lex, tts="fish-s2", stress="none")
+    passage = "Athena came to the forge. There Hephaestus's hammer rang."
+    tuned = "/HH IH0 F IY1 S T AH0 S/ | hih-fee-stuhs"
+    said = context_clip_text(passage, "Hephaestus", tuned, cosy, None, "en")
+    assert said.text == ("[AH0][TH][IY1][N][AH0] came to the forge. There [HH][IH0][F][IY1][S][T][AH0][S]'s "
+                         "hammer rang.")
+    assert said.source == "Uh-thee-nuh came to the forge. There Hih-fee-stuhs's hammer rang."  # the book's capitals
+    assert "<|phoneme_start|>HH IH0 F IY1 S T AH0 S<|phoneme_end|>'s" in context_clip_text(
+        passage, "Hephaestus", tuned, fish, None, "en").text
+    assert "There Hephaestus's" in context_clip_text(passage, "Hephaestus", None, cosy, None, "en").text
+
+
 def test_a_clip_reads_the_word_as_the_render_does(tmp_path):
     from folivox.book import Block, BlockKind, Book, Section
     from folivox.pipeline import Events, clip_text, plan
