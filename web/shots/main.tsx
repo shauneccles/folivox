@@ -7,7 +7,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Preferences } from "@ui-sdk/react/preferences";
 import { ApiProvider, type Api } from "../src/api/client";
-import type { Audit, EngineCaps, Entry, Me, Place, Remake, ToneTag, WordItem } from "../src/api/types";
+import type { Audit, EngineCaps, Entry, Me, Place, Remake, SayChips, SayChoice, SoundChoice, ToneTag, WordItem, WordUses } from "../src/api/types";
 import { Queue } from "../src/owner/Queue";
 import { VoiceCheck } from "../src/owner/VoiceCheck";
 import { colorScheme } from "../src/shell/scheme";
@@ -91,6 +91,37 @@ const WORDS: WordItem[] = [
   { word: "Eurycleia", count: 3, say: "", from: null, heard: false },
 ];
 
+// Hear it in the book: Telemachus in the Odyssey (after Butler); the choices and syllables are what the studio's
+// modules offer for the name (folivox.text.candidates and readings), the sounds never shown
+const USES: WordUses = {
+  total: 14,
+  uses: [
+    { id: "c0.b3.0", chapter: 0, lead: "", before: "Then ", word: "Telemachus",
+      after: " rose from his seat, for he was eager to speak, and stood in the middle of the assembly." },
+    { id: "c0.b9.0", chapter: 0, lead: "Minerva answered.", before: "“", word: "Telemachus",
+      after: ", there will be no lack of wit in you hereafter.”" },
+    { id: "c1.b2.40", chapter: 1, lead: "", before: "So ", word: "Telemachus",
+      after: " went down to the ship with the old woman's blessing." },
+  ],
+};
+const CHOICES: SayChoice[] = [
+  { say: "teh-lih-ma-chuhs", phonemes: "T EH1 L IH0 M AE0 CH AH0 S", hint: "" },
+  { say: "tih-leh-muh-kuhs", phonemes: "T IH0 L EH1 M AH0 K AH0 S", hint: "" },
+  { say: "tih-leh-muh-huhs", phonemes: "T IH0 L EH1 M AH0 HH AH0 S", hint: "" },
+];
+const SOUNDS: SoundChoice[] = [["ah", "AA", "father"], ["a", "AE", "cat"], ["ay", "EY", "day"], ["e", "EH", "bed"],
+  ["ee", "IY", "see"], ["i", "IH", "sit"], ["eye", "AY", "my"], ["oh", "OW", "go"], ["uh", "AH", "cup"]]
+  .map(([say, value, as_in]) => ({ say: say!, value: value!, as_in: as_in! }));
+const CHIPS: SayChips = {
+  syllables: [["tih", "IH"], ["leh", "EH"], ["muh", "AH"], ["kuhs", "AH"]].map(([text, vowel]) => ({ text: text!, vowel: vowel!, sounds: SOUNDS })),
+  stress: 1, say: "tih-leh-muh-kuhs", phonemes: "T IH0 L EH1 M AH0 K AH0 S", hint: "",
+};
+const INBOOK_WORDS: WordItem[] = [
+  { word: "Telemachus", count: 14, say: "", from: null, heard: false },
+  { word: "Penelope", count: 9, say: "puh-nel-uh-pee", from: "yours", heard: true, tuned: true, phonemes: "P AH0 N EH1 L AH0 P IY0" },
+  { word: "Eurycleia", count: 3, say: "", from: null, heard: false },
+];
+
 const TAGS: ToneTag[] = [
   { chapter: 0, b: 1, at: 1, tag: "angry", state: "suggested", by: "model", why: "“indignantly”", before: "“", after: "I'm not a serpent!” said Alice indignantly.", word: "I'm", used_here: true },
   { chapter: 0, b: 4, at: 0, tag: "whisper", state: "used", by: "", why: "", before: "", after: "“Hush!” said the Rabbit in a low, hurried tone.", word: "Hush", used_here: true },
@@ -141,6 +172,22 @@ const scenes: Record<string, () => ReactNode> = {
       </ApiProvider>
     );
   },
+  // Hear it in the book: a word is the door to its sentences, Which sounds right? and Fine-tune
+  inbook: () => (
+    <ApiProvider api={api({
+      words: async () => ({ words: INBOOK_WORDS, more: 0, lang: "en", clip_usd: 0, person: { id: "g1", name: "Gina" } }),
+      wordUses: async () => USES,
+      wordChoices: async () => ({ choices: CHOICES }),
+      wordMore: async () => ({ choices: CHOICES }),
+      wordChips: async () => CHIPS,
+      wordBuild: async () => CHIPS,
+      clip: async () => ({ clip_id: "c", state: "done", url: "#" }),
+    })}>
+      <Page title="Voice">
+        <WordsToCheck bookId="b1" engine="cosyvoice3" voice="bella" me={GUEST} pollMs={60_000} />
+      </Page>
+    </ApiProvider>
+  ),
   // Tone tags: Suggest with the book's model and its price, a model's suggestion, Add a tag
   tones: () => (
     <ApiProvider api={api({
