@@ -39,7 +39,7 @@ MODELS = {"fish-s2": "/data/share/folivox/engines/s2pro-native-q8/weights/Fish-A
 FAMILY = {"fish-s2": "fish_audio", "fish-drama3": "fish_drama3", "cosyvoice3": "cosyvoice3"}
 WHISPER_GLOB = "/data/cache/huggingface/hub/models--mobiuslabsgmbh--faster-whisper-large-v3-turbo/snapshots/*"
 QA_BASE = 0.10  # Folivox's "standard" QA level
-TAG = re.compile(r"\[[^\[\]]{1,40}\]|<\|speaker:\d+\|>|</?strong>|</?laughter>")
+TAG = re.compile(r"\[[^\[\]]{1,80}\]|<\|speaker:\d+\|>|</?strong>|</?laughter>")
 
 
 def strip_tags(text: str) -> str:
