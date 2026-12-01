@@ -39,10 +39,11 @@ def test_the_uses_of_a_word_are_the_askers_own(inbook):
     assert got.status_code == 200, got.text
     body = got.json()
     assert body["total"] == 5 and 1 <= len(body["uses"]) <= 3
+    assert body["choose_in"] in [u["id"] for u in body["uses"] if u["word"] in ("Hephaestus", "Hephaestus's")]
     assert {"id", "chapter", "lead", "before", "word", "after"} == set(body["uses"][0])
     assert all(u["word"].startswith("Hephaestus") for u in body["uses"])
     assert bob.get(base(bid) + "/uses").status_code == 404
-    assert ann.get(base(bid, "Persephone") + "/uses").json() == {"uses": [], "total": 0}
+    assert ann.get(base(bid, "Persephone") + "/uses").json() == {"uses": [], "total": 0, "choose_in": "say"}
 
 
 def test_choices_are_three_plain_respellings_with_their_sounds(inbook):
@@ -52,7 +53,8 @@ def test_choices_are_three_plain_respellings_with_their_sounds(inbook):
     assert got.status_code == 200, got.text
     choices = got.json()["choices"]
     assert len(choices) == 3 and len({c["phonemes"] for c in choices}) == 3
-    assert all("'" not in c["say"] and set(c) == {"say", "phonemes", "hint"} for c in choices)
+    assert all("'" not in c["say"] and set(c) == {"say", "phonemes", "hint", "loud"} for c in choices)
+    assert choices[0]["loud"] in choices[0]["say"].split("-")
 
 
 def test_more_like_a_pick_never_repeats_what_was_heard(inbook):

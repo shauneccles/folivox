@@ -8,6 +8,12 @@ tests/fixtures/pron_targets.json. Acceptance: at least 13 of 15 within three rou
 
     python /w/scripts/spikes/pron_tune_sim.py accept --engine cosyvoice3 --out /sb/runs/accept-cosyvoice3.json
     python /w/scripts/spikes/pron_tune_sim.py report --out /sb/runs/accept-cosyvoice3.json --pass -0.75
+    python /w/scripts/spikes/pron_tune_sim.py tag --engine fish-s2 --out /sb/runs/tag-fish-s2.json
+
+The tag mode (2026-12-02) checks that a reader follows Fish's phoneme tag as the studio sends it: each name said as
+written, as its respelling, and as a pick by ear is saved (`/phonemes/ | respelling`, which the built code gives Fish S2
+as <|phoneme_start|>…<|phoneme_end|>), each scored against the target. --force-tag sends the tag to an engine the studio
+doesn't send it to yet (Fish Drama 3), to measure whether it may.
 
 The spike's other modes (probe, A/Aph/B, text) used its throwaway module and stay on branch pron-context-spike.
 """
@@ -25,10 +31,12 @@ TARGETS = HERE.parent.parent / "tests" / "fixtures" / "pron_targets.json"
 SERVER = "/data/share/folivox/native/bin/v0.9.4-ubuntu-x64-cuda12.8/audiocpp_server"
 MODELS = {"cosyvoice3": "/data/share/folivox/native/models/CosyVoice3-GGUF/cosyvoice3-q8_0.gguf",
           "fish-s2": "/data/share/folivox/engines/s2pro-native-q8/weights/Fish-Audio-S2-Pro-GGUF/"
-                     "fish-audio-s2-pro-q8_0.gguf"}
-FAMILY = {"cosyvoice3": "cosyvoice3", "fish-s2": "fish_audio"}
-RATE = {"cosyvoice3": 24000, "fish-s2": 44100}
-VOICE = {"cosyvoice3": "en-wayne-cooke", "fish-s2": "en-peter-yearsley"}
+                     "fish-audio-s2-pro-q8_0.gguf",
+          "fish-drama3": "/data/share/folivox/engines/drama3-native-q3/weights/"
+                         "drama-3-backbone-8bit-experts-Q3_K_S.gguf"}
+FAMILY = {"cosyvoice3": "cosyvoice3", "fish-s2": "fish_audio", "fish-drama3": "fish_drama3"}
+RATE = {"cosyvoice3": 24000, "fish-s2": 44100, "fish-drama3": 44100}
+VOICE = {"cosyvoice3": "en-wayne-cooke", "fish-s2": "en-peter-yearsley", "fish-drama3": "en-peter-yearsley"}
 SEED = 7
 ROUNDS = 3
 
@@ -63,9 +71,14 @@ class Speaker:
         self.ref, self.ref_text = ref, v.transcript
         self.opts = RenderOptions(output=work / "x.m4b", voice_wav=v.path, voice_text=v.transcript,
                                   work_dir=work / "w", tts=engine, runtime="native", lang="en", qa=False)
-        spec = (native.Spec(Path(SERVER), Path(MODELS[engine]), "cuda", "F16", native.env_threads(),
-                            family="cosyvoice3") if engine == "cosyvoice3"
-                else native.Spec(Path(SERVER), Path(MODELS[engine]), "cuda", family="fish_audio"))
+        if engine == "cosyvoice3":
+            spec = native.Spec(Path(SERVER), Path(MODELS[engine]), "cuda", "F16", native.env_threads(),
+                               family="cosyvoice3")
+        elif engine == "fish-drama3":
+            spec = native.Spec(Path(SERVER), Path(MODELS[engine]), "cuda", family="fish_drama3",
+                               options=native_setup.drama3_options(Path(MODELS[engine]), "cuda", 0))
+        else:
+            spec = native.Spec(Path(SERVER), Path(MODELS[engine]), "cuda", family="fish_audio")
         self.srv = native.Server(spec)
         t = time.time()
         self.srv.start()
@@ -155,7 +168,7 @@ def reached_in(row: dict, passing: float) -> int | None:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("accept", "report"))
+    ap.add_argument("mode", choices=("accept", "report", "tag"))
     ap.add_argument("--engine", default="cosyvoice3", choices=sorted(MODELS))
     ap.add_argument("--out", required=True)
     ap.add_argument("--model", default="/m")
@@ -163,10 +176,13 @@ def main():
     ap.add_argument("--pass", dest="passing", type=float, default=-0.75)
     ap.add_argument("--budget", type=float, default=480)
     ap.add_argument("--names", default="")
+    ap.add_argument("--force-tag", action="store_true")
     a = ap.parse_args()
     out = Path(a.out)
     if a.mode == "report":
         return report(json.loads(out.read_text("utf-8")))
+    if a.mode == "tag":
+        return tag_check(a, out)
     carrier = json.loads((HERE / "pron_tune_targets.json").read_text("utf-8"))["carrier"]
     targets = json.loads(TARGETS.read_text("utf-8"))["names"]
     done = json.loads(out.read_text("utf-8")) if out.exists() else {"engine": a.engine, "pass": a.passing, "names": {}}
@@ -200,6 +216,55 @@ def main():
         done["render_s"] = round(done.get("render_s", 0) + sp.render_s, 1)
         out.write_text(json.dumps(done, indent=1, ensure_ascii=False), "utf-8")
         sp.stop()
+
+
+def tag_check(a, out: Path) -> None:
+    """Each name as written, as its respelling, and as a saved pick by ear (the tag), scored against its target."""
+    from folivox import pipeline
+    from folivox.qa.phonemes import arpabet_phones
+    from folivox.text import readings as R
+
+    if a.force_tag:
+        pipeline.PHONEME_TAG_ENGINES = frozenset({*pipeline.PHONEME_TAG_ENGINES, a.engine})
+    carrier = json.loads((HERE / "pron_tune_targets.json").read_text("utf-8"))["carrier"]
+    targets = json.loads(TARGETS.read_text("utf-8"))["names"]
+    done = json.loads(out.read_text("utf-8")) if out.exists() else {"engine": a.engine, "pass": a.passing, "names": {}}
+    todo = [w for w in targets if w not in done["names"] and (not a.names or w in a.names.split(","))]
+    print(json.dumps({"mode": "tag", "engine": a.engine, "todo": len(todo), "force": a.force_tag}), flush=True)
+    began = time.time()
+    sp = Speaker(a.engine, out.parent / f"tag-{a.engine}")
+    sc = Scorer(carrier, a.model, a.device)
+    done["load_s"] = sp.load_s
+    try:
+        for word in todo:
+            if time.time() - began > a.budget:
+                print(json.dumps({"stopped": "budget"}), flush=True)
+                break
+            target = targets[word]
+            resp = R.respell(R.from_arpabet(target))
+            texts = {"written": sp.text(carrier, word, None), "respelling": sp.text(carrier, word, resp),
+                     "tag": sp.text(carrier, word, resp, target)}
+            if "<|phoneme_start|>" not in texts["tag"]:
+                raise SystemExit(f"the studio's text for {word} has no phoneme tag: {texts['tag']!r}")
+            phones = arpabet_phones(target)
+            row = {"target": target, "respelling": resp, "text": texts["tag"],
+                   **{k: sc(*sp.say(t), phones) for k, t in texts.items()}}
+            done["names"][word] = row
+            print(json.dumps({word: {k: row[k] for k in ("written", "respelling", "tag")}}), flush=True)
+            out.write_text(json.dumps(done, indent=1, ensure_ascii=False), "utf-8")
+    finally:
+        done["renders"] = done.get("renders", 0) + sp.renders
+        done["render_s"] = round(done.get("render_s", 0) + sp.render_s, 1)
+        out.write_text(json.dumps(done, indent=1, ensure_ascii=False), "utf-8")
+        sp.stop()
+    rows = done["names"].values()
+    print(json.dumps({"names": len(rows), "tag_passes": sum(r["tag"] >= a.passing for r in rows),
+                      "respelling_passes": sum(r["respelling"] >= a.passing for r in rows),
+                      "written_passes": sum(r["written"] >= a.passing for r in rows),
+                      "tag_beats_written": sum(r["tag"] > r["written"] for r in rows),
+                      "tag_at_least_respelling": sum(r["tag"] >= r["respelling"] for r in rows),
+                      "median": {k: float(np.median([r[k] for r in rows])) for k in ("written", "respelling", "tag")}}),
+          flush=True)
 
 
 def report(done: dict) -> None:

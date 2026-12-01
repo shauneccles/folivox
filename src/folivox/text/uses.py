@@ -105,6 +105,29 @@ def uses(book, word: str, limit: int = 3, max_depth: int = 2) -> tuple[list[Use]
     return sorted(picked, key=_order), len(found)
 
 
+SAY_IT = "say"  # the id of the short sentence built to say the word in, when the book has none the entry applies to
+
+
+def say_it(word: str) -> str:
+    return f"Say it: {word.strip().rstrip('*')}."
+
+
+def _takes_entry(form: str, word: str) -> bool:
+    """Whether a saved entry for ``word`` changes this form of it: the word itself and its 's, not a plural."""
+    w = word.strip().rstrip("*").lower()
+    return form.lower().replace("’", "'") in (w, w + "'s")
+
+
+def choose_in(book, word: str, picked: list[Use], max_depth: int = 2) -> str:
+    """The sentence the choices of "Which sounds right?" play in: the first picked one whose form of the word the saved
+    entry applies to, else the best such sentence of the book, else SAY_IT (a short built one)."""
+    hit = next((u for u in picked if _takes_entry(u.word, word)), None)
+    if hit is None:
+        found = [u for u in _all(book, word, max_depth) if _takes_entry(u.word, word)]
+        hit = min(found, key=lambda u: abs(len(u.text) - AIM) / AIM, default=None)
+    return hit.id if hit else SAY_IT
+
+
 def use_by_id(book, word: str, use_id: str, max_depth: int = 2) -> Use | None:
     """The passage an id names, when it is still in the book and says the word; None otherwise."""
     m = _ID.fullmatch(use_id or "")

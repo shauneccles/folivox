@@ -14,7 +14,7 @@ from starlette.routing import Route
 
 from folivox.qa.phonemes import Unavailable
 from folivox.text import candidates, readings
-from folivox.text.uses import uses
+from folivox.text.uses import choose_in, uses
 from folivox.ui import words
 from folivox.ui.ownership import require
 from folivox.ui.people import OWNER_ID
@@ -30,7 +30,8 @@ HEARD_LIMIT = 200
 
 
 def _choice(r: readings.Reading) -> dict:
-    return {"say": readings.respell(r), "phonemes": readings.to_arpabet(r), "hint": readings.hint(r, RUN)}
+    return {"say": readings.respell(r), "phonemes": readings.to_arpabet(r), "hint": readings.hint(r, RUN),
+            "loud": readings.loud(r)}
 
 
 def routes(ApiError, state) -> list[Route]:
@@ -79,9 +80,13 @@ def routes(ApiError, state) -> list[Route]:
 
     async def get_uses(request: Request):
         word, book = word_of(request)
-        found, total = await asyncio.to_thread(uses, book, word.rstrip("*"))
+        def found():
+            picked, total = uses(book, word.rstrip("*"))
+            return picked, total, choose_in(book, word.rstrip("*"), picked)
+        picked, total, where = await asyncio.to_thread(found)
         return JSONResponse({"uses": [{"id": u.id, "chapter": u.chapter, "lead": u.lead, "before": u.before,
-                                       "word": u.word, "after": u.after} for u in found], "total": total})
+                                       "word": u.word, "after": u.after} for u in picked], "total": total,
+                             "choose_in": where})  # the sentence the choices play in
 
     async def get_choices(request: Request):
         word = english(request)
@@ -103,8 +108,9 @@ def routes(ApiError, state) -> list[Route]:
 
         def offered():
             pick = reading(body.get("pick"), word)
-            keys = {reading(h, word).key() for h in heard}
-            return [_choice(r) for r in candidates.more_like(pick, keys, word=word, run=RUN)]
+            were = [reading(h, word) for h in heard]
+            return [_choice(r) for r in candidates.more_like(pick, {r.key() for r in were}, word=word, run=RUN,
+                                                             shown={candidates.label(r) for r in were})]
         return JSONResponse({"choices": await run(request, offered)})
 
     async def post_chips(request: Request):

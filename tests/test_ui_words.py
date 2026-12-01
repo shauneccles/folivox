@@ -137,13 +137,27 @@ def test_a_word_picked_by_ear_shows_its_respelling_and_a_typed_edit_drops_the_so
     assert "tuned" not in row(ann, bid, "Zarathustra") and "phonemes" not in row(ann, bid, "Zarathustra")
 
 
+def test_a_word_set_by_sound_alone_never_shows_its_phonemes(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = paste(ann, lecture(MYSTERY))
+    file = words.book_file(app.state.ui.data_dir, bid)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("Zarathustra = /Z AE2 R AH0 TH UW1 S T R AH0/\n",
+                    "utf-8")
+    got = row(ann, bid, "Zarathustra")
+    assert got["say"] == "" and got["by_sound"] is True and got["tuned"] is True
+    assert got["phonemes"] == "Z AE2 R AH0 TH UW1 S T R AH0"  # hidden: the sheet and ▶ play it by its sound
+
+
 def test_a_long_name_picked_by_ear_round_trips_through_download_and_load(tmp_path):
     app, _ = make(tmp_path)
     ann, _ = guest_client(app, "Ann")
     bid = paste(ann, lecture(MYSTERY))
     sounds = "N EH2 B Y AH0 K AH0 D N EH1 Z ER0 AH0 S T R AH0 T AH0 S"  # 7 syllables
     say = "neb-yuh-kuhd-nez-er-uh-struh-tuhs"
-    r = ann.put(f"/api/v2/books/{bid}/words/Nebuchadnezzarastratus", json={"say": say, "phonemes": sounds, "scope": "book"})
+    r = ann.put(f"/api/v2/books/{bid}/words/Nebuchadnezzarastratus",
+                json={"say": say, "phonemes": sounds, "scope": "book"})
     assert r.status_code == 200, r.text
     file = words.book_file(app.state.ui.data_dir, bid)
     (got,) = [x for x in words.listed(file) if x.word == "Nebuchadnezzarastratus"]

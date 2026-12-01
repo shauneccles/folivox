@@ -10,7 +10,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from folivox.text.readings import ONSETS, VOWELS, Reading, Syl, espeak_reading, spelling_alternatives, spelling_reading
+from folivox.text.readings import (
+    ONSETS,
+    VOWELS,
+    Reading,
+    Syl,
+    espeak_reading,
+    loud,
+    respell,
+    spelling_alternatives,
+    spelling_reading,
+)
 from folivox.text.readings import syllabify as _syllabify
 
 # the loud vowel said another way, most likely first
@@ -122,18 +132,25 @@ def _ranked(pick: Reading, word: str | None) -> list[tuple[float, str, Reading]]
     return sorted(out, key=lambda c: c[0])
 
 
-def _choose(ranked: list[tuple[float, str, Reading]], heard: set, n: int) -> list[Reading]:
+def label(r: Reading) -> tuple[str, str]:
+    """What a row shows a person: the respelling, and its loud part (shown when another row has the same respelling).
+    Two readings with the same label can't be told apart on screen, so a round never offers both."""
+    return respell(r), loud(r)
+
+
+def _choose(ranked: list[tuple[float, str, Reading]], heard: set, n: int, shown: set = frozenset()) -> list[Reading]:
     out: list[Reading] = []
     kinds: dict[str, int] = {}
-    keys = set(heard)
+    keys, labels = set(heard), set(shown)
     for limit in (PER_KIND, n):
         for _cost, kind, r in ranked:
             if len(out) == n:
                 return out
-            if r.key() in keys or kinds.get(kind, 0) >= limit:
+            if r.key() in keys or label(r) in labels or kinds.get(kind, 0) >= limit:
                 continue
             out.append(r)
             keys.add(r.key())
+            labels.add(label(r))
             kinds[kind] = kinds.get(kind, 0) + 1
     return out
 
@@ -155,14 +172,15 @@ def first_round(word: str, lang: str = "en", run: Callable[[str], str] | None = 
         found.append(spelling_reading(word, stress=n_syl - 3 if spelled.stress == n_syl - 2 else n_syl - 2))
     out: list[Reading] = []
     for r in found:
-        if r.key() not in {o.key() for o in out}:
+        if r.key() not in {o.key() for o in out} and label(r) not in {label(o) for o in out}:
             out.append(r)
     if len(out) < n:
-        out += _choose(_ranked(spelled, word), {o.key() for o in out}, n - len(out))
+        out += _choose(_ranked(spelled, word), {o.key() for o in out}, n - len(out), {label(o) for o in out})
     return out[:n]
 
 
 def more_like(pick: Reading, heard: set, n: int = 3, word: str | None = None,
-              run: Callable[[str], str] | None = None) -> list[Reading]:
-    """Up to ``n`` readings near ``pick`` that the person hasn't heard (``heard``: ``Reading.key()`` values)."""
-    return _choose(_ranked(pick, word), heard | {pick.key()}, n)
+              run: Callable[[str], str] | None = None, shown: set = frozenset()) -> list[Reading]:
+    """Up to ``n`` readings near ``pick`` that the person hasn't heard (``heard``: ``Reading.key()`` values), none
+    with the label of one shown before (``shown``: :func:`label` values) or of the pick."""
+    return _choose(_ranked(pick, word), heard | {pick.key()}, n, set(shown) | {label(pick)})

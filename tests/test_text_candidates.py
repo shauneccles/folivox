@@ -34,6 +34,22 @@ def test_first_round_has_three_distinct():
         assert len(offered) == 3 and len({r.key() for r in offered}) == 3, word
 
 
+def label(r: R.Reading) -> tuple[str, str]:
+    """What a row shows: the respelling, and the loud part when another row has the same respelling."""
+    return R.respell(r), R.loud(r)
+
+
+def test_no_round_offers_the_same_label_twice_or_one_already_heard():
+    for word in TARGETS:
+        offered = C.first_round(word, run=run)
+        assert len({label(r) for r in offered}) == len(offered), word
+        heard = list(offered)
+        for pick in offered:
+            more = C.more_like(pick, {r.key() for r in heard}, word=word, run=run, shown={label(r) for r in heard})
+            labels = [label(r) for r in more]
+            assert len(set(labels)) == len(labels) and not set(labels) & {label(r) for r in heard}, (word, labels)
+
+
 def test_never_repeats():
     pick = R.espeak_reading("Persephone", run=run)
     heard = {pick.key()}

@@ -19,7 +19,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from folivox.providers import ProviderError
-from folivox.text.uses import use_by_id
+from folivox.text.uses import SAY_IT, say_it, use_by_id
 from folivox.ui import cliplane, preflight, tags_routes, v2_routes, words
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import engine_caps
@@ -285,10 +285,10 @@ def routes(ApiError, state) -> list[Route]:
                 raise ApiError("say must be text", 400)
             say = (say or "").strip()
             phonemes = body.get("phonemes")
-            if phonemes is not None and (not isinstance(phonemes, str) or not say):
-                raise ApiError("phonemes need say", 400)
-            if say:
-                say = words.check_say(word, say, phonemes)  # a pick by ear: its phonemes, as the entry would hold them
+            if phonemes is not None and (not isinstance(phonemes, str) or not phonemes.strip()):
+                raise ApiError("phonemes must be text", 400)
+            if say or phonemes:  # a pick by ear (or a word set by sound alone): its phonemes, as the entry holds them
+                say = words.check_say(word, say, phonemes)
         except words.WordError as e:
             raise ApiError(str(e), 400) from None
         return (word, say or None, *reader_of(person, body))
@@ -335,10 +335,13 @@ def routes(ApiError, state) -> list[Route]:
         if body.get("use") is not None:  # a sentence of the book, named by id: the browser never sends book text
             if tone is not None or not isinstance(body["use"], str):
                 raise ApiError("use must be a sentence id", 400)
-            found = use_by_id(entry["book"], word, body["use"])
-            if found is None:
-                raise ApiError(USE_GONE, 404)
-            context = found.text
+            if body["use"] == SAY_IT:  # no sentence of the book takes the entry: a short one built to say it in
+                context = say_it(word)
+            else:
+                found = use_by_id(entry["book"], word, body["use"])
+                if found is None:
+                    raise ApiError(USE_GONE, 404)
+                context = found.text
         req = cliplane.ClipRequest(person.id, bid, word, say, opts, voice_id, stamp, entry["book"].lang, tone,
                                    context=context, ahead=body.get("ahead") is True)
         guest = person.id != OWNER_ID

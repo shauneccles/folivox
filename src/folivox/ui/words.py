@@ -104,7 +104,7 @@ def check_say(word: str, say: str, phonemes: str | None = None) -> str:
         raise WordError(SAY_TOO_LONG)
     if stored is not None and len(stored) > SOUNDS_LIMIT:
         raise WordError(SOUNDS_TOO_LONG)
-    value = f"/{phonemes.strip()}/ | {say}" if phonemes is not None else say
+    value = say if phonemes is None else f"/{phonemes.strip()}/ | {say}" if say else f"/{phonemes.strip()}/"
     try:
         Lexicon._entry(word, value, 1)
     except PronounceError as e:
@@ -551,11 +551,14 @@ def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, 
     for key, row in rows.items():
         entry, origin = (books[key], "book") if key in books else (yours.get(key), "yours" if key in yours else None)
         # a word picked by ear keeps its phonemes hidden: the row shows (and a typed edit replaces) the respelling
-        tuned = bool(entry and entry.phonemes and entry.plain)
-        row["say"] = (entry.plain if tuned else entry.raw) if entry else ""
+        # a word set by sound alone (typed in the file as phonemes) shows no respelling: never its phonemes
+        tuned = bool(entry and entry.phonemes)
+        row["say"] = (entry.plain or "" if tuned else entry.raw) if entry else ""
         if tuned:  # how it sounds travels hidden, so the sheet can play the word as saved
             row["tuned"] = True
             row["phonemes"] = entry.rich[1:-1].replace("][", " ")
+            if not entry.plain:
+                row["by_sound"] = True
         row["from"] = origin
         row["heard"] = key in seen
         if listen and key in listen:

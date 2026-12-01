@@ -54,6 +54,17 @@ def test_picks_prefer_variety_and_stay_in_book_order():
     assert [u.chapter for u in found] == [0, 1, 2]
 
 
+def test_choices_play_in_a_sentence_the_saved_entry_applies_to():
+    plural_first = _book(["The two Ahrimans of the old tales stood at the gate and waited for the dawn to come.",
+                          "Ahriman's servants waited by the gate for a sign that would never come to them that night."])
+    picked, _ = U.uses(plural_first, "Ahriman")
+    assert picked[0].word == "Ahrimans"
+    assert U.choose_in(plural_first, "Ahriman", picked) == picked[1].id  # 's takes the entry, a plural doesn't
+    only_plural = _book(["The two Ahrimans of the old tales stood at the gate and waited for the dawn to come."])
+    assert U.choose_in(only_plural, "Ahriman", U.uses(only_plural, "Ahriman")[0]) == U.SAY_IT
+    assert U.say_it("Ahriman") == "Say it: Ahriman."
+
+
 def test_ids_round_trip():
     found, _ = U.uses(AHRIMAN, "Ahriman")
     for u in found:

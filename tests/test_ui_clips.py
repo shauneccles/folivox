@@ -152,6 +152,25 @@ def test_a_sentence_id_that_does_not_name_a_sentence_with_the_word_is_refused(cl
     assert synth.seen == []
 
 
+def test_with_no_sentence_to_play_in_the_word_is_said_in_a_short_one(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    r = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": "zar-uh-thoo-struh", "use": "say",
+                                         "engine": "cosyvoice3", "voice": EN_VOICE})
+    assert r.status_code == 200, r.text
+    assert synth.seen[-1][2] == "Say it: Zar-uh-thoo-struh."
+
+
+def test_a_word_set_by_sound_alone_plays_by_its_sound(clips, synth):
+    ann, _ = clips.guest()
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    r = ann.post("/api/v2/clips", json={"book_id": bid, "word": "Zarathustra", "say": None,
+                                         "phonemes": "Z AE2 R AH0 TH UW1 S T R AH0", "engine": "cosyvoice3",
+                                         "voice": EN_VOICE})
+    assert r.status_code == 200, r.text
+    assert synth.seen[-1][2].startswith("[Z][AE2][R]")
+
+
 def test_a_pick_by_ear_is_said_with_its_phonemes(clips, synth):
     ann, _ = clips.guest()
     bid = clips.book(ann, text=lecture(MYSTERY))
@@ -203,7 +222,7 @@ def test_clips_asked_ahead_count_only_when_they_are_played(clips, synth, monkeyp
         g, _ = clips.guest(who)
         bid = clips.book(g, text=lecture(MYSTERY))
         cid = ahead(g, bid, a_use(clips, bid).id, say=say).json()["clip_id"]
-        until(lambda: g.get(f"/api/v2/clips/{cid}").json()["state"] == "done")
+        until(lambda g=g, cid=cid: g.get(f"/api/v2/clips/{cid}").json()["state"] == "done")
         for w in mine[:29]:
             assert post(g, bid, w).status_code == 200
         if plays:

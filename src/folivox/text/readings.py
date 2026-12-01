@@ -189,6 +189,13 @@ def _syllable(s: Syl, stressed: bool, carry: str = "") -> str:
     return onset + v + coda
 
 
+def loud(r: Reading) -> str:
+    """The loud part of a reading as its respelling writes it ("fee" in hih-fee-stuhs): what tells two readings apart
+    that differ only in stress, since a respelling carries no stress mark."""
+    parts = respell(r).split("-")
+    return parts[r.stress] if len(parts) == len(r.syls) else parts[min(r.stress, len(parts) - 1)]
+
+
 def respell(r: Reading) -> str:
     """The reading as a plain respelling: syllables joined by hyphens, no stress mark ("hih-fee-stuhs")."""
     out, carry = [], ""

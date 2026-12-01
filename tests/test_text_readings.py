@@ -102,6 +102,11 @@ def test_letters_outside_english_are_folded_not_dropped():
     assert R.to_arpabet(R.spelling_reading("Ōðinn")).split()[:2] == ["OW1", "TH"]
 
 
+def test_the_loud_part_is_named_by_its_syllable():
+    assert R.loud(R.from_arpabet("HH IH0 F IY1 S T AH0 S")) == "fee"
+    assert R.loud(R.from_arpabet("Y UH0 R IH1 D IH0 S IY0")) != R.loud(R.from_arpabet("Y UH0 R IH0 D IH1 S IY0"))
+
+
 def test_bad_arpabet_is_refused():
     with pytest.raises(ValueError):
         R.from_arpabet("HH XX")
