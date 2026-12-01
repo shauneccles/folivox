@@ -64,6 +64,23 @@ class Clock:
 CLOCK = Clock()
 
 
+def no_request_timeout() -> None:
+    """A benchmark never stops a server in the middle of a request (2026-12-01 rule after the WSL GPU incident): the
+    production per-request limit (base.synth_timeout) kills the server, so here it is two hours. A stalled request
+    shows up as an outlier row instead."""
+    from folivox.tts import fish, native
+
+    def two_hours(chars: int) -> float:
+        return 7200.0
+
+    fish.synth_timeout = native.synth_timeout = two_hours
+
+
+def stop_requested() -> bool:
+    """Touch /sb/STOP to end a pass cleanly between two requests (the server is idle then and is closed normally)."""
+    return Path("/sb/STOP").exists()
+
+
 def instrument() -> None:
     """Time the HTTP exchange (send to headers, body read) and the WAV decode inside native.speech_request."""
     from folivox.tts import native
@@ -187,8 +204,8 @@ def make_engine(name: str, opts: list[str]):
 
         def spec_with(build):
             s = real(build)
-            extra = tuple((k, parse_value(v)) for k, _, v in (o.partition("=") for o in opts))
-            return type(s)(**{**s.__dict__, "options": tuple(sorted((*s.options, *extra)))})
+            extra = {k: parse_value(v) for k, _, v in (o.partition("=") for o in opts)}  # overrides Folivox's own
+            return type(s)(**{**s.__dict__, "options": tuple(sorted({**dict(s.options), **extra}.items()))})
 
         fish.native_spec = spec_with
     return fish.FishS2Engine(build="auto", runtime="native")
@@ -217,6 +234,7 @@ def trace(a) -> None:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     instrument()
+    no_request_timeout()
     frags = load_fragments(a.ids, a.limits)
     voice = owner_voice()
     voices = voice_variants(voice, a.voices, out / "voices")
@@ -250,6 +268,9 @@ def trace(a) -> None:
         CLOCK.take()
         for rep in range(a.rep_start, a.rep_start + a.repeats):
             for i, f in enumerate(frags):
+                if stop_requested():
+                    result["stopped_early"] = True
+                    break
                 v = voices[i % len(voices)]
                 key = chunk_key(f["text"], v.id, settings)
                 seed = zlib.crc32(key.encode()) + rep * 7919  # pipeline._seed(key, attempt)
