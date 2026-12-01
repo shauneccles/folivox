@@ -35,6 +35,9 @@ def fables(raw: str) -> list[list[str]]:
 
 
 def main() -> None:
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        sys.exit(0 if sys.argv[1:2] in (["-h"], ["--help"]) else 2)
     raw = open(sys.argv[1], encoding="utf-8").read()
     en = languages.get("en")
     passages: list[str] = []
