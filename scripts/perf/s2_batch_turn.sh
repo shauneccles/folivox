@@ -3,7 +3,8 @@
 # Usage: FOLIVOX_JOBS_HEADER=<hdr file> scripts/perf/s2_batch_turn.sh LABEL 'harness args' [LABEL 'harness args' ...]
 #
 # Each LABEL runs "python /batch/s2_concurrency.py --out /sb/results/LABEL <harness args>" (or, when the args start
-# with "bench:", the in-server batch micro-bench request in /batch/s2_batch_bench.py) inside the running container
+# with "bench:", the in-server batch micro-bench request in /batch/s2_batch_bench.py; with "repro:", the request-order
+# repro /batch/s2_order_repro.py with the server's own folder and NCCL on LD_LIBRARY_PATH) inside the running container
 # batch-spike-sandbox. Exit 75 (deferred) when dmesg shows a dxg bridge failure, a studio job is active, an
 # audiocpp_server runs in the studio, or an hs-decide container runs. One nvidia-smi sample at the start and one at
 # the end; nothing polls it. Requests have no timeout and nothing is killed.
@@ -39,7 +40,11 @@ while [ $# -ge 2 ]; do
   label=$1 args=$2; shift 2
   if why=$(busy); then echo "DEFER before $label: $why"; rc=75; break; fi
   echo "=== $label $(date -u +%T) load $(cut -d' ' -f1-3 /proc/loadavg)"
-  if [[ $args == bench:* ]]; then
+  if [[ $args == repro:* ]]; then
+    # shellcheck disable=SC2086
+    docker exec -e LD_LIBRARY_PATH=/sb/bin/m-main:/opt/folivox/lib/python3.11/site-packages/nvidia/nccl/lib "$SB" \
+      /opt/folivox/bin/python /batch/s2_order_repro.py --out "/sb/results/$label" ${args#repro:} || rc=$?
+  elif [[ $args == bench:* ]]; then
     # shellcheck disable=SC2086
     docker exec "$SB" /opt/folivox/bin/python /batch/s2_batch_bench.py --out "/sb/results/$label" ${args#bench:} || rc=$?
   else
