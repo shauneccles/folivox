@@ -65,3 +65,34 @@ def summary(rec: dict | None, found: Path | None) -> dict | None:
         return None
     return {"name": Path(rec["path"]).name + (".zip" if found.is_dir() else ""), "bytes": rec["bytes"],
             "seconds": rec["seconds"], "chapters": rec["chapters"], "at": rec["at"], "zip": found.is_dir()}
+
+
+def replace(new: Path, dest: Path) -> None:
+    """Put a re-make's file (or folder of mp3s) where the book's was: the old one goes only as the new one lands."""
+    import shutil
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if new.is_dir():
+        if dest.exists():
+            old = dest.with_name(dest.name + ".old")
+            shutil.rmtree(old, ignore_errors=True)
+            dest.rename(old)
+            new.rename(dest)
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            new.rename(dest)
+        return
+    os.replace(new, dest)
+
+
+def discard(path: Path) -> None:
+    """A re-make's file that will not be the download (beside the book, in its work folder)."""
+    import shutil
+
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass

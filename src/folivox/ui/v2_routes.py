@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import threading
 import time
 import unicodedata
@@ -18,7 +19,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
-from folivox import config
+from folivox import config, diag
 from folivox import voices as catalog
 from folivox.audio.assemble import safe_name
 from folivox.lang.ru import TRANSLIT
@@ -238,7 +239,9 @@ def routes(ApiError, state) -> list[Route]:
 
     async def warm_free(request: Request):
         """Free it now: the idle warm readers are drained and stopped."""
-        return JSONResponse({"freed": await asyncio.to_thread(warm.free_all)})
+        freed = await asyncio.to_thread(warm.free_all)
+        state.queue.prestarted = None  # the reader made ready ahead is gone with them (review M11)
+        return JSONResponse({"freed": freed})
 
     async def list_books(request: Request):
         lib = state.core.library_read()
@@ -417,6 +420,11 @@ def routes(ApiError, state) -> list[Route]:
                 work = os.environ.get("FOLIVOX_WORK_DIR")
                 root = Path(work).expanduser() if work else config.output_dir()
                 opts.work_dir = root / "guests" / person.id / f"{opts.output.stem}.folivox"
+        if p.get("remake_of"):  # a re-make writes beside its book; fold makes it the download once it is whole
+            opts.work_dir = opts.resolved_work_dir()
+            opts.outbox_stem = opts.output.stem
+            opts.output = Path(opts.work_dir) / "remake" / opts.output.name
+            opts.whole = True
         opts.output.parent.mkdir(parents=True, exist_ok=True)
         jid = new_job_id()
         state.owners.set("job", jid, entry.pid)  # before it runs: a job nobody owns never starts
@@ -562,8 +570,11 @@ def routes(ApiError, state) -> list[Route]:
                 # Wave 2: its reader was made ready ahead ("Starting soon"), or every part is made and only the
                 # chapters' putting together is left ("Putting the chapters together…"); never stage timings
                 "prestarted": entry.state == "waiting" and state.queue.prestarted == entry.id,
-                "finishing": entry.state == "running" and summary is not None
-                and summary["total_chars"] > 0 and summary["done_chars"] >= summary["total_chars"]}
+                # a re-make counts the parts it reuses as done from its start: never "putting together" from there
+                "finishing": entry.state == "running" and summary is not None and not entry.payload.get("remake_of")
+                and summary["total_chars"] > 0 and summary["done_chars"] >= summary["total_chars"],
+                # the last re-make or part made again that failed or was stopped, until one ends well (review I7)
+                "last_remake": entry.payload.get("last_remake")}
         if for_guest:
             item["error"] = plain.job_error(entry.error, entry.state)
             item["job"] = plain.job(summary) if summary else None
@@ -573,10 +584,12 @@ def routes(ApiError, state) -> list[Route]:
 
     state.job_item = job_item
 
-    def requeue(entry: Entry, extra: dict, usd: float = 0.0) -> Entry:
+    def requeue(entry: Entry, extra: dict, usd: float = 0.0, paid: bool | None = None) -> Entry:
         """An ended render's plan queued again, as it was asked, tied to it by ``extra`` (``remake_of``, ``remake``):
         Make this part again and the automatic re-make (Wave 2). Its journal makes only the parts whose takes are not
-        kept. ``usd``: a paid re-make's price, held from the allowance (OverAllowance when it is not there)."""
+        kept. ``usd``: a paid re-make's price, held from the allowance (OverAllowance when it is not there); ``paid``:
+        the person agreed to pay (a paid reader whose price is not known has no ``usd``). The finished book's plan is
+        kept in its journal, so a re-make that stops puts it back (fold)."""
         p = entry.payload
         rid = None
         if usd > 0:
@@ -584,29 +597,132 @@ def routes(ApiError, state) -> list[Route]:
             if person is None:
                 raise ValueError("This person can no longer render")
             rid = state.ledger.reserve(person, usd, entry.label)
+        snap = secrets.token_hex(6)
+        j = listen.journal_of(p.get("work_dir"))
+        if j is not None:
+            try:
+                j.set_meta(**{f"plan_before_{snap}": j.plan_rows()})
+            finally:
+                j.close()
         payload = {"engine": p["engine"], "voice": p["voice"], "chapters": list(p["chapters"]),
-                   "options": dict(p["options"]), "confirm_cost": usd > 0, "rid": rid, "usd": usd, **extra}
+                   "options": dict(p["options"]), "confirm_cost": usd > 0 if paid is None else paid, "rid": rid,
+                   "usd": usd, "plan_before": snap if j is not None else None, **extra}
         return enqueue(entry.pid, "render", entry.label, entry.book_id, payload)
 
     state.requeue = requeue
 
+    # ---- one re-make of a book at a time (review C1) -----------------------------------------------------------
+    book_lock = threading.RLock()
+    after_book: dict[str, list] = {}  # a finished render's entry id -> what waits for its re-make to end
+
+    def book_busy(eid: str) -> bool:
+        """A re-make or a part made again of this finished render is waiting or running: they share its journal."""
+        return any(e.payload.get("remake_of") == eid and e.state in ("waiting", "running")
+                   for e in state.queue.entries(None))
+
+    starting: set[str] = set()  # books whose re-make is being queued right now (outside the lock)
+
+    def when_free(eid: str, work) -> bool:
+        """Run ``work`` now when no re-make of the book is live (True), else once the live ones have ended (False).
+        The work runs outside the lock: it queues, and the queue and the re-makes take locks of their own."""
+        with book_lock:
+            if book_busy(eid) or after_book.get(eid) or eid in starting:
+                after_book.setdefault(eid, []).append(work)
+                return False
+            starting.add(eid)
+        try:
+            work()
+        finally:
+            with book_lock:
+                starting.discard(eid)
+        return True
+
+    def run_waiting(eid: str) -> None:
+        while True:
+            with book_lock:
+                if not after_book.get(eid) or book_busy(eid) or eid in starting:
+                    if not after_book.get(eid):
+                        after_book.pop(eid, None)
+                    return
+                work = after_book[eid].pop(0)
+                starting.add(eid)
+            try:
+                work()
+            except Exception:  # noqa: BLE001 — one held re-make that cannot start does not stop the next
+                diag.event("held re-make not started", level=40, exc_info=True, entry=eid)
+            finally:
+                with book_lock:
+                    starting.discard(eid)
+
+    state.book_busy, state.when_free = book_busy, when_free
+
+    def adopt(entry: Entry, target: Entry) -> bool:
+        """A finished re-make becomes its book's download: only when every part of the book is in the journal; its
+        file then replaces the book's where that was. False: the book stays as it was."""
+        p = entry.payload
+        rec = p.get("output")
+        j = listen.journal_of(p.get("work_dir"))
+        whole = j is not None
+        if j is not None:
+            try:
+                whole = not j.pending()
+            finally:
+                j.close()
+        if not whole or not rec:
+            if rec:
+                outputs.discard(Path(rec["path"]))
+            return False
+        new = Path(rec["path"])
+        old = target.payload.get("output")
+        dest = (outputs.locate(old, outputs.moved_dirs()) or Path(old["path"])) if old else new
+        if new != dest:
+            outputs.replace(new, dest)
+            rec = outputs.record(dest, seconds=rec.get("seconds"), chapters=rec.get("chapters"), now=time.time())
+        state.queue.update_payload(target, output=rec, **{k: p[k] for k in ("work_dir", "timings") if k in p})
+        with state.queue._lock:
+            target.job_id = entry.job_id or target.job_id
+        missing_cache.pop(target.id, None)
+        return True
+
+    def put_plan_back(entry: Entry, keep: bool) -> None:
+        snap = entry.payload.get("plan_before")
+        j = listen.journal_of(entry.payload.get("work_dir")) if snap else None
+        if j is None:
+            return
+        try:
+            rows = j.meta(f"plan_before_{snap}")
+            if rows and not keep:
+                j.restore_plan(rows)
+            j.db.execute("DELETE FROM meta WHERE key = ?", (f"plan_before_{snap}",))
+        finally:
+            j.close()
+
     def fold(entry: Entry, job: Job | None) -> None:
-        """A re-make or a retake has ended: when done, its book's own entry takes its output (the download is the new
-        version); either way it leaves the list, so the book keeps one row. Cancelled or failed, the book is as it
-        was."""
+        """A re-make or a retake has ended: when done and whole, its book's own entry takes its output (the download is
+        the new version); either way it leaves the list, so the book keeps one row. Cancelled, failed or short, the
+        book is as it was: its file, and its journal's plan; the book's entry says what failed (review I7)."""
         original = entry.payload.get("remake_of")
         if not original or entry.state not in ("done", "error", "cancelled"):
             return
+        if not entry.payload.get("work_dir"):
+            target0 = state.queue.get(original)
+            if target0 is not None and target0.payload.get("work_dir"):
+                state.queue.update_payload(entry, work_dir=target0.payload["work_dir"])
         target = state.queue.get(original)
-        if entry.state == "done" and target is not None:
-            p = entry.payload
-            state.queue.update_payload(target, **{k: p[k] for k in ("output", "work_dir", "timings") if k in p})
-            with state.queue._lock:
-                target.job_id = entry.job_id or target.job_id
-            missing_cache.pop(target.id, None)
+        outcome = entry.state
+        if outcome == "done" and (target is None or not adopt(entry, target)):
+            outcome = "error"
+        put_plan_back(entry, keep=outcome == "done")
+        if target is not None:
+            what = entry.payload.get("remake") or {}
+            last = None if outcome == "done" else {
+                "state": outcome, "word": what.get("word", ""), "voice": what.get("voice"),
+                "keys": entry.payload.get("retake_keys") or [], "at": time.time()}
+            state.queue.update_payload(target, last_remake=last)
         for hook in getattr(state, "remake_ended", []):
-            hook(entry)
+            hook(entry, outcome)
         forget(entry)
+        run_waiting(original)
 
     state.queue.ended.append(fold)
 

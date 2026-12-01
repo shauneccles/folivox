@@ -293,6 +293,7 @@ def test_kept_lists_an_idle_warm_server_with_its_time_left(studio, monkeypatch):
     studio.run(studio.opts())
     kept = warm.kept()
     assert [(k["engine"], k["label"]) for k in kept] == [("cosyvoice3", "CosyVoice 3")]
+    assert warm.FAMILY_LABEL["fish_audio"] == "Fish S2 Pro"  # the studio's name for it (review M9)
     assert 290 <= kept[0]["frees_in_s"] <= 300
     s = native.acquire(studio.server().spec)  # a job holds it: no longer kept idle
     try:

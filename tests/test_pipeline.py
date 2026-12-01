@@ -453,3 +453,32 @@ def test_a_part_made_again_starts_at_its_recorded_seed(tmp_path):
     synthesize_pending(j, engine, object(), None, opts, Events())
     assert sorted(engine.seeds) == sorted([_seed(first.key, 0), _seed(second.key, 3)])
     j.close()
+
+
+
+def test_a_remake_never_assembles_a_book_missing_a_part(tmp_path):
+    """Review C1: a re-make (``whole``) whose journal lacks a part fails before it writes anything or delivers a
+    chapter, where a first render skips the chapter with a warning."""
+    from folivox.book import Book
+    from folivox.pipeline import Events, RenderOptions, assemble
+
+    j = Journal(tmp_path / "work")
+    j.set_plan([("One", [Chunk(0, "Alice sat on the bank.", "Alice sat on the bank.", 0.3)]),
+                ("Two", [Chunk(0, "The Pigeon said nothing more.", "The Pigeon said nothing more.", 0.3)])], "v", "s")
+    first = j.chunks()[0]
+    j.record(Take(first.key, 1.0, 0.0, first.text, 1, 1.0))
+    j.audio_path(first.key).write_bytes(b"x")
+
+    class Outbox:
+        published: list = []
+
+        def publish(self, *a):
+            self.published.append(a)
+
+    out = tmp_path / "Alice.m4b"
+    opts = RenderOptions(output=out, whole=True)
+    with pytest.raises(RuntimeError, match="was not made"):
+        assemble(j, Book(title="Alice"), opts, 24000, Events(), Outbox())
+    assert not out.exists() and Outbox.published == []
+    assert not (tmp_path / "work" / "chapters").exists()
+    j.close()

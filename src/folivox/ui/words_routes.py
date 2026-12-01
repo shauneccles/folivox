@@ -95,7 +95,7 @@ def routes(ApiError, state) -> list[Route]:
         person = {"id": owner, "name": known.name if known else owner}  # whose list "yours" is: the book's owner's
         return JSONResponse({**out, "clip_usd": usd, "person": person})
 
-    def save(bid: str, word: str, say: str, scope: str) -> dict:
+    def save(bid: str, word: str, say: str, scope: str, who: str | None = None) -> dict:
         state.book(bid)
         owner = state.owners.owner_of("book", bid)
         path = words.person_file(state.data_dir, owner) if scope == "yours" else words.book_file(state.data_dir, bid)
@@ -103,8 +103,10 @@ def routes(ApiError, state) -> list[Route]:
             words.check_say(word, say)
         before = next((r.say for r in words.listed(path) if r.word.lower() == word.lower()), "")
         warnings = words.set_entry(path, word, say)
-        # the automatic re-make (Wave 2, Q3): a changed respelling makes the parts that read it again, after a settle
-        pending = state.remakes.saved(owner, word, before, say, scope, bid) if before != say else None
+        # the automatic re-make (Wave 2, Q3): a changed respelling makes the parts that read it again, after a settle.
+        # Only the book's owner starts one: the studio owner editing a guest's words re-makes nothing (review I2)
+        pending = state.remakes.saved(owner, word, before, say, scope, bid) \
+            if before != say and (who is None or who == owner) else None
         row = next((r for r in rows_of(bid, True, (word,))["words"] if r["word"].lower() == word.lower()), None)
         if row is None:  # a word taken off that was never listed
             heard = word.lower() in words.heard(state.data_dir, bid)
@@ -121,7 +123,8 @@ def routes(ApiError, state) -> list[Route]:
             word = words.check_word(request.path_params["word"])
             if body.get("scope") not in ("yours", "book"):
                 raise ApiError(words.SCOPE_BAD, 400)
-            out = await asyncio.to_thread(save, bid, word, body.get("say", "").strip(), body["scope"])
+            out = await asyncio.to_thread(save, bid, word, body.get("say", "").strip(), body["scope"],
+                                          person_of(request).id)
         except words.WordError as e:
             raise ApiError(str(e), 400) from None
         return JSONResponse(out)

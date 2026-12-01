@@ -346,7 +346,16 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
             else:
                 state.ledger.release(rid)
 
-        markup_routes.run_tags(state, bid, {n}, p["llm"], p["model"], budget, depth=p["depth"], on_end=settle)
+        try:
+            markup_routes.run_tags(state, bid, {n}, p["llm"], p["model"], budget, depth=p["depth"], on_end=settle)
+        except markup_routes.Busy:
+            if rid is not None:
+                state.ledger.release(rid)
+            raise ApiError(BUSY, 409) from None
+        except BaseException:  # it never started: nothing is held for it (review M12)
+            if rid is not None:
+                state.ledger.release(rid)
+            raise
         return JSONResponse({"state": "running"}, status_code=202)
 
     async def model_state(request: Request):

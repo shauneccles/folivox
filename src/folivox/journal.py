@@ -133,6 +133,21 @@ class Journal:
                                  c.speaker, c.markup, vid if c.speaker else "", c.lang))
                 self.db.executemany("INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
+    def plan_rows(self) -> dict:
+        """The plan as stored (chapters and chunks), to put back with :meth:`restore_plan`: a re-make that stops leaves
+        the finished book's plan (Wave 2)."""
+        return {"chapters": [list(r) for r in self.db.execute("SELECT * FROM chapters ORDER BY idx")],
+                "chunks": [list(r) for r in self.db.execute("SELECT * FROM chunks ORDER BY chapter, idx")]}
+
+    def restore_plan(self, rows: dict) -> None:
+        with self.db:
+            self.db.execute("BEGIN")
+            self.db.execute("DELETE FROM chapters")
+            self.db.execute("DELETE FROM chunks")
+            self.db.executemany("INSERT INTO chapters VALUES (?, ?)", [tuple(r) for r in rows["chapters"]])
+            self.db.executemany("INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                [tuple(r) for r in rows["chunks"]])
+
     def chapters(self) -> list[tuple[int, str]]:
         return list(self.db.execute("SELECT idx, title FROM chapters ORDER BY idx"))
 

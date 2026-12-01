@@ -20,7 +20,6 @@ from starlette.routing import Route
 
 from folivox.ui import outputs
 from folivox.ui.listen import journal_of
-from folivox.ui.people import OWNER_ID
 from folivox.ui.sessions import person_of
 
 
@@ -145,13 +144,19 @@ class Remakes:
             books = touched(self.state, pid, word, book_id if scope == "book" else None)
             if not books:
                 return None
-            costs = {b["entry_id"]: paid(self.state, b["entry_id"], b["keys"]) for b in books}
-            usd = sum(c for c in costs.values() if c) if any(c is not None for c in costs.values()) else None
-            first = self.state.queue.get(books[0]["entry_id"])
-            reader = engine_caps(first.payload["engine"]).label if first is not None else ""
+            engines = {b["entry_id"]: self.state.queue.get(b["entry_id"]).payload["engine"] for b in books}
+            # every re-make on a paid reader shows its price and asks first; a price not known is never free
+            charged = {eid for eid, engine in engines.items() if engine_caps(engine).paid}
+            costs = {b["entry_id"]: paid(self.state, b["entry_id"], b["keys"]) if b["entry_id"] in charged else None
+                     for b in books}
+            known = all(costs[eid] is not None for eid in charged)
+            usd = sum(costs[eid] for eid in charged) if charged and known else None
+            first = engines[books[0]["entry_id"]]
+            reader = engine_caps(next((engines[e] for e in charged), first)).label
             r = {"id": secrets.token_hex(6), "pid": pid, "word": word, "say": after, "before": first_before,
                  "scope": scope, "book_id": book_id, "books": books, "costs": costs, "usd": usd, "reader": reader,
-                 "due": now + SETTLE_SECONDS, "state": "ask" if usd is not None else "soon", "entries": {},
+                 "paid": bool(charged), "charged": charged, "held": set(),
+                 "due": now + SETTLE_SECONDS, "state": "ask" if charged else "soon", "entries": {},
                  "again": again, "set_aside": aside, "created": now, "ended_at": None}
             self._items[r["id"]] = r
             return self.public(r)
@@ -201,7 +206,7 @@ class Remakes:
             if r["state"] not in ("ask", "error", "cancelled"):
                 raise LookupError(rid)
             r["entries"], r["ended_at"] = {}, None
-            self._queue(r, paid=r["usd"] is not None)
+            self._queue(r, paid=r["paid"])
 
     def listing(self, pid: str | None) -> list[dict]:
         """The person's re-makes as their strip shows them (None: everyone's, for the owner)."""
@@ -239,29 +244,63 @@ class Remakes:
         return r
 
     def _queue(self, r: dict, paid: bool = False) -> None:
-        for b in r["books"]:
-            original = self.state.queue.get(b["entry_id"])
-            if original is None or original.state != "done":
-                continue  # removed, or being made again by other means: nothing to re-make there
-            usd = (r["costs"].get(b["entry_id"]) or 0.0) if paid else 0.0
-            new = self.state.requeue(original, {"remake_of": original.id, "remake": {
-                "word": r["word"], "say": r["say"], "parts": len(b["keys"])}}, usd=usd)
-            r["entries"][new.id] = {"book": b["entry_id"], "keys": b["keys"], "state": "waiting", "done": 0}
-        r["state"] = "waiting" if r["entries"] else "done"
-        if not r["entries"]:
-            r["ended_at"] = self.clock()
+        """One render per touched book. The whole price is checked first and a failure takes back what was queued,
+        so a confirm never leaves one book queued and paid for (review I5). A book whose re-make (or part made again)
+        is still live waits for it to end (review C1)."""
+        from folivox.ui.allowance import OverAllowance
 
-    def _entry_ended(self, entry) -> None:
-        """A re-make's render ended (v2's fold calls this before it forgets the entry)."""
+        books = [b for b in r["books"] if (o := self.state.queue.get(b["entry_id"])) is not None and o.state == "done"]
+        if paid:
+            total = sum(r["costs"].get(b["entry_id"]) or 0.0 for b in books if b["entry_id"] in r["charged"])
+            person = self.state.people.get(r["pid"])
+            left = self.state.ledger.left(person) if person is not None else None
+            if left is not None and total > left + 1e-9:
+                raise OverAllowance(left)
+        queued: list[str] = []
+        r["state"] = "waiting"
+        try:
+            for b in books:
+                if self.state.when_free(b["entry_id"], lambda b=b: self._queue_book(r, b, paid, queued)):
+                    continue
+                r["held"].add(b["entry_id"])
+        except BaseException:
+            for eid in queued:
+                self.state.queue.cancel(eid)
+                r["entries"].pop(eid, None)
+            r["held"].clear()
+            r["state"] = "ask" if paid else "error"
+            raise
+        if not r["entries"] and not r["held"]:
+            r["state"], r["ended_at"] = "done", self.clock()
+
+    def _queue_book(self, r: dict, b: dict, paid: bool, queued: list | None = None) -> None:
+        with self._lock:
+            r["held"].discard(b["entry_id"])
+            original = self.state.queue.get(b["entry_id"])
+            if r["state"] not in ("waiting", "running") or self._items.get(r["id"]) is not r or original is None \
+                    or original.state != "done":
+                return  # stopped, superseded or gone while it waited
+            charged = paid and b["entry_id"] in r["charged"]
+            usd = (r["costs"].get(b["entry_id"]) or 0.0) if charged else 0.0
+            new = self.state.requeue(original, {"remake_of": original.id, "remake": {
+                "word": r["word"], "say": r["say"], "parts": len(b["keys"])}}, usd=usd, paid=charged)
+            r["entries"][new.id] = {"book": b["entry_id"], "keys": b["keys"], "state": "waiting", "done": 0}
+            if queued is not None:
+                queued.append(new.id)
+
+    def _entry_ended(self, entry, outcome: str | None = None) -> None:
+        """A re-make's render ended (v2's fold calls this before it forgets the entry); ``outcome``: what the book
+        made of it ("error" for a finished render that was short of a part)."""
         with self._lock:
             r = next((r for r in self._items.values() if entry.id in r["entries"]), None)
             if r is None:
                 return
             e = r["entries"][entry.id]
-            e["state"] = entry.state
-            if entry.state == "done":
+            e["state"] = outcome or entry.state
+            if e["state"] == "done":
                 e["done"] = len(e["keys"])
-            if r["state"] == "superseded" or any(x["state"] in ("waiting", "running") for x in r["entries"].values()):
+            if r["state"] == "superseded" or r["held"] \
+                    or any(x["state"] in ("waiting", "running") for x in r["entries"].values()):
                 return
             ends = {x["state"] for x in r["entries"].values()}
             r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends else "done"
@@ -312,17 +351,19 @@ class Remakes:
             total = sum(len(b["keys"]) for b in r["books"])
         return {"id": r["id"], "word": r["word"], "say": r["say"], "before": r["before"], "state": state,
                 "book_id": r["book_id"], "scope": r["scope"],
-                "books": [{"title": b["title"], "parts": len(b["keys"]), "entry_id": b["entry_id"]}
-                          for b in r["books"]],
-                "due": r["due"], "settle": SETTLE_SECONDS, "usd": r["usd"], "reader": r["reader"], "done": done,
+                "books": [{"title": b["title"], "parts": len(b["keys"]), "entry_id": b["entry_id"],
+                           "book_id": b["book_id"]} for b in r["books"]],
+                "due": r["due"], "left": max(0.0, round(r["due"] - self.clock(), 1)), "settle": SETTLE_SECONDS,
+                "usd": r["usd"], "paid": r["paid"], "reader": r["reader"], "done": done,
                 "total": total, "position": position, "again": r["again"], "set_aside": r["set_aside"],
                 "entries": list(r["entries"])}
 
 
 def routes(ApiError, state) -> list[Route]:
-    def who(request: Request) -> str | None:
-        p = person_of(request)
-        return None if p.id == OWNER_ID else p.id
+    def who(request: Request) -> str:
+        """Each person sees and decides their own re-makes, the studio owner too (review I2): a guest's paid re-make
+        is the guest's to confirm. The owner can still cancel any job in Queue."""
+        return person_of(request).id
 
     async def listing(request: Request):
         return JSONResponse({"remakes": await asyncio.to_thread(state.remakes.listing, who(request))})

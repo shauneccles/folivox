@@ -100,6 +100,10 @@ class RenderOptions:
     keep_voice: bool = False  # keep a voice made in the provider account (and list it for other books)
     tts_voice_name: str = ""  # the name a kept voice is listed under
     outbox: bool = True  # False: chapters are not written for delivery (see folivox.outbox), whatever the setting
+    outbox_stem: str = ""  # the outbox folder's name when the output is written elsewhere first (a re-make)
+    # A re-make (Wave 2): every chapter whole or nothing is written, and chapters for delivery only at the end, so a
+    # stopped or short re-make never changes the book that was made
+    whole: bool = False
 
     def resolved_work_dir(self) -> Path:
         if self.work_dir:
@@ -962,6 +966,10 @@ def book_cover(book: Book, opts: RenderOptions) -> bytes | None:
 
 def assemble(journal: Journal, book: Book, opts: RenderOptions, sample_rate: int, events: Events,
              outbox=None) -> Path:
+    if opts.whole:  # a re-make: a book missing a part is never written
+        for ci, title in journal.chapters():
+            if any(not journal.is_done(c.key) for c in journal.chunks(ci)):
+                raise RuntimeError(f"A part of “{title}” was not made, so the book was left as it was")
     built: list[ChapterAudio] = []
     published: set[int] = set()
     for ci, title in journal.chapters():
@@ -1367,7 +1375,7 @@ def _render(book: Book, opts: RenderOptions, events: Events) -> Path:
                 if chapter is not None:  # a chapter with no fragments makes no audio
                     outbox.publish(ci, *chapter)
 
-            finisher = _Finisher(chapter_done, relay) if outbox is not None else None
+            finisher = _Finisher(chapter_done, relay) if outbox is not None and not opts.whole else None
             try:
                 synthesize_pending(journal, engine, voice, asr, opts, events, voices,
                                    finisher.submit if finisher is not None else None)

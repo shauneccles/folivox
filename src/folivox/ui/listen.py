@@ -21,6 +21,7 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 from folivox.journal import Journal
+from folivox.ui import words
 from folivox.ui.ownership import require
 from folivox.ui.people import OWNER_ID
 from folivox.ui.sessions import person_of
@@ -68,7 +69,8 @@ def places_of(journal: Journal | None, ok: set[tuple[str, str]]) -> list[dict]:
 
     Each is ``{kind: "name" | "word", key, chapter (from 1), minute, before, word, after, say, heard, book_word, tries,
     gone, parts}``. ``parts``: how many parts of the render read the word; ``minute``: the kept takes' length
-    before the part in its chapter; for a word place, ``heard`` and ``book_word`` are the first word the check found wrong; ``gone``: the take's file was cleaned away."""
+    before the part in its chapter; for a word place, ``heard`` and ``book_word`` are the first word the check found
+    wrong; ``gone``: the take's file was cleaned away."""
     from folivox.qa import words as qa_words
 
     if journal is None:
@@ -171,6 +173,9 @@ def details(p: dict, threshold) -> str:
     return f"heard: “{p['heard'] or '?'}” · word check, threshold {threshold} · {tries}, best kept"
 
 
+ONLY_BOOK_OWNER = "Only the book's owner can make its parts again."
+PAID_RETAKE = "Making this part again costs about {usd} with {reader}, from your allowance."
+
 def routes(ApiError, state) -> list[Route]:
     def entry_of(request: Request):
         eid = request.path_params["entry_id"]
@@ -199,6 +204,11 @@ def routes(ApiError, state) -> list[Route]:
                 if j is not None:
                     j.close()
             out = [{k: v for k, v in p.items() if k != "score"} for p in found]
+            owner_pid = state.owners.owner_of("book", entry.book_id)
+            for p in out:  # the sheet's box starts from what is saved for the word, in the list it is saved in
+                if p["kind"] == "name":
+                    p["stored"], p["stored_plain"], p["from"] = words.saved_as(state.data_dir, entry.book_id,
+                                                                               owner_pid, p["word"])
             return {"places": out, "owner_details": [details(p, threshold) for p in found] if owner else None}
 
         return JSONResponse(await asyncio.to_thread(read))
@@ -223,13 +233,28 @@ def routes(ApiError, state) -> list[Route]:
         return JSONResponse({"ok": True})
 
     async def retake(request: Request):
+        from folivox.ui import remake
+        from folivox.ui.allowance import OverAllowance
+        from folivox.ui.capabilities import engine_caps
+
         entry = entry_of(request)
         body = await request.json()
         keys = body.get("keys") if isinstance(body, dict) else None
         if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and KEY.match(k) for k in keys):
             raise ApiError("Not found", 404)
+        if entry.pid != person_of(request).id:  # the book's owner decides (review I2); the studio owner can only look
+            raise ApiError(ONLY_BOOK_OWNER, 403)
         if entry.state in ("waiting", "running"):
             raise ApiError("This book is still being made.", 409)
+        caps = engine_caps(entry.payload["engine"])
+        usd = None
+        if caps.paid:  # every part made again on a paid reader shows its price and asks first (review I1)
+            usd = await asyncio.to_thread(remake.paid, state, entry.id, keys)
+            if body.get("confirm_cost") is not True:
+                message = PAID_RETAKE.format(usd=f"${usd:.2f}" if usd else "an amount that can't be known in advance",
+                                             reader=caps.label)
+                return JSONResponse({"problems": [{"code": "confirm_cost", "message": message, "blocking": True,
+                                                   "fix": None}], "usd": usd, "reader": caps.label}, status_code=422)
 
         def forget() -> int:
             j = journal_of(work_dir_of(state, entry))
@@ -249,9 +274,25 @@ def routes(ApiError, state) -> list[Route]:
             finally:
                 j.close()
 
-        n = await asyncio.to_thread(forget)
-        new = state.requeue(entry, {"remake_of": entry.id, "remake": {"word": "", "say": "", "parts": n}})
-        return JSONResponse(state.job_item(new, person_of(request).id != OWNER_ID), status_code=202)
+        def start():
+            n = forget()
+            return state.requeue(entry, {"remake_of": entry.id, "remake": {"word": "", "say": "", "parts": n},
+                                         "retake_keys": list(keys)}, usd=usd or 0.0, paid=caps.paid)
+
+        guest = person_of(request).id != OWNER_ID
+        made: list = []
+        try:
+            # a re-make of this book running already chose its parts: this one waits for it to end (review C1)
+            now = await asyncio.to_thread(state.when_free, entry.id, lambda: made.append(start()))
+        except OverAllowance as e:
+            from dataclasses import asdict
+
+            from folivox.ui import preflight
+
+            return JSONResponse({"problems": [asdict(preflight.over_allowance(usd or 0.0, e.left))]}, status_code=422)
+        if not now:
+            return JSONResponse({**state.job_item(entry, guest), "after_remake": True}, status_code=202)
+        return JSONResponse({**state.job_item(made[0], guest), "after_remake": False}, status_code=202)
 
     return [Route("/api/v2/jobs/{entry_id}/listen", get_places),
             Route("/api/v2/jobs/{entry_id}/listen/{key}/audio", audio),

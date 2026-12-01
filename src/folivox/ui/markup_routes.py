@@ -155,6 +155,13 @@ def book_files(state, bid: str) -> tuple[Path, Path, Path]:
     return d / "characters" / f"{name}.json", d / "markup" / f"{name}.json", d / "llm-cache" / f"{name}.sqlite"
 
 
+class Busy(RuntimeError):
+    """The book's markup model is already running."""
+
+
+_starting = threading.Lock()
+
+
 def run_tags(state, book_id: str, chapters: set[int] | None, llm, model: str, budget, depth: int = 2,
              on_end=None) -> Task:
     """Start the book's markup model suggesting expression tags for ``chapters`` (0-based; None: every chapter) in
@@ -162,16 +169,19 @@ def run_tags(state, book_id: str, chapters: set[int] | None, llm, model: str, bu
     ``task: "tags"`` and the v2 model route both start it; ``on_end(task)`` runs once it has ended, whatever the end."""
     from folivox import tag_suggest as ts
 
-    t = state.markup_tasks.setdefault(book_id, Task())
     book = state.book(book_id)["book"]
     every = book.chapters(depth)
     bp, mp, cp = book_files(state, book_id)
     for f in (bp, mp, cp):
         f.parent.mkdir(parents=True, exist_ok=True)
-    t.llm, t.release, t.budget, t.reason = llm, False, budget, ""
-    t.state, t.task, t.message, t.stats = "running", "tags", "", {}
-    t.stage, t.done, t.total = "", 0, 0
-    t.cancel.clear()
+    with _starting:  # the busy check and the start are one step: one run and one reservation (review I4)
+        t = state.markup_tasks.setdefault(book_id, Task())
+        if t.state == "running":
+            raise Busy(book_id)
+        t.llm, t.release, t.budget, t.reason = llm, False, budget, ""
+        t.state, t.task, t.message, t.stats = "running", "tags", "", {}
+        t.stage, t.done, t.total = "", 0, 0
+        t.cancel.clear()
 
     def progress(done: int, total: int) -> None:
         t.stage, t.done, t.total = "tags", done, total
@@ -187,13 +197,16 @@ def run_tags(state, book_id: str, chapters: set[int] | None, llm, model: str, bu
                 return
             runner = ml.Runner(llm, model, cache, cancelled=t.cancel.is_set, budget=budget)
             try:
-                markup = mk.Markup.load(mp) if mp.is_file() else mk.Markup(depth=depth)
                 found = ts.with_model(every, book.lang, runner, chapters, progress=progress,
                                       cancelled=t.cancel.is_set)
                 texts = {(s.chapter, s.block): every[s.chapter].blocks[s.block].text for s in found}
-                n = ts.add(markup, found, texts)
-                mk.stamp(markup, every)
-                markup.save(mp)
+                from folivox.ui.tags_routes import _lock as markup_lock
+
+                with markup_lock:  # into the tags as they are now: a Use, Remove or Add made meanwhile stays
+                    markup = mk.Markup.load(mp) if mp.is_file() else mk.Markup(depth=depth)
+                    n = ts.add(markup, found, texts)
+                    mk.stamp(markup, every)
+                    markup.save(mp)
                 t.stats = {"suggested": n}
                 t.state = "cancelled" if t.cancel.is_set() else "done"
                 t.message = f"{n} expression tags suggested"
@@ -503,8 +516,11 @@ def routes(api_error, state, services: dict) -> list[Route]:
             raise api_error("chapters must be a list of chapter numbers")
         chapter_filter = {int(n) - 1 for n in only} if only else None
         if what == "tags":
-            return JSONResponse(run_tags(state, bid, chapter_filter, llm, model, budget, depth=depth).snapshot(),
-                                status_code=202)
+            try:
+                started = run_tags(state, bid, chapter_filter, llm, model, budget, depth=depth)
+            except Busy:
+                raise api_error("The language model is already working on this book", 409) from None
+            return JSONResponse(started.snapshot(), status_code=202)
         bp, mp, cp = files(bid)
         for f in (bp, mp, cp):
             f.parent.mkdir(parents=True, exist_ok=True)

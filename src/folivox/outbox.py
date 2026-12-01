@@ -65,7 +65,8 @@ class Outbox:
         root = os.environ.get(ENV, "").strip()
         if not root or opts.preview or not opts.outbox:
             return None
-        return cls(Path(root).expanduser() / opts.output.stem, journal, *details(), opts.bitrate, events)
+        stem = getattr(opts, "outbox_stem", "") or opts.output.stem
+        return cls(Path(root).expanduser() / stem, journal, *details(), opts.bitrate, events)
 
     def _warn(self, what: str, error: Exception) -> None:
         self.events.warning(f"{what}: {' '.join(str(error).split())[:500]}")

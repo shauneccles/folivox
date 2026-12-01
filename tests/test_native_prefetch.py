@@ -2,6 +2,7 @@
 request is stage 1 (prepare), run ahead by the pipeline's Prefetcher. Retakes, the journal and Stop work as before."""
 
 import json
+import threading
 import time
 import zlib
 
@@ -23,12 +24,21 @@ def seed(key: str, attempt: int = 0) -> int:
 
 class Ears:
     """Whisper's stand-in: answers from a script (the text itself when none is left) and, while checking a take, waits
-    up to ``wait`` seconds for the server to be asked for the next fragment, noting whether it was."""
+    up to ``wait`` seconds for the server to be asked for the next fragment, noting whether it was. Given
+    ``prepared`` (the engine's stage 1 starts, by text: see the fixture) and ``nexts`` (the text that should be in
+    flight during each check, None for none), it waits for that start instead: the render thread is inside this check,
+    so only the look-ahead can have started it, whatever the timing (review T1)."""
 
-    def __init__(self, requests, answers=(), wait=1.5):
+    def __init__(self, requests, answers=(), wait=1.5, prepared=None, nexts=None):
         self.requests, self.answers, self.wait, self.heard, self.ahead = requests, list(answers), wait, 0, []
+        self.prepared, self.nexts = prepared, list(nexts) if nexts is not None else None
 
     def transcribe(self, audio, sr, **_):
+        if self.prepared is not None and self.nexts is not None:
+            nxt = self.nexts.pop(0) if self.nexts else None
+            self.ahead.append(nxt is not None and self.prepared[nxt].wait(30))  # 30 s: only a guard against a hang
+            self.heard += 1
+            return self.answers.pop(0) if self.answers else None
         asked = len(self.requests())
         deadline = time.monotonic() + self.wait
         while len(self.requests()) <= asked and time.monotonic() < deadline:
@@ -62,8 +72,8 @@ def opts(tmp_path, **kw):
 class Echo(Ears):
     """Hears each take as the text it was asked for, unless the script says otherwise."""
 
-    def __init__(self, requests, order, answers=(), wait=1.5):
-        super().__init__(requests, answers, wait)
+    def __init__(self, requests, order, answers=(), wait=1.5, prepared=None, nexts=None):
+        super().__init__(requests, answers, wait, prepared, nexts)
         self.order = order
 
     def transcribe(self, audio, sr, **kw):
@@ -80,14 +90,28 @@ def engine(fake_engine, monkeypatch):  # noqa: F811
     eng.close()
 
 
+@pytest.fixture
+def prepared(engine, monkeypatch):
+    """When each text's stage 1 (the server request) started: an event per text."""
+    started = {t: threading.Event() for t in TEXTS}
+    real = engine.prepare
+
+    def spy(text, *a, **k):
+        if text in started:
+            started[text].set()
+        return real(text, *a, **k)
+    monkeypatch.setattr(engine, "prepare", spy)
+    return started
+
+
 def asked(requests):
     return [(r["input"], r["seed"]) for r in requests()]
 
 
-def test_the_next_fragment_is_synthesised_while_this_one_is_checked(engine, fake_engine, tmp_path):  # noqa: F811
+def test_the_next_fragment_is_synthesised_while_this_one_is_checked(engine, fake_engine, prepared, tmp_path):  # noqa: F811
     voice, requests = fake_engine
     j = journal(tmp_path, TEXTS)
-    ears = Echo(requests, list(TEXTS))
+    ears = Echo(requests, list(TEXTS), prepared=prepared, nexts=[*TEXTS[1:], None])
     synthesize_pending(j, engine, voice, ears, opts(tmp_path), Events())
     assert ears.ahead == [True, True, True, False]  # the last fragment has nothing after it
     assert asked(requests) == [(t, seed(c.key)) for t, c in zip(TEXTS, j.chunks(), strict=True)]  # once each, in order
@@ -111,11 +135,12 @@ def test_a_retake_of_one_fragment_while_the_next_is_in_flight_keeps_both(engine,
     j.close()
 
 
-def test_stop_while_the_next_fragment_is_in_flight_keeps_only_what_was_checked(engine, fake_engine, tmp_path):  # noqa: F811
+def test_stop_while_the_next_fragment_is_in_flight_keeps_only_what_was_checked(engine, fake_engine, prepared,  # noqa: F811
+                                                                              tmp_path):
     voice, requests = fake_engine
     j = journal(tmp_path, TEXTS)
     keys = [c.key for c in j.chunks()]
-    ears = Echo(requests, list(TEXTS))
+    ears = Echo(requests, list(TEXTS), prepared=prepared, nexts=[TEXTS[1]])
     with pytest.raises(Cancelled):
         synthesize_pending(j, engine, voice, ears, opts(tmp_path), StopAfter(1))
     assert ears.ahead == [True]  # fragment 2 was at the server when Stop was seen

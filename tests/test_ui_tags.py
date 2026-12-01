@@ -369,3 +369,73 @@ def test_a_tag_over_80_characters_is_refused(studio):  # noqa: F811
     r = ann.post(f"/api/v2/books/{bid}/tags/add", json={"chapter": 0, "b": b, "at": 1, "tag": "x" * 81,
                                                          "engine": "fish-s2"})
     assert r.status_code == 400
+
+
+
+class Blocking(ModelSays):
+    """A markup model that answers only once told to."""
+
+    def __init__(self, reply: dict):
+        super().__init__(reply)
+        import threading
+
+        self.entered, self.go = threading.Event(), threading.Event()
+
+    def complete(self, prompt, system=None, temperature=0.3):
+        self.entered.set()
+        assert self.go.wait(20)
+        return super().complete(prompt, system, temperature)
+
+    complete_json = complete
+
+
+def test_edits_made_while_the_model_runs_are_kept(mstudio):
+    """Review I4: the model's suggestions join the tags as they are when it ends; a tag added meanwhile stays."""
+    ann, _ = mstudio.guest(allowance_usd=1.0)
+    bid = mstudio.book(ann, text=V2_TALE)
+    b = angry_block(ann, bid)
+    mstudio.holder["llm"] = m = Blocking({"tags": {str(b): {"tag": "angry", "before": "Let"}}})
+    assert ann.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0}).status_code == 202
+    assert m.entered.wait(20)
+    r = ann.post(f"/api/v2/books/{bid}/tags/add", json={"chapter": 0, "b": 0, "at": 0, "tag": "whisper",
+                                                           "engine": "fish-s2"})
+    assert r.status_code == 200, r.text
+    m.go.set()
+    assert model_state(ann, bid)["state"] == "done"
+    got = {(i["tag"], i["by"], i["state"]) for i in tags_of(ann, bid)["items"]}
+    assert ("whisper", "", "used") in got and ("angry", "model", "suggested") in got, got
+
+
+def test_one_model_run_at_a_time_and_one_reservation(mstudio):
+    """Review I4: the busy check and the start are one step: a second start while one runs is refused, and holds
+    nothing."""
+    from folivox import markup_cost as mc
+    from folivox.ui import markup_routes
+
+    ann, ann_p = mstudio.guest(allowance_usd=1.0)
+    bid = mstudio.book(ann, text=V2_TALE)
+    mstudio.holder["llm"] = m = Blocking({"tags": {}})
+    assert ann.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0}).status_code == 202
+    assert m.entered.wait(20)
+    with pytest.raises(markup_routes.Busy):
+        markup_routes.run_tags(mstudio.ui, bid, {0}, m, "claude-sonnet-5-5", mc.Budget(None, None))
+    r = ann.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0})
+    assert r.status_code == 409, r.text
+    assert len(mstudio.ui.ledger.open_reservations()) == 1
+    m.go.set()
+    assert model_state(ann, bid)["state"] == "done"
+
+
+def test_a_model_run_that_cannot_start_holds_nothing(mstudio, monkeypatch):
+    """Review M12: a start that fails before its thread runs gives the reservation back."""
+    from folivox.ui import markup_routes
+
+    ann, ann_p = mstudio.guest(allowance_usd=1.0)
+    bid = mstudio.book(ann, text=V2_TALE)
+
+    def broken(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(markup_routes, "run_tags", broken)
+    with pytest.raises(OSError):
+        ann.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0})
+    assert mstudio.ui.ledger.open_reservations() == []

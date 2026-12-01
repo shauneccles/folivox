@@ -504,6 +504,19 @@ _books = _Books()
 
 # ---------------------------------------------------------------- the rows
 
+def saved_as(data_dir: Path, book_id: str, owner_pid: str, word: str) -> tuple[str, str | None, str | None]:
+    """How ``word`` is saved for this book, as Words to check shows it: (the value as written, phonemes kept; its
+    respelling, None when there is none to show; "book" or "yours", None when it is not saved)."""
+    key = word.lower()
+    for path, origin in ((book_file(data_dir, book_id), "book"), (person_file(data_dir, owner_pid), "yours")):
+        if not path.is_file():
+            continue
+        e = next((e for e in Lexicon.load([path]).entries if e.word.lower() == key), None)
+        if e is not None:
+            return e.raw, e.plain or None, origin
+    return "", None, None
+
+
 def words_of(data_dir: Path, book_id: str, owner_pid: str, book, stamp: object, found: list[Found], show_all: bool,
              keep: tuple[str, ...] = (), listen: dict[str, list[dict]] | None = None) -> dict:
     """Every name found, and every word on either list that the book uses, each with how it is said now and whether it

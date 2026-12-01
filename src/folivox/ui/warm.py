@@ -35,7 +35,7 @@ DEFAULT_IDLE = 600.0  # seconds a job's server stays warm after the job
 PEAK_MIB = {"cosyvoice3": 4813, "fish_audio": 10547}
 
 # The reader a server family is, in the studio's words (the owner's Queue: "CosyVoice 3 is kept ready…").
-FAMILY_LABEL = {"cosyvoice3": "CosyVoice 3", "fish_audio": "Fish S2", "fish_drama3": "Fish Drama 3"}
+FAMILY_LABEL = {"cosyvoice3": "CosyVoice 3", "fish_audio": "Fish S2 Pro", "fish_drama3": "Fish Drama 3"}
 
 
 def enabled() -> bool:

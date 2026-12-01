@@ -33,7 +33,7 @@ def journaled(work, gone=False):
     for c in (a, b):
         if not gone:
             j.audio_path(c.key).write_bytes(b"fLaC take")
-    j.flag_words(a.key, [SimpleNamespace(word="Telemachus", say="tel-EM-uh-kus", score=0.42, start=0.1, end=0.9)])
+    j.flag_words(a.key, [SimpleNamespace(word="Telemachus", say="tel-em-uh-kus", score=0.42, start=0.1, end=0.9)])
     keys = a.key, b.key
     j.close()
     return keys
@@ -62,7 +62,7 @@ def test_places_in_reading_order_with_minute_and_sentence(studio):  # noqa: F811
     assert (name["kind"], name["key"], name["chapter"], name["minute"]) == ("name", ka, 1, 0)
     assert (name["before"], name["word"]) == ("", "Telemachus")
     assert name["after"] == " sat among the suitors, heavy at heart."
-    assert name["say"] == "tel-EM-uh-kus" and name["gone"] is False and name["tries"] == 1
+    assert name["say"] == "tel-em-uh-kus" and name["gone"] is False and name["tries"] == 1
     assert name["parts"] == 1  # "Telemachus is read in 1 part of this book."
     assert (word["kind"], word["key"], word["minute"]) == ("word", kb, 2)  # 130 s of the part before it
     assert (word["word"], word["heard"], word["book_word"], word["tries"]) == ("swineherd", "farmer", "swineherd", 3)
@@ -145,3 +145,19 @@ def test_job_item_counts_places(studio):  # noqa: F811
 
 def test_places_of_a_journal_with_no_flags():
     assert listen.places_of(None, set()) == []
+
+
+def test_a_name_place_starts_from_the_saved_entry_and_its_list(studio):  # noqa: F811
+    """Review I3: the sheet's box holds what is saved for the word (phonemes kept as written) and says where it is
+    saved, so a save goes back to that list; a name with nothing saved has no respelling to show."""
+    ann, _ = studio.guest()
+    eid, _ = rendered(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    [name, _] = places(ann, eid)["places"]
+    assert (name["stored"], name["stored_plain"], name["from"]) == ("", None, None)
+    r = ann.put(f"/api/v2/books/{bid}/words/Telemachus", json={"say": "/T EH0 L EH1 M AH0 K AH0 S/ | tel-em-uh-kus",
+                                                               "scope": "book"})
+    assert r.status_code == 200, r.text
+    [name, _] = places(ann, eid)["places"]
+    assert name["stored"] == "/T EH0 L EH1 M AH0 K AH0 S/ | tel-em-uh-kus"
+    assert (name["stored_plain"], name["from"]) == ("tel-em-uh-kus", "book")
