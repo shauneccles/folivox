@@ -1039,9 +1039,9 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         return FileResponse(v.path, media_type="audio/flac")
 
     async def save_voice(f, voice_id: str, *, name: str, gender: str, lang: str, transcript: str,
-                         engine: str) -> tuple[catalog.VoiceEntry, list[str]]:
+                         engine: str, keep_source: bool = False) -> tuple[catalog.VoiceEntry, list[str]]:
         """An uploaded sample stored as a catalog voice, its transcript recognised here when none is given; with what
-        the person should check about the sample."""
+        the person should check about the sample. ``keep_source``: an upload longer than a clip is kept beside it."""
         from folivox import lang as languages
         from folivox.tts.voice import VoiceError, load_voice, transcript_warnings
 
@@ -1082,7 +1082,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             try:
                 v = await asyncio.to_thread(load_voice, audio, None, heard)
                 entry = await asyncio.to_thread(
-                    catalog.add, voice_id, audio, v.transcript, name=name, gender=gender, lang=code, overwrite=False)
+                    catalog.add, voice_id, audio, v.transcript, name=name, gender=gender, lang=code, overwrite=False,
+                    keep_source=keep_source)
             except (VoiceError, ValueError, FileExistsError) as e:
                 raise ApiError(str(e).replace(str(audio), audio.name)) from None  # never a path on this server
         finally:

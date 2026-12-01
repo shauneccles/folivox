@@ -48,13 +48,14 @@ class Likeness:
     to_source: float | None = None  # mean cosine of the renders to the reader's longer recording
     light: Light = "unknown"
     reason: str | None = None  # why it was not measured
+    pending: bool = False  # the test lines are still being made
 
     def to_json(self) -> dict:
         return asdict(self)
 
     @classmethod
     def from_json(cls, d: dict) -> Likeness:
-        return cls(**{k: d.get(k) for k in ("to_clip", "to_source", "light", "reason")})
+        return cls(**{k: d.get(k) for k in ("to_clip", "to_source", "light", "reason")}, pending=bool(d.get("pending")))
 
 
 def _light(x: float | None) -> Light:

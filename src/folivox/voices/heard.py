@@ -33,13 +33,16 @@ class Heard:
     heard: str
     diffs: list[Diff] = field(default_factory=list)
     light: Light = "green"
+    reason: str | None = None  # why the words were not compared
 
     def to_json(self) -> dict:
-        return {"heard": self.heard, "diffs": [asdict(d) for d in self.diffs], "light": self.light}
+        return {"heard": self.heard, "diffs": [asdict(d) for d in self.diffs], "light": self.light,
+                "reason": self.reason}
 
     @classmethod
     def from_json(cls, d: dict) -> Heard:
-        return cls(d.get("heard", ""), [Diff(**x) for x in d.get("diffs", [])], d.get("light", "unknown"))
+        return cls(d.get("heard", ""), [Diff(**x) for x in d.get("diffs", [])], d.get("light", "unknown"),
+                   d.get("reason"))
 
 
 def compare(typed: str, heard: str, lang: str) -> Heard:

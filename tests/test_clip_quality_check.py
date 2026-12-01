@@ -15,6 +15,7 @@ from folivox.voices.degrade import add_noise  # noqa: E402
 from folivox.voices.design import MAX_SECONDS, MIN_SECONDS  # noqa: E402
 
 SPEECH = next(v for v in catalog.bundled() if v.id == "en-ben-tucker")
+NO_ASR = object()  # run() without a transcriber
 
 
 class ASR:
@@ -62,7 +63,7 @@ def voice_of(tmp_path, audio, sr, **kw):
 
 def run(entry, asr=None, **kw):
     kw = {"speak": speak, "embedder": Embedder(), "engine_range": (6.0, 15.0), **kw}
-    return check.run(entry, asr=asr or ASR(), **kw)
+    return check.run(entry, asr=None if asr is NO_ASR else asr or ASR(), **kw)
 
 
 def test_a_clean_voice_has_no_proposals(tmp_path, speech):
@@ -71,7 +72,7 @@ def test_a_clean_voice_has_no_proposals(tmp_path, speech):
     assert report.proposals == []
     assert report.lights()["transcript"] == "green" and report.lights()["likeness"] != "unknown"
     assert json.loads((v.path.parent / "check.json").read_text(encoding="utf-8"))["stamp"] == check.stamp_of(v)
-    assert sorted(p.name for p in (v.path.parent / "check").iterdir()) == ["now-0.flac", "now-1.flac", "now-2.flac"]
+    assert sorted(p.name for p in (v.path.parent / "check").iterdir()) == ["now-0.flac", "now-1.flac"]  # two lines
     assert check.load(v).to_json() == report.to_json()
 
 
@@ -166,3 +167,24 @@ def test_a_changed_clip_makes_the_report_stale(tmp_path, speech):
     catalog.replace_clip("ann", x[: 7 * sr], sr, SPEECH.transcript)
     with pytest.raises(check.Stale):
         check.accept(v, p.id)
+
+
+def test_words_and_sound_are_saved_before_the_test_lines(tmp_path, speech):
+    v = voice_of(tmp_path, *speech)
+    seen = []
+
+    def watching(text, wav, transcript, lang):
+        seen.append(check.load(catalog.find("ann")))
+        return speak(text, wav, transcript, lang)
+
+    report = run(v, speak=watching)
+    early = seen[0]
+    assert early is not None and not early.complete and early.likeness.pending
+    assert early.lights()["transcript"] == "green" and early.sound.light() != "unknown"
+    assert report.complete and not report.likeness.pending and check.load(v).complete
+
+
+def test_no_transcriber_leaves_words_unchecked(tmp_path, speech):
+    report = run(voice_of(tmp_path, *speech), asr=NO_ASR)
+    assert report.transcript.light == "unknown" and report.transcript.reason == check.NO_TRANSCRIBER
+    assert [p for p in report.proposals if p.kind == "transcript"] == []

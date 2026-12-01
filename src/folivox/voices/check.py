@@ -35,6 +35,8 @@ from folivox.voices.likeness import Likeness, cosine, judge, texts
 from folivox.voices.quality import Light, Sound, measure
 
 CHECK_VERSION = 1
+LIKENESS_LINES = 2  # test lines made with the clip ("trying two test lines", about 20 s warm)
+NO_TRANSCRIBER = "This studio can't listen to recordings."
 CHECK_FILE = "check.json"
 RENDERS = "check"
 MAX_GAP_S = 1.5  # a window never spans a longer pause
@@ -77,6 +79,7 @@ class Report:
     proposals: list[Proposal] = field(default_factory=list)
     checked_at: float = 0.0
     version: int = CHECK_VERSION
+    complete: bool = True  # False while the test lines are being made
 
     def lights(self) -> dict[str, Light]:
         return {"transcript": self.transcript.light, "sound": self.sound.light(), "likeness": self.likeness.light}
@@ -86,6 +89,7 @@ class Report:
 
     def to_json(self) -> dict:
         return {"version": self.version, "stamp": self.stamp, "lang": self.lang, "checked_at": self.checked_at,
+                "complete": self.complete,
                 "lights": self.lights(), "transcript": self.transcript.to_json(), "sound": self.sound.to_json(),
                 "likeness": self.likeness.to_json(), "renders": list(self.renders),
                 "proposals": [asdict(p) for p in self.proposals]}
@@ -95,7 +99,8 @@ class Report:
         return cls(stamp=d["stamp"], lang=d.get("lang", ""), transcript=Heard.from_json(d["transcript"]),
                    sound=Sound.from_json(d["sound"]), likeness=Likeness.from_json(d["likeness"]),
                    renders=list(d.get("renders", [])), proposals=[Proposal(**p) for p in d.get("proposals", [])],
-                   checked_at=float(d.get("checked_at", 0.0)), version=int(d.get("version", 0)))
+                   checked_at=float(d.get("checked_at", 0.0)), version=int(d.get("version", 0)),
+                   complete=bool(d.get("complete", True)))
 
 
 # ---------------------------------------------------------------------------------------------- storage
@@ -208,12 +213,17 @@ def run(entry: VoiceEntry, *, asr, speak: Speak | None, embedder, engine_range: 
     stamp = stamp_of(entry)
     audio, sr = _read(Path(entry.path))
     say("transcript")
-    heard = compare(transcript, asr.transcribe(audio, sr) or "", lang)
+    if asr is None:
+        heard = Heard("", [], "unknown", NO_TRANSCRIBER)
+    else:
+        heard = compare(transcript, asr.transcribe(audio, sr) or "", lang)
     say("sound")
     sound = measure(audio, sr)
     rdir = folder(entry) / RENDERS
     shutil.rmtree(rdir, ignore_errors=True)
     rdir.mkdir()  # never parents: a voice removed meanwhile is not made again
+    save(entry, Report(stamp, lang, heard, sound, Likeness(pending=True), checked_at=round(time.time(), 1),
+                       complete=False))  # Words and Sound show while the test lines are made
 
     source_path = folder(entry) / SOURCE_FILE
     source = _read(source_path) if source_path.is_file() else None
@@ -240,7 +250,7 @@ def run(entry: VoiceEntry, *, asr, speak: Speak | None, embedder, engine_range: 
     else:
         made = []
         try:
-            for i, text in enumerate(texts(lang)):
+            for i, text in enumerate(texts(lang)[:LIKENESS_LINES]):
                 name = f"now-{i}.flac"
                 made.append(_render(speak, text, Path(entry.path), transcript, lang, rdir / name))
                 renders.append(name)
@@ -257,7 +267,7 @@ def run(entry: VoiceEntry, *, asr, speak: Speak | None, embedder, engine_range: 
     whole = source if source is not None else ((audio, sr) if long_clip else None)
     if whole is not None:
         best = None
-        for w in _windows(*whole):
+        for w in _windows(*whole) if asr is not None else ():
             w.heard = " ".join((asr.transcribe(w.audio, whole[1]) or "").split())
             w.warnings = transcript_warnings(w.heard, w.end - w.start, lang)
             key = (w.sound.score(), not w.warnings and bool(w.heard), w.end - w.start)
@@ -289,19 +299,27 @@ def run(entry: VoiceEntry, *, asr, speak: Speak | None, embedder, engine_range: 
 
 # ---------------------------------------------------------------------------------------------- the reader's answer
 
+ALL = "all"  # every open proposal: the window when there is one (it brings its own words), else the transcript
+
+
 def _open(entry: VoiceEntry, proposal_id: str) -> tuple[Report, Proposal]:
     report = load(entry)
     if report is None:
         raise Stale(entry.id)
-    p = next((p for p in report.proposals if p.id == proposal_id and p.state == "open"), None)
-    if p is None:
+    found = report.open()
+    if proposal_id == ALL:
+        found.sort(key=lambda p: p.kind != "window")
+    else:
+        found = [p for p in found if p.id == proposal_id]
+    if not found:
         raise KeyError(proposal_id)
-    return report, p
+    return report, found[0]
 
 
 def accept(entry: VoiceEntry, proposal_id: str) -> VoiceEntry:
-    """Apply an open proposal: the transcript, or the window as the new clip (the clip it replaces is kept as the
-    reader's longer recording when there is none yet). The report is stale afterwards: check the voice again."""
+    """Apply an open proposal (ALL: the window if one is open, else the transcript): the transcript, or the window as
+    the new clip (the clip it replaces is kept as the reader's longer recording when there is none yet). The report is
+    stale afterwards: check the voice again."""
     report, p = _open(entry, proposal_id)
     if p.kind == "transcript":
         return catalog.set_transcript(entry.id, p.transcript)
@@ -314,9 +332,10 @@ def accept(entry: VoiceEntry, proposal_id: str) -> VoiceEntry:
 
 
 def dismiss(entry: VoiceEntry, proposal_id: str) -> Report:
-    """Keep the reader's own: the proposal is closed and the report says so."""
+    """Keep the reader's own: the proposal (every open one for ALL) is closed and the report says so."""
     report, p = _open(entry, proposal_id)
-    p.state = "dismissed"
+    for q in report.open() if proposal_id == ALL else [p]:
+        q.state = "dismissed"
     save(entry, report)
     return report
 
