@@ -192,3 +192,46 @@ def test_studio_guard(fake_studio, tmp_path, jobs, top, hold, code):
     r = run("sh", str(PERF / "gpu/guard.sh"), str(tmp_path / "hdr"), env=env)
     assert r.returncode == code, r.stdout + r.stderr
     assert "test" not in r.stdout + r.stderr  # the token is never printed
+
+
+DOCKERD_TOP = r"""#!/bin/sh
+# docker as dockerd answers it: top fails, as the daemon does, when the ps options have no pid column
+case "$1" in
+  ps) printf '%s\n' $CONTAINERS ;;
+  top) name=$2; shift 2
+       case "$*" in *pid*) ;; *) echo "Couldn't find PID field in ps output" >&2; exit 1 ;; esac
+       case " $GONE " in *" $name "*) echo "Error response from daemon: No such container: $name" >&2; exit 1 ;; esac
+       echo "PID ARGS"; echo "7 /usr/bin/tini -- app"
+       case " $SERVERS " in *" $name "*) echo "9 /sb/native/bin/v0.9.4/audiocpp_server --port 1" ;; esac ;;
+esac
+"""
+
+
+def gpu_state(tmp_path, **env) -> dict:
+    """phase1.gpu_state() run against stand-ins for docker (above) and nvidia-smi."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "docker").write_text(DOCKERD_TOP)
+    (bin_ / "nvidia-smi").write_text("#!/bin/sh\necho 512, 0, 20\n")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    code = ("import importlib.util, json, sys; s = importlib.util.spec_from_file_location('phase1', sys.argv[1]); "
+            "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(json.dumps(m.gpu_state()))")
+    r = run(sys.executable, "-c", code, str(PERF / "bench/phase1.py"),
+            env={**ENV, "PATH": f"{bin_}:{os.environ['PATH']}", **env})
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_gpu_state_finds_a_server_in_any_container(tmp_path):
+    """With "-eo args" (no pid) dockerd answered every container with an error, so no server was ever found."""
+    state = gpu_state(tmp_path, CONTAINERS="perf-sandbox narrate-cloudflared-1", SERVERS="perf-sandbox")
+    assert state["containers_with_servers"] == ["perf-sandbox"]
+    assert state["containers_unread"] == []
+
+
+def test_gpu_state_names_a_container_it_could_not_read(tmp_path):
+    """A container docker top cannot read is reported as unread, not counted as one without a server."""
+    state = gpu_state(tmp_path, CONTAINERS="perf-sandbox gone", SERVERS="", GONE="gone")
+    assert state["containers_with_servers"] == []
+    assert state["containers_unread"] == ["gone"]
