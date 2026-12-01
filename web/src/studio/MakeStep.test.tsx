@@ -1496,3 +1496,31 @@ describe("MakeStep, making and its status", () => {
     expect(document.activeElement).toBe(within(list).getByRole("listitem"));
   });
 });
+
+describe("warm readers (Wave 2)", () => {
+  it("a prestarted entry says Starting soon", async () => {
+    make(fake({ jobs: async () => [entry({ id: "e1", label: "Moby", status: "Next in line", prestarted: true })] }));
+    const row = (await screen.findByText("Moby")).closest("li")!;
+    expect(within(row).getByText(copy.make.startingSoon)).toBeTruthy();
+    expect(within(row).getByText(copy.make.gettingReady)).toBeTruthy();
+    expect(within(row).queryByText("Next in line")).toBeNull();
+  });
+
+  it("a finishing entry says Putting the chapters together", async () => {
+    const job = { id: "j1", kind: "render", book_id: "b1", state: "running", result: null, error: null, done_chars: 2000, total_chars: 2000 } as Entry["job"];
+    make(fake({ jobs: async () => [entry({ state: "running", job_id: "j1", job, finishing: true })] }));
+    const row = (await screen.findByText("Moby")).closest("li")!;
+    expect(await within(row).findByText(copy.make.finishing)).toBeTruthy();
+  });
+
+  it("no stage timings anywhere", async () => {
+    const job = { id: "j1", kind: "render", book_id: "b1", state: "running", result: null, error: null, done_chars: 2000, total_chars: 2000,
+      timings: { synth: 12.5, whisper: 3.1, encode: 4 } } as unknown as Entry["job"];
+    make(fake({ jobs: async () => [entry({ state: "running", job_id: "j1", job, finishing: true,
+      timings: { synth: 12.5 } } as Partial<Entry>)] }));
+    const row = (await screen.findByText("Moby")).closest("li")!;
+    await within(row).findByText(copy.make.finishing);
+    const lines = [...row.querySelectorAll("p, small, span")].map((el) => el.textContent ?? "");
+    for (const line of lines) expect(line).not.toMatch(/\d+(\.\d+)? ?s\b/);
+  });
+});

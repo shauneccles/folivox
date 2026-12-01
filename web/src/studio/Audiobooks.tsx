@@ -170,8 +170,10 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
   const made = progress ?? share(entry.job?.done_chars, entry.job?.total_chars);
   const position = layout && chapter !== null ? layout.findIndex((i) => i + 1 === chapter) + 1 : 0;
   useTabTitle(running ? copy.make.tabTitle(made, entry.label) : null);
+  const soon = entry.state === "waiting" && !!entry.prestarted;
   const status =
-    entry.state === "waiting" ? entry.status ?? copy.make.waiting
+    soon ? copy.make.startingSoon
+    : entry.state === "waiting" ? entry.status ?? copy.make.waiting
     : entry.state === "running" ? copy.make.making(made)
     : entry.state === "done" ? copy.make.ready
     : entry.state === "cancelled" ? copy.make.stopped
@@ -187,6 +189,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
               <strong className="font-serif text-base font-medium">{entry.label}</strong>
               <small className="text-[0.8125rem] text-muted-foreground">{copy.make.madeAt(entry.created)}</small>
               {remakeLine ? <small className="mt-1 text-[0.8125rem] text-muted-foreground">{remakeLine}</small> : null}
+              {soon ? <small className="mt-1 text-[0.8125rem] text-muted-foreground">{copy.make.gettingReady}</small> : null}
               {entry.state === "done" && !gone && places > 0 && !remaking ? (
                 <small className="mt-1 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">{EAR_SMALL}{copy.listen.rowLine(places)}</small>
               ) : null}
@@ -200,9 +203,10 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
               {running ? (
                 <div className="min-w-40 flex-1">
                   <Progress label={copy.make.making(null)} value={made ?? undefined} />
-                  {position > 0 || places > 0 ? (
-                    <p className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">
-                      {[position > 0 ? copy.make.chapterOf(position, layout!.length) : null, places > 0 ? copy.listen.soFar(places) : null].filter(Boolean).join(" · ")}
+                  {entry.finishing || position > 0 || places > 0 ? (
+                    <p data-progress-line="" className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">
+                      {[entry.finishing ? copy.make.finishing : position > 0 ? copy.make.chapterOf(position, layout!.length) : null,
+                        places > 0 ? copy.listen.soFar(places) : null].filter(Boolean).join(" · ")}
                     </p>
                   ) : null}
                 </div>

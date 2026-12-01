@@ -258,6 +258,10 @@ export interface Entry {
   plan?: { chapters: number[]; engine: string; voice: string; options: Record<string, unknown> } | null;
   /** A render's places to listen to (so far, while it runs). */
   listen?: number;
+  /** Waiting, and its reader was made ready ahead: "Starting soon" (Wave 2). */
+  prestarted?: boolean;
+  /** Running with every part made: only putting the chapters together is left (Wave 2). */
+  finishing?: boolean;
   /** A re-make or a part made again: the entry of the book it remakes; its row shows inside that one. */
   remake_of?: string | null;
   /** What a re-make makes again: the word and its new way ("" for Make this part again), and how many parts. */
@@ -496,4 +500,12 @@ export interface ClipState {
   cached?: boolean;
   wait?: { reason: "fragment" | "loading" | "other_reader" | "line"; seconds: number | null };
   error?: string;
+}
+
+/** A reader kept ready on the graphics card between jobs (the owner's Queue, Wave 2). */
+export interface KeptReader {
+  engine: string;
+  label: string;
+  /** Seconds until it frees itself. */
+  frees_in_s: number;
 }

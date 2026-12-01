@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
   Audit, Book, BookChapters, CheckReport, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
-  Invited, JobEvent, Me, Person, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
+  Invited, JobEvent, KeptReader, Me, Person, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
   Voice, WordList, WordSaved,
 } from "./types";
 import { copy } from "../copy";
@@ -48,6 +48,10 @@ export interface Api {
   template(): Promise<Template>;
   putTemplate(changes: Partial<Template>): Promise<Template>;
   queue(): Promise<Entry[]>;
+  /** The readers kept ready on the graphics card (owner only). */
+  warm(): Promise<KeptReader[]>;
+  /** Free it now: the kept readers are stopped; answers how many. */
+  freeWarm(): Promise<number>;
   // books
   books(): Promise<Book[]>;
   book(bookId: string): Promise<Book>;
@@ -199,6 +203,8 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     template: () => call("/people/template"),
     putTemplate: (changes) => call("/people/template", send("PUT", changes)),
     queue: async () => (await call<{ jobs: Entry[] }>("/queue")).jobs,
+    warm: async () => (await call<{ kept: KeptReader[] }>("/warm")).kept,
+    freeWarm: async () => (await call<{ freed: number }>("/warm/free", send("POST"))).freed,
     books: async () => (await call<{ books: Book[] }>("/books")).books,
     book: (bid) => call(`/books/${id(bid)}`),
     chapters: (bid) => call(`/books/${id(bid)}/chapters`),
