@@ -75,6 +75,10 @@ version = "2026-03-07"
 sha256 = "aa7d9206e9d710590987a3636934f643529c00cd490323594e6206aaa0c32d80"
 accepted_at = "2026-11-18T21:57:42Z"
 """
+SMI_SHIM = """#!/bin/sh
+[ -n "$FOLIVOX_SMI_LOG" ] && echo "$(date +%s.%N) $*" >> "$FOLIVOX_SMI_LOG"
+exec /usr/bin/nvidia-smi "$@"
+"""
 ORDER = ("queue", "spawn", "setup", "asr_load", "voice", "plan", "model_load", "synth", "post", "qa", "save",
          "loudness", "encode", "mux", "deliver", "teardown", "idle")
 
@@ -159,6 +163,12 @@ def prepare(sb: Path) -> None:
         if not link.is_symlink():
             link.symlink_to(f"/data/share/folivox/native/{name}")
     (sb / "config/folivox/config.toml").write_text(CONFIG, encoding="utf-8")
+    # Every nvidia-smi a render starts goes through this shim, which logs it: on WSL each short-lived nvidia-smi
+    # leaks host driver objects (microsoft/WSL#42371), so the count per render is part of what the bench reports.
+    shim = sb / "tools" / "shim" / "nvidia-smi"
+    shim.parent.mkdir(parents=True, exist_ok=True)
+    shim.write_text(SMI_SHIM, encoding="utf-8")
+    shim.chmod(0o755)
 
 
 def ensure_container(name: str, image: str, sb: Path, src: Path) -> None:
@@ -214,15 +224,19 @@ def render(name: str, run_dir: Path, engine: str, a, profile: str | None = None)
                str(inner / "profile.speedscope.json"), "--", *cmd]
     line = " ".join(c if c.startswith('"$(') else shlex.quote(c) for c in cmd)
     envs = f"FOLIVOX_WORK_DIR={shlex.quote(str(inner / 'work'))} " \
-           f"FOLIVOX_CHAPTER_OUTBOX={shlex.quote(str(inner / 'outbox'))}"
+           f"FOLIVOX_CHAPTER_OUTBOX={shlex.quote(str(inner / 'outbox'))} " \
+           f"FOLIVOX_SMI_LOG={shlex.quote(str(inner / 'nvidia-smi.log'))} PATH=/sb/tools/shim:$PATH"
     used = sh(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"], check=False,
               capture_output=True).stdout.split()
     t0 = time.time()
     with open(run_dir / "render.log", "w", encoding="utf-8") as log:
         r = sh(["docker", "exec", name, "sh", "-c", f"{envs} {line}"], check=False, stdout=log, stderr=log)
     wall = time.time() - t0
+    smi = run_dir / "nvidia-smi.log"
     res = {"engine": engine, "exit": r.returncode, "host_wall": round(wall, 3), "dir": str(run_dir),
-           "vram_used_at_start_mib": int(used[0]) if used and used[0].isdigit() else None}
+           "vram_used_at_start_mib": int(used[0]) if used and used[0].isdigit() else None,
+           # the render's own nvidia-smi calls (the bench adds one, on the host, before the render)
+           "nvidia_smi_calls": len(smi.read_text(encoding="utf-8").splitlines()) if smi.exists() else 0}
     return {**res, **read_journal(run_dir / "work")}
 
 
@@ -277,6 +291,9 @@ def summarize(runs: list[dict]) -> dict:
             out["rtf"] = {"median": round(med([r["host_wall"] / r["takes_only"]["audio"] for r in ok
                                                if r.get("takes_only", {}).get("audio")]), 4)}
     out["host_wall_median"] = round(med(out["host_wall"]), 3)
+    calls = [r["nvidia_smi_calls"] for r in ok if "nvidia_smi_calls" in r]
+    if calls:
+        out["nvidia_smi_calls"] = {"median": med(calls), "min": min(calls), "max": max(calls)}
     return out
 
 
@@ -289,7 +306,8 @@ def table(results: dict) -> str:
             for k, v in s["stages"].items():
                 if v["median"] >= 0.01:
                     lines.append(f"   {k:<11} {v['median']:>8.2f} s   [{v['min']:.2f} .. {v['max']:.2f}]")
-        for k in ("wall", "audio", "rtf", "synth_rtf", "fragments", "takes", "retake_seconds", "synth_seconds"):
+        for k in ("wall", "audio", "rtf", "synth_rtf", "fragments", "takes", "retake_seconds", "synth_seconds",
+                  "nvidia_smi_calls"):
             if k in s:
                 v = s[k]
                 extra = f"   [{v['min']} .. {v['max']}]" if "min" in v else ""

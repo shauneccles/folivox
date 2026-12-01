@@ -71,7 +71,9 @@ the dxg faults that marked the 2026-12-01 GPU bridge failure (`create_process fa
 `iospace_region failed`). Leave the card alone then: no driver, WSL or container restarts. It never kills a render
 mid-request: leftover servers are stopped only after the render has ended, and `--cleanup` stops the container only
 when every render has ended. The profile uses py-spy's `--nonblocking` mode, which never stops the render (its
-default, and `--native`, ptrace-stop it 50 times a second, interrupting GPU calls); Python frames only. Routine `dxgkio_escape: Ioctl failed: -22` lines are not faults.
+default, and `--native`, ptrace-stop it 50 times a second, interrupting GPU calls); Python frames only. Each render's own nvidia-smi calls are counted
+(`nvidia_smi_calls`; a shim in the sandbox logs them), since on WSL every short-lived nvidia-smi leaks host driver
+objects (microsoft/WSL#42371); the bench itself runs one, on the host, before each render. Routine `dxgkio_escape: Ioctl failed: -22` lines are not faults.
 
 Reading the results: compare medians, not single runs; a change smaller than the spread (the `[min .. max]` the table
 prints) is noise. `host_wall` includes the CLI's start-up, `wall` is the render alone.

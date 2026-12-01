@@ -103,3 +103,25 @@ def test_the_profile_never_stops_the_render_mid_gpu_call(tmp_path, monkeypatch):
     bench.render("box", tmp_path / "runs" / "x", "cosyvoice3", a, profile="/sb/tools/bin/py-spy")
     line = next(c for c in seen if c[:2] == ["docker", "exec"])[-1]
     assert "py-spy record --nonblocking" in line and "--native" not in line
+
+
+def test_the_bench_counts_the_nvidia_smi_calls_a_render_makes(tmp_path, monkeypatch):
+    bench = load()
+    bench.prepare(tmp_path)
+    shim = (tmp_path / "tools" / "shim" / "nvidia-smi")
+    assert shim.stat().st_mode & 0o111 and "FOLIVOX_SMI_LOG" in shim.read_text()
+    run_dir = tmp_path / "runs" / "x"
+    seen = []
+
+    def fake_sh(cmd, check=True, **kw):  # the render: three nvidia-smi calls through the shim's log
+        seen.append(cmd)
+        if cmd[:2] == ["docker", "exec"]:
+            (run_dir / "nvidia-smi.log").write_text("1.0 -L\n2.0 --query-gpu=memory.total\n3.0 -L\n")
+        return bench.subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(bench, "sh", fake_sh)
+    a = bench.argparse.Namespace(sandbox=tmp_path, voice="/v", voice_text_file=None, qa=True, chapters=None)
+    r = bench.render("box", run_dir, "cosyvoice3", a)
+    assert r["nvidia_smi_calls"] == 3
+    assert "PATH=/sb/tools/shim:$PATH" in seen[-1][-1]
+    assert bench.summarize([{**r, "exit": 0}])["nvidia_smi_calls"]["median"] == 3
