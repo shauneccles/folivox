@@ -8,6 +8,7 @@ without it.
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 from pathlib import Path
 
@@ -18,9 +19,28 @@ from starlette.routing import Route
 from folivox import markup as mk
 from folivox import tag_suggest as ts
 from folivox.ui.ownership import require
+from folivox.ui.sessions import person_of
 
 CHANGED = "The book's text changed since these tags were made."
 NOT_FOUND = "Not found"
+ONLY_BOOK_OWNER = "Only the book's owner can ask the model for tags."
+OVER_CAP = ("This chapter would cost about {usd}, and the markup spending cap has {left} left. Suggest tags still "
+            "works, free, on this computer.")
+NO_PRICE = "The price of this language model isn't known, so it can't be paid for from your allowance."
+NO_SPEECH = "This chapter has no lines of speech for the model to read."
+BUSY = "The language model is already working on this book."
+TAGS_SPEND = "tags:"  # a ledger entry's ``what`` for a model run's spend
+
+
+def ceil_cent(usd: float) -> float:
+    """``usd`` rounded up to the next cent: the spending cap of a run whose estimate was shown."""
+    return math.ceil(round(usd * 100, 6)) / 100
+
+
+def money(usd: float, up: bool = True) -> str:
+    """Cents under a dollar ("3¢"), else dollars ("$1.20"); rounded up for a price, down for what is left."""
+    cents = math.ceil(round(usd * 100, 6)) if up else math.floor(round(usd * 100, 6))
+    return f"{cents}¢" if cents < 100 else f"${cents / 100:.2f}"
 _lock = threading.RLock()  # one change to a book's markup file at a time
 
 
@@ -72,7 +92,8 @@ def tone_of(state, book_id: str, tone: object, ApiError) -> tuple[str, int, str,
     return text[a:e].strip(), at - a - (len(text[a:e]) - len(text[a:e].lstrip())), tag, bool(tone.get("with", True))
 
 
-def routes(ApiError, state) -> list[Route]:
+def routes(ApiError, state, services: dict | None = None) -> list[Route]:
+    services = services or {}
     def item(n: int, ch, d: dict, state_name: str, engine: str) -> dict:
         from folivox.tts import tags
 
@@ -161,7 +182,137 @@ def routes(ApiError, state) -> list[Route]:
         cm.marks.remove(mark)
         return {"ok": True}
 
+
+    # ---- the book's markup model, for the book's owner (Wave 2, owner decision Q4) ---------------------------------
+
+    def own(request: Request) -> tuple[str, object]:
+        """The book and the person asking, who must be the book's owner: 404 for a book they can't see, 403 for the
+        studio's owner on a guest's book (only a book's owner sends its text to a model)."""
+        bid = request.path_params["book_id"]
+        require(request, "book", bid)
+        person = person_of(request)
+        if state.owners.owner_of("book", bid) != person.id:
+            raise ApiError(ONLY_BOOK_OWNER, 403)
+        return bid, person
+
+    def model_of():
+        """(llm, provider, model, label, price) of the book's markup model, as the markup editor asks it."""
+        from folivox import config
+        from folivox import markup_cost as mc
+        from folivox import markup_llm as ml
+        from folivox.llm import LLMS
+
+        provider = config.provider("llm") or LLMS.default
+        model = mc.default_model(provider)
+        if "llm" in services:
+            llm = services["llm"](None)
+        else:
+            llm, model = ml.make_llm(None, model or None)
+        price = mc.price_of(provider, model)
+        return llm, provider, model, mc.model_label(model) or provider, price
+
+    def plan_of(bid: str, n: int, person) -> dict:
+        """What one model run over chapter ``n`` would cost, and why it can't run (None: it can)."""
+        from folivox import markup_cost as mc
+        from folivox import markup_llm as ml
+        from folivox.llm import LLMS
+
+        markup = _load(state, bid)
+        chapters, _, _ = _chapter(state, bid, markup, n, ApiError)
+        why, llm, label, price, model = None, None, "", None, ""
+        try:
+            from folivox import config
+
+            provider = config.provider("llm") or LLMS.default
+            label = mc.model_label(mc.default_model(provider)) or provider
+            llm, provider, model, label, price = model_of()
+        except ml.LLMError as e:
+            why = str(e)
+        except Exception as e:  # noqa: BLE001 — a missing key, an unknown provider, a bad price in config.toml
+            why = str(e)
+        usd = ts.model_estimate(chapters, state.book(bid)["book"].lang, price, {n})
+        left = state.ledger.left(person)
+        if why is None and usd is not None and usd == 0 and not (price and price.free):
+            why = NO_SPEECH
+        if why is None and usd is None and left is not None:
+            why = NO_PRICE
+        return {"label": label, "usd": None if usd is None else round(usd, 4), "left": left, "why": why,
+                "llm": llm, "model": model, "price": price, "depth": markup.depth}
+
+    def chapter_q(request: Request) -> int:
+        try:
+            return int(request.query_params.get("chapter", "0"))
+        except ValueError:
+            raise ApiError("chapter must be a number", 400) from None
+
+    async def model_get(request: Request):
+        bid, person = own(request)
+        p = await asyncio.to_thread(plan_of, bid, chapter_q(request), person)
+        return JSONResponse({k: p[k] for k in ("label", "usd", "left", "why")})
+
+    async def model_start(request: Request):
+        from folivox import markup_cost as mc
+        from folivox.ui import markup_routes
+
+        bid, person = own(request)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ApiError("The request body must be a JSON object", 400)
+        n = _int(body, "chapter", ApiError)
+        p = await asyncio.to_thread(plan_of, bid, n, person)
+        if p["why"]:
+            raise ApiError(p["why"], 409)
+        usd, left = p["usd"], p["left"]
+        cap = ceil_cent(usd) if usd else None
+        if left is not None and usd is not None and cap is not None and cap > left + 1e-9:
+            return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_CAP.format(
+                usd=money(usd), left=money(left, up=False))}]}, status_code=422)
+        t = state.markup_tasks.get(bid)
+        if t is not None and t.state == "running":
+            raise ApiError(BUSY, 409)
+        rid = None
+        if left is not None and cap:  # a guest's spend comes from their allowance, as a paid clip's does
+            from folivox.ui.allowance import OverAllowance
+
+            try:
+                rid = state.ledger.reserve(person, cap, f"{TAGS_SPEND}{bid}")
+            except OverAllowance as e:
+                return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_CAP.format(
+                    usd=money(usd), left=money(e.left, up=False))}]}, status_code=422)
+        budget = mc.Budget(p["price"], cap, hint="the chapter's estimate was reached")
+
+        def settle(task) -> None:
+            if rid is None:
+                return
+            spent = budget.usd or 0.0
+            if spent > 0:
+                state.ledger.settle(rid, min(spent, cap))
+            else:
+                state.ledger.release(rid)
+
+        markup_routes.run_tags(state, bid, {n}, p["llm"], p["model"], budget, depth=p["depth"], on_end=settle)
+        return JSONResponse({"state": "running"}, status_code=202)
+
+    async def model_state(request: Request):
+        bid, _ = own(request)
+        t = state.markup_tasks.get(bid)
+        if t is None or t.task != "tags":
+            return JSONResponse({"state": "idle", "message": "", "stats": {}})
+        snap = t.snapshot()
+        return JSONResponse({k: snap[k] for k in ("state", "message", "stats", "reason")})
+
+    async def model_cancel(request: Request):
+        bid, _ = own(request)
+        t = state.markup_tasks.get(bid)
+        if t is not None and t.task == "tags":
+            t.cancel.set()
+        return JSONResponse({"ok": True})
+
     return [Route("/api/v2/books/{book_id}/tags", get_tags),
+            Route("/api/v2/books/{book_id}/tags/model", model_get),
+            Route("/api/v2/books/{book_id}/tags/model", model_start, methods=["POST"]),
+            Route("/api/v2/books/{book_id}/tags/model/state", model_state),
+            Route("/api/v2/books/{book_id}/tags/model/cancel", model_cancel, methods=["POST"]),
             Route("/api/v2/books/{book_id}/tags/suggest", changing(suggest), methods=["POST"]),
             Route("/api/v2/books/{book_id}/tags/accept", changing(accept), methods=["POST"]),
             Route("/api/v2/books/{book_id}/tags/dismiss", changing(dismiss), methods=["POST"]),

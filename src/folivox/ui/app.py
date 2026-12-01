@@ -2197,7 +2197,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         *markup_routes.routes(ApiError, state, services),
         *v2_routes.routes(ApiError, state),
         *words_routes.routes(ApiError, state),
-        *tags_routes.routes(ApiError, state),
+        *tags_routes.routes(ApiError, state, services),
     ]
     app = Starlette(routes=routes, exception_handlers={ApiError: api_error, ValueError: bad_request,
                                                       TypeError: bad_request, KeyError: bad_request})

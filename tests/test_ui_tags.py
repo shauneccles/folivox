@@ -163,3 +163,135 @@ def test_a_tag_is_heard_with_and_without(clips, synth):  # noqa: F811
     (_, _, heard_with), (_, _, heard_without) = synth.seen[-2:]
     assert "[laughter] Let me alone" in heard_with  # CosyVoice 3's own token, in front of its word
     assert "[" not in heard_without and "Let me alone" in heard_without
+
+
+# ---- v2: the model suggester for each book's owner (Wave 2, A1) -----------------------------------------------------
+
+import functools  # noqa: E402
+
+import test_ui_v2_jobs as v2jobs  # noqa: E402
+
+from folivox import markup_cost as mc  # noqa: E402
+from folivox import tag_suggest as ts  # noqa: E402
+from folivox.ui import tags_routes  # noqa: E402
+
+SPEECH = ['"Let me alone!" said Alice.', '"I\'m a serpent!" said the Pigeon.', '"I\'m a little girl," said Alice.']
+PLAIN = ["Alice sat down on the bank.", "The Pigeon said nothing more.", "The wood was very quiet."]
+
+
+@pytest.fixture
+def mstudio(tmp_path, monkeypatch, request):
+    """The v2 studio with a fake markup model, priced as Claude Sonnet 5.5."""
+    (tmp_path / "config.toml").write_text(
+        '[providers]\nllm = "anthropic"\n[llm.anthropic]\nmodel = "claude-sonnet-5-5"\n')
+    holder = {"llm": ModelSays({"tags": {}}), "asked": []}
+
+    def llm(name):
+        holder["asked"].append(name)
+        return holder["llm"]
+
+    monkeypatch.setattr(v2jobs, "create_app", functools.partial(create_app, services={"llm": llm}))
+    s = request.getfixturevalue("studio")
+    s.holder = holder
+    return s
+
+
+def angry_block(c, bid):
+    return next(i for i, t in enumerate(V2_TALE.split("\n\n")[1:]) if t.startswith('"I'))
+
+
+def model_state(c, bid, headers=None):
+    for _ in range(200):
+        st = c.get(f"/api/v2/books/{bid}/tags/model/state", headers=headers or {}).json()
+        if st["state"] != "running":
+            return st
+        time.sleep(0.05)
+    raise AssertionError("the model run did not finish")
+
+
+def test_model_estimate_counts_only_speech():
+    from folivox.book import Block, BlockKind, Chapter
+
+    price = mc.price_of("anthropic", "claude-sonnet-5-5")
+    mixed = [Chapter("One", [Block(BlockKind.PARAGRAPH, t) for pair in zip(PLAIN, SPEECH, strict=True) for t in pair])]
+    spoken = [Chapter("One", [Block(BlockKind.PARAGRAPH, t) for t in SPEECH])]
+    a = ts.model_estimate(mixed, "en", price, {0})
+    assert a is not None and a > 0
+    assert a == pytest.approx(ts.model_estimate(spoken, "en", price, {0}))
+    assert ts.model_estimate(mixed, "en", price, {1}) == 0  # a chapter not asked for costs nothing
+    assert ts.model_estimate(mixed, "en", None, {0}) is None  # the price is not known
+
+
+def test_a_guest_runs_the_model_on_their_own_book(mstudio):
+    ann, ann_p = mstudio.guest(allowance_usd=1.0)
+    bid = mstudio.book(ann, text=V2_TALE)
+    b = angry_block(ann, bid)
+    mstudio.holder["llm"] = ModelSays({"tags": {str(b): {"tag": "angry", "before": "Let"}}})
+    r = ann.get(f"/api/v2/books/{bid}/tags/model?chapter=0")
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["label"] == "Claude Sonnet 5.5" and got["why"] is None
+    assert got["usd"] > 0 and got["left"] == pytest.approx(1.0)
+    r = ann.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0})
+    assert r.status_code == 202 and r.json() == {"state": "running"}, r.text
+    st = model_state(ann, bid)
+    assert st["state"] == "done" and st["stats"] == {"suggested": 1}, st
+    [item] = tags_of(ann, bid)["items"]
+    assert (item["by"], item["tag"], item["state"]) == ("model", "angry", "suggested")
+    spent = mstudio.ui.ledger.spent(ann_p)
+    assert 0 < spent <= tags_routes.ceil_cent(got["usd"]) + 1e-9
+
+
+def test_model_tags_over_the_cap_spend_nothing(mstudio):
+    ann, ann_p = mstudio.guest(allowance_usd=0.001)
+    bid = mstudio.book(ann, text=V2_TALE)
+    shown = ann.get(f"/api/v2/books/{bid}/tags/model?chapter=0").json()
+    before = mstudio.ui.ledger.open_reservations(), mstudio.ui.ledger.spent(ann_p)
+    r = ann.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0})
+    assert r.status_code == 422, r.text
+    [p] = r.json()["problems"]
+    assert p["code"] == "over_cap"
+    assert p["message"] == tags_routes.OVER_CAP.format(usd=tags_routes.money(shown["usd"]), left="0¢")
+    assert "Suggest tags still works, free, on this computer." in p["message"]
+    assert mstudio.holder["llm"].prompts == []  # no model call
+    assert (mstudio.ui.ledger.open_reservations(), mstudio.ui.ledger.spent(ann_p)) == before
+    assert ann.post(f"/api/v2/books/{bid}/tags/suggest", json={"chapter": 0}).status_code == 200  # the rules work
+
+
+def test_the_studio_owner_gets_no_model_on_a_guests_book(mstudio):
+    ann, _ = mstudio.guest()
+    bid = mstudio.book(ann, text=V2_TALE)
+    owner = mstudio.owner
+    for r in (owner.get(f"/api/v2/books/{bid}/tags/model?chapter=0", headers=v2jobs.OWNER),
+              owner.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0}, headers=v2jobs.OWNER)):
+        assert r.status_code == 403 and r.json()["error"] == tags_routes.ONLY_BOOK_OWNER, r.text
+    assert mstudio.holder["asked"] == []
+    ann.post(f"/api/v2/books/{bid}/tags/suggest", json={"chapter": 0})
+    [item] = tags_of(ann, bid)["items"]
+    r = owner.post(f"/api/v2/books/{bid}/tags/accept", headers=v2jobs.OWNER,
+                   json={k: item[k] for k in ("chapter", "b", "at", "tag")})
+    assert r.status_code == 200, r.text
+
+
+def test_the_owner_runs_the_model_on_their_own_book_with_no_allowance(mstudio):
+    bid = mstudio.book(mstudio.owner, headers=v2jobs.OWNER, text=V2_TALE)
+    got = mstudio.owner.get(f"/api/v2/books/{bid}/tags/model?chapter=0", headers=v2jobs.OWNER).json()
+    assert got["left"] is None and got["usd"] > 0
+    r = mstudio.owner.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0}, headers=v2jobs.OWNER)
+    assert r.status_code == 202, r.text
+    assert model_state(mstudio.owner, bid, v2jobs.OWNER)["state"] == "done"
+    assert mstudio.ui.ledger.open_reservations() == []  # the owner's run is not paid from an allowance
+
+
+MODEL_ROUTES = [("GET", "?chapter=0"), ("POST", ""), ("GET", "/state"), ("POST", "/cancel")]
+
+
+@pytest.mark.parametrize("method,suffix", MODEL_ROUTES)
+def test_route_matrix_model_tags(mstudio, method, suffix):
+    ann, _ = mstudio.guest()
+    bob, _ = mstudio.guest("Bob")
+    bid = mstudio.book(ann, text=V2_TALE)
+    body = {"chapter": 0} if method == "POST" else None
+    r = bob.request(method, f"/api/v2/books/{bid}/tags/model{suffix}", json=body)
+    assert r.status_code == 404, r.text
+    assert mstudio.holder["asked"] == []

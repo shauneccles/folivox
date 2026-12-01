@@ -148,15 +148,77 @@ def unload(t: Task) -> None:
             fn()
 
 
+def book_files(state, bid: str) -> tuple[Path, Path, Path]:
+    """A book's character list, markup and model reply cache."""
+    name = Path(bid).name
+    d = state.data_dir
+    return d / "characters" / f"{name}.json", d / "markup" / f"{name}.json", d / "llm-cache" / f"{name}.sqlite"
+
+
+def run_tags(state, book_id: str, chapters: set[int] | None, llm, model: str, budget, depth: int = 2,
+             on_end=None) -> Task:
+    """Start the book's markup model suggesting expression tags for ``chapters`` (0-based; None: every chapter) in
+    the book's markup task. Kept as suggestions, never read until accepted. The classic ``/llm/start`` with
+    ``task: "tags"`` and the v2 model route both start it; ``on_end(task)`` runs once it has ended, whatever the end."""
+    from folivox import tag_suggest as ts
+
+    t = state.markup_tasks.setdefault(book_id, Task())
+    book = state.book(book_id)["book"]
+    every = book.chapters(depth)
+    bp, mp, cp = book_files(state, book_id)
+    for f in (bp, mp, cp):
+        f.parent.mkdir(parents=True, exist_ok=True)
+    t.llm, t.release, t.budget, t.reason = llm, False, budget, ""
+    t.state, t.task, t.message, t.stats = "running", "tags", "", {}
+    t.stage, t.done, t.total = "", 0, 0
+    t.cancel.clear()
+
+    def progress(done: int, total: int) -> None:
+        t.stage, t.done, t.total = "tags", done, total
+
+    def work() -> None:
+        try:
+            cache = ml.open_cache(cp, cancelled=t.cancel.is_set,
+                                  waiting=lambda: setattr(t, "message", "waiting for the batch collection of this "
+                                                                        "book to finish"))
+            if cache is None:
+                t.state = "cancelled"
+                unload(t)
+                return
+            runner = ml.Runner(llm, model, cache, cancelled=t.cancel.is_set, budget=budget)
+            try:
+                markup = mk.Markup.load(mp) if mp.is_file() else mk.Markup(depth=depth)
+                found = ts.with_model(every, book.lang, runner, chapters, progress=progress,
+                                      cancelled=t.cancel.is_set)
+                texts = {(s.chapter, s.block): every[s.chapter].blocks[s.block].text for s in found}
+                n = ts.add(markup, found, texts)
+                mk.stamp(markup, every)
+                markup.save(mp)
+                t.stats = {"suggested": n}
+                t.state = "cancelled" if t.cancel.is_set() else "done"
+                t.message = f"{n} expression tags suggested"
+            except ml.CostCapReached as e:
+                t.state, t.reason, t.message = "cancelled", "cost_cap", str(e)
+            except Exception as e:  # noqa: BLE001 — shown to the user
+                t.state, t.message = "error", str(e)
+            finally:
+                cache.close()
+                unload(t)
+        finally:
+            if on_end is not None:
+                on_end(t)
+
+    threading.Thread(target=work, daemon=True, name="folivox-llm-tags").start()
+    return t
+
+
 def routes(api_error, state, services: dict) -> list[Route]:
     tasks: dict[str, Task] = {}
     pull = Pull()
     state.markup_tasks, state.pull = tasks, pull
 
     def files(bid: str) -> tuple[Path, Path, Path]:
-        name = Path(bid).name
-        d = state.data_dir
-        return d / "characters" / f"{name}.json", d / "markup" / f"{name}.json", d / "llm-cache" / f"{name}.sqlite"
+        return book_files(state, bid)
 
     def task_of(bid: str) -> Task:
         return tasks.setdefault(bid, Task())
@@ -440,6 +502,9 @@ def routes(api_error, state, services: dict) -> list[Route]:
         if only and not isinstance(only, list):  # a string "12" would be read digit by digit
             raise api_error("chapters must be a list of chapter numbers")
         chapter_filter = {int(n) - 1 for n in only} if only else None
+        if what == "tags":
+            return JSONResponse(run_tags(state, bid, chapter_filter, llm, model, budget, depth=depth).snapshot(),
+                                status_code=202)
         bp, mp, cp = files(bid)
         for f in (bp, mp, cp):
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -531,38 +596,9 @@ def routes(api_error, state, services: dict) -> list[Route]:
                 cache.close()
                 unload(t)
 
-        def work_tags() -> None:
-            """Expression tags suggested by the markup's own model: kept as suggestions, never read until accepted."""
-            from folivox import tag_suggest as ts
-
-            cache = open_cache()
-            if cache is None:
-                return
-            runner = ml.Runner(llm, model, cache, cancelled=t.cancel.is_set, budget=budget)
-            try:
-                markup = mk.Markup.load(mp) if mp.is_file() else mk.Markup(depth=depth)
-                found = ts.with_model(chapters, book.lang, runner, chapter_filter,
-                                      progress=lambda d, n: progress("tags", d, n, ""), cancelled=t.cancel.is_set)
-                texts = {(s.chapter, s.block): chapters[s.chapter].blocks[s.block].text for s in found}
-                n = ts.add(markup, found, texts)
-                mk.stamp(markup, chapters)
-                markup.save(mp)
-                t.stats = {"suggested": n}
-                t.state = "cancelled" if t.cancel.is_set() else "done"
-                t.message = f"{n} expression tags suggested"
-            except ml.CostCapReached as e:
-                t.state, t.reason, t.message = "cancelled", "cost_cap", str(e)
-            except Exception as e:  # noqa: BLE001 — shown to the user
-                t.state, t.message = "error", str(e)
-            finally:
-                cache.close()
-                unload(t)
-
         def work() -> None:
             if what == "prompts":
                 return work_prompts()
-            if what == "tags":
-                return work_tags()
             if what in ("preview", "best"):
                 return work_mode()
             cache = open_cache()
