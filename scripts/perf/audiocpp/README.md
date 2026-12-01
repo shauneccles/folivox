@@ -1,7 +1,7 @@
 # audiocpp: builds, profiling and checks for audio.cpp
 
-Used to find and verify the Fish S2 fast-path patches (about 26% faster per request on CUDA, token-identical) and to
-reproduce a server crash. GPU steps take the GPU locks and run one turn at a time ([../README.md](../README.md)).
+Used to find and verify the Fish S2 fast-path patches (faster per request on CUDA, token-identical) and to reproduce
+a server crash. GPU steps take the GPU locks and run one turn at a time ([../README.md](../README.md)).
 
 | Tool | Purpose |
 | --- | --- |
