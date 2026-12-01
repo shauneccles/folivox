@@ -1108,11 +1108,49 @@ describe("Studio", () => {
     expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull(); // in the Book menu
   });
 
+  it.each([
+    ["one reader", GUEST, 8],
+    ["several readers", { ...GUEST, engines: [COSY, FISH] }, 9],
+  ])("a guest with a book open, Words to check and Tone tags folded, has at most 10 controls (%s)", async (_label, me, most) => {
+    await guestStudio(readers(3), me as Me);
+    const names = reachable();
+    expect(names, names.join("\n")).toContain(`button "${copy.words.headingCount(3)}"`);
+    expect(names.length, names.join("\n")).toBeLessThanOrEqual(most as number);
+  });
+
+  it("a guest with a voice proposal waiting has at most 10 controls", async () => {
+    const api = studio(GUEST);
+    const sam: Voice = { ...voice("g1-sam", "Sam"), kind: "recorded", mine: true, check: { state: "done", lights: null, open: 2 } };
+    (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [...VOICES, sam, { ...voice("hans", "Hans"), lang: "de" }];
+    Object.assign(api, { words: readers(3), voiceCheck: async () => ({ state: "done", progress: null, report: null }) });
+    await openStudio(api);
+    await enabled();
+    expect(await screen.findByRole("button", { name: copy.check.lookAt })).toBeTruthy();
+    const names = reachable();
+    expect(names, names.join("\n")).toContain(`button "${copy.check.lookAt}"`);
+    expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
+  });
+
   const wordsOpen = async (rows: number, more: number, me: Me = GUEST) => {
     await guestStudio(readers(rows, more), me);
     fireEvent.click(await screen.findByRole("button", { name: copy.words.headingCount(rows + more) }));
     await screen.findByRole("button", { name: copy.words.hear("Name0") });
   };
+
+  it("a flagged word row has at most 4 controls, others 3", async () => {
+    const flagged = { word: "Telemachus", count: 14, say: "", from: null, heard: false,
+      listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "Alice" }] };
+    const words = (async () => ({ words: [flagged, ...wordItems(3)], more: 0, lang: "en", clip_usd: 0 })) as Api["words"];
+    await guestStudio(words);
+    fireEvent.click(await screen.findByRole("button", { name: copy.words.headingCount(4) }));
+    await screen.findByRole("button", { name: copy.words.hear("Name0") });
+    const items = [...document.querySelectorAll("ul[data-words] > li")];
+    const count = (li: Element) => li.querySelectorAll("button, input, textarea").length;
+    const mark = items.find((li) => (li as HTMLElement).dataset.word === "Telemachus")!;
+    expect(within(mark as HTMLElement).getByRole("button", { name: copy.listen.pillLabel("Telemachus", 1) })).toBeTruthy();
+    expect(count(mark), mark.outerHTML).toBeLessThanOrEqual(4);
+    for (const li of items.filter((li) => li !== mark)) expect(count(li), li.outerHTML).toBeLessThanOrEqual(3);
+  });
 
   /** The controls that aren't in a row: what follows the list inside the panel. */
   const afterList = () => {
