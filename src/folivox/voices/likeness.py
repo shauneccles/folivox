@@ -21,7 +21,10 @@ import numpy as np
 from folivox.voices import PACKAGE_DIR
 from folivox.voices.quality import Light, worst
 
-LIKENESS = (0.70, 0.55)  # cosine (amber edge, red edge): at or above the first is green, below the second red
+# cosine (amber edge, red edge): at or above the first is green, below the second red. Calibrated 2026-12-01 (docs/perf/
+# 2026-12-01/clip-quality-calibration.md): 95 % of the catalog's test lines score 0.767 or more against their own clip;
+# 95 % of test lines against another reader of the same language score 0.492 or less.
+LIKENESS = (0.75, 0.50)
 EMBED_SR = 16000
 
 

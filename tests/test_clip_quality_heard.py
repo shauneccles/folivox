@@ -31,9 +31,10 @@ def test_a_missing_sentence_is_one_major_diff():
 
 
 def test_chinese_is_compared_by_character():
-    typed = "我冒了严寒，回到相隔二千余里，别了二十余年的故乡去。"
+    # a clip's length of text (a 10-16 s clip says 50-80 characters): Lu Xun, 故乡 (1921)
+    typed = "我冒了严寒，回到相隔二千余里，别了二十余年的故乡去。时候既然是深冬；渐近故乡时，天气又阴晦了，冷风吹进船舱中，呜呜的响。"
     assert compare(typed, typed, "zh").light == "green"
-    h = compare(typed, typed.replace("严寒", "严汉"), "zh")  # one character in 26: Whisper may write a homophone
+    h = compare(typed, typed.replace("严寒", "严汉"), "zh")  # one character in 50: Whisper may write a homophone
     assert h.diffs == [Diff("寒", "汉", True)] and h.light == "amber"
     assert compare(typed, typed.replace("别了二十余年的", ""), "zh").light == "red"
 

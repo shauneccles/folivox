@@ -4,12 +4,13 @@ A reader's voice is a short clip that CosyVoice 3 and Fish S2 imitate in every f
 (docs/superpowers/specs/2026-12-01-reference-clip-quality-design.md). Each measure is cheap signal analysis on the
 clip itself, with the speech and pause split of the window search (voices/search.py); none needs a model.
 
-- ``snr_db``: the median level of speech over the noise, the quiet end (10th percentile) of each 2 s stretch, taking
-  the 75th percentile of those: noise in a part of the clip counts, as a median of all pauses would hide it.
+- ``snr_db``: the median level of speech over the noise, the quietest 5 % of each 3 s stretch, taking the 90th
+  percentile of those: noise in a part of the clip counts, as a median of all pauses would hide it.
 - ``clipped``: the share of samples at the clip's own peak. A stored clip is renormalised to a 0.9 peak, so full
   scale is wherever the peak is; a clipped wave piles up there, speech does not.
-- ``c50_db``: clarity, from how fast each phrase's end dies away (its decay gives T60, and an exponential decay of
-  that T60 gives C50). A dry recording ends a phrase in tens of milliseconds; a room's echo draws it out.
+- ``c50_db``: clarity, from how fast the phrase ends die away (the fastest tenth of their decays gives T60, and an
+  exponential decay of that T60 gives C50). A dry recording ends a phrase in tens of milliseconds; a room's echo draws
+  every end out, while speech itself fades slowly at some ends and not others.
 - ``level_spread_db``: how much the level moves from phrase to phrase (a reader leaning away from the microphone).
 - ``lead_s``, ``trail_s``: silence before the first and after the last phrase.
 
@@ -29,15 +30,20 @@ Light = Literal["green", "amber", "red", "unknown"]
 _RANK = {"unknown": -1, "green": 0, "amber": 1, "red": 2}
 
 # metric -> (amber edge, red edge, higher is better)
+# Calibrated 2026-12-01 on the 64 bundled voices and degraded copies (docs/perf/2026-12-01/clip-quality-calibration.md):
+# each green edge keeps at least 95 % of the catalog green; each red edge is set to catch the worst degradation step.
 THRESHOLDS: dict[str, tuple[float, float, bool]] = {
-    "snr_db": (25.0, 15.0, True),
-    "clipped": (0.002, 0.01, False),
-    "c50_db": (12.0, 6.0, True),
-    "level_spread_db": (6.0, 10.0, False),
-    "lead_s": (0.6, 1.5, False),
+    "snr_db": (17.0, 13.5, True),
+    "clipped": (0.001, 0.01, False),
+    "c50_db": (2.0, 0.0, True),
+    "level_spread_db": (4.0, 8.0, False),
+    "lead_s": (1.0, 2.0, False),
     "trail_s": (0.8, 2.0, False),
 }
-NOISE_BLOCK_S = 2.0  # noise: the quiet end of each 2 s stretch, the loudest quarter of those
+NOISE_BLOCK_S = 3.0  # noise: the quietest 5 % of each 3 s stretch, then the noisiest tenth of those stretches
+NOISE_QUIET = 5
+NOISE_WORST = 90
+DECAY_FAST = 10  # C50 from the fastest phrase ends: speech fades of itself, a room only lengthens every fade
 C50_CAP = 30.0  # dB: a decay faster than this measures is as dry as it gets
 STEP = 0.01  # seconds per frame of the decay analysis
 
@@ -190,15 +196,16 @@ def measure(audio: np.ndarray, sr: int) -> Sound:
     speech = fr.db > floor + 10
     level = float(np.median(fr.db[speech]))
     n = max(1, int(NOISE_BLOCK_S / FRAME_S))
-    floors = [float(np.percentile(fr.db[i:i + n], 10)) for i in range(0, max(1, len(fr.db) - n + 1), max(1, n // 2))]
-    noise = float(np.percentile(floors, 75))
+    floors = [float(np.percentile(fr.db[i:i + n], NOISE_QUIET))
+              for i in range(0, max(1, len(fr.db) - n + 1), max(1, n // 2))]
+    noise = float(np.percentile(floors, NOISE_WORST))
     worst = level - float(np.max(floors))
     peak = float(np.abs(audio).max())
     clipped = float(np.mean(np.abs(audio) >= 0.98 * peak)) if peak > 0 else None
     t60 = _t60s(_fine_db(x16), [b * FRAME_S for _, b in phrases], floor)
     c50 = None
     if t60:
-        t = float(np.median(t60))
+        t = float(np.percentile(t60, DECAY_FAST))
         c50 = min(C50_CAP, 10 * np.log10(max(np.expm1(0.691 / t), 1e-6)))
     meds = [float(np.median(fr.db[a:b][speech[a:b]])) for a, b in phrases if speech[a:b].any()]
     spread = float(np.std(meds)) if len(meds) >= 2 else None

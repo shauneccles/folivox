@@ -55,9 +55,9 @@ def test_clipping_is_seen_after_renormalising(speech, clean):
 
 def test_silence_before_and_after(speech):
     x, sr = speech
-    pad = np.zeros(2 * sr, np.float32)
+    pad = np.zeros(3 * sr, np.float32)  # past the calibrated red edge (2 s)
     s = measure(np.concatenate([pad, x, pad]), sr)
-    assert abs(s.lead_s - 2.0) < 0.2 and abs(s.trail_s - 2.0) < 0.2
+    assert abs(s.lead_s - 3.0) < 0.2 and abs(s.trail_s - 3.0) < 0.2
     assert s.lights()["lead_s"] == "red"
 
 
