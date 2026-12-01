@@ -73,6 +73,10 @@ class ASR:
     def close(self) -> None:
         """Unload the model (the render's QA is over); the recogniser is not used after this."""
 
+    def transcribe_words(self, audio: np.ndarray, sample_rate: int, language: str | None = None):
+        """The text and its words as (word, start, end) in seconds; words None when the recogniser gives no times."""
+        return self.transcribe(audio, sample_rate, language=language), None
+
     def transcribe_file(self, path) -> str:
         import soundfile as sf
 
@@ -148,6 +152,7 @@ class FasterWhisper(ASR):
             except ImportError:
                 device = "cpu"
         self.model = model or FW_MODEL
+        self.device = device
         # the first call downloads the model (~1.6 GB) from huggingface: retry network failures, resume parts
         from folivox.tts.weights import watch_repo, with_retries
 
@@ -185,17 +190,28 @@ class FasterWhisper(ASR):
         # garbage (compression ratio, log-probability), up to six decodes of a take that fails QA anyway, with a
         # transcript that changes run to run. On the 2026-12-01 take set (docs/perf/2026-12-01/perf-qa.md) every
         # verdict stayed the same and a pass over the set took 25 % less time.
+        return self._run(audio, sample_rate, prompt, language)[0]
+
+    def transcribe_words(self, audio, sample_rate, language=None):
+        # word times are found after decoding (cross-attention alignment), so the text is the same
+        return self._run(audio, sample_rate, None, language, words=True)
+
+    def _run(self, audio, sample_rate, prompt, language, words=False):
         try:
             segments, _ = self._fw.transcribe(_resample(audio, sample_rate), language=language or self.language,
                                               beam_size=1, condition_on_previous_text=False, initial_prompt=prompt,
-                                              vad_filter=False, temperature=0.0)
-            return " ".join(s.text.strip() for s in segments).strip()
+                                              vad_filter=False, temperature=0.0, word_timestamps=words)
+            segments = list(segments)  # faster-whisper decodes lazily: a CUDA failure surfaces here
         except RuntimeError:
             if getattr(self, "device", None) == "cuda":  # a CUDA launch failure: the next render tests CUDA again
                 from folivox import gpu
 
                 gpu.selftest_failed()
             raise
+        text = " ".join(s.text.strip() for s in segments).strip()
+        if not words:
+            return text, None
+        return text, [(w.word.strip(), w.start, w.end) for s in segments for w in (s.words or ())]
 
 
 class OpenAIASR(ASR):

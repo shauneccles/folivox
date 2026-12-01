@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, started REAL NOT NULL, ended REAL NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
     timings TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS word_flags (
+    key TEXT NOT NULL, word TEXT NOT NULL, say TEXT NOT NULL, score REAL NOT NULL, start REAL NOT NULL,
+    "end" REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS word_flags_key ON word_flags(key);
 """
 
 
@@ -228,3 +233,23 @@ class Journal:
             t = self.take(c.key)
             if t and t.score is not None and t.score > threshold_for(c.source, base, lang):
                 yield c, t
+
+    # -- listed words the phoneme check heard otherwise (folivox.qa.phonemes): a warning, the take is kept
+    def flag_words(self, key: str, flags) -> None:
+        """The kept take's flags (folivox.qa.phonemes.Flag), replacing the take's earlier ones."""
+        with self.db:
+            self.db.execute("BEGIN")
+            self.db.execute("DELETE FROM word_flags WHERE key = ?", (key,))
+            self.db.executemany("INSERT INTO word_flags VALUES (?, ?, ?, ?, ?, ?)",
+                                [(key, f.word, f.say, f.score, f.start, f.end) for f in flags])
+
+    def word_flags(self) -> list[dict]:
+        """The flags of the planned fragments' kept takes, in reading order: ``{word, say, score, start, end,
+        chapter, idx, key}`` (chapter and idx 0-based)."""
+        rows = self.db.execute("SELECT key, word, say, score, start, \"end\" FROM word_flags").fetchall()
+        if not rows:
+            return []
+        at = {c.key: c for c in self.chunks()}
+        out = [{"word": w, "say": s, "score": sc, "start": a, "end": b, "chapter": at[k].chapter, "idx": at[k].idx,
+                "key": k} for k, w, s, sc, a, b in rows if k in at and self.is_done(k)]
+        return sorted(out, key=lambda r: (r["chapter"], r["idx"], r["start"]))

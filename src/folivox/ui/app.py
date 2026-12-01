@@ -1338,6 +1338,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                       join_paragraphs=bool(o.get("join_paragraphs", False)),
                       speed=float(o.get("speed", 1.0)), qa=bool(o.get("qa", True)),
                       qa_threshold=QA_LEVELS.get(str(o.get("qa_level")), QA_LEVELS["standard"]),
+                      qa_level=str(o.get("qa_level")) if str(o.get("qa_level")) in QA_LEVELS else "standard",
                       max_takes=int(o.get("takes") or (2 if cloud else 3)),
                       tts=tts, tts_build=tts_build, asr=asr, device=str(o.get("device", "auto")),
                       pronounce=lexicon,

@@ -313,3 +313,37 @@ def test_a_long_list_on_a_long_book_loads_in_under_2_s(tmp_path):
     print(f"3,000-word list, {app.state.ui.book(bid)['book'].chars} characters: {took:.2f} s")
     assert took < 2.0
     assert {r["word"]: r["count"] for r in got["words"] if r["from"] == "yours"} == dict.fromkeys(used, 1)
+
+
+def test_a_listed_word_the_phoneme_check_flagged_comes_first_with_its_fragments(tmp_path):
+    """A render's phoneme check (folivox.qa.phonemes) flags a fragment; Words to check shows the word first, with
+    the chapter and fragment to listen to, and the job and take to play it from."""
+    from folivox.journal import Journal, Take
+    from folivox.qa.phonemes import Flag
+    from folivox.text.chunk import Chunk
+    from folivox.ui.jobs import Job
+
+    app, c = make(tmp_path)
+    bid = paste(c, lecture(MYSTERY), OWNER)
+    assert put(c, bid, "Golgotha", "Gol-go-tha", "book", OWNER).status_code == 200
+    ui = app.state.ui
+    opts = ui.core.build_options({"book_id": bid, "voice": EN_VOICE, "options": {}}, ui.book(bid), "render")
+    opts.work_dir = tmp_path / "work"
+    j = Journal(opts.work_dir)
+    j.set_plan([("One", [Chunk(0, "And we came to Gol-go-tha.", "And we came to Gol-go-tha.", 0.3, "p"),
+                         Chunk(1, "Then, as the dark came.", "Then, as the dark came.", 0.3, "p")])], "v", "s")
+    key = j.chunks()[0].key
+    j.audio_path(key).write_bytes(b"x")
+    j.record(Take(key, 1.0, 0.0, "and we came to golgotha", 1, 1.0))
+    j.flag_words(key, [Flag("Golgotha", "Gol-go-tha", -1.6, 0.6, 1.2)])
+    j.close()
+    job = Job("render", bid, opts)
+    ui.manager.jobs[job.id] = job
+    got = listed(c, bid, "", OWNER)["words"]
+    assert got[0]["word"] == "Golgotha"
+    assert got[0]["listen"] == [{"job": job.id, "key": key, "chapter": 1, "fragment": 1, "score": -1.6}]
+    assert all("listen" not in r for r in got[1:])
+    j = Journal(opts.work_dir)
+    j.flag_words(key, [])  # the fragment rendered again and heard right
+    j.close()
+    assert all("listen" not in r for r in listed(c, bid, "", OWNER)["words"])

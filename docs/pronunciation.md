@@ -137,8 +137,23 @@ this studio or in another one, so a list can follow you from book to book and fr
 On the command line the dictionary applies to previews: `folivox book.epub --preview 400 -c 1`.
 After a change only the fragments whose text changed are read again; everything else stays in the cache.
 
+At the high QA level every word on the list that a fragment uses, and every name of the book, must be heard: the
+recogniser's word has to sound like the spelling or the respelling (`Ahriman` or `Ah-ree-mahn`), or the take is made
+again. A misreading that only moves the stress cannot be heard this way.
+
 Quality control compares the recording with the respelled text, never with phoneme markup, so a respelling does
-not cause pointless retakes.
+not cause pointless retakes; at every level a listed word also passes when the recogniser writes its spelling.
+
+In English books each listed word in a finished fragment is also checked by ear: a phoneme recogniser
+(wav2vec2-xlsr-53-espeak-cv-ft, Apache-2.0, a 1.26 GB download on first use) compares the sounds around the word
+with the respelling's (or the entry's phonemes, which are the safest way to write a name espeak-ng would misread).
+It catches misreadings Whisper writes as the real name ("Persy-phone" for Persephone). It only warns: the render
+says which chapter and fragment to listen to, and Words to check lists the word first with those fragments. The
+take is kept. It needs the `espeak-ng` program (in the Docker image; `apt install espeak-ng`, `brew install
+espeak-ng` elsewhere; without it the check is skipped with a warning) and runs on the GPU only when the reader
+leaves room for it (about 0.8 GB: with CosyVoice 3 or an online reader on a 12 GB card, never next to Fish S2 or
+Drama 3); otherwise on the CPU, a few tenths of a second a word. `--qa-phonemes cpu` or `cuda` decides, `off`
+turns it off.
 
 ## Limits
 

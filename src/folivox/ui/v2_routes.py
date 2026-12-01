@@ -507,6 +507,14 @@ def routes(ApiError, state) -> list[Route]:
     state.queue.ended.append(keep_output)
     state.queue.ended.append(keep_timings)
 
+    def keep_work(entry: Entry, job: Job | None) -> None:
+        """A render's work folder, recorded on its entry as it ends: its journal holds the takes and the phoneme
+        check's flags (Words to check lists them), and a restart forgets the job but keeps the entry."""
+        if entry.kind == "render" and job is not None and job.opts is not None:
+            state.queue.update_payload(entry, work_dir=str(job.opts.resolved_work_dir()))
+
+    state.queue.ended.append(keep_work)
+
     def forget(entry: Entry) -> bool:
         """An ended entry leaves the queue (and queue.json); its files stay. False when it is still live."""
         if not state.queue.remove(entry.id):
