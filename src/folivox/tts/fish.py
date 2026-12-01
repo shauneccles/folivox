@@ -31,6 +31,10 @@ if TYPE_CHECKING:
 
 WORKER = Path(__file__).with_name("fish_worker.py")
 LOAD_TIMEOUT = 900.0  # reading 20+ GB of weights and the kernel warm-up
+# Prepared references the S2 server keeps (audio.cpp's default is 1). A book read by several speakers otherwise
+# re-encodes a reference at every change of voice (about 0.3 s on an RTX 3080 Ti). The server keys an entry on the
+# sample's content, so a voice never gets another's codes; an entry is a few kB.
+REFERENCE_SLOTS = 8
 
 
 class FishError(RuntimeError):
@@ -52,7 +56,8 @@ def native_spec(build) -> native.Spec:
     try:
         device = native_setup.choose_device(server, backend, config.native_options().get("device"))
         opts = native_setup.drama3_options(gguf, backend, device, config.native_options().get(
-            "drama3_cpu_expert_layers")) if family == "fish_drama3" else ()
+            "drama3_cpu_expert_layers")) if family == "fish_drama3" else (
+            ("fish_audio.reference_cache_slots", REFERENCE_SLOTS),)
     except native_setup.NativeError as e:
         raise FishError(str(e)) from e
     return native.Spec(server, gguf, backend, family=family, device=device, options=opts)
