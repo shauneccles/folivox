@@ -326,6 +326,8 @@ class JobManager:
         if proc.is_alive():  # a child stuck after its last message would keep the models in memory
             proc.terminate()
             self._reap(proc, 5)
+        if give_back is not None and not proc.is_alive():
+            give_back()  # before the job is reported ended: the next job's hand-over finds the server idle
         secs = round(time.time() - t0, 1)
         if final is None:
             code = proc.exitcode
