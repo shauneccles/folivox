@@ -20,7 +20,8 @@ from dataclasses import asdict, dataclass, field
 from folivox.voices.quality import Light
 
 NO_SPACES = ("zh", "ja", "ko")
-MAX_CJK_CER = 0.05
+# calibrated 2026-12-01: the catalog's clean zh/ko clips hear at most 0.037; one swapped word 0.033-0.11
+MAX_CJK_CER = 0.04
 
 
 @dataclass(frozen=True)
