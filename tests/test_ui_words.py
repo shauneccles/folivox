@@ -26,7 +26,7 @@ def lecture(extra: str = "", pad: int = 330) -> str:
     return (FILLER * pad) + extra
 
 
-MYSTERY = ("Then, as the dark came, we spoke of Ahriman. " * 5) + ("And we came to Golgotha. " * 2) + \
+MYSTERY = ("Then, as the dark came, we spoke of Zarathustra. " * 5) + ("And we came to Golgotha. " * 2) + \
     "Once more it was said of Lucifer that he fell. "
 TWICE = ["Aldric", "Bretton", "Cardiv", "Dorrin", "Eskel", "Falkor", "Garvik", "Halden", "Ismar", "Jorvik", "Kellan",
          "Lorcan", "Marrow", "Norrin"]
@@ -70,7 +70,7 @@ def test_the_names_a_book_needs_are_listed_when_it_opens(tmp_path):
     ann, _ = guest_client(app, "Ann")
     got = listed(ann, paste(ann, lecture(MYSTERY)))
     assert got["more"] == 0 and got["lang"] == "en" and got["clip_usd"] == 0
-    assert got["words"] == [{"word": "Ahriman", "count": 5, "say": "", "from": None, "heard": False},
+    assert got["words"] == [{"word": "Zarathustra", "count": 5, "say": "", "from": None, "heard": False},
                             {"word": "Golgotha", "count": 2, "say": "", "from": None, "heard": False}]
 
 
@@ -101,7 +101,7 @@ def test_an_unknown_reader_has_no_price_and_hides_nothing(tmp_path):
     app, _ = make(tmp_path)
     ann, _ = guest_client(app, "Ann")
     got = listed(ann, paste(ann, lecture(MYSTERY)), "?engine=a-reader-long-gone")
-    assert got["clip_usd"] is None and [r["word"] for r in got["words"]] == ["Ahriman", "Golgotha"]
+    assert got["clip_usd"] is None and [r["word"] for r in got["words"]] == ["Zarathustra", "Golgotha"]
 
 
 def test_your_word_is_used_by_every_book_and_the_book_wins(tmp_path):
@@ -109,13 +109,13 @@ def test_your_word_is_used_by_every_book_and_the_book_wins(tmp_path):
     ann, ann_p = guest_client(app, "Ann")
     b1, b2 = paste(ann, lecture(MYSTERY)), paste(ann, lecture(MYSTERY, 331))
     ui = app.state.ui
-    r = put(ann, b1, "Ahriman", "Ah-ree-mahn", "yours")
+    r = put(ann, b1, "Zarathustra", "Zah-rah-thoos-trah", "yours")
     assert r.status_code == 200 and r.json()["warnings"] == []
-    assert row(ann, b2, "Ahriman") == {"word": "Ahriman", "count": 5, "say": "Ah-ree-mahn", "from": "yours",
+    assert row(ann, b2, "Zarathustra") == {"word": "Zarathustra", "count": 5, "say": "Zah-rah-thoos-trah", "from": "yours",
                                        "heard": False}
-    assert put(ann, b2, "Ahriman", "Ar-i-man", "book").json()["from"] == "book"
-    assert (row(ann, b2, "Ahriman")["from"], row(ann, b2, "Ahriman")["say"]) == ("book", "Ar-i-man")
-    assert row(ann, b1, "Ahriman")["say"] == "Ah-ree-mahn"
+    assert put(ann, b2, "Zarathustra", "Ar-i-man", "book").json()["from"] == "book"
+    assert (row(ann, b2, "Zarathustra")["from"], row(ann, b2, "Zarathustra")["say"]) == ("book", "Ar-i-man")
+    assert row(ann, b1, "Zarathustra")["say"] == "Zah-rah-thoos-trah"
     opts = ui.core.build_options({"book_id": b2, "voice": EN_VOICE, "options": {}}, ui.book(b2), "render")
     assert opts.pronounce == (words.person_file(ui.data_dir, ann_p.id), words.book_file(ui.data_dir, b2))
 
@@ -125,7 +125,7 @@ def test_a_render_reads_the_book_owners_lists_whoever_makes_it(tmp_path):
     ann, ann_p = guest_client(app, "Ann")
     bid = paste(ann, lecture(MYSTERY))
     ui = app.state.ui
-    assert put(ann, bid, "Ahriman", "Ah-ree-mahn", "yours").status_code == 200
+    assert put(ann, bid, "Zarathustra", "Zah-rah-thoos-trah", "yours").status_code == 200
     mine = words.person_file(ui.data_dir, "owner")
     mine.parent.mkdir(parents=True, exist_ok=True)
     mine.write_text("Golgotha = Gol-go-tha\n", encoding="utf-8")
@@ -140,10 +140,10 @@ def test_a_save_keeps_every_other_line_and_comment(tmp_path):
     bid = paste(ann, lecture(MYSTERY))
     f = words.book_file(app.state.ui.data_dir, bid)
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text("# notes\nKvothe = Quothe\nAhriman = X\nahriman = Y\n", encoding="utf-8")
-    assert put(ann, bid, "Ahriman", "Ah-ree-mahn", "book").status_code == 200
-    assert f.read_text(encoding="utf-8") == "# notes\nKvothe = Quothe\nAhriman = Ah-ree-mahn\n"
-    assert put(ann, bid, "Ahriman", "", "book").status_code == 200
+    f.write_text("# notes\nKvothe = Quothe\nZarathustra = X\nzarathustra = Y\n", encoding="utf-8")
+    assert put(ann, bid, "Zarathustra", "Zah-rah-thoos-trah", "book").status_code == 200
+    assert f.read_text(encoding="utf-8") == "# notes\nKvothe = Quothe\nZarathustra = Zah-rah-thoos-trah\n"
+    assert put(ann, bid, "Zarathustra", "", "book").status_code == 200
     assert f.read_text(encoding="utf-8") == "# notes\nKvothe = Quothe\n"
     f.write_text("\n\nKvothe = Quothe\n", encoding="utf-8")
     assert put(ann, bid, "Kvothe", "", "book").status_code == 200
@@ -170,10 +170,10 @@ def test_a_listed_word_the_finder_missed_counts_its_matches(tmp_path):
     ("%20", "x", "yours", words.WORD_EMPTY),
     ("a" * 61, "x", "yours", words.WORD_TOO_LONG),
     ("a=b", "x", "yours", words.WORD_BAD),
-    ("Ahriman", "/K W", "yours", "phonemes need a closing «/»"),
-    ("Ahriman", "x # y", "yours", words.SAY_BAD),
-    ("Ahriman", "x" * 61, "yours", words.SAY_TOO_LONG),
-    ("Ahriman", "x", "all", words.SCOPE_BAD),
+    ("Zarathustra", "/K W", "yours", "phonemes need a closing «/»"),
+    ("Zarathustra", "x # y", "yours", words.SAY_BAD),
+    ("Zarathustra", "x" * 61, "yours", words.SAY_TOO_LONG),
+    ("Zarathustra", "x", "all", words.SCOPE_BAD),
 ])
 def test_refused_words_and_values_change_nothing(tmp_path, word, say, scope, error):
     app, _ = make(tmp_path)
@@ -193,7 +193,7 @@ def test_a_list_that_would_pass_the_limit_is_refused(tmp_path, monkeypatch):
     ann, _ = guest_client(app, "Ann")
     bid = paste(ann, lecture(MYSTERY))
     monkeypatch.setattr(words, "PRONOUNCE_LIMIT", 10)
-    r = put(ann, bid, "Ahriman", "Ah-ree-mahn", "book")
+    r = put(ann, bid, "Zarathustra", "Zah-rah-thoos-trah", "book")
     assert r.status_code == 400 and r.json() == {"error": "The pronunciations are longer than 10 characters"}
     assert not words.book_file(app.state.ui.data_dir, bid).exists()
 
@@ -204,10 +204,10 @@ def test_heard_words_are_kept_with_the_book_and_go_with_it(tmp_path):
     bid = paste(ann, lecture(MYSTERY))
     ui = app.state.ui
     assert put(ann, bid, "Lucifer", "Loo-si-fer", "yours").status_code == 200
-    words.mark_heard(ui.data_dir, bid, "Ahriman")
+    words.mark_heard(ui.data_dir, bid, "Zarathustra")
     got = listed(ann, bid)["words"]
     # unchecked first though it is used less; Lucifer has a say, so it follows
-    assert [(r["word"], r["heard"]) for r in got] == [("Golgotha", False), ("Ahriman", True), ("Lucifer", False)]
+    assert [(r["word"], r["heard"]) for r in got] == [("Golgotha", False), ("Zarathustra", True), ("Lucifer", False)]
     assert words.heard_file(ui.data_dir, bid).is_file()
     assert ann.delete(f"/api/v2/books/{bid}").status_code == 200
     assert not words.heard_file(ui.data_dir, bid).exists()
@@ -255,7 +255,7 @@ def test_a_listed_word_shows_only_in_a_book_that_uses_it(tmp_path):
     got = listed(ann, bid)
     assert {r["word"]: r["count"] for r in got["words"] if r["from"]} == {
         "Kvothe": 1, "Lucifer": 1, "Saint-Malo": 1, "hill*": 330}
-    assert got["more"] == 0 and len(got["words"]) == 6  # with Ahriman and Golgotha: the heading counts these
+    assert got["more"] == 0 and len(got["words"]) == 6  # with Zarathustra and Golgotha: the heading counts these
     export = ann.get("/api/v2/words/export?format=csv").text
     assert "Zorblat" in export and "Mont Blanc" in export  # the whole list still goes with the person
     opts = ui.core.build_options({"book_id": bid, "voice": EN_VOICE, "options": {}}, ui.book(bid), "render")

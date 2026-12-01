@@ -87,7 +87,7 @@ def studio(tmp_path, monkeypatch):
                         voice_text="Привет, мир.")
             return RenderOptions(**{**base, **kw})
 
-        def req(self, word="Ahriman", say=None, pid="p", opts=None, stamp=None):
+        def req(self, word="Zarathustra", say=None, pid="p", opts=None, stamp=None):
             return ClipRequest(pid, "book", word, say, opts or self.opts(), "v1",
                                stamp or cliplane.voice_stamp(wav), "en")
 
@@ -180,7 +180,7 @@ def test_a_render_that_has_not_reported_yet_has_no_estimate(studio):
 
 def test_an_idle_gpu_loads_the_reader_once_and_keeps_it_warm(studio):
     lane = studio.lane()
-    first, _ = studio.make(lane, studio.req("Ahriman"))
+    first, _ = studio.make(lane, studio.req("Zarathustra"))
     assert first.reason == "loading" and first.seconds == round(T.load_s + T.clip_s)
     assert first.done.wait(15) and first.state == "done"
     second, _ = studio.make(lane, studio.req("Golgotha"))
@@ -194,7 +194,7 @@ def test_a_render_waits_for_the_clip_in_flight_and_the_lanes_server_stops_first(
     lane = studio.lane()
     ended, inside = [], {}
     lane.on_end = lambda c: ended.append(time.monotonic())
-    clip, _ = studio.make(lane, studio.req("Ahriman"))
+    clip, _ = studio.make(lane, studio.req("Zarathustra"))
     until(lambda: clip.state == "making")
 
     def hand_over():
@@ -241,7 +241,7 @@ def test_retry_and_never(studio, monkeypatch, share):
     long.start()
     try:
         until(lambda: studio.requests())
-        clip, _ = studio.make(lane, studio.req("Ahriman"))
+        clip, _ = studio.make(lane, studio.req("Zarathustra"))
         if share == "never":
             time.sleep(0.5)
             assert clip.state == "waiting" and clip.reason == "other_reader"
@@ -291,23 +291,23 @@ def test_the_cache_key_changes_when_and_only_when_what_is_sent_changes(studio, t
     def key(**kw):
         opts = studio.opts(pronounce=(pron,), **kw.pop("opts", {}))
         return lane.prepare(studio.req(opts=opts, **kw)).key
-    base = key(word="Ahriman")
+    base = key(word="Zarathustra")
     pron.write_text("Zed = Zedd\nGolgotha = Gol-go-tha\n", encoding="utf-8")
-    assert key(word="Ahriman") == base  # an unrelated entry
-    assert key(word="Ahriman", say="Ahrimun") != base
-    assert key(word="Ahriman", opts={"speed": 1.2}) != base
+    assert key(word="Zarathustra") == base  # an unrelated entry
+    assert key(word="Zarathustra", say="Zarathoostra") != base
+    assert key(word="Zarathustra", opts={"speed": 1.2}) != base
     st = studio.wav.stat()
     os.utime(studio.wav, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
-    assert key(word="Ahriman", stamp=cliplane.voice_stamp(studio.wav)) == base  # touched: the same recording is sent
+    assert key(word="Zarathustra", stamp=cliplane.voice_stamp(studio.wav)) == base  # touched: the same recording is sent
     data = studio.wav.read_bytes()
     studio.wav.write_bytes(data[:-64] + bytes(255 - b for b in data[-64:]))
-    assert key(word="Ahriman", stamp=cliplane.voice_stamp(studio.wav)) != base  # another recording
+    assert key(word="Zarathustra", stamp=cliplane.voice_stamp(studio.wav)) != base  # another recording
     studio.wav.write_bytes(data)
-    assert key(word="Ahriman", stamp=cliplane.voice_stamp(studio.wav, "Другой текст.")) != base  # another transcript
-    assert key(word="Ahriman") == base
+    assert key(word="Zarathustra", stamp=cliplane.voice_stamp(studio.wav, "Другой текст.")) != base  # another transcript
+    assert key(word="Zarathustra") == base
     (tmp_path / "config.toml").write_text('[runtime.native]\nweight_type = "bf16"\n', encoding="utf-8")
     config.load.cache_clear()
-    assert key(word="Ahriman") != base
+    assert key(word="Zarathustra") != base
 
 
 def test_a_cached_clip_is_immediate_and_free(studio):
@@ -424,7 +424,7 @@ def test_a_child_serves_pytorch_clips_when_idle_and_waits_during_a_render(studio
     lane = studio.lane()
     opts = studio.opts(runtime="pytorch")
     studio.busy = True
-    waiting, prep = studio.make(lane, studio.req("Ahriman", opts=opts))
+    waiting, prep = studio.make(lane, studio.req("Zarathustra", opts=opts))
     assert prep.spec is None and (waiting.state, waiting.reason) == ("waiting", "other_reader")
     time.sleep(0.4)
     assert waiting.state == "waiting"
@@ -571,7 +571,7 @@ def test_a_hand_over_for_a_start_that_is_refused_leaves_nothing_held_or_stopped(
     lane = studio.lane(share="queue")
     studio.manager.busy = real.busy
     real.before_start = lane.handoff
-    clip, _ = studio.make(lane, studio.req("Ahriman"))
+    clip, _ = studio.make(lane, studio.req("Zarathustra"))
     assert clip.done.wait(15)  # the lane's server is warm and idle
     assert native._servers
     opts = studio.opts()
@@ -593,7 +593,7 @@ def test_a_hand_over_for_a_start_that_is_refused_leaves_nothing_held_or_stopped(
 
 def test_a_refused_start_does_not_stop_a_server_that_is_warm(studio):
     lane = studio.lane()
-    clip, _ = studio.make(lane, studio.req("Ahriman"))
+    clip, _ = studio.make(lane, studio.req("Zarathustra"))
     assert clip.done.wait(15)
     studio.busy = True  # a job is running already: the start will be refused
     with lane.handoff():
@@ -621,14 +621,14 @@ def test_a_clip_waiting_when_a_render_ends_is_made_before_the_next_job_starts(st
     monkeypatch.setattr(lane, "_route_now", seen)
     opts = studio.opts()
     first = real.start("render", "b1", None, opts)
-    clip, _ = studio.make(lane, studio.req("Ahriman"))
+    clip, _ = studio.make(lane, studio.req("Zarathustra"))
     assert looked.wait(5)  # the worker has seen the render: the clip waits for it
     assert (clip.state, clip.reason) == ("waiting", "other_reader")
     gate.set()
     until(lambda: first.state == "done")
     assert clip.state == "waiting" and made == []
     second = real.start("render", "b2", None, opts)  # the queue's next entry
-    assert clip.state == "done" and made == ["Ahriman"]
+    assert clip.state == "done" and made == ["Zarathustra"]
     until(lambda: second.state == "done")
 
 

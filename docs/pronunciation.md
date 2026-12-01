@@ -102,16 +102,16 @@ Two lists are read when a book is made, the book's own last, and the book's wins
 
 A book made for a guest reads the guest's list, not the list of whoever presses Make.
 
-Removing a word takes off its own line only. A wildcard line of the same stem (`Ahriman*`) is a line of its own and
+Removing a word takes off its own line only. A wildcard line of the same stem (`Zarathustra*`) is a line of its own and
 stays, so a word you cleared can still be matched by it until you remove that line too.
 
 ## What reads best
 
 Found by ear on CosyVoice 3, so check each name before rendering a whole book:
 
-- **Write a respelling in ordinary mixed case** (`Ahrimun`, `Ah-ree-mahn`). These were the most consistent.
-- **Avoid ALL CAPS.** Capitals are read as letters: `AH-rih-mun` came out as "A. H. Re. Moon".
-- **Phonemes are a fine-tuning tool.** An ARPAbet phoneme string can drop a vowel (`Ahriman` came out as "Armin").
+- **Write a respelling in ordinary mixed case** (`Zarathoostra`, `Zah-rah-thoos-trah`). These were the most consistent.
+- **Avoid ALL CAPS.** Capitals are read as letters: `ZAH-rah-thoos-trah` came out as "A. H. Re. Moon".
+- **Phonemes are a fine-tuning tool.** An ARPAbet phoneme string can drop a vowel (`Zarathustra` came out as "Armin").
 
 The studio's box hints at a mixed-case example and warns about a syllable in capitals.
 
