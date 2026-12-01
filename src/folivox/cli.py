@@ -227,6 +227,11 @@ class RichEvents(Events):
     spent: float | None = None
     cap: float | None = None
 
+    def timings(self, summary):
+        from folivox import timing
+
+        console.log(f"[dim]Time: {timing.line(summary)}[/]")
+
     def spend(self, chars, usd, cap):
         self.spent, self.cap = usd, cap
 
@@ -501,7 +506,7 @@ def render(
     from folivox import diag
 
     diag.event("render started", book=diag.snippet(book.title, 30), options=diag.options_summary(opts),
-               versions=diag.report()["packages"])
+               versions=diag.packages())  # not diag.report(): it imports torch and probes CUDA (~5 s)
     try:
         result = run_render(book, opts, events)
         diag.event("render finished", seconds=round(time.time() - t0, 1))

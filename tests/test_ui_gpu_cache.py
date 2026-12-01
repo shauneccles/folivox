@@ -67,12 +67,15 @@ def test_answer_is_kept_then_expires(monkeypatch):
     assert len(calls) == 2
 
 
-def test_memory_is_cached_per_device(monkeypatch):
+def test_one_call_answers_every_device_and_every_spelling_of_the_index(monkeypatch):
     calls = fake_smi(monkeypatch, out="8192\n16384\n")
+    # a Drama 3 render asked as nvidia_memory_gb() and as nvidia_memory_gb(None): two nvidia-smi calls on 2026-12-01
     assert ns.nvidia_memory_gb() == 8.0
-    assert ns.nvidia_memory_gb() == 8.0
+    assert ns.nvidia_memory_gb(None) == 8.0
+    assert ns.nvidia_memory_gb(0) == 8.0
     assert ns.nvidia_memory_gb(1) == 16.0
-    assert len(calls) == 2
+    assert ns.nvidia_memory_gb(2) is None
+    assert len(calls) == 1
 
 
 def test_concurrent_callers_share_one_call(monkeypatch):

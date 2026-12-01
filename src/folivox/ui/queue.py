@@ -74,6 +74,8 @@ class JobQueue:
         self.spend_of: Callable[[Entry, Job], float] = lambda entry, job: 0.0  # what one run spent, in USD
         self._lock = threading.Lock()
         self._entries: list[Entry] = self._load()
+        now = time.time()
+        self._since: dict[str, float] = {e.id: now for e in self._entries}  # waiting since (this process's start)
         self._cancel_asked: set[str] = set()  # entries cancelled while their job was being started
         self._stop_asked: set[str] = set()  # running entries someone cancelled: ended, never resumed
         self._wake, self._stop = threading.Event(), threading.Event()
@@ -124,6 +126,7 @@ class JobQueue:
                       payload=payload)
         with self._lock:
             self._entries.append(entry)
+            self._since[entry.id] = entry.created
             try:
                 self._save()
             except BaseException:
@@ -260,14 +263,17 @@ class JobQueue:
                 return
             entry.state = "running"
             self._save()
+            waited = time.time() - self._since.pop(entry.id, entry.created)
         try:
             fn = self._kinds.get(entry.kind)
             if fn is None:
                 raise ValueError(f"No way to start a job of kind {entry.kind!r}")
             job = fn(entry)
+            job.queue_wait = waited
         except Exception as e:  # noqa: BLE001 — the entry says why; the next one runs
             if isinstance(e, RuntimeError) and self.manager.busy():  # a classic job started first: wait again
                 with self._lock:
+                    self._since[entry.id] = time.time() - waited
                     entry.state = "waiting"
                     self._save()
                 return
