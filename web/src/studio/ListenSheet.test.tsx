@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiProvider, type Api } from "../api/client";
+import { ApiProvider, Blocked, type Api } from "../api/client";
 import type { Entry, Place, Places } from "../api/types";
 import { copy } from "../copy";
 import { ListenSheet } from "./ListenSheet";
@@ -12,8 +12,8 @@ const ENTRY: Entry = {
 };
 const NAME: Place = {
   kind: "name", key: "aaaaaaaaaaaaaaaa", chapter: 1, minute: 4, before: "Then ", word: "Telemachus",
-  after: " rose from his seat and spoke to the suitors.", say: "tel-EM-a-kus", heard: null, book_word: null, tries: 1,
-  gone: false, parts: 14,
+  after: " rose from his seat and spoke to the suitors.", say: "tel-em-a-kus", heard: null, book_word: null, tries: 1,
+  gone: false, parts: 14, stored: "tel-em-a-kus", stored_plain: "tel-em-a-kus", from: "yours",
 };
 const WORD: Place = {
   kind: "word", key: "bbbbbbbbbbbbbbbb", chapter: 1, minute: 11, before: "The house stood on the ", word: "hill",
@@ -64,13 +64,13 @@ describe("ListenSheet", () => {
     const group = within(dialog).getByRole("group", { name: copy.listen.group(1, "Telemachus"), hidden: true });
     expect(within(group).getByText("Telemachus", { selector: "mark" })).toBeTruthy();
     expect(within(group).getByText(copy.listen.marked("Telemachus"))).toBeTruthy();
-    expect(within(group).getByRole("note", { hidden: true }).textContent).toBe(copy.listen.name("Telemachus", "tel-EM-a-kus").replace(/\*\*/g, ""));
+    expect(within(group).getByRole("note", { hidden: true }).textContent).toBe(copy.listen.name("Telemachus", "tel-em-a-kus").replace(/\*\*/g, ""));
     expect(within(group).getByText(copy.listen.sayAnother)).toBeTruthy();
     const box = within(group).getByRole("textbox", { hidden: true }) as HTMLInputElement;
-    expect(box.value).toBe("tel-EM-a-kus");
-    fireEvent.change(box, { target: { value: "tel-EM-uh-kus" } });
+    expect(box.value).toBe("tel-em-a-kus");
+    fireEvent.change(box, { target: { value: "tel-em-uh-kus" } });
     fireEvent.blur(box);
-    await waitFor(() => expect(api.putWord).toHaveBeenCalledWith("b1", "Telemachus", "tel-EM-uh-kus", "yours"));
+    await waitFor(() => expect(api.putWord).toHaveBeenCalledWith("b1", "Telemachus", "tel-em-uh-kus", "yours"));
     expect(await within(group).findByText(copy.listen.parts("Telemachus", 14))).toBeTruthy();
     expect(q(group).maybe(copy.listen.again)).toBeNull(); // a name is fixed by saying it another way
   });
@@ -136,5 +136,56 @@ describe("ListenSheet", () => {
     const dialog = await screen.findByRole("dialog", { hidden: true });
     fireEvent.click(await within(dialog).findByRole("button", { name: copy.listen.tryAgain, hidden: true }));
     expect(await within(dialog).findByText(copy.listen.where(1, 4))).toBeTruthy();
+  });
+
+  it("the box starts from the saved entry and saves to the list it came from, phonemes kept until edited", async () => {
+    const api = fake([{ ...NAME, say: "tel-em-a-kus", stored: "/T EH0 L EH1 M AH0 K AH0 S/ | tel-em-a-kus", stored_plain: "tel-em-a-kus", from: "book" }]);
+    const { dialog } = await sheet(api);
+    expect(within(dialog).getByRole("note", { hidden: true }).textContent).toBe(copy.listen.name("Telemachus", "tel-em-a-kus").replace(/\*\*/g, ""));
+    const box = within(dialog).getByRole("textbox", { hidden: true }) as HTMLInputElement;
+    expect(box.value).toBe("/T EH0 L EH1 M AH0 K AH0 S/ | tel-em-a-kus");
+    fireEvent.blur(box);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.putWord).not.toHaveBeenCalled(); // left as it was: the phonemes stay
+    fireEvent.change(box, { target: { value: "tel-em-uh-kus" } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(api.putWord).toHaveBeenCalledWith("b1", "Telemachus", "tel-em-uh-kus", "book"));
+  });
+
+  it("a flagged name with nothing saved says so plainly, with an empty box", async () => {
+    const { dialog } = await sheet(fake([{ ...NAME, say: "Telemachus", stored: "", stored_plain: null, from: null }]));
+    expect(within(dialog).getByRole("note", { hidden: true }).textContent).toBe(copy.listen.nameAsWritten("Telemachus").replace(/\*\*/g, ""));
+    expect((within(dialog).getByRole("textbox", { hidden: true }) as HTMLInputElement).value).toBe("");
+  });
+
+  it("a paid reader's part made again shows its price and asks first", async () => {
+    const api = fake([WORD]);
+    api.retake.mockRejectedValueOnce(new Blocked([{ code: "confirm_cost", message: "x", blocking: true, fix: null }], { usd: 0.004, reader: "ElevenLabs" }));
+    const { dialog } = await sheet(api);
+    fireEvent.click(q(dialog).button(copy.listen.again));
+    expect(await within(dialog).findByText(copy.listen.againPaid(0.004, "ElevenLabs"))).toBeTruthy();
+    expect(copy.listen.againPaid(0.004, "ElevenLabs")).toContain("1¢");
+    fireEvent.click(q(dialog).button(copy.listen.againConfirm(0.004)));
+    await waitFor(() => expect(api.retake).toHaveBeenLastCalledWith("e1", [WORD.key], true));
+    expect(await within(dialog).findByText(copy.listen.againQueued)).toBeTruthy();
+  });
+
+  it("a paid reader whose price can't be known still asks", async () => {
+    const api = fake([WORD]);
+    api.retake.mockRejectedValueOnce(new Blocked([{ code: "confirm_cost", message: "x", blocking: true, fix: null }], { usd: null, reader: "ElevenLabs" }));
+    const { dialog } = await sheet(api);
+    fireEvent.click(q(dialog).button(copy.listen.again));
+    expect(await within(dialog).findByText(copy.listen.againPaidUnknown("ElevenLabs"))).toBeTruthy();
+    expect(q(dialog).button(copy.listen.againConfirm(null))).toBeTruthy();
+    fireEvent.click(q(dialog).button(copy.listen.notNow));
+    expect(within(dialog).queryByText(copy.listen.againPaidUnknown("ElevenLabs"))).toBeNull();
+  });
+
+  it("a part made again while a re-make runs says it waits for it", async () => {
+    const api = fake([WORD]);
+    api.retake.mockResolvedValueOnce({ ...ENTRY, after_remake: true } as never);
+    const { dialog } = await sheet(api);
+    fireEvent.click(q(dialog).button(copy.listen.again));
+    expect(await within(dialog).findByText(copy.listen.againAfter)).toBeTruthy();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { Remake } from "../api/types";
 import { copy } from "../copy";
@@ -17,14 +17,23 @@ const TICK = (
   </svg>
 );
 
-/** The settle's draining bar: full when saved, empty when the re-make is queued. */
-function Draining({ due, settle }: { due: number; settle: number }) {
+/** Seconds of the settle left, counted on this browser's clock from what the server said was left when the list was
+ *  read (review M2: a phone's clock may be far off the server's); ticks while the settle runs. */
+function useSettleLeft(item: Remake): number {
+  const end = useMemo(() => Date.now() / 1000 + (item.left ?? item.due - Date.now() / 1000), [item.left, item.due]);
   const [now, setNow] = useState(() => Date.now() / 1000);
+  const settling = item.state === "soon";
   useEffect(() => {
+    if (!settling) return;
     const timer = window.setInterval(() => setNow(Date.now() / 1000), 250);
     return () => clearInterval(timer);
-  }, []);
-  const left = Math.max(0, Math.min(1, (due - now) / Math.max(1, settle)));
+  }, [settling]);
+  return Math.max(0, end - now);
+}
+
+/** The settle's draining bar: full when saved, empty when the re-make is queued. */
+function Draining({ left: seconds, settle }: { left: number; settle: number }) {
+  const left = Math.max(0, Math.min(1, seconds / Math.max(1, settle)));
   return (
     <span aria-hidden="true" className="mt-1.5 block h-1 w-full overflow-hidden rounded-full bg-muted">
       <span className="block h-full rounded-full bg-primary motion-safe:transition-[width]" style={{ width: `${Math.round(left * 100)}%` }} />
@@ -48,6 +57,7 @@ function Bar({ done, total }: { done: number; total: number }) {
 export function RemakeStrip({ item, compact = false }: { item: Remake; compact?: boolean }) {
   const api = useApi();
   const remakes = useRemakeActions();
+  const settleLeft = useSettleLeft(item);
   const [error, setError] = useState<string | null>(null);
   const parts = item.total || item.books.reduce((n, b) => n + b.parts, 0);
   async function run(work: () => Promise<unknown>) {
@@ -74,13 +84,14 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
         : item.books.length > 1 ? copy.remake.books(item.word, item.books) : copy.remake.soon(item.word, parts);
       extra = item.again && item.set_aside ? copy.remake.setAside(item.set_aside) : compact ? null : copy.remake.only;
       bar = "drain";
-      actions = [{ label: copy.remake.undo, kind: "secondary", run: () => void run(() => remakes.undo(item.id)) }];
+      // Undo only while the settle runs: once it has fired the re-make is queued (review M14)
+      actions = settleLeft > 0 ? [{ label: copy.remake.undo, kind: "secondary", run: () => void run(() => remakes.undo(item.id)) }] : [];
       break;
     case "ask":
       icon = TICK;
-      words = copy.remake.paid(item.word, parts, item.usd ?? 0, item.reader);
+      words = item.usd != null ? copy.remake.paid(item.word, parts, item.usd, item.reader) : copy.remake.paidUnknown(item.word, parts, item.reader);
       actions = [
-        { label: copy.remake.confirm(item.usd ?? 0), kind: "primary", run: () => void run(() => remakes.confirm(item.id)) },
+        { label: item.usd != null ? copy.remake.confirm(item.usd) : copy.remake.confirmUnknown, kind: "primary", run: () => void run(() => remakes.confirm(item.id)) },
         { label: copy.remake.notNow, kind: "quiet", run: () => void run(() => remakes.cancel(item.id)) },
       ];
       break;
@@ -110,6 +121,8 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
   }
   const failed = item.state === "error";
   const style = { primary: button.primarySmall, secondary: button.secondarySmall, quiet: button.quiet };
+  // a status line under a row: its own Undo only; the rest is in the book row's More or the sheet (owner ruling)
+  if (compact) actions = actions.filter((a) => a.label === copy.remake.undo);
   return (
     <div data-remake={item.state} className="flex flex-wrap items-start gap-x-3 gap-y-2 text-sm">
       {failed ? null : icon}
@@ -117,7 +130,7 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
         <p role={failed ? "alert" : "status"} aria-live={failed ? undefined : "polite"} className={`m-0 ${failed ? "text-destructive" : ""}`}>
           <Rich text={words} />
         </p>
-        {bar === "drain" ? <Draining due={item.due} settle={item.settle} /> : bar === "progress" ? <Bar done={item.done} total={parts} /> : null}
+        {bar === "drain" ? <Draining left={settleLeft} settle={item.settle} /> : bar === "progress" ? <Bar done={item.done} total={parts} /> : null}
         {extra ? <p className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">{extra}</p> : null}
         {error ? <p role="alert" className="m-0 mt-1 text-destructive">{error}</p> : null}
       </div>

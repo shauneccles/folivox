@@ -5,6 +5,7 @@ import type { ClipState, EngineCaps, Me, WordItem } from "../api/types";
 import { copy } from "../copy";
 import { nowPlaying } from "./nowPlaying";
 import { WordsToCheck } from "./WordsToCheck";
+import { remakeStore } from "./useRemakes";
 
 const COSY: EngineCaps = {
   name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded"], speed: true,
@@ -79,11 +80,11 @@ describe("WordsToCheck", () => {
   });
 
   it("a flagged word shows its Listen pill and opens the sheet at it", async () => {
-    const flagged = [word({ word: "Telemachus", count: 14, say: "tel-EM-a-kus", from: "yours",
+    const flagged = [word({ word: "Telemachus", count: 14, say: "tel-em-a-kus", from: "yours",
       listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "The Odyssey · Book I" },
         { job: "j1", key: "k2", chapter: 2, fragment: 9, score: -1.2, entry: "e1", title: "The Odyssey · Book I" }] }), ...WORDS.slice(0, 1)];
     const listen = vi.fn(async () => ({ places: [{ kind: "name" as const, key: "k1", chapter: 1, minute: 4, before: "Then ", word: "Telemachus",
-      after: " rose.", say: "tel-EM-a-kus", heard: null, book_word: null, tries: 1, gone: false, parts: 14 }], owner_details: null }));
+      after: " rose.", say: "tel-em-a-kus", heard: null, book_word: null, tries: 1, gone: false, parts: 14 }], owner_details: null }));
     const api = fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })), listen,
       listenAudio: (e: string, k: string) => `/api/v2/jobs/${e}/listen/${k}/audio` });
     await open(api, {}, 2);
@@ -93,6 +94,28 @@ describe("WordsToCheck", () => {
     await waitFor(() => expect(listen).toHaveBeenCalledWith("e1"));
     const dialog = await screen.findByRole("dialog", { hidden: true });
     expect(within(dialog).getByText("Telemachus", { selector: "mark" })).toBeTruthy();
+  });
+
+  it("a flagged row keeps to three controls: the Listen pill takes the place of ▶ as written", async () => {
+    const flagged = [word({ word: "Telemachus", count: 14, say: "tel-em-a-kus", from: "yours",
+      listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "The Odyssey · Book I" }] })];
+    await open(fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })) }), {}, 1);
+    const r = row("Telemachus");
+    expect(r.querySelectorAll("button, input, textarea").length).toBe(3);
+    expect(within(r).queryByRole("button", { name: copy.words.hear("Telemachus") })).toBeNull();
+    expect(within(r).getByRole("button", { name: copy.listen.pillLabel("Telemachus", 1) })).toBeTruthy();
+  });
+
+  it("a re-make shows only on the rows of a book it touches", async () => {
+    const other = { id: "r1", word: "Telemachus", say: "tel-em-uh-kus", before: "", state: "running" as const, book_id: "b2",
+      scope: "book" as const, books: [{ title: "Book II", parts: 3, entry_id: "e9", book_id: "b2" }], due: 0, settle: 10,
+      usd: null, reader: "CosyVoice 3", done: 1, total: 3, position: null, again: false, set_aside: 0, entries: ["x"] };
+    remakeStore.set([other]);
+    const flagged = [word({ word: "Telemachus", count: 14, say: "tel-em-uh-kus", from: "yours" })];
+    await open(fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })),
+      remakes: vi.fn(async () => [other]) } as Partial<Api>), {}, 1);
+    expect(within(row("Telemachus")).queryByRole("status")).toBeNull();
+    remakeStore.reset();
   });
 
   it("an unflagged word has no pill", async () => {

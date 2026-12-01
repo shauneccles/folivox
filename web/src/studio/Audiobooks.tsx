@@ -12,7 +12,7 @@ import { PILL, pillColours, share } from "../shell/status";
 import { ListenSheet } from "./ListenSheet";
 import { EAR_SMALL } from "./Marked";
 import { RemakeStrip } from "./RemakeStrip";
-import { remakeStore, useRemakes } from "./useRemakes";
+import { remakeStore, useRemakeActions, useRemakes } from "./useRemakes";
 
 /** How long a removed audiobook waits, with Undo, before the removal is sent. */
 export const UNDO_MS = 6000;
@@ -133,6 +133,29 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
     : what.word === "" ? copy.listen.remaking(Math.floor(((childMade ?? 0) / 100) * what.parts), what.parts)
     : child!.state === "waiting" ? copy.remake.waiting(what.word, what.parts)
     : copy.remake.running(what.word, what.say, strip && strip.entries.includes(child!.id) ? strip.done : 0, what.parts);
+  // the re-make's status line on the row when no render of it is live: settling, asking a paid reader, done, stopped
+  // or failed. Its own Undo only; its other choices are in the row's More (owner ruling, 2026-12-02)
+  const rowStrip = !remaking && strip && strip.state !== "waiting" && strip.state !== "running" ? strip : null;
+  const last = entry.state === "done" && !remaking ? entry.last_remake ?? null : null;
+  const lastLine = !last ? null
+    : last.voice ? copy.listen.failedVoice
+    : last.word ? copy.listen.failedRemake(last.word)
+    : last.state === "cancelled" ? copy.listen.stoppedRetake : copy.listen.failedRetake;
+  const remakeActions = useRemakeActions();
+  const choices: { label: string; run: () => Promise<unknown> }[] = [];
+  if (rowStrip?.state === "ask") {
+    choices.push({ label: rowStrip.usd != null ? copy.remake.confirm(rowStrip.usd) : copy.remake.confirmUnknown, run: () => remakeActions.confirm(rowStrip.id) });
+    choices.push({ label: copy.remake.notNow, run: () => remakeActions.cancel(rowStrip.id) });
+  } else if (rowStrip?.state === "error" || rowStrip?.state === "cancelled") {
+    choices.push({ label: copy.remake.tryAgain, run: () => remakeActions.confirm(rowStrip.id) });
+  } else if (rowStrip?.state === "done") {
+    choices.push({ label: copy.remake.putBack, run: async () => {
+      remakeActions.add((await api.putWord(rowStrip.book_id, rowStrip.word, rowStrip.before, rowStrip.scope)).remake);
+    } });
+  }
+  if (last && !last.word && !last.voice && last.keys.length && !rowStrip) {
+    choices.push({ label: copy.remake.tryAgain, run: async () => { onEntry(await api.retake(entry.id, last.keys)); } });
+  }
 
   useEffect(() => {
     if (asked === 0) return;
@@ -254,6 +277,9 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
                   <Menu>
                     <MenuTrigger className={button.quiet} aria-label={copy.make.moreFor(entry.label)}>{copy.make.moreText}</MenuTrigger>
                     <MenuContent align="end">
+                      {choices.map((c) => (
+                        <MenuItem key={c.label} value={c.label} onSelect={() => void act(async () => { await c.run(); })}>{c.label}</MenuItem>
+                      ))}
                       <MenuItem value="remove" onSelect={remove}>{copy.make.removeText}</MenuItem>
                     </MenuContent>
                   </Menu>
@@ -268,7 +294,10 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
             </>
           ) : null}
           {error ? <p role="alert" className="mb-0 mt-2 text-destructive">{error}</p> : null}
-          {places > 0 ? (
+          {rowStrip ? <div className="mt-2.5"><RemakeStrip item={rowStrip} compact /></div> : null}
+          {lastLine && !rowStrip ? <p className="mb-0 mt-2.5 text-sm text-muted-foreground">{lastLine}</p> : null}
+          {/* kept while open: the last Sounds right leaves "Nothing left to listen to" on screen (review I8) */}
+          {places > 0 || listening ? (
             <ListenSheet entry={entry} open={listening} onOpenChange={setListening} onSaved={(s) => remakeStore.add(s.remake)}
               footer={strip ? <RemakeStrip item={strip} /> : undefined} />
           ) : null}

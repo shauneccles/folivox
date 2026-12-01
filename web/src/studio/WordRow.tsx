@@ -15,19 +15,25 @@ const CAPITALS = /[A-Z]{2}/;
  * A round play button: ■ while its sound plays, a spinner while it is made or waits (a second press then cancels).
  * Disabled is aria-disabled, so the reason can be read and the button still found.
  */
-export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }: {
-  clip: Clip; label: string; stopLabel: string; onStart: () => void; disabled?: boolean; reason?: string;
-}) {
+/** A clip's sound while it plays: no control of its own (a menu item or a ClipButton starts and stops it). */
+export function ClipAudio({ clip }: { clip: Clip }) {
   const on = clip.phase === "playing";
-  const busy = clip.phase === "making" || clip.phase === "waiting";
   const audio = useRef<HTMLAudioElement>(null);
-  const hint = useId();
   useEffect(() => {
     if (!on) return;
     let current = true;
     audio.current?.play()?.catch(() => { if (current) clip.broke(); });
     return () => { current = false; };
   }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
+  return on && clip.url ? <audio ref={audio} src={clip.url} onEnded={clip.stop} onError={clip.broke} /> : null;
+}
+
+export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }: {
+  clip: Clip; label: string; stopLabel: string; onStart: () => void; disabled?: boolean; reason?: string;
+}) {
+  const on = clip.phase === "playing";
+  const busy = clip.phase === "making" || clip.phase === "waiting";
+  const hint = useId();
   return (
     <>
       <button type="button" aria-label={on ? stopLabel : label} aria-pressed={on} aria-busy={busy || undefined}
@@ -46,7 +52,7 @@ export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }
         )}
       </button>
       {disabled && reason ? <span id={hint} className="sr-only">{reason}</span> : null}
-      {on && clip.url ? <audio ref={audio} src={clip.url} onEnded={clip.stop} onError={clip.broke} /> : null}
+      <ClipAudio clip={clip} />
     </>
   );
 }
@@ -175,8 +181,12 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
     <li role="group" aria-labelledby={id} data-word={item.word}
       className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border py-3 last:border-b-0">
       <div className="flex min-w-0 max-w-full basis-full items-center gap-3 sm:basis-auto">
-        <ClipButton clip={written} label={copy.words.hear(item.word)} stopLabel={copy.words.stop(item.word)}
-          onStart={() => written.start(null)} />
+        {/* at most three controls a row (owner ruling): on a flagged row the Listen pill takes ▶ as written's place,
+            and the review sheet it opens plays the part the book really has */}
+        {places > 0 && onListen ? null : (
+          <ClipButton clip={written} label={copy.words.hear(item.word)} stopLabel={copy.words.stop(item.word)}
+            onStart={() => written.start(null)} />
+        )}
         <span id={id} className="min-w-0 break-words font-serif text-lg">{item.word}</span>
         {item.count > 0 ? <span className="flex-none text-sm text-muted-foreground">{copy.words.count(item.count)}</span> : null}
         {places > 0 && onListen ? (

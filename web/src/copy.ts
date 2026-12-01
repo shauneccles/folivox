@@ -16,6 +16,13 @@ function ordinal(n: number): string {
 }
 
 /** A price: cents under a dollar ("1¢", never "0¢" for something that costs), else dollars ("$1.20"). */
+/** A model's short name for a sentence ("Claude"); a model id that is no name ("gemma4:31b-it-qat") reads as the
+ *  book's model. */
+export function modelName(label: string): string {
+  const first = label.split(" ")[0] ?? "";
+  return /^[A-Z][A-Za-z]+$/.test(first) ? first : "The book's model";
+}
+
 export function price(usd: number): string {
   return usd < 1 ? `${Math.max(1, Math.ceil(Math.round(usd * 1e6) / 1e4))}¢` : `$${usd.toFixed(2)}`;
 }
@@ -396,17 +403,21 @@ export const copy = {
     notUsed: (reader: string) => `Not used by ${reader}: it reads this line plain.`,
     hearWith: (tag: string) => `Hear it with ${tag}`,
     hearWithout: "Hear it without",
+    withTag: "With the tag",
+    withoutTag: "Without",
+    moreFor: (tag: string, word: string) => `More for ${tag} before ${word}`,
+    capReached: "Stopped at this chapter's price. The tags found so far are below.",
     stop: "Stop",
     failed: "That didn't work. Try again.",
     suggestModel: (label: string) => `Suggest with ${label}`,
     modelLine: (label: string, price: string, left: string | null) =>
-      `${label.split(" ")[0]} reads this chapter's lines of speech, as your book's markup does. About ${price} for this chapter${left ? `, within the markup spending cap (${left} left)` : ""}.`,
-    modelLineFree: (label: string) => `${label.split(" ")[0]} reads this chapter's lines of speech on this computer, as your book's markup does. Free.`,
-    modelLineUnpriced: (label: string) => `${label.split(" ")[0]} reads this chapter's lines of speech, as your book's markup does. Its price isn't known.`,
+      `${modelName(label)} reads this chapter's lines of speech. About ${price} for this chapter${left ? `, from your allowance (${left} left)` : ""}.`,
+    modelLineFree: (label: string) => `${modelName(label)} reads this chapter's lines of speech on this computer. Free.`,
+    modelLineUnpriced: (label: string) => `${modelName(label)} reads this chapter's lines of speech. Its price isn't known.`,
     asking: (label: string) => `Asking ${label.split(" ")[0]}…`,
     stopModel: "Stop",
     stopped: "Stopped.",
-    suggestedByModel: (label: string, why: string) => `Suggested by ${label.split(" ")[0]}: ${why}`,
+    suggestedByModel: (label: string, why: string) => `Suggested by ${modelName(label)}: ${why}`,
     suggestedByAModel: (why: string) => `Suggested by the book's model: ${why}`,
     addTag: "Add a tag",
     addHeading: "Add a tag",
@@ -452,6 +463,7 @@ export const copy = {
     marked: (word: string) => `Marked word: ${word}`,
     name: (word: string, say: string) => `The studio thinks **${word}** may not sound the way you set it (**${say}**). Have a listen. It can be wrong, so trust your ear.`,
     nameAsWritten: (word: string) => `The studio thinks **${word}** may sound odd here. Have a listen. If it's wrong, say it another way below.`,
+    nameSet: (word: string) => `The studio thinks **${word}** may not sound the way you set it. Have a listen. It can be wrong, so trust your ear.`,
     word: (heard: string, book: string, tries: number) => `We heard **“${heard}”** where the book says **“${book}”**. The studio tried this part ${tries} times, and this was the closest.`,
     wordUnsure: (tries: number) => `The studio tried this part ${tries} times, and this was the closest. Have a listen.`,
     hear: "Hear this part",
@@ -461,6 +473,15 @@ export const copy = {
     soundsRight: "Sounds right",
     again: "Make this part again",
     againQueued: "Making this part again. Follow it in Your audiobooks.",
+    againAfter: "This part is made again once the re-make running now ends. Follow it in Your audiobooks.",
+    againPaid: (usd: number, reader: string) => `Making this part again costs about ${price(usd)} with ${reader}, from your allowance.`,
+    againPaidUnknown: (reader: string) => `Making this part again with ${reader} is paid from your allowance. Its price can't be known in advance.`,
+    againConfirm: (usd: number | null) => (usd ? `Make it again for ${price(usd)}` : "Make it again, price unknown"),
+    notNow: "Not now",
+    failedRetake: "Making a part again didn't work, so the book is as it was.",
+    stoppedRetake: "Making a part again was stopped, so the book is as it was.",
+    failedRemake: (word: string) => `The parts with ${word} couldn't be made again, so the book is as it was.`,
+    failedVoice: "Making the book again with the better recording didn't work, so the book is as it was.",
     details: "Details",
     saved: "Saved.",
     done: "Nothing left to listen to.",
@@ -494,8 +515,10 @@ export const copy = {
     putBack: "Put back the old way",
     cancelled: (word: string, say: string) => `Stopped. The book is as it was. ${word} stays saved as ${say || "written"}, so the next time this book is made it is used.`,
     failed: (word: string) => `The parts with ${word} couldn't be made again. The book is as it was.`,
-    paid: (word: string, n: number, usd: number, reader: string) => `Re-making the ${n} parts with ${word} costs about $${usd.toFixed(2)} with ${reader}, from your allowance.`,
-    confirm: (usd: number) => `Re-make for $${usd.toFixed(2)}`,
+    paid: (word: string, n: number, usd: number, reader: string) => `Re-making the ${n} parts with ${word} costs about ${price(usd)} with ${reader}, from your allowance.`,
+    paidUnknown: (word: string, n: number, reader: string) => `Re-making the ${n} parts with ${word} with ${reader} is paid from your allowance. Its price can't be known in advance.`,
+    confirm: (usd: number) => `Re-make for ${price(usd)}`,
+    confirmUnknown: "Re-make, price unknown",
     notNow: "Not now",
     undo: "Undo",
     cancel: "Cancel re-making",

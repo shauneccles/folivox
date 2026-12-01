@@ -73,9 +73,31 @@ describe("Tones", () => {
   it("turns a suggestion down", async () => {
     const api = fake([tag({})]);
     await open(api, 1);
-    fireEvent.click(within(row("angry", "I'm")).getByRole("button", { name: copy.tones.notThis }));
+    fireEvent.click(within(row("angry", "I'm")).getByRole("button", { name: copy.tones.moreFor("angry", "I'm") }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.tones.notThis, hidden: true }));
     await screen.findByText(copy.tones.none);
     expect(api.toneAction).toHaveBeenCalledWith("b1", "dismiss", { chapter: 0, b: 1, at: 1, tag: "angry" });
+  });
+
+  it("every row has at most three controls, a suggestion's ▶ labelled", async () => {
+    await open(fake([tag({}), tag({ b: 4, at: 0, tag: "whisper", state: "used", by: "", word: "Hush", after: "Hush!" })]), 2);
+    for (const r of [row("angry", "I'm"), row("whisper", "Hush")]) {
+      expect(r.querySelectorAll("button, input, select, a[href]").length, r.outerHTML).toBeLessThanOrEqual(3);
+    }
+    expect(within(row("angry", "I'm")).getByText(copy.tones.withTag)).toBeTruthy(); // words beside ▶ from 640 px
+  });
+
+  it("a failed model run says so plainly, never the raw error", async () => {
+    const api = fake([]);
+    api.tonesModelState.mockResolvedValue({ state: "error", message: "KeyError: 'ANTHROPIC_API_KEY'", stats: {} });
+    await open(api, 0);
+    fireEvent.click(await screen.findByRole("button", { name: "Suggest with Claude Sonnet 5.5" }));
+    expect(await screen.findByText(copy.tones.failed)).toBeTruthy();
+    expect(screen.queryByText(/KeyError/)).toBeNull();
+  });
+
+  it("a model id that is no name reads as the book's model", () => {
+    expect(copy.tones.modelLineFree("gemma4:31b-it-qat")).toBe("The book's model reads this chapter's lines of speech on this computer. Free.");
   });
 
   it("asks for suggestions for the chapter", async () => {
@@ -92,7 +114,8 @@ describe("Tones", () => {
     const r = row("angry", "I'm");
     fireEvent.click(within(r).getByRole("button", { name: copy.tones.hearWith("angry") }));
     await waitFor(() => expect(api.clip).toHaveBeenCalledTimes(1));
-    fireEvent.click(within(r).getByRole("button", { name: copy.tones.hearWithout }));
+    fireEvent.click(within(r).getByRole("button", { name: copy.tones.moreFor("angry", "I'm") }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.tones.hearWithout, hidden: true }));
     await waitFor(() => expect(api.clip).toHaveBeenCalledTimes(2));
     const sent = api.clip.mock.calls.map((c) => (c as unknown as [{ tone: { with: boolean } }])[0].tone);
     expect(sent).toEqual([{ chapter: 0, b: 1, at: 1, tag: "angry", with: true }, { chapter: 0, b: 1, at: 1, tag: "angry", with: false }]);
@@ -113,7 +136,7 @@ describe("Tones", () => {
     it("the book's owner sees Suggest with the model and its price", async () => {
       await open(fake([]), 0);
       expect(await screen.findByRole("button", { name: "Suggest with Claude Sonnet 5.5" })).toBeTruthy();
-      expect(screen.getByText(/About 1¢ for this chapter, within the markup spending cap \(\$0\.42 left\)\./)).toBeTruthy();
+      expect(screen.getByText(/About 1¢ for this chapter, from your allowance \(\$0\.42 left\)\./)).toBeTruthy();
     });
 
     it("someone else's book has no model button", async () => {

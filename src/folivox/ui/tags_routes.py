@@ -28,6 +28,7 @@ OVER_CAP = ("This chapter would cost about {usd}, and the markup spending cap ha
             "works, free, on this computer.")
 NO_PRICE = "The price of this language model isn't known, so it can't be paid for from your allowance."
 NO_SPEECH = "This chapter has no lines of speech for the model to read."
+NO_MODEL = "The book's model can't be asked right now. Suggest tags still works, free, on this computer."
 BUSY = "The language model is already working on this book."
 NOT_FREE = "This reader only takes the tags in its list."
 MAX_LINES = 8  # sentences Add a tag lists for a search
@@ -282,10 +283,11 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
             provider = config.provider("llm") or LLMS.default
             label = mc.model_label(mc.default_model(provider)) or provider
             llm, provider, model, label, price = model_of()
-        except ml.LLMError as e:
-            why = str(e)
         except Exception as e:  # noqa: BLE001 — a missing key, an unknown provider, a bad price in config.toml
-            why = str(e)
+            from folivox import diag
+
+            diag.event("the book's markup model can't be asked", level=30, error=str(e))
+            why = NO_MODEL  # plain words: the error itself is in the log (review M7)
         usd = ts.model_estimate(chapters, state.book(bid)["book"].lang, price, {n})
         left = state.ledger.left(person)
         if why is None and usd is not None and usd == 0 and not (price and price.free):

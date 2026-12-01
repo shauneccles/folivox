@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { ApiFailure, useApi } from "../api/client";
+import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { Entry, Place, Places, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
@@ -19,7 +19,10 @@ const TICK = (
 
 /** What the studio found at a place, in a listen note's words. */
 function noteOf(p: Place): string {
-  if (p.kind === "name") return p.say ? copy.listen.name(p.word, p.say) : copy.listen.nameAsWritten(p.word);
+  if (p.kind === "name") {
+    if (p.stored === undefined) return p.say ? copy.listen.name(p.word, p.say) : copy.listen.nameAsWritten(p.word); // an older server
+    return p.stored_plain ? copy.listen.name(p.word, p.stored_plain) : p.stored ? copy.listen.nameSet(p.word) : copy.listen.nameAsWritten(p.word);
+  }
   return p.heard && p.book_word ? copy.listen.word(p.heard, p.book_word, p.tries) : copy.listen.wordUnsure(p.tries);
 }
 
@@ -29,26 +32,34 @@ export type ListenEntry = Pick<Entry, "id" | "label" | "book_id" | "plan">;
 /** One place: where it is, its sentence with the word marked, the note, ▶ the part, the fix and Sounds right. */
 function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, announce, pollMs }: {
   entry: ListenEntry; place: Place; details: string | null; where: (el: HTMLParagraphElement | null) => void;
-  onRight: () => void; onRetake: () => Promise<void>; onSaved: (saved: WordSaved) => void; announce: (text: string) => void;
-  pollMs: number;
+  onRight: () => void; onRetake: (confirm: boolean) => Promise<boolean>; onSaved: (saved: WordSaved) => void;
+  announce: (text: string) => void; pollMs: number;
 }) {
   const api = useApi();
   const part = usePart(`listen:${entry.id}:${place.key}`, api.listenAudio(entry.id, place.key));
-  const [again, setAgain] = useState<"idle" | "asking" | "queued">("idle");
+  const [again, setAgain] = useState<"idle" | "asking" | "queued" | "after">("idle");
+  /** A paid reader's price (null: it can't be known), asked before the part is made again (review I1). */
+  const [ask, setAsk] = useState<{ usd: number | null; reader: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  async function retake() {
+  async function retake(confirm = false) {
     setAgain("asking");
     setError(null);
     try {
-      await onRetake();
-      setAgain("queued");
+      const waits = await onRetake(confirm);
+      setAsk(null);
+      setAgain(waits ? "after" : "queued");
     } catch (e) {
       setAgain("idle");
-      setError(e instanceof ApiFailure && e.said ? e.message : copy.somethingWentWrong);
+      if (e instanceof Blocked && e.problems.some((p) => p.code === "confirm_cost")) {
+        setAsk({ usd: typeof e.detail.usd === "number" ? e.detail.usd : null, reader: String(e.detail.reader ?? "") });
+        return;
+      }
+      setError(e instanceof Blocked ? e.problems.map((p) => p.message).join(" ")
+        : e instanceof ApiFailure && e.said ? e.message : copy.somethingWentWrong);
     }
   }
   const againButton = (
-    <button type="button" className={button.secondarySmall} disabled={again !== "idle"} onClick={() => void retake()}>{copy.listen.again}</button>
+    <button type="button" className={button.secondarySmall} disabled={again !== "idle" || ask !== null} onClick={() => void retake()}>{copy.listen.again}</button>
   );
   return (
     <section role="group" aria-label={copy.listen.group(place.chapter, place.word)} className="grid gap-3">
@@ -68,12 +79,24 @@ function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, a
       )}
       {place.kind === "name" && !place.gone && entry.plan ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <SayBox bookId={entry.book_id} word={place.word} say={place.say} from={null} engine={entry.plan.engine} voice={entry.plan.voice}
+          <SayBox bookId={entry.book_id} word={place.word} say={place.stored ?? ""} from={place.from ?? null}
+            engine={entry.plan.engine} voice={entry.plan.voice}
             pollMs={pollMs} onSaved={onSaved} announce={announce} label={copy.listen.sayAnother}
             note={place.parts ? copy.listen.parts(place.word, place.parts) : undefined} />
         </div>
       ) : null}
-      {again === "queued" ? <p role="status" className="m-0 text-sm text-muted-foreground">{copy.listen.againQueued}</p> : null}
+      {again === "queued" || again === "after" ? (
+        <p role="status" className="m-0 text-sm text-muted-foreground">{again === "after" ? copy.listen.againAfter : copy.listen.againQueued}</p>
+      ) : null}
+      {ask ? (
+        <div className="grid gap-2 rounded-xl border border-border p-3 text-sm">
+          <p className="m-0">{ask.usd ? copy.listen.againPaid(ask.usd, ask.reader) : copy.listen.againPaidUnknown(ask.reader)}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={button.primarySmall} disabled={again !== "idle"} onClick={() => void retake(true)}>{copy.listen.againConfirm(ask.usd)}</button>
+            <button type="button" className={button.quiet} onClick={() => setAsk(null)}>{copy.listen.notNow}</button>
+          </div>
+        </div>
+      ) : null}
       {error ? <p role="alert" className="m-0 text-sm text-destructive">{error}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {place.kind === "word" || place.gone ? againButton : null}
@@ -199,7 +222,11 @@ export function ListenSheet({ entry, word, open, onOpenChange, footer, onSaved, 
             ) : current ? (
               <PlaceView key={current.p.key + current.p.word} entry={entry} place={current.p} details={current.d}
                 where={(el) => { where.current = el; }} onRight={() => void right(current.p)}
-                onRetake={async () => { await api.retake(entry.id, [current.p.key]); announce(copy.words.making); }}
+                onRetake={async (confirm) => {
+                  const out = confirm ? await api.retake(entry.id, [current.p.key], true) : await api.retake(entry.id, [current.p.key]);
+                  announce(out.after_remake ? copy.listen.againAfter : copy.words.making);
+                  return !!out.after_remake;
+                }}
                 onSaved={(s) => onSaved?.(s)} announce={announce} pollMs={pollMs} />
             ) : (
               <div className="grid justify-items-center gap-1.5 py-4 text-center">

@@ -1137,7 +1137,7 @@ describe("Studio", () => {
     await screen.findByRole("button", { name: copy.words.hear("Name0") });
   };
 
-  it("a flagged word row has at most 4 controls, others 3", async () => {
+  it("every Words to check row has at most 3 controls, a flagged one too", async () => {
     const flagged = { word: "Telemachus", count: 14, say: "", from: null, heard: false,
       listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "Alice" }] };
     const words = (async () => ({ words: [flagged, ...wordItems(3)], more: 0, lang: "en", clip_usd: 0 })) as Api["words"];
@@ -1148,7 +1148,7 @@ describe("Studio", () => {
     const count = (li: Element) => li.querySelectorAll("button, input, textarea").length;
     const mark = items.find((li) => (li as HTMLElement).dataset.word === "Telemachus")!;
     expect(within(mark as HTMLElement).getByRole("button", { name: copy.listen.pillLabel("Telemachus", 1) })).toBeTruthy();
-    expect(count(mark), mark.outerHTML).toBeLessThanOrEqual(4);
+    expect(count(mark), mark.outerHTML).toBeLessThanOrEqual(3);
     for (const li of items.filter((li) => li !== mark)) expect(count(li), li.outerHTML).toBeLessThanOrEqual(3);
   });
 

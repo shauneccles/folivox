@@ -267,6 +267,8 @@ export interface Entry {
   /** What a re-make makes again: the word and its new way ("" for Make this part again), and how many parts; or the
    *  voice whose better recording the whole book is made again with (clip quality, Q8). */
   remake?: { word: string; say: string; parts: number } | { voice: string } | null;
+  /** The last re-make or part made again that failed or was stopped, until one ends well (the book is as it was). */
+  last_remake?: { state: "error" | "cancelled"; word: string; voice?: string | null; keys: string[]; at: number } | null;
 }
 
 /** A part of a finished render to listen to: a name the name check heard otherwise, or a word the word check found
@@ -287,6 +289,11 @@ export interface Place {
   gone: boolean;
   /** How many parts of the book read the word. */
   parts?: number;
+  /** A name: what is saved for it as written (phonemes kept), its respelling to show (null: none), and the list it
+   *  is saved in (null: not saved). The sheet's box starts from these and saves back to that list. */
+  stored?: string;
+  stored_plain?: string | null;
+  from?: "yours" | "book" | null;
 }
 
 export interface Places {
@@ -305,12 +312,16 @@ export interface Remake {
   /** The book the respelling was saved on, and the list it went to: Put back the old way saves there. */
   book_id: string;
   scope: "yours" | "book";
-  books: { title: string; parts: number; entry_id: string }[];
+  books: { title: string; parts: number; entry_id: string; book_id?: string }[];
   /** When the settle ends (seconds since the epoch), and how long it is. */
   due: number;
   settle: number;
-  /** A paid reader's price, asked before it starts; null on a free one. */
+  /** A paid reader's price, asked before it starts; null on a free one, or a paid one whose price can't be known. */
   usd: number | null;
+  /** On a paid reader: it asks first, with its price or "can't be known". */
+  paid?: boolean;
+  /** Seconds of the settle left when the list was read (the browser's clock may differ from the server's). */
+  left?: number;
   reader: string;
   done: number;
   total: number;

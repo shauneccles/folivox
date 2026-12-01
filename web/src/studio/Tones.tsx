@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { Me, TagVocabulary, ToneList, ToneModel, ToneTag } from "../api/types";
 import { copy, price } from "../copy";
@@ -7,7 +8,7 @@ import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
 import { shortReader } from "../shell/readers";
 import { AddTag } from "./AddTag";
-import { ClipButton } from "./WordRow";
+import { ClipAudio, ClipButton } from "./WordRow";
 import { useClip } from "./useClip";
 
 /** The readers that take any words as a tag (tts/tags.py FISH_FREE): no note about what they act on. */
@@ -38,7 +39,7 @@ function suggestedBy(item: ToneTag, modelLabel: string | null): string {
   return copy.tones.suggestedBy(item.why);
 }
 
-/** What one model run over the chapter costs, in words. */
+/** What one model run over the chapter costs, in words (the server's `why` is one of its plain sentences). */
 function modelLine(m: ToneModel): string {
   if (m.why) return m.why;
   if (m.usd === null) return copy.tones.modelLineUnpriced(m.label);
@@ -77,16 +78,30 @@ function ToneRow({ item, bookId, engine, voice, reader, pollMs, modelLabel, onAc
       {suggested ? <p className="m-0 mt-1 text-xs text-muted-foreground">{suggestedBy(item, modelLabel)}</p> : null}
       {!item.used_here ? <p className="m-0 mt-1 text-xs text-muted-foreground">{copy.tones.notUsed(reader)}</p> : null}
       {item.used_here && item.own_sound ? <p className="m-0 mt-1 text-xs text-muted-foreground">{copy.tones.ownSound(reader, item.own_sound)}</p> : null}
+      {/* at most three controls a row (owner ruling, 2026-12-02): a suggestion's "without" and Not this one are in More */}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <ClipButton clip={withTag} label={copy.tones.hearWith(item.tag)} stopLabel={copy.tones.stop} onStart={() => withTag.start(null)} />
-        <ClipButton clip={without} label={copy.tones.hearWithout} stopLabel={copy.tones.stop} onStart={() => without.start(null)} />
+        <span aria-hidden="true" className="hidden text-sm sm:inline">{copy.tones.withTag}</span>
         {suggested ? (
           <>
             <button type="button" className={button.primarySmall} onClick={() => onAction(item, "accept")}>{copy.tones.use}</button>
-            <button type="button" className={button.quiet} onClick={() => onAction(item, "dismiss")}>{copy.tones.notThis}</button>
+            <Menu>
+              <MenuTrigger className={button.quiet} aria-label={copy.tones.moreFor(item.tag, item.word)}>{copy.make.moreText}</MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem value="without" onSelect={() => (without.phase === "playing" ? without.stop() : without.start(null))}>
+                  {without.phase === "playing" ? copy.tones.stop : copy.tones.hearWithout}
+                </MenuItem>
+                <MenuItem value="dismiss" onSelect={() => onAction(item, "dismiss")}>{copy.tones.notThis}</MenuItem>
+              </MenuContent>
+            </Menu>
+            <ClipAudio clip={without} />
           </>
         ) : (
-          <button type="button" className={button.quiet} onClick={() => onAction(item, "remove")}>{copy.tones.remove}</button>
+          <>
+            <ClipButton clip={without} label={copy.tones.hearWithout} stopLabel={copy.tones.stop} onStart={() => without.start(null)} />
+            <span aria-hidden="true" className="hidden text-sm sm:inline">{copy.tones.withoutTag}</span>
+            <button type="button" className={button.quiet} onClick={() => onAction(item, "remove")}>{copy.tones.remove}</button>
+          </>
         )}
       </div>
       {failure ? <p className="m-0 mt-1 text-sm text-destructive">{failure}</p> : null}
@@ -156,7 +171,7 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
         setAsking(false);
         if (s.state === "done") announce(copy.tones.suggested(s.stats?.suggested ?? 0));
         else if (s.state === "cancelled" && s.reason !== "cost_cap") announce(copy.tones.stopped);
-        else setModelNote(s.message || copy.tones.failed);
+        else setModelNote(s.state === "cancelled" ? copy.tones.capReached : copy.tones.failed); // never the raw error
         setReload((n) => n + 1);
         setModelReload((n) => n + 1);
       }, () => { /* asked again at the next tick */ });

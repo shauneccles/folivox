@@ -17,10 +17,13 @@ export class Unauthorized extends Error {
 /** The server refused to start the work (HTTP 422) and says every reason. */
 export class Blocked extends Error {
   readonly problems: Problem[];
-  constructor(problems: Problem[]) {
+  /** The rest of the refusal's body (a paid retake's `usd` and `reader`). */
+  readonly detail: Record<string, unknown>;
+  constructor(problems: Problem[], detail: Record<string, unknown> = {}) {
     super("blocked");
     this.name = "Blocked";
     this.problems = problems;
+    this.detail = detail;
   }
 }
 
@@ -111,8 +114,9 @@ export interface Api {
   listenAudio(entryId: string, key: string): string;
   /** The person says the place sounds right: it is not asked about again. */
   soundsRight(entryId: string, key: string, word: string): Promise<void>;
-  /** Makes those parts again with new seeds; answers the queued re-make. */
-  retake(entryId: string, keys: string[]): Promise<Entry>;
+  /** Makes those parts again with new seeds; answers the queued re-make (or, `after_remake`, the book's entry: it
+   *  waits for the book's running re-make). A paid reader refuses (Blocked, `confirm_cost`) until `confirm`. */
+  retake(entryId: string, keys: string[], confirm?: boolean): Promise<Entry & { after_remake?: boolean }>;
   /** The person's automatic re-makes. */
   remakes(): Promise<Remake[]>;
   remakeAction(remakeId: string, action: "undo" | "cancel" | "confirm"): Promise<void>;
@@ -186,7 +190,7 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
       /* not JSON: the status says enough */
     }
     if (res.status === 401) throw new Unauthorized();
-    if (res.status === 422 && Array.isArray(body.problems)) throw new Blocked(body.problems);
+    if (res.status === 422 && Array.isArray(body.problems)) throw new Blocked(body.problems, body as Record<string, unknown>);
     if (typeof body.error === "string") throw new ApiFailure(body.error, res.status);
     throw new ApiFailure(copy.somethingWentWrong, res.status, false); // no words from the server: a proxy's page, a crash
   }
@@ -259,7 +263,7 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     soundsRight: async (eid, key, word) => {
       await call(`/jobs/${id(eid)}/listen/${id(key)}`, send("POST", { word }));
     },
-    retake: (eid, keys) => call(`/jobs/${id(eid)}/retake`, send("POST", { keys })),
+    retake: (eid, keys, confirm) => call(`/jobs/${id(eid)}/retake`, send("POST", confirm ? { keys, confirm_cost: true } : { keys })),
     remakes: async () => (await call<{ remakes: Remake[] }>("/remakes")).remakes,
     remakeAction: async (rid, action) => {
       await call(`/remakes/${id(rid)}/${action}`, send("POST"));

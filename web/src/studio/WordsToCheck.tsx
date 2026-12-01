@@ -4,7 +4,7 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { Input } from "@ui-sdk/react/input";
 import { ApiFailure, useApi } from "../api/client";
-import type { ImportResult, Me, WordItem, WordList, WordSaved } from "../api/types";
+import type { ImportResult, Me, Remake, WordItem, WordList, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
@@ -15,6 +15,8 @@ import { WordRow } from "./WordRow";
 import { useRemakes } from "./useRemakes";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** A re-make shows on this book's rows only when it re-makes this book (review I9). */
+const touches = (r: Remake, bookId: string) => r.books.some((b) => (b.book_id ?? r.book_id) === bookId);
 
 /**
  * The names the reader might say wrong, each with a play button as written and a box to spell it as it sounds. Closed
@@ -130,7 +132,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
             <WordRow key={`${bookId}:${w.word}`} item={w} bookId={bookId} engine={engine} voice={voice} pollMs={pollMs}
               onSaved={saved} announce={announce} whose={whose?.name}
               onListen={(entry, title) => setListening({ entry, title, word: w.word })}
-              remake={remakes.items.filter((r) => same(r.word, w.word)).at(-1) ?? null} />
+              remake={remakes.items.filter((r) => same(r.word, w.word) && touches(r, bookId)).at(-1) ?? null} />
           ))}
         </ul>
         {list && list.more > 0 ? (
