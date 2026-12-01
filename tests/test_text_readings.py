@@ -80,6 +80,28 @@ def test_hint_rhymes_the_loud_syllable():
     assert R.hint(R.from_arpabet("ZH OY1 R K"), run=run) == ""
 
 
+def test_hints_come_back_once_espeak_ng_is_there():
+    from folivox.qa.phonemes import Unavailable
+
+    up = {"now": False}
+
+    def studio(word):  # one studio: espeak-ng is installed between two calls
+        if not up["now"]:
+            raise Unavailable("espeak-ng is not installed")
+        return WORDS[word]
+    R._rhymes.cache_clear()
+    heph = R.from_arpabet("HH IH0 F IY1 S T AH0 S")
+    assert R.hint(heph, run=studio) == ""
+    up["now"] = True
+    assert "see" in R.hint(heph, run=studio)
+
+
+def test_letters_outside_english_are_folded_not_dropped():
+    assert len(R.spelling_reading("Zoë").syls) == 2
+    assert R.to_arpabet(R.spelling_reading("Ægir")).split()[0] == "IY1"  # æ read as ae, not dropped
+    assert R.to_arpabet(R.spelling_reading("Ōðinn")).split()[:2] == ["OW1", "TH"]
+
+
 def test_bad_arpabet_is_refused():
     with pytest.raises(ValueError):
         R.from_arpabet("HH XX")

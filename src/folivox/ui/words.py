@@ -95,11 +95,14 @@ def check_word(word: str) -> str:
 def check_say(word: str, say: str, phonemes: str | None = None) -> str:
     """The value to write for `say` (a respelling, or a value as the file has it), with `phonemes` (ARPAbet, from
     a pick by ear) kept hidden in front: `/phonemes/ | say`. Raises WordError."""
-    if "#" in say or "\n" in say or "\r" in say or any(c in (phonemes or "") for c in "#/|\n\r"):
+    if "#" in say or "\n" in say or "\r" in say or any(c in (phonemes or "") for c in "#/|\n\r") \
+            or "<|" in say or "|>" in say:  # a reader's own control tags are never typed
         raise WordError(SAY_BAD)
-    if len(say) > SAY_LIMIT:
+    stored, shown = _parts(say) if phonemes is None else (phonemes, say)
+    # a value as the file holds it (`/phonemes/ | respelling`): each part has its own limit
+    if len(shown or "") > SAY_LIMIT or (stored is None and len(say) > SAY_LIMIT):
         raise WordError(SAY_TOO_LONG)
-    if phonemes is not None and len(phonemes) > SOUNDS_LIMIT:
+    if stored is not None and len(stored) > SOUNDS_LIMIT:
         raise WordError(SOUNDS_TOO_LONG)
     value = f"/{phonemes.strip()}/ | {say}" if phonemes is not None else say
     try:

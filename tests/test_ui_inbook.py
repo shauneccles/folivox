@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("starlette")
 pytest.importorskip("multipart")
-from test_ui_v2_jobs import studio  # noqa: E402, F401
+from test_ui_v2_jobs import OWNER, studio  # noqa: E402, F401
 from test_ui_words import lecture  # noqa: E402
 
 from folivox.qa.phonemes import Unavailable  # noqa: E402
@@ -82,6 +82,24 @@ def test_fine_tune_chips_move_the_stress(inbook):
     assert bad.status_code == 400
 
 
+def test_a_reading_too_long_to_save_is_refused_before_anything_is_said(inbook):
+    ann, _ = inbook.guest()
+    bid = inbook.book(ann, text=lecture(FORGE))
+    huge = " ".join(["T AE1"] * 300)
+    assert ann.post(base(bid) + "/more", json={"pick": huge, "heard": []}).status_code == 400
+    assert ann.post(base(bid) + "/more", json={"pick": None, "heard": [huge]}).status_code == 400
+    assert ann.post(base(bid) + "/chips", json={"phonemes": huge}).status_code == 400
+    assert ann.post(base(bid) + "/build", json={"phonemes": huge, "stress": 0}).status_code == 400
+
+
+def test_a_word_too_long_to_pick_by_ear_is_refused_before_any_choice(inbook, monkeypatch):
+    monkeypatch.setattr(inbook_routes, "RUN", lambda word: " ".join(["t", "ˈæ"] * 40))
+    ann, _ = inbook.guest()
+    bid = inbook.book(ann, text=lecture(FORGE))
+    got = ann.get(base(bid, "Tatatatatatatatatatatatatatatatatatatatatatatatatatatatatata") + "/choices")
+    assert got.status_code == 409 and got.json()["error"] == inbook_routes.TOO_LONG
+
+
 def test_choosing_by_ear_is_for_one_english_word(inbook):
     ann, _ = inbook.guest()
     ru = inbook.book(ann, text=RUSSIAN)
@@ -99,5 +117,9 @@ def test_without_espeak_ng_the_choices_say_what_is_missing(inbook, monkeypatch):
     ann, _ = inbook.guest()
     bid = inbook.book(ann, text=lecture(FORGE))
     got = ann.get(base(bid) + "/choices")
-    assert got.status_code == 503 and got.json()["error"] == inbook_routes.NO_ESPEAK
+    assert got.status_code == 503 and got.json()["error"] == inbook_routes.NOT_SET_UP  # a guest isn't told a program
+    assert "espeak" not in inbook_routes.NOT_SET_UP
     assert ann.get(base(bid) + "/uses").status_code == 200  # the sentences still play
+    own = inbook.book(inbook.owner, OWNER)
+    got = inbook.owner.get(base(own) + "/choices", headers=OWNER)
+    assert got.status_code == 503 and got.json()["error"] == inbook_routes.NO_ESPEAK  # the owner, who can install it

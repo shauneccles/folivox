@@ -38,6 +38,13 @@ def test_long_sentence_cut_to_its_clauses():
     assert len(use.text) < 260 and "Telemachus" in use.text and len(long) > 260
 
 
+def test_a_long_sentence_with_no_comma_is_cut_at_a_space():
+    words_ = ["and the old men walked down to the shore"] * 12
+    long = "When the morning came " + " ".join(words_) + " and Telemachus rose from his seat " + " ".join(words_) + "."
+    (use,), _ = U.uses(_book([long]), "Telemachus")
+    assert len(long) > 2 * U.LONG and len(use.text) <= U.LONG + 40 and "Telemachus" in use.text
+
+
 def test_picks_prefer_variety_and_stay_in_book_order():
     line = "In the hall of the palace, where the suitors feasted day after day, {} sat quietly beside the fire."
     book = _book([line.format("Penelope"), line.format("Penelope")], [line.format("Penelope")],

@@ -97,6 +97,11 @@ def test_plan_chapter_uses_the_lexicon_for_the_model_and_qc(tmp_path):
     assert online.text == "Quothe walked on."
 
 
+def test_as_written_drops_a_wildcard_for_the_same_word_too(tmp_path):
+    lex = lexicon(tmp_path, "Tolkien* = Tolkeen\n")
+    assert lex.with_entry("Tolkien", None).apply("Tolkien wrote.") == "Tolkien wrote."
+
+
 FISH = "<|phoneme_start|>{}<|phoneme_end|>"
 
 

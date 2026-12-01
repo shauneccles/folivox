@@ -260,6 +260,23 @@ def _units(w: str, letters: dict[str, str]) -> list[tuple[str, str]]:
     return units
 
 
+_FOLD = {"æ": "ae", "Æ": "Ae", "œ": "oe", "Œ": "Oe", "ð": "th", "Ð": "Th", "þ": "th", "Þ": "Th", "ø": "o", "Ø": "O",
+         "ß": "ss", "ł": "l", "Ł": "L", "đ": "d", "ı": "i"}
+
+
+def _fold(word: str) -> str:
+    """Letters outside English as an English reader takes them: accents off (Zoë → Zoe), æ → ae, ð and þ → th."""
+    import unicodedata
+
+    out = []
+    for c in "".join(_FOLD.get(c, c) for c in word):
+        parts = unicodedata.normalize("NFKD", c)
+        if "\u0308" in parts:  # a diaeresis: the vowel is said on its own (Zo-ë), never as a pair with the one before
+            out.append("-")
+        out += [p for p in parts if not unicodedata.combining(p)]
+    return "".join(out)
+
+
 def spelling_alternatives(word: str) -> list[dict[str, str]]:
     """The other ways an English reader could say the word's letters ([{"ch": "HH"}, {"ch": "CH"}]), for
     ``spelling_reading(word, letters=...)``; the first letter group that has any."""
@@ -281,7 +298,7 @@ def spelling_reading(word: str, stress: int | None = None, letters: dict[str, st
     ``letters`` reads a letter group another way ({"ch": "HH"})."""
     import re
 
-    w = re.sub(r"['’]s$", "", word.lower().strip("'’*"))
+    w = re.sub(r"['’]s$", "", _fold(word).lower().strip("'’*"))
     units = _units(w, letters or {})
     vowels = [k for k, (_, t) in enumerate(units) if t != "c"]
     if not vowels:
@@ -329,8 +346,13 @@ def spelling_reading(word: str, stress: int | None = None, letters: dict[str, st
 
 # ---------------------------------------------------------------- rhymes and syllable chips
 
-@functools.lru_cache(maxsize=8)
+_RHYMES: dict = {}
+
+
 def _rhymes(run: Callable[[str], str] | None) -> dict[tuple, str]:
+    """The rhyme table, kept once it holds something: a studio without espeak-ng yet gets hints once it is there."""
+    if run in _RHYMES:
+        return _RHYMES[run]
     from folivox.qa.phonemes import Unavailable
 
     out: dict[tuple, str] = {}
@@ -341,7 +363,12 @@ def _rhymes(run: Callable[[str], str] | None) -> dict[tuple, str]:
             continue
         out.setdefault((last.nucleus, last.coda, last.onset), w)
         out.setdefault((last.nucleus, last.coda), w)
+    if out:
+        _RHYMES[run] = out
     return out
+
+
+_rhymes.cache_clear = _RHYMES.clear  # type: ignore[attr-defined]
 
 
 def hint(r: Reading, run: Callable[[str], str] | None = None) -> str:

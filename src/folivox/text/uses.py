@@ -61,6 +61,12 @@ def _block_uses(text: str, chapter: int, block: int, pat: re.Pattern, lang: str)
             s0 = max(a, *(text.rfind(c, a, m.start()) + 1 for c in ",;"))
             cuts = [i for i in (text.find(c, m.end(), e) for c in ",;") if i >= 0]
             s1 = min(cuts) + 1 if cuts else e
+            # no comma near enough: cut at a space, about LONG / 2 each side of the word
+            if m.start() - s0 > LONG // 2:
+                s0 = max(s0, text.find(" ", m.start() - LONG // 2, m.start()) + 1)
+            if s1 - m.end() > LONG // 2:
+                s1 = min(s1, text.rfind(" ", m.end(), m.end() + LONG // 2) if " " in text[m.end():m.end() + LONG // 2]
+                         else s1)
             while s0 < m.start() and text[s0].isspace():
                 s0 += 1
         lead = ""

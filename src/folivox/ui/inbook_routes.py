@@ -17,10 +17,14 @@ from folivox.text import candidates, readings
 from folivox.text.uses import uses
 from folivox.ui import words
 from folivox.ui.ownership import require
+from folivox.ui.people import OWNER_ID
+from folivox.ui.sessions import person_of
 
 ENGLISH_ONLY = "Choosing by ear works for English words for now."
 ONE_WORD = "Choosing by ear works for one word at a time."
-NO_ESPEAK = "This needs espeak-ng on the studio's computer."
+NO_ESPEAK = "This needs espeak-ng on the studio's computer."  # the owner's words; a guest gets NOT_SET_UP
+NOT_SET_UP = "Choosing by ear isn't set up on this studio yet."
+TOO_LONG = "That word is too long to pick by ear."
 RUN: Callable[[str], str] | None = None  # espeak-ng's output for a word; None runs the program (tests record it)
 HEARD_LIMIT = 200
 
@@ -54,6 +58,8 @@ def routes(ApiError, state) -> list[Route]:
             return readings.espeak_reading(word, "en", run=RUN)
         if not isinstance(value, str):
             raise ApiError("phonemes must be text", 400)
+        if len(value) > words.SOUNDS_LIMIT:  # what a save would refuse, and the cost of a round grows with it
+            raise ApiError(TOO_LONG, 400)
         try:
             return readings.from_arpabet(value)
         except ValueError as e:
@@ -65,11 +71,11 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError("Expected an object", 400)
         return body
 
-    async def run(fn):
+    async def run(request: Request, fn):
         try:
             return await asyncio.to_thread(fn)
         except Unavailable:
-            raise ApiError(NO_ESPEAK, 503) from None
+            raise ApiError(NO_ESPEAK if person_of(request).id == OWNER_ID else NOT_SET_UP, 503) from None
 
     async def get_uses(request: Request):
         word, book = word_of(request)
@@ -81,9 +87,12 @@ def routes(ApiError, state) -> list[Route]:
         word = english(request)
 
         def offered():
-            readings.espeak_reading(word, "en", run=RUN)  # espeak-ng is needed: its reading, and the rhymes
+            written = readings.espeak_reading(word, "en", run=RUN)  # espeak-ng is needed: its reading, the rhymes
+            if len(readings.to_arpabet(written)) > words.SOUNDS_LIMIT \
+                    or len(readings.respell(written)) > words.SAY_LIMIT:
+                raise ApiError(TOO_LONG, 409)  # before any clip: a pick by ear of it couldn't be saved
             return [_choice(r) for r in candidates.first_round(word, "en", run=RUN)]
-        return JSONResponse({"choices": await run(offered)})
+        return JSONResponse({"choices": await run(request, offered)})
 
     async def post_more(request: Request):
         word = english(request)
@@ -96,12 +105,12 @@ def routes(ApiError, state) -> list[Route]:
             pick = reading(body.get("pick"), word)
             keys = {reading(h, word).key() for h in heard}
             return [_choice(r) for r in candidates.more_like(pick, keys, word=word, run=RUN)]
-        return JSONResponse({"choices": await run(offered)})
+        return JSONResponse({"choices": await run(request, offered)})
 
     async def post_chips(request: Request):
         word = english(request)
         body = await body_of(request)
-        return JSONResponse(await run(lambda: readings.chips(reading(body.get("phonemes"), word), RUN)))
+        return JSONResponse(await run(request, lambda: readings.chips(reading(body.get("phonemes"), word), RUN)))
 
     async def post_build(request: Request):
         word = english(request)
@@ -119,7 +128,7 @@ def routes(ApiError, state) -> list[Route]:
             except ValueError as e:
                 raise ApiError(str(e), 400) from None
             return readings.chips(r, RUN)
-        return JSONResponse(await run(built))
+        return JSONResponse(await run(request, built))
 
     at = "/api/v2/books/{book_id}/words/{word}"
     return [Route(f"{at}/uses", get_uses, methods=["GET"]),

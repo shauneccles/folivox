@@ -237,8 +237,8 @@ class Lexicon:
     def with_entry(self, word: str, say: str | None) -> Lexicon:
         """A copy without the entry for `word`, and with `say` in its place when given (a respelling or
         phonemes, as in the file; raises PronounceError when the file would refuse it)."""
-        key = word.lower()
-        kept = [e for e in self.entries if e.word.lower() != key]
+        key = word.lower().rstrip("*")
+        kept = [e for e in self.entries if e.word.lower().rstrip("*") != key]  # a wildcard for the same word goes too
         if say:
             kept.append(Lexicon._entry(word, say, 0))
         return Lexicon(sorted(kept, key=lambda e: -len(e.word)), list(self.warnings))

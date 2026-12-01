@@ -250,6 +250,11 @@ def engine_languages(name: str, engine=None) -> frozenset[str] | None:
     return frozenset(langs) or None
 
 
+# engines measured to follow Fish's <|phoneme_start|> tag (the 2026-12-01 spike, the 2026-12-02 check); Fish Drama 3
+# gets the respelling until a check shows it follows the tag
+PHONEME_TAG_ENGINES = frozenset({"fish-s2"})
+
+
 def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOptions:
     """How the text is cut and read for this engine. `engine` is None for a local reader. Emits nothing."""
     cloud = engine is not None and not engine.local
@@ -265,7 +270,7 @@ def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOp
     copts = ChunkOptions(max_chars=max_chars, min_chars=min(opts.chunk.min_chars, max_chars), stress=stress,
                          lang=opts.lang or book_lang or "ru", pauses=opts.chunk.pauses,
                          speak_headings=opts.chunk.speak_headings,
-                         local_engine=not cloud and not is_fish(opts.tts), phoneme_tags=is_fish(opts.tts),
+                         local_engine=not cloud and not is_fish(opts.tts), phoneme_tags=opts.tts in PHONEME_TAG_ENGINES,
                          mixed=opts.chunk.mixed,
                          join_paragraphs=(cloud and max_chars > 300) or (not cloud and opts.join_paragraphs),
                          speaks=engine_languages(opts.tts, engine))

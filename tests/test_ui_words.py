@@ -137,6 +137,27 @@ def test_a_word_picked_by_ear_shows_its_respelling_and_a_typed_edit_drops_the_so
     assert "tuned" not in row(ann, bid, "Zarathustra") and "phonemes" not in row(ann, bid, "Zarathustra")
 
 
+def test_a_long_name_picked_by_ear_round_trips_through_download_and_load(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = paste(ann, lecture(MYSTERY))
+    sounds = "N EH2 B Y AH0 K AH0 D N EH1 Z ER0 AH0 S T R AH0 T AH0 S"  # 7 syllables
+    say = "neb-yuh-kuhd-nez-er-uh-struh-tuhs"
+    r = ann.put(f"/api/v2/books/{bid}/words/Nebuchadnezzarastratus", json={"say": say, "phonemes": sounds, "scope": "book"})
+    assert r.status_code == 200, r.text
+    file = words.book_file(app.state.ui.data_dir, bid)
+    (got,) = [x for x in words.listed(file) if x.word == "Nebuchadnezzarastratus"]
+    assert got.say == f"/{sounds}/ | {say}" and len(got.say) > words.SAY_LIMIT
+    rows, refused = words.read_import(words.to_csv([got]).encode("utf-8"))
+    assert refused == [] and rows[0].say == got.say
+
+
+def test_a_respelling_cannot_carry_a_readers_control_tag():
+    for bad in ("x | <|phoneme_start|>K<|phoneme_end|>", "zar<|"):
+        with pytest.raises(words.WordError):
+            words.check_say("Zarathustra", bad)
+
+
 def test_a_save_by_ear_is_checked_like_a_typed_one(tmp_path):
     app, _ = make(tmp_path)
     ann, _ = guest_client(app, "Ann")

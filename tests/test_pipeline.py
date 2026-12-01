@@ -328,6 +328,9 @@ def test_fish_reads_phonemes_in_its_own_tag_not_cosyvoice_markup(tmp_path):
     assert finalize("Kvothe met Mirandel.", chunk_options(fish, None, "en"))[0] == (
         "<|phoneme_start|>K W OW1 TH<|phoneme_end|> met Mirandel.")
     assert finalize("Kvothe met Mirandel.", chunk_options(cosy, None, "en"))[0] == "[K][W][OW1][TH] met Mira'ndel."
+    # Fish Drama 3 isn't known to follow the tag: it gets the respelling
+    drama = _lexicon_opts(tmp_path, text, tts="fish-drama3")
+    assert finalize("Kvothe met Mirandel.", chunk_options(drama, None, "en"))[0] == "Quothe met Mirandel."
 
 
 def test_a_russian_respelling_on_fish_carries_no_stress_mark(tmp_path):
