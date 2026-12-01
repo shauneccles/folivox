@@ -40,7 +40,7 @@
  "s1.pron.forms": "Escribe cada forma de una palabra por separado (<code>Mirandel</code>, <code>Mirandels</code>): el acento puede cambiar de una forma a otra. Usa <code>*</code> solo en nombres cuya raíz no cambia.",
  "s1.pron.stress": "Transcripción: en minúsculas, con guiones entre las sílabas (<code>mir-an-del</code>) y sin marcas de acento. Compruébalo de oído: el modelo no siempre la sigue.",
  "s1.pron.phon": "Solo motor local: fonemas entre barras y, después, una grafía para los motores en línea (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Los motores en línea ignoran los acentos y los fonemas.",
- "s1.pron.ph": "# palabra = cómo leerla\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# palabra = cómo leerla\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Entradas: {n}",
  "s1.pron.note": "Se guarda automáticamente para este libro. Solo se vuelven a leer los fragmentos con palabras cambiadas.",
  "s1.pron.try": "Probar de oído",

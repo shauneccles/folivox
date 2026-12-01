@@ -24,6 +24,9 @@ from folivox.ui.sessions import person_of
 
 
 def _has(word: str):
+    """The word as the lexicon matches it: whole, or with any ending after a closing ``*`` (Tolkien* = Tolkien's)."""
+    if word.endswith("*") and len(word) > 1:
+        return re.compile(rf"(?<!\w){re.escape(word[:-1])}\w*", re.I)
     return re.compile(rf"(?<!\w){re.escape(word)}(?!\w)", re.I)
 
 
@@ -195,7 +198,13 @@ class Remakes:
                 return
             if r["state"] not in ("waiting", "running"):
                 raise LookupError(rid)
-            for eid in list(r["entries"]):
+            live = [eid for eid, e in r["entries"].items() if e["state"] in ("waiting", "running")]
+            if r["held"] and not live:  # only held books: they never start (review N2)
+                r["held"].clear()
+                r["state"], r["ended_at"] = "cancelled", self.clock()
+                return
+            r["held"].clear()  # a held book's start finds the re-make stopped and returns
+            for eid in live:
                 self.state.queue.cancel(eid)
 
     def confirm(self, pid: str | None, rid: str) -> None:
@@ -260,7 +269,8 @@ class Remakes:
         r["state"] = "waiting"
         try:
             for b in books:
-                if self.state.when_free(b["entry_id"], lambda b=b: self._queue_book(r, b, paid, queued)):
+                note = {"word": r["word"], "voice": None, "keys": list(b["keys"])}
+                if self.state.when_free(b["entry_id"], lambda b=b: self._queue_book(r, b, paid, queued), note):
                     continue
                 r["held"].add(b["entry_id"])
         except BaseException:
@@ -275,11 +285,16 @@ class Remakes:
 
     def _queue_book(self, r: dict, b: dict, paid: bool, queued: list | None = None) -> None:
         with self._lock:
+            held = b["entry_id"] in r["held"]
             r["held"].discard(b["entry_id"])
             original = self.state.queue.get(b["entry_id"])
             if r["state"] not in ("waiting", "running") or self._items.get(r["id"]) is not r or original is None \
-                    or original.state != "done":
-                return  # stopped, superseded or gone while it waited
+                    or original.state != "done" \
+                    or any(x["book"] == b["entry_id"] and x["state"] in ("waiting", "running")
+                           for x in r["entries"].values()):  # an older held start of a confirm rolled back (m5)
+                if held:
+                    self._settle(r)
+                return  # stopped, superseded, gone or queued already while it waited
             charged = paid and b["entry_id"] in r["charged"]
             usd = (r["costs"].get(b["entry_id"]) or 0.0) if charged else 0.0
             new = self.state.requeue(original, {"remake_of": original.id, "remake": {
@@ -305,6 +320,15 @@ class Remakes:
             ends = {x["state"] for x in r["entries"].values()}
             r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends else "done"
             r["ended_at"] = self.clock()
+
+    def _settle(self, r: dict) -> None:
+        """A re-make with nothing live and nothing held has ended."""
+        if r["state"] not in ("waiting", "running") or r["held"] \
+                or any(x["state"] in ("waiting", "running") for x in r["entries"].values()):
+            return
+        ends = {x["state"] for x in r["entries"].values()}
+        r["state"] = "error" if "error" in ends else "cancelled" if "cancelled" in ends else "done"
+        r["ended_at"] = self.clock()
 
     def _made(self, r: dict) -> int:
         """Parts of a re-make made so far, over its renders."""

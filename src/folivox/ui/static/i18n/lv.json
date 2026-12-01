@@ -40,7 +40,7 @@
  "s1.pron.forms": "Ievadiet katru vārda formu atsevišķi (<code>Mirandel</code>, <code>Mirandels</code>): uzsvars starp formām var mainīties. Izmantojiet <code>*</code> tikai vārdiem, kuru celms nemainās.",
  "s1.pron.stress": "Izrunas pieraksts: ar mazajiem burtiem, ar defisēm starp zilbēm (<code>mir-an-del</code>) un bez uzsvara zīmēm. Pārbaudiet ar ausi: modelis ne vienmēr tam seko.",
  "s1.pron.phon": "Tikai lokālajam dzinējam: fonēmas starp slīpsvītrām, pēc tam pārraksts tiešsaistes dzinējiem (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Tiešsaistes dzinēji ignorē uzsvara zīmes un fonēmas.",
- "s1.pron.ph": "# vārds = kā to lasīt\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# vārds = kā to lasīt\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Ieraksti: {n}",
  "s1.pron.note": "Tiek saglabāts automātiski šai grāmatai. Atkārtoti tiek nolasīti tikai fragmenti ar mainītiem vārdiem.",
  "s1.pron.try": "Pārbaudīt ar ausi",

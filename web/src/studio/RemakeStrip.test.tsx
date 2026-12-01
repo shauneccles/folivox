@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiProvider, type Api } from "../api/client";
+import { ApiProvider, Blocked, type Api } from "../api/client";
 import type { Entry, Remake } from "../api/types";
 import { copy } from "../copy";
 import { Audiobooks } from "./Audiobooks";
@@ -218,5 +218,40 @@ describe("RemakeStrip", () => {
     await screen.findByRole("dialog", { hidden: true });
     rerender(<ApiProvider api={api}><Audiobooks entries={[{ ...BOOK, listen: 0 }]} onEntry={() => {}} onRemoved={() => {}} onAgain={() => {}} paid={() => false} owner={false} /></ApiProvider>);
     expect(screen.getByRole("dialog", { hidden: true })).toBeTruthy();
+  });
+
+  it("Try again on a paid reader shows the price and asks first (re-review m1)", async () => {
+    const api = fake([[]]);
+    api.retake.mockRejectedValueOnce(new Blocked([{ code: "confirm_cost", message: "x", blocking: true, fix: null }], { usd: 0.04, reader: "ElevenLabs" }));
+    row(api, [{ ...BOOK, last_remake: { state: "error", word: "", voice: null, keys: ["k1"], at: 0 } }]);
+    const li = screen.getByRole("listitem");
+    fireEvent.click(within(li).getByRole("button", { name: copy.make.moreFor(BOOK.label) }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.remake.tryAgain, hidden: true }));
+    expect(await within(li).findByText(copy.listen.againPaid(0.04, "ElevenLabs"))).toBeTruthy();
+    expect(within(li).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(li).getByRole("button", { name: copy.make.moreFor(BOOK.label) }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.listen.againConfirm(0.04), hidden: true }));
+    await waitFor(() => expect(api.retake).toHaveBeenLastCalledWith("e1", ["k1"], true));
+  });
+
+  it("a part that waited and couldn't be paid for, or was dropped at a restart, says so", () => {
+    const api = fake([[]]);
+    const { unmount } = row(api, [{ ...BOOK, last_remake: { state: "unpaid", word: "", voice: null, keys: ["k1"], at: 0 } }]);
+    expect(screen.getByText(copy.listen.unpaidRetake)).toBeTruthy();
+    unmount();
+    row(api, [{ ...BOOK, last_remake: { state: "dropped", word: "", voice: null, keys: ["k1"], at: 0 } }]);
+    expect(screen.getByText(copy.listen.droppedRetake)).toBeTruthy();
+  });
+
+  it("a re-make held behind another shows on the book's row, Cancel re-making in More (re-review N2)", async () => {
+    const held = r({ state: "waiting", entries: [] });
+    remakeStore.add(held);
+    const api = fake([[held]]);
+    row(api, [BOOK]);
+    const li = screen.getByRole("listitem");
+    expect(li.textContent).toContain(plain(copy.remake.waiting("Telemachus", 14)));
+    fireEvent.click(within(li).getByRole("button", { name: copy.make.moreFor(BOOK.label) }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.remake.cancel, hidden: true }));
+    await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "cancel"));
   });
 });

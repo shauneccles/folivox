@@ -40,7 +40,7 @@
  "s1.pron.forms": "Unesite sami svaki oblik riječi (<code>Mirandel</code>, <code>Mirandels</code>): naglasak se može pomaknuti između oblika. Znak <code>*</code> koristite samo za imena kojima se osnova ne mijenja.",
  "s1.pron.stress": "Prijepis: malim slovima, s crticama između slogova (<code>mir-an-del</code>) i bez oznaka naglaska. Provjerite sluhom: model ga ne slijedi uvijek.",
  "s1.pron.phon": "Samo lokalni mehanizam: fonemi među kosim crtama, zatim zapis za online mehanizme (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Online mehanizmi zanemaruju oznake naglaska i fonema.",
- "s1.pron.ph": "# riječ = kako je čitati\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# riječ = kako je čitati\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Unosa: {n}",
  "s1.pron.note": "Automatski se sprema za ovu knjigu. Ponovno se čitaju samo fragmenti s promijenjenim riječima.",
  "s1.pron.try": "Probajte sluhom",

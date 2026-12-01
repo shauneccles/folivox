@@ -40,7 +40,7 @@
  "s1.pron.forms": "أدخل كل صيغة من صيغ الكلمة بنفسك (<code>Mirandel</code>، <code>Mirandels</code>): فقد ينتقل النبر بين الصيغ. استخدم <code>*</code> فقط للأسماء التي لا يتغير جذعها.",
  "s1.pron.stress": "التهجئة الصوتية: بأحرف صغيرة، مع شرطات بين المقاطع (<code>mir-an-del</code>)، ومن دون علامات نبر. تحقّق بأذنك: النموذج لا يتّبعها دائمًا.",
  "s1.pron.phon": "للمحرّك المحلي فقط: الفونيمات بين شرطتين مائلتين، ثم كتابة صوتية للمحرّكات عبر الإنترنت (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). المحرّكات عبر الإنترنت تتجاهل علامات النبر والفونيمات.",
- "s1.pron.ph": "# word = how to read it\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# word = how to read it\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "الإدخالات: {n}",
  "s1.pron.note": "تُحفظ تلقائيًا لهذا الكتاب. تُعاد قراءة المقاطع التي تغيّرت كلماتها فقط.",
  "s1.pron.try": "جرّبها بالأذن",

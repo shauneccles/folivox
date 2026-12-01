@@ -40,7 +40,7 @@
  "s1.pron.forms": "Skriv in varje form av ett ord själv (<code>Mirandel</code>, <code>Mirandels</code>): betoningen kan flytta sig mellan formerna. Använd <code>*</code> bara för namn vars stam inte ändras.",
  "s1.pron.stress": "Ljudskrift: med gemener, med bindestreck mellan stavelserna (<code>mir-an-del</code>) och utan betoningstecken. Kontrollera med örat: modellen följer inte alltid.",
  "s1.pron.phon": "Bara lokal motor: fonem mellan snedstreck, sedan en omskrivning för onlinemotorer (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Onlinemotorer ignorerar betoningstecken och fonem.",
- "s1.pron.ph": "# ord = hur det ska läsas\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# ord = hur det ska läsas\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Poster: {n}",
  "s1.pron.note": "Sparas automatiskt för den här boken. Bara fragment med ändrade ord läses om.",
  "s1.pron.try": "Testa med örat",

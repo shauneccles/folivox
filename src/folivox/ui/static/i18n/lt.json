@@ -40,7 +40,7 @@
  "s1.pron.forms": "Kiekvieną žodžio formą įveskite patys (<code>Mirandel</code>, <code>Mirandels</code>): kirtis tarp formų gali keistis. <code>*</code> naudokite tik vardams, kurių kamienas nesikeičia.",
  "s1.pron.stress": "Tarimo rašyba: mažosiomis raidėmis, su brūkšneliais tarp skiemenų (<code>mir-an-del</code>) ir be kirčio ženklų. Patikrinkite ausimi: modelis ne visada paklūsta.",
  "s1.pron.phon": "Tik vietiniam varikliui: fonemos tarp pasvirųjų brūkšnių, tada perrašymas internetiniams varikliams (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Internetiniai varikliai kirčio ženklų ir fonemų nepaiso.",
- "s1.pron.ph": "# žodis = kaip jį skaityti\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# žodis = kaip jį skaityti\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Įrašų: {n}",
  "s1.pron.note": "Šiai knygai išsaugoma automatiškai. Iš naujo skaitomi tik fragmentai su pakeistais žodžiais.",
  "s1.pron.try": "Išbandyti ausimi",

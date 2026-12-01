@@ -68,21 +68,72 @@ def summary(rec: dict | None, found: Path | None) -> dict | None:
 
 
 def replace(new: Path, dest: Path) -> None:
-    """Put a re-make's file (or folder of mp3s) where the book's was: the old one goes only as the new one lands."""
+    """Put a re-make's file (or folder of mp3s) where the book's was: the old one goes only as the new one lands.
+
+    The re-make is made in the work dir, which may be another volume (the image's /work and /audiobooks are two
+    mounts, and rename(2) fails with EXDEV between them, review N1). So the new one first lands beside the book under
+    a hidden name, copied and synced when it can't be moved; the last step is a rename in the book's own folder. On
+    any failure the book's file is as it was and nothing new is left beside it."""
+    import errno
     import shutil
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if new.is_dir():
-        if dest.exists():
-            old = dest.with_name(dest.name + ".old")
-            shutil.rmtree(old, ignore_errors=True)
-            dest.rename(old)
-            new.rename(dest)
-            shutil.rmtree(old, ignore_errors=True)
+    tmp = dest.with_name(f".{dest.name}.new")
+    _clear(tmp)
+    try:
+        try:
+            os.replace(new, tmp)
+        except OSError as e:
+            if e.errno != errno.EXDEV:
+                raise
+            if new.is_dir():
+                shutil.copytree(new, tmp)
+                for f in tmp.rglob("*"):
+                    if f.is_file():
+                        _sync(f)
+            else:
+                shutil.copyfile(new, tmp)
+                _sync(tmp)
+            _clear(new)
+        if tmp.is_dir() and dest.exists():
+            old = dest.with_name(f".{dest.name}.old")
+            _clear(old)
+            os.replace(dest, old)
+            try:
+                os.replace(tmp, dest)
+            except BaseException:
+                os.replace(old, dest)
+                raise
+            _clear(old)
         else:
-            new.rename(dest)
+            os.replace(tmp, dest)
+    except BaseException:
+        _clear(tmp)
+        raise
+    _sync(dest.parent)
+
+
+def _clear(path: Path) -> None:
+    import shutil
+
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _sync(path: Path) -> None:
+    """fsync a file, or a folder's entry list, where the system allows it."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
         return
-    os.replace(new, dest)
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def discard(path: Path) -> None:

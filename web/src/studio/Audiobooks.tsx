@@ -135,11 +135,17 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
     : copy.remake.running(what.word, what.say, strip && strip.entries.includes(child!.id) ? strip.done : 0, what.parts);
   // the re-make's status line on the row when no render of it is live: settling, asking a paid reader, done, stopped
   // or failed. Its own Undo only; its other choices are in the row's More (owner ruling, 2026-12-02)
-  const rowStrip = !remaking && strip && strip.state !== "waiting" && strip.state !== "running" ? strip : null;
+  // a re-make waiting with no render of this book is held behind another change of the book (re-review N2)
+  const rowStrip = !remaking && strip && strip.state !== "running" ? strip : null;
   const last = entry.state === "done" && !remaking ? entry.last_remake ?? null : null;
+  /** Try again on a paid reader: its price, asked before it is spent (re-review m1). */
+  const [retry, setRetry] = useState<{ usd: number | null; reader: string } | null>(null);
   const lastLine = !last ? null
+    : retry ? (retry.usd ? copy.listen.againPaid(retry.usd, retry.reader) : copy.listen.againPaidUnknown(retry.reader))
     : last.voice ? copy.listen.failedVoice
+    : last.state === "dropped" ? (last.word ? copy.listen.droppedRemake(last.word) : copy.listen.droppedRetake)
     : last.word ? copy.listen.failedRemake(last.word)
+    : last.state === "unpaid" ? copy.listen.unpaidRetake
     : last.state === "cancelled" ? copy.listen.stoppedRetake : copy.listen.failedRetake;
   const remakeActions = useRemakeActions();
   const choices: { label: string; run: () => Promise<unknown> }[] = [];
@@ -148,13 +154,30 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
     choices.push({ label: copy.remake.notNow, run: () => remakeActions.cancel(rowStrip.id) });
   } else if (rowStrip?.state === "error" || rowStrip?.state === "cancelled") {
     choices.push({ label: copy.remake.tryAgain, run: () => remakeActions.confirm(rowStrip.id) });
+  } else if (rowStrip?.state === "waiting") {
+    choices.push({ label: copy.remake.cancel, run: () => remakeActions.cancel(rowStrip.id) });
   } else if (rowStrip?.state === "done") {
     choices.push({ label: copy.remake.putBack, run: async () => {
       remakeActions.add((await api.putWord(rowStrip.book_id, rowStrip.word, rowStrip.before, rowStrip.scope)).remake);
     } });
   }
   if (last && !last.word && !last.voice && last.keys.length && !rowStrip) {
-    choices.push({ label: copy.remake.tryAgain, run: async () => { onEntry(await api.retake(entry.id, last.keys)); } });
+    if (retry) {
+      choices.push({ label: copy.listen.againConfirm(retry.usd), run: async () => {
+        setRetry(null);
+        onEntry(await api.retake(entry.id, last.keys, true));
+      } });
+      choices.push({ label: copy.listen.notNow, run: async () => setRetry(null) });
+    } else {
+      choices.push({ label: copy.remake.tryAgain, run: async () => {
+        try {
+          onEntry(await api.retake(entry.id, last.keys));
+        } catch (e) {
+          if (!(e instanceof Blocked && e.problems.some((p) => p.code === "confirm_cost"))) throw e;
+          setRetry({ usd: typeof e.detail.usd === "number" ? e.detail.usd : null, reader: String(e.detail.reader ?? "") });
+        }
+      } });
+    }
   }
 
   useEffect(() => {

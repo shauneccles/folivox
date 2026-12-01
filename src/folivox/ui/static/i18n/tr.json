@@ -40,7 +40,7 @@
  "s1.pron.forms": "Bir sözcüğün her biçimini kendiniz girin (<code>Mirandel</code>, <code>Mirandels</code>): vurgu biçimler arasında kayabilir. <code>*</code> işaretini yalnızca kökü değişmeyen adlarda kullanın.",
  "s1.pron.stress": "Okunuş yazımı: küçük harflerle, heceler arasında kısa çizgiyle (<code>mir-an-del</code>) ve vurgu işareti olmadan. Kulakla kontrol edin: model her zaman uymaz.",
  "s1.pron.phon": "Yalnızca yerel motor: eğik çizgiler arasında fonemler, ardından çevrimiçi motorlar için bir yazım (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Çevrimiçi motorlar vurgu işaretlerini ve fonemleri yok sayar.",
- "s1.pron.ph": "# sözcük = nasıl okunacağı\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# sözcük = nasıl okunacağı\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Kayıt: {n}",
  "s1.pron.note": "Bu kitap için otomatik kaydedilir. Yalnızca sözcükleri değişen parçalar yeniden okunur.",
  "s1.pron.try": "Kulakla dene",

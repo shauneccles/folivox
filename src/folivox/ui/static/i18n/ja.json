@@ -40,7 +40,7 @@
  "s1.pron.forms": "単語の各活用形は個別に入力してください（<code>Mirandel</code>、<code>Mirandels</code>）：形によってアクセントが移ることがあります。<code>*</code> は語幹が変わらない名前にだけ使います。",
  "s1.pron.stress": "読み方の綴り：小文字で、音節の間をハイフンでつなぎ（<code>mir-an-del</code>）、アクセント記号は付けません。耳で確かめてください：モデルが必ず従うとは限りません。",
  "s1.pron.phon": "ローカルエンジン専用：スラッシュで囲んだ音素、続けてオンラインエンジン用の綴り（<code>Kvothe = /K W OW1 TH/ | Quothe</code>）。オンラインエンジンはアクセント記号と音素を無視します。",
- "s1.pron.ph": "# 単語 = 読み方\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# 単語 = 読み方\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "項目数：{n}",
  "s1.pron.note": "この本用に自動保存されます。単語を変更した断片だけが読み直されます。",
  "s1.pron.try": "耳で確かめる",

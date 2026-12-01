@@ -40,7 +40,7 @@
  "s1.pron.forms": "Skriv inn hver form av et ord selv (<code>Mirandel</code>, <code>Mirandels</code>): trykket kan flytte seg mellom formene. Bruk <code>*</code> bare for navn der stammen ikke endres.",
  "s1.pron.stress": "Lydskrift: med små bokstaver, med bindestrek mellom stavelsene (<code>mir-an-del</code>) og uten trykkmerker. Sjekk med gehør: modellen følger ikke alltid.",
  "s1.pron.phon": "Bare lokal motor: fonemer mellom skråstreker, deretter en omskrivning for nettmotorer (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Nettmotorer ignorerer trykkmerker og fonemer.",
- "s1.pron.ph": "# ord = hvordan det leses\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# ord = hvordan det leses\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Oppføringer: {n}",
  "s1.pron.note": "Lagres automatisk for denne boken. Bare fragmentene med endrede ord leses på nytt.",
  "s1.pron.try": "Prøv med gehør",

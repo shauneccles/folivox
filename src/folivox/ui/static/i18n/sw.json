@@ -40,7 +40,7 @@
  "s1.pron.forms": "Ingiza kila umbo la neno mwenyewe (<code>Mirandel</code>, <code>Mirandels</code>): mkazo unaweza kuhama kati ya maumbo. Tumia <code>*</code> kwa majina ambayo kiini chake hakibadiliki tu.",
  "s1.pron.stress": "Tahajia ya matamshi: kwa herufi ndogo, na vistari kati ya silabi (<code>mir-an-del</code>), bila alama za mkazo. Kagua kwa sikio: modeli haifuati kila mara.",
  "s1.pron.phon": "Injini ya ndani pekee: fonimu kati ya mikwaju, kisha uandishi upya kwa injini za mtandaoni (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Injini za mtandaoni hupuuza alama za mkazo na fonimu.",
- "s1.pron.ph": "# neno = jinsi ya kulisoma\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# neno = jinsi ya kulisoma\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Maingizo: {n}",
  "s1.pron.note": "Huhifadhiwa kiotomatiki kwa kitabu hiki. Ni vipande vyenye maneno yaliyobadilishwa tu vinavyosomwa tena.",
  "s1.pron.try": "Jaribu kwa kusikiliza",

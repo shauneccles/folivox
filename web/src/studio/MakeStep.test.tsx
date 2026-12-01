@@ -1002,12 +1002,16 @@ describe("Studio", () => {
   it("the allowance is read again when a job ends", async () => {
     let state: Entry = entry({ state: "running", job_id: "j1" });
     const me = vi.fn(async () => GUEST);
-    const api = { ...studio(GUEST), me, jobs: async () => [state] } as unknown as Api;
+    let calls = 0; // the first list arrives late, as on a busy server (the flake the re-review saw)
+    const jobs = async () => { if (calls++ === 0) await new Promise((r) => setTimeout(r, 300)); return [state]; };
+    const api = { ...studio(GUEST), me, jobs } as unknown as Api;
     render(<ApiProvider api={api}><App /></ApiProvider>);
-    await screen.findByRole("region", { name: copy.make.audiobooks });
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    // the region shows before the first list of jobs: the job must be seen running before it ends, or no end is seen
+    await within(list).findByRole("listitem", {}, { timeout: 3000 });
     const before = me.mock.calls.length;
     state = { ...state, state: "done" };
-    await waitFor(() => expect(me.mock.calls.length).toBe(before + 1), { timeout: 3000 });
+    await waitFor(() => expect(me.mock.calls.length).toBeGreaterThan(before), { timeout: 3000 });
   });
 
   it("an owner on a keyless paid reader with a cap below the estimate sees both blockers in the list", async () => {

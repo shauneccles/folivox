@@ -40,7 +40,7 @@
  "s1.pron.forms": "Shkruajini vetë të gjitha format e një fjale (<code>Mirandel</code>, <code>Mirandels</code>): theksi mund të lëvizë midis formave. Përdorni <code>*</code> vetëm për emra që nuk ndryshojnë rrënjën.",
  "s1.pron.stress": "Shqiptimi: me shkronja të vogla, me viza ndarëse midis rrokjeve (<code>mir-an-del</code>) dhe pa shenja theksi. Kontrolloni me vesh: modeli nuk e ndjek gjithmonë.",
  "s1.pron.phon": "Vetëm motori lokal: fonema midis vijave të pjerrëta, pastaj një rishkrim për motorët në internet (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Motorët në internet i shpërfillin shenjat e theksit dhe fonemat.",
- "s1.pron.ph": "# fjala = si lexohet\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# fjala = si lexohet\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Hyrje: {n}",
  "s1.pron.note": "Ruhet automatikisht për këtë libër. Rilexohen vetëm fragmentet me fjalë të ndryshuara.",
  "s1.pron.try": "Provoje me vesh",

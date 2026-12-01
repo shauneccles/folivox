@@ -616,25 +616,59 @@ def routes(ApiError, state) -> list[Route]:
     after_book: dict[str, list] = {}  # a finished render's entry id -> what waits for its re-make to end
 
     def book_busy(eid: str) -> bool:
-        """A re-make or a part made again of this finished render is waiting or running: they share its journal."""
-        return any(e.payload.get("remake_of") == eid and e.state in ("waiting", "running")
-                   for e in state.queue.entries(None))
+        """A re-make or a part made again of this finished render is waiting or running, or a new render of the same
+        book by the same person (it shares the journal): they would change the parts this one chooses."""
+        target = state.queue.get(eid)
+        for e in state.queue.entries(None):
+            if e.state not in ("waiting", "running") or e.id == eid:
+                continue
+            if e.payload.get("remake_of") == eid:
+                return True
+            if target is not None and e.kind == "render" and not e.payload.get("remake_of") \
+                    and e.book_id == target.book_id and e.pid == target.pid:
+                return True
+        return False
 
     starting: set[str] = set()  # books whose re-make is being queued right now (outside the lock)
 
-    def when_free(eid: str, work) -> bool:
-        """Run ``work`` now when no re-make of the book is live (True), else once the live ones have ended (False).
-        The work runs outside the lock: it queues, and the queue and the re-makes take locks of their own."""
+    def mark_held(eid: str) -> None:
+        """What waits for the book, on its entry (queue.json): a restart drops it and says so on the book (N3)."""
+        target = state.queue.get(eid)
+        if target is None:
+            return
+        with book_lock:
+            notes = [n for _, n in after_book.get(eid, []) if n is not None]
+        if notes or target.payload.get("held"):
+            state.queue.update_payload(target, held=notes or None)
+            state.queue.save()
+
+    def record(eid: str, outcome: str, note: dict) -> None:
+        target = state.queue.get(eid)
+        if target is not None:
+            state.queue.update_payload(target, last_remake={
+                "state": outcome, "word": note.get("word", ""), "voice": note.get("voice"),
+                "keys": list(note.get("keys") or []), "at": time.time()})
+
+    def when_free(eid: str, work, note: dict | None = None) -> bool:
+        """Run ``work`` now when nothing else is changing the book (True), else once that has ended (False).
+        The work runs outside the lock: it queues, and the queue and the re-makes take locks of their own. ``note``
+        (word, voice, keys): what the book says if the work, held, can't start, or is dropped at a restart."""
         with book_lock:
             if book_busy(eid) or after_book.get(eid) or eid in starting:
-                after_book.setdefault(eid, []).append(work)
-                return False
-            starting.add(eid)
+                after_book.setdefault(eid, []).append((work, note))
+                held = True
+            else:
+                starting.add(eid)
+                held = False
+        if held:
+            mark_held(eid)
+            return False
         try:
             work()
         finally:
             with book_lock:
                 starting.discard(eid)
+            run_waiting(eid)  # what arrived while this started; at once when it queued nothing, or ended (N3)
         return True
 
     def run_waiting(eid: str) -> None:
@@ -644,15 +678,42 @@ def routes(ApiError, state) -> list[Route]:
                     if not after_book.get(eid):
                         after_book.pop(eid, None)
                     return
-                work = after_book[eid].pop(0)
+                work, note = after_book[eid].pop(0)
                 starting.add(eid)
             try:
+                mark_held(eid)
                 work()
-            except Exception:  # noqa: BLE001 — one held re-make that cannot start does not stop the next
+            except Exception as e:  # noqa: BLE001 — one held re-make that cannot start does not stop the next
                 diag.event("held re-make not started", level=40, exc_info=True, entry=eid)
+                if note is not None:  # the person was told it would follow: say it didn't (m2)
+                    record(eid, "unpaid" if isinstance(e, OverAllowance) else "error", note)
             finally:
                 with book_lock:
                     starting.discard(eid)
+
+    def free_after(entry: Entry, job: Job | None) -> None:
+        """A new render of a book ended: what waited for it runs (fold does this for re-makes)."""
+        if entry.kind != "render" or entry.payload.get("remake_of"):
+            return
+        with book_lock:
+            waiting = list(after_book)
+        for eid in waiting:
+            target = state.queue.get(eid)
+            if target is not None and target.book_id == entry.book_id and target.pid == entry.pid:
+                run_waiting(eid)
+
+    state.queue.ended.append(free_after)
+
+    # a restart forgets what waited (it was in memory): the book says what was not made (review N3)
+    for e in state.queue.entries(None):
+        notes = e.payload.get("held")
+        if notes:
+            word = next((n.get("word") for n in notes if n.get("word")), "")
+            voice = next((n.get("voice") for n in notes if n.get("voice")), None)
+            keys = [k for n in notes if not n.get("word") for k in n.get("keys") or []]
+            state.queue.update_payload(e, held=None, last_remake={
+                "state": "dropped", "word": word, "voice": voice, "keys": list(dict.fromkeys(keys)), "at": time.time()})
+            state.queue.save()
 
     state.book_busy, state.when_free = book_busy, when_free
 
@@ -700,29 +761,51 @@ def routes(ApiError, state) -> list[Route]:
     def fold(entry: Entry, job: Job | None) -> None:
         """A re-make or a retake has ended: when done and whole, its book's own entry takes its output (the download is
         the new version); either way it leaves the list, so the book keeps one row. Cancelled, failed or short, the
-        book is as it was: its file, and its journal's plan; the book's entry says what failed (review I7)."""
+        book is as it was: its file, and its journal's plan; the book's entry says what failed (review I7). Every
+        step runs whatever an earlier one raised, so a re-make always ends and nothing stays held (review N1)."""
         original = entry.payload.get("remake_of")
         if not original or entry.state not in ("done", "error", "cancelled"):
             return
-        if not entry.payload.get("work_dir"):
-            target0 = state.queue.get(original)
-            if target0 is not None and target0.payload.get("work_dir"):
-                state.queue.update_payload(entry, work_dir=target0.payload["work_dir"])
-        target = state.queue.get(original)
         outcome = entry.state
-        if outcome == "done" and (target is None or not adopt(entry, target)):
-            outcome = "error"
-        put_plan_back(entry, keep=outcome == "done")
-        if target is not None:
+        target = state.queue.get(original)
+
+        def step(what: str, fn) -> None:
+            nonlocal outcome
+            try:
+                fn()
+            except Exception:  # noqa: BLE001 — the book's file and plan stay as they were
+                diag.event(f"re-make end: {what} failed", level=40, exc_info=True, entry=entry.id)
+                outcome = "error"
+
+        def own_work_dir() -> None:
+            if not entry.payload.get("work_dir") and target is not None and target.payload.get("work_dir"):
+                state.queue.update_payload(entry, work_dir=target.payload["work_dir"])
+
+        def take_over() -> None:
+            nonlocal outcome
+            if outcome == "done" and (target is None or not adopt(entry, target)):
+                outcome = "error"
+
+        step("work dir", own_work_dir)
+        step("adopt", take_over)
+        if outcome != "done" and entry.payload.get("output"):
+            step("discard", lambda: outputs.discard(Path(entry.payload["output"]["path"])))
+        step("plan", lambda: put_plan_back(entry, keep=outcome == "done"))
+
+        def say() -> None:
             what = entry.payload.get("remake") or {}
-            last = None if outcome == "done" else {
+            state.queue.update_payload(target, last_remake=None if outcome == "done" else {
                 "state": outcome, "word": what.get("word", ""), "voice": what.get("voice"),
-                "keys": entry.payload.get("retake_keys") or [], "at": time.time()}
-            state.queue.update_payload(target, last_remake=last)
+                "keys": entry.payload.get("retake_keys") or [], "at": time.time()})
+
+        if target is not None:
+            step("last re-make", say)
         for hook in getattr(state, "remake_ended", []):
-            hook(entry, outcome)
-        forget(entry)
-        run_waiting(original)
+            step("hook", lambda hook=hook: hook(entry, outcome))
+        try:
+            forget(entry)
+        finally:
+            run_waiting(original)
 
     state.queue.ended.append(fold)
 

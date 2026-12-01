@@ -40,7 +40,7 @@
  "s1.pron.forms": "Introduceți singur fiecare formă a unui cuvânt (<code>Mirandel</code>, <code>Mirandels</code>): accentul se poate muta între forme. Folosiți <code>*</code> doar pentru nume a căror rădăcină nu se schimbă.",
  "s1.pron.stress": "Transcriere: cu litere mici, cu cratime între silabe (<code>mir-an-del</code>) și fără semne de accent. Verificați după ureche: modelul nu respectă mereu.",
  "s1.pron.phon": "Doar pentru motorul local: foneme între bare oblice, apoi o rescriere pentru motoarele online (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Motoarele online ignoră semnele de accent și fonemele.",
- "s1.pron.ph": "# cuvânt = cum se citește\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# cuvânt = cum se citește\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Intrări: {n}",
  "s1.pron.note": "Se salvează automat pentru această carte. Se recitesc doar fragmentele cu cuvinte modificate.",
  "s1.pron.try": "Încearcă după ureche",

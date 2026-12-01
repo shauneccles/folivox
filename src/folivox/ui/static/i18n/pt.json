@@ -40,7 +40,7 @@
  "s1.pron.forms": "Digite você mesmo cada forma de uma palavra (<code>Mirandel</code>, <code>Mirandels</code>): a sílaba tônica pode mudar entre as formas. Use <code>*</code> só para nomes cujo radical não muda.",
  "s1.pron.stress": "Transcrição: em minúsculas, com hífens entre as sílabas (<code>mir-an-del</code>) e sem marcas de tonicidade. Confira de ouvido: o modelo nem sempre segue.",
  "s1.pron.phon": "Somente no motor local: fonemas entre barras, seguidos de uma reescrita para os motores online (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Os motores online ignoram marcas de tonicidade e fonemas.",
- "s1.pron.ph": "# palavra = como ler\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# palavra = como ler\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Entradas: {n}",
  "s1.pron.note": "Salvo automaticamente para este livro. Apenas os trechos com palavras alteradas são lidos de novo.",
  "s1.pron.try": "Testar de ouvido",

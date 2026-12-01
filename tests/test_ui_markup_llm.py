@@ -256,3 +256,27 @@ def test_characters_on_a_shared_id_are_compared_with_themselves(client):
     bible = client.put(f"/api/books/{bid}/characters", json=bible).json()
     saved = client.put(f"/api/books/{bid}/characters", json=bible).json()  # saved again, nothing changed
     assert all(max(c["votes"]["gender"].values()) < 1000 for c in saved["characters"])
+
+
+def test_a_start_that_finds_the_book_busy_in_between_is_refused(tmp_path, monkeypatch):
+    """Re-review m4: the classic start checks for a run and starts its own as one step, so a tag run that started in
+    between (another request, on another thread) is not overwritten."""
+    monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))
+    config.load.cache_clear()
+    apps = []
+
+    def llm(name):  # called between the busy check and the start: the moment another run takes the book
+        t = apps[0].state.ui.markup_tasks[bid]
+        t.state, t.task = "running", "tags"
+        return FakeLLM()
+
+    app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", render=lambda b, o, e: o.output,
+                     services={"llm": llm})
+    apps.append(app)
+    c = TestClient(app, base_url="http://127.0.0.1:8765", headers={"X-Folivox-Token": TOKEN})
+    bid = upload(c)
+    r = c.post(f"/api/books/{bid}/llm/start", json={"task": "analyse"})
+    assert r.status_code == 409, r.text
+    assert app.state.ui.markup_tasks[bid].task == "tags"
+    app.state.ui.markup_tasks[bid].state = "done"
+    config.load.cache_clear()

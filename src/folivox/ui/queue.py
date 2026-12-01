@@ -107,6 +107,11 @@ class JobQueue:
         part.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
         os.replace(part, self.path)
 
+    def save(self) -> None:
+        """Save now (a payload changed that a restart must see); a failure is logged, never raised."""
+        with self._lock:
+            self._save_ended()
+
     def _save_ended(self) -> None:
         """Save after a running entry ended, so a restart does not run it again; a failure is logged, never raised:
         the entry's money must still settle."""

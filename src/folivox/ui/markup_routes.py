@@ -524,10 +524,13 @@ def routes(api_error, state, services: dict) -> list[Route]:
         bp, mp, cp = files(bid)
         for f in (bp, mp, cp):
             f.parent.mkdir(parents=True, exist_ok=True)
-        t.llm, t.release, t.budget, t.reason = llm, False, budget, ""
-        t.state, t.task, t.message, t.stats = "running", what, "", {}
-        t.done = t.total = 0
-        t.cancel.clear()
+        with _starting:  # checked again and taken as one step: a tag run may have started meanwhile (re-review m4)
+            if t.state == "running":
+                raise api_error("The language model is already working on this book", 409)
+            t.llm, t.release, t.budget, t.reason = llm, False, budget, ""
+            t.state, t.task, t.message, t.stats = "running", what, "", {}
+            t.done = t.total = 0
+            t.cancel.clear()
 
         def progress(stage: str, done: int, total: int, message: str) -> None:
             t.stage, t.done, t.total, t.message = stage, done, total, message

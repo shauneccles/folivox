@@ -40,7 +40,7 @@
  "s1.pron.forms": "Enter each form of a word yourself (<code>Mirandel</code>, <code>Mirandels</code>): the stress can move between forms. Use <code>*</code> only for names whose stem does not change.",
  "s1.pron.stress": "Respelling: lower case, with hyphens between the syllables (<code>mir-an-del</code>), and no stress marks. Check it by ear: the model does not always follow.",
  "s1.pron.phon": "Local engine only: phonemes between slashes, then a respelling for online engines (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Online engines ignore stress marks and phonemes.",
- "s1.pron.ph": "# word = how to read it\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# word = how to read it\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Entries: {n}",
  "s1.pron.note": "Saved automatically for this book. Only the fragments with changed words are read again.",
  "s1.pron.try": "Try it by ear",

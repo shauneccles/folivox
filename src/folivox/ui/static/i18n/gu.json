@@ -40,7 +40,7 @@
  "s1.pron.forms": "શબ્દનું દરેક રૂપ જાતે લખો (<code>Mirandel</code>, <code>Mirandels</code>): રૂપો વચ્ચે ભાર બદલાઈ શકે છે. <code>*</code> ફક્ત એવા નામો માટે વાપરો જેનો મૂળ ભાગ બદલાતો નથી.",
  "s1.pron.stress": "ઉચ્ચાર-જોડણી: નાના અક્ષરોમાં, અક્ષરાંશો વચ્ચે હાઇફન સાથે (<code>mir-an-del</code>), અને ભારના ચિહ્નો વગર. કાનથી ચકાસો: મોડેલ હંમેશાં અનુસરતું નથી.",
  "s1.pron.phon": "ફક્ત લોકલ એન્જિન માટે: સ્લેશ વચ્ચે ફોનેમ, પછી ઑનલાઇન એન્જિન માટે ફરી લખેલું રૂપ (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). ઑનલાઇન એન્જિન ભારચિહ્નો અને ફોનેમને અવગણે છે.",
- "s1.pron.ph": "# શબ્દ = કેવી રીતે વાંચવો\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# શબ્દ = કેવી રીતે વાંચવો\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "એન્ટ્રીઓ: {n}",
  "s1.pron.note": "આ પુસ્તક માટે આપમેળે સચવાય છે. ફક્ત બદલાયેલા શબ્દોવાળા ટુકડા ફરી વંચાય છે.",
  "s1.pron.try": "કાનથી ચકાસો",

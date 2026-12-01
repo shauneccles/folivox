@@ -40,7 +40,7 @@
  "s1.pron.forms": "Wpisz każdą formę słowa osobno (<code>Mirandel</code>, <code>Mirandels</code>): akcent może się przesuwać między formami. <code>*</code> stosuj tylko do imion, których temat się nie zmienia.",
  "s1.pron.stress": "Zapis wymowy: małymi literami, z łącznikami między sylabami (<code>mir-an-del</code>) i bez znaków akcentu. Sprawdź na słuch: model nie zawsze się do niego stosuje.",
  "s1.pron.phon": "Tylko silnik lokalny: fonemy między ukośnikami, potem zapis fonetyczny dla silników online (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Silniki online ignorują znaki akcentu i fonemy.",
- "s1.pron.ph": "# słowo = jak je czytać\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# słowo = jak je czytać\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Wpisów: {n}",
  "s1.pron.note": "Zapisywane automatycznie dla tej książki. Ponownie czytane są tylko fragmenty ze zmienionymi słowami.",
  "s1.pron.try": "Sprawdź na słuch",

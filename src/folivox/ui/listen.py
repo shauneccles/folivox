@@ -283,7 +283,8 @@ def routes(ApiError, state) -> list[Route]:
         made: list = []
         try:
             # a re-make of this book running already chose its parts: this one waits for it to end (review C1)
-            now = await asyncio.to_thread(state.when_free, entry.id, lambda: made.append(start()))
+            note = {"word": "", "voice": None, "keys": list(keys)}
+            now = await asyncio.to_thread(state.when_free, entry.id, lambda: made.append(start()), note)
         except OverAllowance as e:
             from dataclasses import asdict
 

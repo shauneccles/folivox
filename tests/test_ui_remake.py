@@ -349,10 +349,11 @@ def test_a_remake_missing_a_part_never_becomes_the_download(studio, clock):  # n
     studio.renders.go.clear()
     studio.renders.parts = False  # this render makes nothing: the part below stays missing
     pending = respell(ann, bid, "tel-em-uh-kus")
+    seen = len(studio.renders.seen)
     clock.now += remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     [new] = remakes_of(studio, eid)
-    until(lambda: strip(ann, pending["id"])["state"] == "running")
+    until(lambda: len(studio.renders.seen) > seen)  # the render has its options (N4: "running" comes first)
     assert Path(studio.renders.seen[-1].output) != Path(out["path"])  # it writes beside the book
     assert studio.renders.seen[-1].whole is True
     j = Journal(work_of(studio, eid))
@@ -538,3 +539,254 @@ def test_a_remakes_books_name_their_book(studio, clock):  # noqa: F811
     bid = studio.ui.queue.get(eid).book_id
     pending = respell(ann, bid, "tel-em-uh-kus")
     assert pending["books"] == [{"title": "Tale", "parts": 2, "entry_id": eid, "book_id": bid}]
+
+
+# ---- the 2026-12-02 re-review --------------------------------------------------------------------------------------
+
+def cross_device(monkeypatch, *roots):
+    """rename(2) across two mount points, as /work and /audiobooks are in the container: EXDEV between the roots."""
+    import errno
+    import os
+    from pathlib import Path
+
+    real_replace, real_rename = os.replace, os.rename
+
+    def root(p):
+        p = Path(p).resolve() if Path(p).exists() else Path(p).parent.resolve() / Path(p).name
+        return next((r for r in roots if p.is_relative_to(r)), None)
+
+    def check(src, dst):
+        if root(src) != root(dst):
+            raise OSError(errno.EXDEV, "Invalid cross-device link", str(src))
+
+    monkeypatch.setattr(os, "replace", lambda s, d, **k: (check(s, d), real_replace(s, d, **k))[1])
+    monkeypatch.setattr(os, "rename", lambda s, d, **k: (check(s, d), real_rename(s, d, **k))[1])
+    monkeypatch.setattr(Path, "rename", lambda self, t: (check(self, t), real_rename(self, t), Path(t))[2])
+    monkeypatch.setattr(Path, "replace", lambda self, t: (check(self, t), real_replace(self, t), Path(t))[2])
+
+
+def test_a_remake_made_on_another_volume_becomes_the_download(studio, clock, tmp_path, monkeypatch):  # noqa: F811
+    """N1: the image keeps the work dir and the audiobooks on two volumes; the re-make's file still lands where the
+    book was, and the old one goes only as it lands."""
+    from pathlib import Path
+
+    monkeypatch.setenv("FOLIVOX_WORK_DIR", str(tmp_path / "work"))
+    ann, _ = studio.guest()
+    eid, _ = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    where = studio.ui.queue.get(eid).payload["output"]["path"]
+    assert Path(work_of(studio, eid)).is_relative_to(tmp_path / "work")
+    Path(where).write_bytes(b"old book")
+    studio.ui.queue.update_payload(studio.ui.queue.get(eid), output=_rec(where))
+    cross_device(monkeypatch, (tmp_path / "work").resolve(), (tmp_path / "audiobooks").resolve())
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: strip(ann, pending["id"])["state"] in ("done", "error"))
+    assert strip(ann, pending["id"])["state"] == "done"
+    assert Path(where).read_bytes() == b"m4b" and studio.entry(ann, eid)["last_remake"] is None
+    assert sorted(p.name for p in Path(where).parent.iterdir() if p.name.startswith(".")) == []  # nothing left over
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_replace_across_volumes_keeps_the_old_one_until_the_new_one_is_in(tmp_path, monkeypatch, folder):
+    from folivox.ui import outputs
+
+    work, books = tmp_path / "work", tmp_path / "audiobooks"
+    work.mkdir()
+    books.mkdir()
+    new, dest = work / "Tale.m4b", books / "Tale.m4b"
+    if folder:
+        new.mkdir()
+        (new / "01.mp3").write_bytes(b"new")
+        dest.mkdir()
+        (dest / "01.mp3").write_bytes(b"old")
+    else:
+        new.write_bytes(b"new")
+        dest.write_bytes(b"old")
+    cross_device(monkeypatch, work.resolve(), books.resolve())
+    outputs.replace(new, dest)
+    assert ((dest / "01.mp3") if folder else dest).read_bytes() == b"new"
+    assert not new.exists() and sorted(p.name for p in books.iterdir()) == ["Tale.m4b"]
+
+
+def test_a_remake_whose_file_cannot_be_moved_still_ends(studio, clock, monkeypatch):  # noqa: F811
+    """N1: whatever the last step raises, the re-make ends as a failure: the book keeps its file and its plan and
+    says so, the strip ends, the book keeps one row, and nothing stays held behind it."""
+    import errno
+
+    from folivox.ui import outputs
+
+    ann, _ = studio.guest()
+    eid, keys = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    out = dict(studio.ui.queue.get(eid).payload["output"])
+
+    def exdev(new, dest):
+        raise OSError(errno.EXDEV, "Invalid cross-device link", str(new))
+
+    monkeypatch.setattr(outputs, "replace", exdev)
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: strip(ann, pending["id"])["state"] in ("done", "error"))
+    assert strip(ann, pending["id"])["state"] == "error"
+    until(lambda: remakes_of(studio, eid) == [])
+    assert [j["id"] for j in ann.get("/api/v2/jobs").json()["jobs"]] == [eid]
+    got = studio.entry(ann, eid)
+    assert got["last_remake"]["state"] == "error" and studio.ui.queue.get(eid).payload["output"] == out
+    j = Journal(work_of(studio, eid))
+    try:
+        assert sorted(c.key for c in j.chunks()) == sorted(keys.values())
+    finally:
+        j.close()
+    r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [keys[ODYSSEY[1][0]]]})
+    assert r.status_code == 202 and r.json()["after_remake"] is False
+
+
+def test_cancel_stops_a_remake_held_behind_a_retake(studio, clock):  # noqa: F811
+    """N2: Cancel re-making also stops a book whose re-make waits behind a part made again."""
+    ann, _ = studio.guest()
+    eid, keys = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    studio.renders.go.clear()
+    r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [keys[ODYSSEY[1][0]]]})
+    assert r.status_code == 202 and r.json()["after_remake"] is False
+    [retake] = remakes_of(studio, eid)
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    assert [e.id for e in remakes_of(studio, eid)] == [retake.id]  # held behind the retake
+    assert ann.post(f"/api/v2/remakes/{pending['id']}/cancel").status_code == 200
+    assert strip(ann, pending["id"])["state"] == "cancelled"
+    seen = len(studio.renders.seen)
+    studio.renders.go.set()
+    until(lambda: remakes_of(studio, eid) == [])
+    assert len(studio.renders.seen) == seen and strip(ann, pending["id"])["state"] == "cancelled"
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_start_that_queues_nothing_holds_nothing(studio, fails):  # noqa: F811
+    """N3: work that arrives while a start is under way waits for it; a start that fails, or that queues nothing,
+    lets it run at once, so no later retake of the book is held for good."""
+    ann, _ = studio.guest()
+    eid, keys = made(studio, ann)
+    ran = []
+
+    def first():
+        assert studio.ui.when_free(eid, lambda: ran.append("second")) is False  # arrives while the first starts
+        if fails:
+            raise RuntimeError("e.g. OverAllowance in the first retake's requeue")
+
+    if fails:
+        with pytest.raises(RuntimeError):
+            studio.ui.when_free(eid, first)
+    else:
+        assert studio.ui.when_free(eid, first) is True
+    assert ran == ["second"]
+    r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [keys[ODYSSEY[1][0]]]})
+    assert r.status_code == 202 and r.json()["after_remake"] is False
+
+
+def test_a_held_retake_is_dropped_at_a_restart_with_a_note(studio, clock):  # noqa: F811
+    """N3: what waits for a book is in memory; a restart drops it, and the book says the part was not made again."""
+    from starlette.testclient import TestClient
+    from test_ui_v2_jobs import BASE
+
+    ann, _ = studio.guest()
+    eid, keys = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    studio.renders.go.clear()
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: strip(ann, pending["id"])["state"] == "running")
+    other = keys[ODYSSEY[1][0]]
+    assert ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [other]}).json()["after_remake"] is True
+    studio.renders.go.set()
+    until(lambda: remakes_of(studio, eid) == [])
+    studio.renders.go.clear()
+    pending = respell(ann, bid, "tel-uh-mah-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: strip(ann, pending["id"])["state"] == "running")
+    assert ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [other]}).json()["after_remake"] is True
+    saved = studio.ui.data_dir / "queue.json"
+    crashed = saved.read_text(encoding="utf-8")  # as the disk had it when the power went
+    studio.ui.queue.stop()
+    saved.write_text(crashed, encoding="utf-8")
+    studio.app, studio.owner = studio.make()
+    (ann,) = [TestClient(studio.app, base_url=BASE, follow_redirects=False, cookies=ann.cookies)]
+    got = studio.entry(ann, eid)
+    assert got["last_remake"]["state"] == "dropped" and got["last_remake"]["keys"] == [other]
+    assert "held" not in studio.ui.queue.get(eid).payload or not studio.ui.queue.get(eid).payload["held"]
+    studio.renders.go.set()
+
+
+def test_a_held_retake_that_cannot_be_paid_for_says_so(studio):  # noqa: F811
+    """m2: a part made again that waited, then found the allowance spent, tells the person on the book's row."""
+    ann, ann_p = studio.guest(engines=["cosyvoice3", "openai"], allowance_usd=5.0)
+    eid, keys = made(studio, ann, **paid())
+    studio.renders.go.clear()
+    first, second = keys[ODYSSEY[1][0]], keys[ODYSSEY[0][0]]
+    r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [first], "confirm_cost": True})
+    assert r.status_code == 202 and r.json()["after_remake"] is False
+    r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [second], "confirm_cost": True})
+    assert r.status_code == 202 and r.json()["after_remake"] is True
+    left = studio.ui.ledger.left(ann_p)
+    studio.ui.ledger.settle(studio.ui.ledger.reserve(ann_p, left, "elsewhere"), left)
+    studio.renders.go.set()
+    until(lambda: remakes_of(studio, eid) == [] and (studio.entry(ann, eid)["last_remake"] or {}).get("state"))
+    got = studio.entry(ann, eid)["last_remake"]
+    assert got["state"] == "unpaid" and got["keys"] == [second]
+
+
+def test_a_book_is_queued_once_by_a_remake(studio, clock):  # noqa: F811
+    """m5: a held book's start that runs again (after a rolled-back confirm) does not queue the book twice."""
+    ann, _ = studio.guest()
+    eid, _ = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    studio.renders.go.clear()
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    until(lambda: strip(ann, pending["id"])["state"] == "running")
+    r = studio.ui.remakes._items[pending["id"]]
+    studio.ui.remakes._queue_book(r, r["books"][0], False)
+    assert len(remakes_of(studio, eid)) == 1
+    studio.renders.go.set()
+
+
+def test_a_wildcard_entry_remakes_the_parts_it_matches(studio):  # noqa: F811
+    """M5: "Telemach*" is read for Telemachus (the lexicon keeps any ending), so its save re-makes those parts."""
+    ann, ann_p = studio.guest()
+    eid, keys = made(studio, ann)
+    [t] = remake.touched(studio.ui, ann_p.id, "Telemach*")
+    assert sorted(t["keys"]) == sorted(keys[s] for s in (ODYSSEY[0][1], ODYSSEY[2][0]))
+    assert remake.touched(studio.ui, ann_p.id, "Telem") == []  # no star: the whole word only
+
+
+def test_a_retake_during_a_fresh_render_of_the_book_waits(studio):  # noqa: F811
+    """The re-review's unchecked case: a new render of the same book shares the finished one's journal, so a part
+    made again waits for it too."""
+    ann, _ = studio.guest()
+    eid, keys = made(studio, ann)
+    bid = studio.ui.queue.get(eid).book_id
+    studio.renders.go.clear()
+    fresh = studio.queued(ann, book=bid)
+    until(lambda: studio.entry(ann, fresh["id"])["state"] == "running")
+    other = keys[ODYSSEY[1][0]]
+    r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [other]})
+    assert r.status_code == 202 and r.json()["after_remake"] is True
+    assert remakes_of(studio, eid) == []
+    studio.renders.go.set()
+    until(lambda: studio.entry(ann, fresh["id"])["state"] == "done")
+
+    def retaken():  # the held part is made again once the new render ended
+        j = Journal(work_of(studio, eid))
+        try:
+            return j.meta(f"retake_{other}") == 1
+        finally:
+            j.close()
+    until(retaken)
+    until(lambda: remakes_of(studio, eid) == [])

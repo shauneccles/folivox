@@ -268,7 +268,7 @@ export interface Entry {
    *  voice whose better recording the whole book is made again with (clip quality, Q8). */
   remake?: { word: string; say: string; parts: number } | { voice: string } | null;
   /** The last re-make or part made again that failed or was stopped, until one ends well (the book is as it was). */
-  last_remake?: { state: "error" | "cancelled"; word: string; voice?: string | null; keys: string[]; at: number } | null;
+  last_remake?: { state: "error" | "cancelled" | "unpaid" | "dropped"; word: string; voice?: string | null; keys: string[]; at: number } | null;
 }
 
 /** A part of a finished render to listen to: a name the name check heard otherwise, or a word the word check found

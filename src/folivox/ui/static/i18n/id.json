@@ -40,7 +40,7 @@
  "s1.pron.forms": "Masukkan setiap bentuk kata sendiri (<code>Mirandel</code>, <code>Mirandels</code>): tekanan dapat berpindah antarbentuk. Gunakan <code>*</code> hanya untuk nama yang batang katanya tidak berubah.",
  "s1.pron.stress": "Ejaan bunyi: huruf kecil, dengan tanda hubung di antara suku kata (<code>mir-an-del</code>), dan tanpa tanda tekanan. Periksa dengan telinga: model tidak selalu mengikutinya.",
  "s1.pron.phon": "Khusus mesin lokal: fonem di antara garis miring, lalu tulis ulang untuk mesin online (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). Mesin online mengabaikan tanda tekanan dan fonem.",
- "s1.pron.ph": "# kata = cara membacanya\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# kata = cara membacanya\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "Entri: {n}",
  "s1.pron.note": "Disimpan otomatis untuk buku ini. Hanya fragmen dengan kata yang diubah yang dibaca ulang.",
  "s1.pron.try": "Coba dengarkan",

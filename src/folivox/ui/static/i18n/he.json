@@ -40,7 +40,7 @@
  "s1.pron.forms": "הזינו בעצמכם כל צורה של מילה (<code>Mirandel</code>, <code>Mirandels</code>): ההטעמה יכולה לעבור בין הצורות. השתמשו ב-<code>*</code> רק בשמות שהשורש שלהם לא משתנה.",
  "s1.pron.stress": "תעתיק: באותיות קטנות, עם מקפים בין ההברות (<code>mir-an-del</code>) ובלי סימני הטעמה. בדקו באוזן: המודל לא תמיד מציית.",
  "s1.pron.phon": "במנוע המקומי בלבד: פונמות בין לוכסנים, ואחריהן כתיב מחדש למנועים מקוונים (<code>Kvothe = /K W OW1 TH/ | Quothe</code>). מנועים מקוונים מתעלמים מסימני הטעמה ומפונמות.",
- "s1.pron.ph": "# word = how to read it\nMirandel = Mir+andel\nKvothe = Quothe\nTolkien* = Tolkeen",
+ "s1.pron.ph": "# word = how to read it\nMirandel = mir-an-del\nKvothe = kwoth\nTolkien* = tol-keen",
  "s1.pron.count": "רשומות: {n}",
  "s1.pron.note": "נשמר אוטומטית עבור הספר הזה. רק המקטעים שבהם השתנו מילים יוקראו שוב.",
  "s1.pron.try": "בדיקה באוזן",
