@@ -1179,7 +1179,8 @@ describe("Studio", () => {
     const items = [...document.querySelectorAll("ul[data-words] > li")];
     const count = (li: Element) => li.querySelectorAll("button, input, textarea").length;
     const mark = items.find((li) => (li as HTMLElement).dataset.word === "Telemachus")!;
-    expect(within(mark as HTMLElement).getByRole("button", { name: copy.listen.pillLabel("Telemachus", 1) })).toBeTruthy();
+    expect(within(mark as HTMLElement).getByRole("button", { name: copy.words.inBook.open("Telemachus") })).toBeTruthy();
+    expect(mark.textContent).toContain(copy.listen.pillLine("Alice", 1));
     expect(count(mark), mark.outerHTML).toBeLessThanOrEqual(3);
     for (const li of items.filter((li) => li !== mark)) expect(count(li), li.outerHTML).toBeLessThanOrEqual(3);
   });

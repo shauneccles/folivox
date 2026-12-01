@@ -89,7 +89,7 @@ describe("WordsToCheck", () => {
     expect(api.words).toHaveBeenCalledWith("b1", "cosyvoice3");
   });
 
-  it("a flagged word shows its Listen pill and opens the sheet at it", async () => {
+  it("a flagged word shows its places, and its Listen pill (in Hear it in the book) opens the review sheet at it", async () => {
     const flagged = [word({ word: "Telemachus", count: 14, say: "tel-em-a-kus", from: "yours",
       listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "The Odyssey · Book I" },
         { job: "j1", key: "k2", chapter: 2, fragment: 9, score: -1.2, entry: "e1", title: "The Odyssey · Book I" }] }), ...WORDS.slice(0, 1)];
@@ -100,20 +100,23 @@ describe("WordsToCheck", () => {
     await open(api, {}, 2);
     expect(within(row("Telemachus")).getByText(copy.listen.pillLine("The Odyssey · Book I", 2))).toBeTruthy();
     expect(within(row("Telemachus")).queryByText(/fragment/)).toBeNull();
-    fireEvent.click(within(row("Telemachus")).getByRole("button", { name: copy.listen.pillLabel("Telemachus", 2) }));
+    fireEvent.click(door("Telemachus"));
+    fireEvent.click(within(sheet()!).getByRole("button", { hidden: true, name: copy.listen.pillLabel("Telemachus", 2) }));
     await waitFor(() => expect(listen).toHaveBeenCalledWith("e1"));
     const dialog = await screen.findByRole("dialog", { hidden: true });
     expect(within(dialog).getByText("Telemachus", { selector: "mark" })).toBeTruthy();
   });
 
-  it("a flagged row keeps to three controls: the Listen pill takes the place of ▶ as written", async () => {
+  it("a flagged row keeps to three controls: the word is the door, and the Listen pill is in its sheet", async () => {
     const flagged = [word({ word: "Telemachus", count: 14, say: "tel-em-a-kus", from: "yours",
       listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "The Odyssey · Book I" }] })];
     await open(fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })) }), {}, 1);
     const r = row("Telemachus");
     expect(r.querySelectorAll("button, input, textarea").length).toBe(3);
     expect(within(r).queryByRole("button", { name: copy.words.hear("Telemachus") })).toBeNull();
-    expect(within(r).getByRole("button", { name: copy.listen.pillLabel("Telemachus", 1) })).toBeTruthy();
+    expect(within(r).queryByRole("button", { name: copy.listen.pillLabel("Telemachus", 1) })).toBeNull();
+    fireEvent.click(door("Telemachus"));
+    expect(within(sheet()!).getByRole("button", { hidden: true, name: copy.listen.pillLabel("Telemachus", 1) })).toBeTruthy();
   });
 
   it("a re-make shows only on the rows of a book it touches", async () => {
@@ -137,7 +140,8 @@ describe("WordsToCheck", () => {
     const flagged = [word({ word: "Golgotha", count: 2, say: "", from: null,
       listen: [{ job: "j1", key: "k1", chapter: 3, fragment: 12, score: -1.6, entry: "e1", title: "Alice" }] })];
     await open(fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })) }), {}, 1);
-    const pill = within(row("Golgotha")).getByRole("button", { name: "Listen to Golgotha in 1 place" });
+    fireEvent.click(door("Golgotha"));
+    const pill = within(sheet()!).getByRole("button", { hidden: true, name: "Listen to Golgotha in 1 place" });
     expect(pill.textContent).toBe(copy.listen.pill(1));
   });
 

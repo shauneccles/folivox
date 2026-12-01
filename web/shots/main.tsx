@@ -117,7 +117,8 @@ const CHIPS: SayChips = {
   stress: 1, say: "tih-leh-muh-kuhs", phonemes: "T IH0 L EH1 M AH0 K AH0 S", hint: "",
 };
 const INBOOK_WORDS: WordItem[] = [
-  { word: "Telemachus", count: 14, say: "", from: null, heard: false },
+  { word: "Telemachus", count: 14, say: "", from: null, heard: false,
+    listen: [{ job: "j1", key: "k1", chapter: 1, fragment: 4, score: -1.6, entry: "e1", title: "The Odyssey · Book I" }] },
   { word: "Penelope", count: 9, say: "puh-nel-uh-pee", from: "yours", heard: true, tuned: true, phonemes: "P AH0 N EH1 L AH0 P IY0" },
   { word: "Eurycleia", count: 3, say: "", from: null, heard: false },
 ];

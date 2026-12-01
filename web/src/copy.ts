@@ -528,8 +528,8 @@ export const copy = {
     pill: (n: number) => (n === 1 ? "Listen · 1 place" : `Listen · ${n} places`),
     pillLabel: (word: string, n: number) => (n === 1 ? `Listen to ${word} in 1 place` : `Listen to ${word} in ${n} places`),
     pillLine: (title: string, n: number) => (n === 1
-      ? `In ${title}, 1 place may not sound like this. Tap Listen to hear it.`
-      : `In ${title}, ${n} places may not sound like this. Tap Listen to hear them.`),
+      ? `In ${title}, 1 place may not sound like this. Tap the name, then Listen, to hear it.`
+      : `In ${title}, ${n} places may not sound like this. Tap the name, then Listen, to hear them.`),
   },
   /** The automatic re-make's strip (Wave 2, section 4, owner decision Q3). */
   remake: {

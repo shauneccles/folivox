@@ -118,6 +118,14 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
     }
   }
 
+  /** A flagged word's Listen pill, in its Hear it in the book sheet: the latest render's places (the server lists it first). */
+  function listenOf(w: WordItem): { places: number; open: () => void } | undefined {
+    const first = w.listen?.find((l) => l.entry);
+    if (!first) return undefined;
+    const places = w.listen!.filter((l) => l.entry === first.entry).length;
+    return { places, open: () => { setInBook(null); setListening({ entry: first.entry!, title: first.title ?? "", word: w.word }); } };
+  }
+
   const caps = me.engines.find((e) => e.name === engine);
   const cost = caps?.paid && list?.clip_usd != null ? copy.words.paidNote(shortReader(caps.label), list.clip_usd) : null;
   return (
@@ -189,7 +197,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
         <p aria-live="polite" className="sr-only">{announced}</p>
         {inBook && shown.some((w) => same(w.word, inBook)) ? (
           <InBookSheet bookId={bookId} item={shown.find((w) => same(w.word, inBook))!} engine={engine} voice={voice} pollMs={pollMs}
-            onSaved={saved} announce={announce} onClose={() => setInBook(null)} />
+            onSaved={saved} announce={announce} onClose={() => setInBook(null)} listen={listenOf(shown.find((w) => same(w.word, inBook))!)} />
         ) : null}
         {listening ? (
           <ListenSheet open word={listening.word} onOpenChange={(o) => { if (!o) setListening(null); }} onSaved={saved} pollMs={pollMs}

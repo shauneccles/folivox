@@ -4,7 +4,7 @@ import { ApiFailure, useApi } from "../api/client";
 import type { SayChips, SayChoice, WordItem, WordSaved, WordUse, WordUses } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
-import { Marked } from "./Marked";
+import { EAR_SMALL, Marked } from "./Marked";
 import { ClipButton } from "./WordRow";
 import { useClip, type Clip } from "./useClip";
 
@@ -111,9 +111,11 @@ function FineTune({ chips, onLoud, onSound }: {
  * it sounds by ear: "Which sounds right?" always starts with "as written", More like this widens around the pick, and
  * Fine-tune (folded) moves the loud part or changes a sound. Use this saves the respelling with how it sounds, hidden.
  */
-export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, announce, onClose }: {
+export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, announce, onClose, listen }: {
   bookId: string; item: WordItem; engine: string; voice: string; pollMs: number;
   onSaved: (saved: WordSaved) => void; announce: (text: string) => void; onClose: () => void;
+  /** A flagged word: the places of its latest render to listen to (the Listen pill, here rather than in the row). */
+  listen?: { places: number; open: () => void };
 }) {
   const api = useApi();
   const word = item.word;
@@ -226,6 +228,12 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
               <DialogTitle className="break-words font-serif">{word}</DialogTitle>
               <p className="m-0 mt-0.5 text-[0.8125rem] text-muted-foreground">{copy.words.inBook.heading}</p>
             </div>
+            {listen ? (
+              <button type="button" aria-label={copy.listen.pillLabel(word, listen.places)} onClick={listen.open}
+                className="inline-flex min-h-8 flex-none cursor-pointer items-center gap-1.5 rounded-full border border-primary bg-transparent px-3 font-sans text-[0.8125rem] font-medium text-primary max-sm:min-h-11">
+                {EAR_SMALL}{copy.listen.pill(listen.places)}
+              </button>
+            ) : null}
           </div>
 
           <section aria-label={copy.words.inBook.heading} className="mt-3">
