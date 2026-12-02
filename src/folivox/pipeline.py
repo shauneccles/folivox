@@ -289,6 +289,7 @@ def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOp
                          speak_headings=opts.chunk.speak_headings,
                          local_engine=pron == "phonemes", phoneme_tags=pron == "phoneme_tags",
                          asides_as_commas=bool(engine_trait(opts.tts, engine, "asides_as_commas", False)),
+                         auto_respell=not cloud and bool(engine_trait(opts.tts, engine, "auto_respell", False)),
                          mixed=opts.chunk.mixed,
                          join_paragraphs=(cloud and max_chars > 300) or (not cloud and opts.join_paragraphs),
                          speaks=engine_languages(opts.tts, engine))
@@ -333,9 +334,14 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
     if copts.lexicon is not None:
         for w in copts.lexicon.warnings:
             events.warning(f"Pronunciations: {w}")
-        for w in copts.lexicon.unusable_here(copts.local_engine, copts.phoneme_tags):
-            events.warning(f"Pronunciations: «{w}» is given only as phonemes, which {opts.tts} cannot use for it, "
-                           "and has no respelling, so it is read as written")
+        for w in copts.lexicon.unusable_here(copts.local_engine, copts.phoneme_tags, copts.auto_respell):
+            if is_fish(opts.tts):
+                events.warning(f"Pronunciations: «{w}» is given as phonemes only; Fish engines read it as written")
+            elif cloud:
+                events.warning(f"Pronunciations: «{w}» is given as phonemes only; an online engine reads it as written")
+            else:
+                events.warning(f"Pronunciations: «{w}» is given as phonemes only, which {opts.tts} cannot use for it, "
+                               "so it reads it as written")
     if markup is not None and opts.expression_tags:
         from folivox.tts import tags as tag_table
 

@@ -69,6 +69,7 @@ class VoxCPM2Engine(NativeReader):
     reference_rate = REFERENCE_RATE
     pronunciation = "respelling"
     asides_as_commas = True
+    auto_respell = True
     native_family = FAMILY  # what the studio's clip lane and warm server start for it (ui.cliplane)
     problem = staticmethod(problem)  # why it cannot read here, "" when it can (ui.preflight)
 

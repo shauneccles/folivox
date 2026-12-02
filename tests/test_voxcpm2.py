@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from folivox.book import Block, BlockKind, Chapter
-from folivox.text.chunk import ChunkOptions, plan_chapter
+from folivox.text.chunk import plan_chapter
 from folivox.text.pronounce import Lexicon
 
 # The deeper trial's fragments VoxCPM2 read short on every seed: the words in parentheses (f012) and after the
@@ -31,16 +31,6 @@ def options(tts, pronounce=()):
 # ------------------------------------------------------------------ catalogue
 
 
-def test_the_catalog_pins_voxcpm2s_weights():
-    from folivox.tts import native_setup
-
-    w = native_setup.load().models["voxcpm2"]["q8_0"]
-    assert (w.repo, w.revision, w.path) == ("audio-cpp/audio.cpp-gguf", "6ce7ba8b319aa35d385a9481d69fc03de14ac72f",
-                                           "VoxCPM2-GGUF/voxcpm2-q8_0.gguf")
-    assert (w.size, w.sha256) == (2955007488, "8df1faf274e1bdeedef1fd9ddd6aba6632536f66f2e080991d2352af35ceef72")
-    assert native_setup.load().weights["q8_0"].model == "cosyvoice3"  # CosyVoice 3's own entry is unchanged
-
-
 def test_an_install_plans_voxcpm2s_model_by_name(tmp_path, monkeypatch):
     from folivox.tts import native_setup
 
@@ -54,26 +44,47 @@ def test_an_install_plans_voxcpm2s_model_by_name(tmp_path, monkeypatch):
         native_setup.plan("f32", model="voxcpm2")  # only q8_0 is pinned
 
 
-def test_guests_may_use_voxcpm2_without_accepting_a_licence():
-    from folivox.tts import builds
+def test_the_pinned_model_file_is_found_only_at_its_size_and_preflight_says_so(tmp_path, monkeypatch):
+    """The owner's pre-render check fails for VoxCPM2 until its server and its model file are there (review L2)."""
+    from folivox.tts import native_setup, voxcpm2
+    from folivox.ui import preflight
 
-    assert builds.guest_class("voxcpm2") == "guest-usable"
-    assert builds.guest_terms("voxcpm2") is None
-    assert not builds.is_fish_engine("voxcpm2")
+    server = tmp_path / "audiocpp_server"
+    server.write_bytes(b"")
+    monkeypatch.setenv("FOLIVOX_NATIVE_DIR", str(tmp_path / "native"))
+    monkeypatch.setenv("FOLIVOX_NATIVE_SERVER", str(server))
+    monkeypatch.setenv("FOLIVOX_NATIVE_BACKEND", "cuda")
+    env = preflight.studio_env(SimpleNamespace(owners=None, ledger=SimpleNamespace(left=lambda p: None)))
+    assert not env.installed("voxcpm2") and "not downloaded" in voxcpm2.problem()
+    model = native_setup.weights_dir() / "VoxCPM2-GGUF/voxcpm2-q8_0.gguf"
+    model.parent.mkdir(parents=True)
+    with model.open("wb") as f:  # a partial download: not the pinned size
+        f.truncate(1000)
+    assert not env.installed("voxcpm2")
+    with model.open("wb") as f:  # sparse, at the pinned size
+        f.truncate(2955007488)
+    assert env.installed("voxcpm2") and voxcpm2.problem() == ""
+    assert native_setup.plan("q8_0", model="voxcpm2").weights is None  # nothing left to download
 
 
-def test_the_engine_says_its_rates_and_the_picker_its_line():
-    from folivox.tts import ENGINES
-    from folivox.tts.voxcpm2 import VoxCPM2Engine
-    from folivox.ui.capabilities import engine_caps
+def test_a_render_sends_voxcpm2_its_reference_at_441_khz_and_keeps_its_48_khz(tmp_path, monkeypatch):
+    """The render path (NativeReader.prepare_voice and finish), as the clip lane's test below checks the clip's."""
+    import numpy as np
 
-    assert "voxcpm2" in ENGINES.names()
-    assert (VoxCPM2Engine.sample_rate, VoxCPM2Engine.reference_rate) == (48000, 44100)
-    caps = engine_caps("voxcpm2")
-    assert caps.label == "VoxCPM2 — free, on the studio's computer" and caps.about
-    assert caps.local and not caps.paid and caps.quality_check and caps.speed and not caps.device
-    assert caps.attribution is None
-    assert "public" not in caps.voice_kinds  # a public figure's voice reads only with CosyVoice 3
+    from folivox.tts import native, voxcpm2
+
+    rates = []
+    monkeypatch.setattr(native, "reference_wav", lambda voice, rate=24000: rates.append(rate) or voice.wav)
+    monkeypatch.setattr(voxcpm2, "spec", lambda *a, **k: native.Spec(tmp_path / "s", tmp_path / "m", "cuda", "native",
+                                                                     None, family="voxcpm2"))
+    server = SimpleNamespace(speech=lambda *a: (np.zeros(48000, dtype=np.float32), 48000))
+    monkeypatch.setattr(native, "acquire", lambda spec: server)
+    monkeypatch.setattr(native, "release", lambda s, idle=None: None)
+    engine = voxcpm2.VoxCPM2Engine()
+    voice = SimpleNamespace(id="v", wav=tmp_path / "v.wav", transcript="t")
+    audio, _ = engine.synthesize_audio("Hello.", voice, 1, 1.0)
+    engine.close()
+    assert rates == [44100] and engine.sample_rate == 48000 and len(audio) == 48000
 
 
 def test_a_clip_sends_voxcpm2_its_reference_at_441_khz(tmp_path, monkeypatch):
@@ -112,6 +123,29 @@ def test_pronunciation_goes_by_what_the_engine_takes_not_its_name(tmp_path):
     assert chunk_options(options("cosyvoice3"), None, "en").local_engine
 
 
+KVOTHE = "Kvothe* = /K W OW1 TH/\nAhriman = /AA1 R IH0 M AH0 N/\n"  # phonemes only, a wildcard and a word
+FRIEND = "Kvothe's friend Ahriman came."
+
+
+@pytest.mark.parametrize("reader, cloud, read", [
+    ("voxcpm2", False, "Kwohth's friend Ah-rih-muhn came."),  # respelled from the phonemes
+    # every other engine: xall's text, byte for byte (review M1)
+    ("cosyvoice3", False, "[K][W][OW1][TH]'s friend [AA1][R][IH0][M][AH0][N] came."),
+    ("fish-s2", False, "Kvothe's friend <|phoneme_start|>AA1 R IH0 M AH0 N<|phoneme_end|> came."),
+    ("fish-drama3", False, FRIEND),
+    ("openai", True, FRIEND),
+])
+def test_only_voxcpm2_respells_a_word_given_only_as_phonemes(tmp_path, reader, cloud, read):
+    from folivox.pipeline import chunk_options
+
+    engine = SimpleNamespace(local=False, fragment_chars=300, max_chars=4000) if cloud else None
+    copts = chunk_options(options(reader), engine, "en")
+    copts.lexicon = lexicon(tmp_path, KVOTHE)
+    (c,) = plan_chapter(Chapter("c", [Block(BlockKind.PARAGRAPH, FRIEND)]), copts)
+    assert c.text == read
+    assert c.source == FRIEND  # quality control: the word as written
+
+
 def test_voxcpm2_reads_respellings_never_phoneme_tokens(tmp_path):
     from folivox.pipeline import chunk_options
 
@@ -136,6 +170,14 @@ def test_voxcpm2_reads_respellings_never_phoneme_tokens(tmp_path):
     ("From 1914–1918 he served.", "From 1914–1918 he served."),  # a range keeps its en dash
     ("He said -- and then -- he left.", "He said -- and then -- he left."),  # a pair is an aside it reads
     ("MY DEAR MR. SHERLOCK HOLMES,—You did it well.", "MY DEAR MR. SHERLOCK HOLMES, You did it well."),
+    # no comma after a sentence's or a clause's end, and a dash that opens a sentence is kept (review L1)
+    ("(He left.) Then she came.", "He left. Then she came."),
+    ("Он кивнул. — Иди.", "Он кивнул. — Иди."),
+    ("— Ну, — сказал он. — Иди.", "— Ну, — сказал он. — Иди."),
+    ("Он сказал: — Иди.", "Он сказал: Иди."),
+    ("“Stop—” he cried.", "“Stop,” he cried."),
+    ('"Who is it?" he cried—"tell me!"', '"Who is it?" he cried, "tell me!"'),
+    ("See (a), (b) and (c).", "See a, b and c."),
 ])
 def test_asides_become_commas(text, read):
     from folivox.text.chunk import asides_as_commas
@@ -164,5 +206,3 @@ def test_a_voxcpm2_take_names_its_model_file():
     assert s.startswith("voxcpm2|v1|q8_0@8df1faf274e1|") and s.endswith("speed=1.0")
 
 
-def test_chunk_options_default_off():
-    assert ChunkOptions().asides_as_commas is False

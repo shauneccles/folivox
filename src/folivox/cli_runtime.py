@@ -139,7 +139,12 @@ def runtime_install(
         console.print(f"[red]Install stopped:[/] {e}\nRun the same command again to continue.")
         raise typer.Exit(1) from None
     events.close()
-    console.print("[green]✓[/] Native runtime installed. Try it: folivox render BOOK --runtime native --preview 400")
+    if model == "cosyvoice3":
+        console.print("[green]✓[/] Native runtime installed. "
+                      "Try it: folivox render BOOK --runtime native --preview 400")
+    else:
+        title = ns.load().models[model][weights].title
+        console.print(f"[green]✓[/] {title} installed. Try it: folivox render BOOK --tts {model} --preview 400")
 
 
 @runtime_app.command("build-help", help="Where everything comes from and how to build audio.cpp on each platform.")

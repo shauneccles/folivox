@@ -340,14 +340,14 @@ def studio_env(state) -> Env:
         return builds.is_fish_engine(engine)
 
     def installed(engine: str) -> bool:
-        return not fish(engine) or (build(engine) is not None and builds.is_installed(build(engine)))
-
-    def weights_ready(engine: str) -> bool:
         from folivox.pipeline import engine_class
 
         reader = engine_class(engine)
         if getattr(reader, "native_family", None):  # a native-only reader (VoxCPM2): its server and its model file
             return not reader.problem()
+        return not fish(engine) or (build(engine) is not None and builds.is_installed(build(engine)))
+
+    def weights_ready(engine: str) -> bool:
         if engine != "cosyvoice3":  # a Fish build is its model ("installed" says it); other engines bring their own
             return True
         if tts_runtime.cosyvoice_native(engine):  # the native runtime's own check, as a render makes it

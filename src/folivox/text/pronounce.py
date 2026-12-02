@@ -107,10 +107,10 @@ class Entry:
 
     @cached_property
     def respelled(self) -> str | None:
-        """The plain respelling an engine without phoneme input reads for a one-word entry given only as phonemes,
-        made from them (readings.respell, as the pronunciation sheet makes its own); None for any other entry, or
-        phonemes it cannot respell. Quality control keeps the word as written for it: the phoneme check listens to
-        the entry's phonemes, which the respelling says."""
+        """The plain respelling an engine that reads respellings only (VoxCPM2) gets for a one-word entry given only
+        as phonemes, made from them (readings.respell, as the pronunciation sheet makes its own); None for any other
+        entry, or phonemes it cannot respell. Quality control keeps the word as written for it: the phoneme check
+        listens to the entry's phonemes, which the respelling says."""
         if self.plain is not None or not self.phonemes or re.search(r"\s", self.word.strip()):
             return None
         from folivox.text import readings
@@ -191,15 +191,16 @@ class Lexicon:
 
     # ---------------------------------------------------------------- applying
 
-    def apply(self, text: str, *, local: bool = True, quality_control: bool = False, phoneme_tags: bool = False) -> str:
+    def apply(self, text: str, *, local: bool = True, quality_control: bool = False, phoneme_tags: bool = False,
+              auto_respell: bool = False) -> str:
         """Substitute the entries in ``text``.
 
         ``local``: the engine takes stress marks and phonemes. ``quality_control``: the text the recording is
         compared with, so no markup at all and phonemes are replaced by their respelling (or left as written).
         ``phoneme_tags``: the engine (Fish S2) takes ARPAbet in its own tag, one word per tag: an entry for one word
-        with phonemes is written that way; a phrase or a wildcard gets its respelling. An engine that takes neither
-        (``local=False``) gets the entry's respelling, or for a word given only as phonemes one made from them
-        (:attr:`Entry.respelled`).
+        with phonemes is written that way; a phrase or a wildcard gets its respelling. ``auto_respell``: the engine
+        reads respellings only (VoxCPM2), so a word given only as phonemes gets one made from them
+        (:attr:`Entry.respelled`); every other engine without phonemes reads that word as written.
         """
         if not self.entries or not text:
             return text
@@ -220,10 +221,10 @@ class Lexicon:
                     value = FISH_PHONEMES.format(e.rich[1:-1].replace("][", " "))
                 elif e.plain is not None:
                     value = strip_stress(e.plain)
-                elif e.respelled:
+                elif auto_respell and e.respelled:
                     value = e.respelled
                 else:
-                    return m.group(0)  # phonemes it cannot respell (a phrase) on an engine without phonemes
+                    return m.group(0)  # phonemes only, on an engine without phonemes: left as written (warned)
                 value = _match_case(m.group(1), value)
                 return put(value + (m.group(2) if e.wildcard else ""))
 
@@ -263,13 +264,13 @@ class Lexicon:
             kept.append(Lexicon._entry(word, say, 0))
         return Lexicon(sorted(kept, key=lambda e: -len(e.word)), list(self.warnings))
 
-    def unusable_here(self, local: bool, phoneme_tags: bool = False) -> list[str]:
-        """Entries that cannot be used with this engine: given only as phonemes it cannot respell (a phrase), for an
-        engine without phoneme input (on Fish S2, a phrase or a wildcard given as phonemes only)."""
+    def unusable_here(self, local: bool, phoneme_tags: bool = False, auto_respell: bool = False) -> list[str]:
+        """Entries that cannot be used with this engine: given only as phonemes, for an engine without phoneme input
+        (on Fish S2, a phrase or a wildcard; with ``auto_respell``, only what cannot be respelled: a phrase)."""
         if local:
             return []
         return [e.word for e in self.entries
-                if e.plain is None and not (phoneme_tags and _taggable(e)) and not e.respelled]
+                if e.plain is None and not (phoneme_tags and _taggable(e)) and not (auto_respell and e.respelled)]
 
 
 FISH_PHONEMES = "<|phoneme_start|>{}<|phoneme_end|>"  # Fish S2's ARPAbet, one word per tag

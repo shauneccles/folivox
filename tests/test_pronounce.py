@@ -56,11 +56,13 @@ def test_phonemes_local_online_and_quality_control(tmp_path):
     lex = lexicon(tmp_path, "Kvothe = /K W OW1 TH/ | Quothe\nEbrokh = /EH B R AA1 K/\n")
     text = "Kvothe saw Ebrokh."
     assert lex.apply(text) == "[K][W][OW1][TH] saw [EH][B][R][AA1][K]."
-    # no respelling given: an engine without phonemes reads one made from them; quality control keeps the word
-    assert lex.apply(text, local=False) == "Quothe saw Eh-brahk."
+    assert lex.apply(text, local=False) == "Quothe saw Ebrokh."  # no respelling given: left as written
     assert lex.apply(text, quality_control=True) == "Quothe saw Ebrokh."
-    assert lex.unusable_here(local=False) == []
+    assert lex.unusable_here(local=False) == ["Ebrokh"]
     assert lex.unusable_here(local=True) == []
+    # an engine that reads respellings only (VoxCPM2) gets one made from the phonemes; quality control keeps the word
+    assert lex.apply(text, local=False, auto_respell=True) == "Quothe saw Eh-brahk."
+    assert lex.unusable_here(local=False, auto_respell=True) == []
 
 
 def test_russian_stress_local_and_online(tmp_path):
@@ -118,8 +120,7 @@ def test_fish_gets_the_phoneme_tag_for_a_one_word_entry(tmp_path):
     assert lex.apply("Kvothe", **fish) == FISH.format("K W OW1 TH")
     assert lex.apply("Then Hephaestus came.", local=False) == "Then Hih-fee-stuhs came."  # an online engine
     assert lex.unusable_here(False, phoneme_tags=True) == []
-    assert lex.apply("Kvothe", local=False) == "Kwohth"  # phonemes only: respelled from them
-    assert lex.unusable_here(False) == []
+    assert lex.unusable_here(False) == ["Kvothe"]
 
 
 def test_plan_chapter_gives_fish_the_phoneme_tag_and_qc_the_respelling(tmp_path):

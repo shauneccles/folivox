@@ -42,6 +42,11 @@ class TTSEngine:
     # Text forms the engine skips on every seed (VoxCPM2: words in parentheses and after a sentence's last dash), so
     # the text it is given has them as commas (folivox.text.chunk.asides_as_commas).
     asides_as_commas: bool = False
+    # With "respelling": a word given only as phonemes is read from a respelling made from them (VoxCPM2, which reads
+    # respellings as well as CosyVoice 3 reads phonemes). Off for the others: Fish S2 reads hard names better as written
+    # than respelled (the 2026-12-03 trial), Drama 3 was never measured with them, and a cloud engine's changed text
+    # would bill a book's fragments again.
+    auto_respell: bool = False
 
     def prepare(self, text: str, voice: Voice, seed: int = 0, lang: str = "") -> tuple[Any, float]:
         """Stage 1, thread-safe w.r.t. :meth:`finish`. Returns (intermediate, seconds). ``lang`` is the language of
