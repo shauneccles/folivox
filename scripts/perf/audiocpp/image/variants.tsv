@@ -1,0 +1,13 @@
+# The audio.cpp builds in ghcr.io/shauneccles/audiocpp-bench, in layer order (add new ones at the end), each at
+# /opt/audiocpp/<name>/bin. Columns, whitespace-separated: name, GitHub repo, ref (a branch, tag or commit; build-and-push.sh pins
+# it to a commit and the image's /opt/audiocpp/variants.tsv records which; a commit is its full 40-hex SHA, which a branch must
+# reach), patches (a glob under the folivox repository root,
+# applied in name order, or -). A one-off extra variant needs no edit here: build-and-push.sh --variant NAME=[OWNER/REPO@]REF.
+main                           0xShug0/audio.cpp      9c105c0378a88b8b74fbed2c8f1bbe079cff490c  -
+main-s2fast                    0xShug0/audio.cpp      9c105c0378a88b8b74fbed2c8f1bbe079cff490c  docs/perf/2026-12-01/audiocpp-main/000[2-6]-*.patch
+fish-s2-cuda-fast-path         shauneccles/audio.cpp  fish-s2-cuda-fast-path                    -
+fish-s2-fused-bf16-round       shauneccles/audio.cpp  fish-s2-fused-bf16-round                  -
+bf16-static-cache-round-opt-in shauneccles/audio.cpp  bf16-static-cache-round-opt-in            -
+fish-s2-bucketed-attn          shauneccles/audio.cpp  fish-s2-bucketed-attn                     -
+abc-merge                      shauneccles/audio.cpp  2325bd68998d7488a1bafec3fa9f40859beeafd3  -
+fish-s2-bucketed-attn-on-patches shauneccles/audio.cpp  fish-s2-bucketed-attn-on-patches        -

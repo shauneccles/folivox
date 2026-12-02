@@ -1,0 +1,4 @@
+#!/bin/sh
+# Counts nvidia-smi calls made inside the sandbox (2026-12-01: each short-lived nvidia-smi leaks host NVRM objects on WSL).
+echo "$(date -u +%T) $*" >> "${NVSMI_COUNT_FILE:-/sb/results/nvsmi-calls.log}"
+exec /usr/bin/nvidia-smi "$@"

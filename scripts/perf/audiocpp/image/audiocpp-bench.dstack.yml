@@ -1,0 +1,75 @@
+# audio.cpp Fish S2 checks on one rented 24 GB card (perf hunt, 2026-12-02): homelab's dstack server, project "narrate", fleet
+# narrate-eval, from the private image ghcr.io/shauneccles/audiocpp-bench (README.md beside this file), so the box compiles nothing.
+# Speed on a rented card is that card's: compare variants within one run, never against am5's numbers.
+#
+# CHECK picks what runs, on the image's variants (folders under /opt/audiocpp, listed in its /opt/audiocpp/variants.tsv):
+#   full   full_suite.sh: every variant against main on this one box, step by step (see the script): pairs in both orders with
+#          identity checks, upstream's CLI repro, the bucketed-attention short/long/short check (needs the inline file
+#          s2_bucket_check.py from the s2-batching branch), more pairs while SUITE_BUDGET_S allows, a summary. A failed step
+#          prints FAILED <step> and holds the box KEEPALIVE_S for SSH (mise run dstack -- attach -p narrate <run>)
+#   pair   s2_pair.sh: s2_bench.py on VARIANT_A then VARIANT_B (BENCH_ARGS: the fragment count and passes), then
+#          s2_token_check.py, B against A (codes when both builds dump them, else the WAV takes bit for bit)
+#   repro  cli_repro.sh: upstream's PR reproduce command, VARIANT_A's CLI as build-main and each of VARIANT_B (space-separated) as build
+#   version  each variant's server and CLI --version and nothing else: a pull-only smoke of the image and its registry_auth
+# For pair and repro the Fish S2 q8_0 weights (6.3 GB) download first from Hugging Face (audio-cpp/audio.cpp-gguf, public), checked
+# by sha256.
+# Every result file comes back in the run's logs between QA-EVAL-RESULTS markers, as one JSON object {path: text}; the qa-asr-bench
+# branch's scripts/perf/dstack/decode_results.py turns the saved get_logs pages back into it.
+type: task
+# One name per submission (s2-<check>-<what>-<date>): a finished run's name is re-run by a resubmit.
+name: s2-bench
+image: ghcr.io/shauneccles/audiocpp-bench:9c105c03-ff6ab5551f1d
+# The package is private: the pull uses narrate's read-only GHCR secrets (homelab host_vars/dstack.yml); the MCP takes only references.
+registry_auth:
+  username: ${{ secrets.ghcr_user }}
+  password: ${{ secrets.ghcr_pull }}
+fleets: [narrate-eval]
+resources:
+  # An RTX 3090 (sm_86, the architecture of am5's 3080 Ti); 24GB..:1 takes any 24 GB card.
+  gpu: RTX3090:1
+  # Room for the 14 GB image, the 6.3 GB weights and the outputs; and RAM for the weights in page cache and a server, so an OOM
+  # cannot take out dstack's shim or runner (two boxes went unreachable on 2026-12-02; the third had 44 GB and stayed up).
+  memory: 32GB..
+  disk: 100GB..
+max_price: 0.6
+# On-demand: narrate's fleet takes spot or on-demand, and on 2026-12-02 two spot RTX 3090s went unreachable mid-run (outbid).
+spot_policy: on-demand
+max_duration: 2h
+# Waits up to an hour for a card, and starts again on a reclaimed spot host. Worst case 0.6 x (2 h + 1 h + 5 min) = USD 1.85.
+retry:
+  on_events: [no-capacity, interruption]
+  duration: 1h
+working_dir: /workflow
+env:
+  CHECK: full
+  VARIANT_A: main
+  VARIANT_B: main-s2fast
+  BENCH_ARGS: --max-fragments 6 --repeats 2
+  # full: extra pairs only while this many seconds from the suite's start leave room; a failed step holds the box this long for SSH.
+  SUITE_BUDGET_S: "4200"
+  KEEPALIVE_S: "2700"
+  HARD_STOP_S: "6300"
+commands:
+  - |
+    nvidia-smi --query-gpu=name,compute_cap,memory.total,driver_version,clocks.max.sm --format=csv,noheader
+    cat /opt/audiocpp/variants.tsv
+    mkdir -p /workflow/results
+    # fetch_weights.sh's curl at most 40 MB/s, so the runner's heartbeats get through while 6.3 GB comes down.
+    echo 'limit-rate = 40M' >> ~/.curlrc
+    case "$CHECK" in
+      full)
+        # A watchdog sends the results so far through the log at HARD_STOP_S, before max_duration (2 h) can end the run unseen.
+        full_suite.sh /workflow/results &
+        suite=$!
+        ( sleep "$HARD_STOP_S"; echo "HARD STOP at $HARD_STOP_S s: the results so far"; bundle_results.py /workflow/results ) &
+        wait "$suite" ;;
+      version)
+        for bin in /opt/audiocpp/*/bin; do
+          for exe in audiocpp_server audiocpp_cli; do echo "== $bin/$exe"; "$bin/$exe" --version 2>&1 | head -3; done
+        done ;;
+      pair) fetch_weights.sh && s2_pair.sh /workflow/results a "$VARIANT_A" b "$VARIANT_B" $BENCH_ARGS; cat /workflow/results/*.log
+            bundle_results.py /workflow/results ;;
+      repro) fetch_weights.sh && cli_repro.sh /workflow/results "$VARIANT_A" $VARIANT_B; cat /workflow/results/*.log
+             bundle_results.py /workflow/results ;;
+      *) echo "CHECK must be full, pair, repro or version, not $CHECK" >&2; exit 2 ;;
+    esac

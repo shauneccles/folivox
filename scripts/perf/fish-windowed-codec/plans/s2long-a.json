@@ -1,0 +1,83 @@
+[
+ {
+  "name": "s2-long-base-a",
+  "bins": "${WC_BINS}/base",
+  "exe": "fish_codes_parity_probe",
+  "args": [
+   "--model",
+   "/w/s2pro-q8/fish-audio-s2-pro-q8_0.gguf",
+   "--voice-ref",
+   "assets/resources/b.wav",
+   "--reference-text",
+   "Some call me nature. Others call me Mother Nature.",
+   "--text-file",
+   "/in/frag600x3.txt",
+   "--text-chunk-size",
+   "600",
+   "--seed",
+   "7",
+   "--backend",
+   "cuda",
+   "--threads",
+   "8",
+   "--out",
+   "/out/s2-long-base-a"
+  ],
+  "win": true,
+  "timeout": 200
+ },
+ {
+  "name": "s2-long-c1-a",
+  "bins": "${WC_BINS}/c1",
+  "exe": "fish_codes_parity_probe",
+  "args": [
+   "--model",
+   "/w/s2pro-q8/fish-audio-s2-pro-q8_0.gguf",
+   "--voice-ref",
+   "assets/resources/b.wav",
+   "--reference-text",
+   "Some call me nature. Others call me Mother Nature.",
+   "--text-file",
+   "/in/frag600x3.txt",
+   "--text-chunk-size",
+   "600",
+   "--seed",
+   "7",
+   "--backend",
+   "cuda",
+   "--threads",
+   "8",
+   "--out",
+   "/out/s2-long-c1-a"
+  ],
+  "win": true,
+  "timeout": 200
+ },
+ {
+  "name": "s2-long-c2-a",
+  "bins": "${WC_BINS}/c2",
+  "exe": "fish_codes_parity_probe",
+  "args": [
+   "--model",
+   "/w/s2pro-q8/fish-audio-s2-pro-q8_0.gguf",
+   "--voice-ref",
+   "assets/resources/b.wav",
+   "--reference-text",
+   "Some call me nature. Others call me Mother Nature.",
+   "--text-file",
+   "/in/frag600x3.txt",
+   "--text-chunk-size",
+   "600",
+   "--seed",
+   "7",
+   "--backend",
+   "cuda",
+   "--threads",
+   "8",
+   "--out",
+   "/out/s2-long-c2-a"
+  ],
+  "win": true,
+  "timeout": 200
+ }
+]

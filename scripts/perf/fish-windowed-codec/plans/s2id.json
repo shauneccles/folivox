@@ -1,0 +1,74 @@
+[
+ {
+  "name": "s2-id-base",
+  "bins": "${WC_BINS}/base",
+  "exe": "fish_codes_parity_probe",
+  "args": [
+   "--model",
+   "/w/s2pro-q8/fish-audio-s2-pro-q8_0.gguf",
+   "--voice-ref",
+   "assets/resources/b.wav",
+   "--reference-text",
+   "Some call me nature. Others call me Mother Nature.",
+   "--text",
+   "The final render is ready for review. It took most of the night, but every chapter is in.",
+   "--seed",
+   "7",
+   "--backend",
+   "cuda",
+   "--threads",
+   "8",
+   "--out",
+   "/out/s2-id-base"
+  ],
+  "timeout": 150
+ },
+ {
+  "name": "s2-id-c1",
+  "bins": "${WC_BINS}/c1",
+  "exe": "fish_codes_parity_probe",
+  "args": [
+   "--model",
+   "/w/s2pro-q8/fish-audio-s2-pro-q8_0.gguf",
+   "--voice-ref",
+   "assets/resources/b.wav",
+   "--reference-text",
+   "Some call me nature. Others call me Mother Nature.",
+   "--text",
+   "The final render is ready for review. It took most of the night, but every chapter is in.",
+   "--seed",
+   "7",
+   "--backend",
+   "cuda",
+   "--threads",
+   "8",
+   "--out",
+   "/out/s2-id-c1"
+  ],
+  "timeout": 150
+ },
+ {
+  "name": "s2-id-c2",
+  "bins": "${WC_BINS}/c2",
+  "exe": "fish_codes_parity_probe",
+  "args": [
+   "--model",
+   "/w/s2pro-q8/fish-audio-s2-pro-q8_0.gguf",
+   "--voice-ref",
+   "assets/resources/b.wav",
+   "--reference-text",
+   "Some call me nature. Others call me Mother Nature.",
+   "--text",
+   "The final render is ready for review. It took most of the night, but every chapter is in.",
+   "--seed",
+   "7",
+   "--backend",
+   "cuda",
+   "--threads",
+   "8",
+   "--out",
+   "/out/s2-id-c2"
+  ],
+  "timeout": 150
+ }
+]

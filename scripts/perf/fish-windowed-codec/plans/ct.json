@@ -1,0 +1,33 @@
+[
+ {
+  "name": "ct-s2-2",
+  "bins": "${WC_BINS}/c2-t",
+  "exe": "fish_drama3_codec_source_test",
+  "args": [
+   "--stream-decode",
+   "fish_audio",
+   "cuda",
+   "/w/s2pro-q8/fish-audio-s2-pro-q8_0.gguf",
+   "/in/s2-fixture-300.json",
+   "/out/ct-s2-2",
+   "--log"
+  ],
+  "timeout": 180
+ },
+ {
+  "name": "ct-d3-2",
+  "bins": "${WC_BINS}/c2-t",
+  "exe": "fish_drama3_codec_source_test",
+  "args": [
+   "--stream-decode",
+   "fish_drama3",
+   "cuda",
+   "/w/fish-drama3/drama-3-backbone-8bit-experts-Q3_K_S.gguf",
+   "/in/d3-fixture-300.json",
+   "/out/ct-d3-2",
+   "--log"
+  ],
+  "timeout": 180,
+  "memory": "24g"
+ }
+]

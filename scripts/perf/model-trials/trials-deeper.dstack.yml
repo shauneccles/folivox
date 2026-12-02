@@ -1,0 +1,49 @@
+# Deeper trial (2026-12-02/03): VoxCPM2 and Qwen3-TTS 1.7B against CosyVoice 3, S2 Pro and Drama 3 over the whole of
+# A Scandal in Bohemia (docs/perf/2026-12-02-model-trials/inputs-full: 355 fragments by xall's read_book +
+# plan_chapter), both LibriVox voices, first take plus up to two retakes. One box per group; fill in NAME, GPUMEM (24GB..48GB, or 40GB..48GB for S2 and Drama 3), FETCH_ONLY
+# and the lanes (box_deeper.sh). Image and pull as trials-audiocpp. Only public data reaches the box. Results stay on the
+# box when the job ends (KEEPALIVE_S) and are copied off with run_exec, chunked and sha256-checked, before it is stopped.
+# Inline files (/workflow): trial.py, analyze.py, box_fetch.sh, box_deeper.sh, inputs/fragments.json (inputs-full).
+type: task
+name: NAME
+image: ghcr.io/talaria-works/tts-trial-audiocpp:d3964d7e-5d9ae81502a1
+registry_auth:
+  username: ${{ secrets.ghcr_user }}
+  password: ${{ secrets.ghcr_pull }}
+fleets: [narrate-eval]
+resources:
+  gpu:
+    # sm_80/86/89 only, the image's CUDA arches: a bare 24GB..48GB once matched a V100 (sm_70)
+    name: [RTX3090, RTX3090Ti, RTX4090, A5000, A6000, A40, L40, L40S, A10, A100, L4, RTX6000Ada, A4500]
+    memory: GPUMEM
+    count: 1
+  memory: 32GB..
+  disk: 100GB..
+max_price: 0.6
+spot_policy: on-demand
+max_duration: 3h
+retry:
+  on_events: [no-capacity, interruption, error]
+  duration: 1h
+shell: bash
+working_dir: /workflow
+env:
+  W: /data/weights
+  PY: /opt/qa/bin/python
+  PYTHONPATH: /opt/folivox/src
+  TRIAL_SERVER: /opt/audiocpp/bin/audiocpp_server
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  KEEPALIVE_S: "3600"
+  FETCH_ONLY: "FETCHONLY"
+  LANE_A: "LANEA"
+  LANE_B: "LANEB"
+  LANE_C: "LANEC"
+commands:
+  - |
+    ulimit -c 0
+    nvidia-smi --query-gpu=name,compute_cap,memory.total,driver_version --format=csv,noheader
+    cc=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1)
+    case $cc in 8.0|8.6|8.9) ;; *) echo "UNSUPPORTED compute capability $cc (image: sm_80/86/89)"; exit 3 ;; esac
+    chmod +x /workflow/*.sh
+    if /workflow/box_fetch.sh "$W" && /workflow/box_deeper.sh /data/out; then echo DEEPER-DONE; else echo DEEPER-FAILED; fi
+    echo "KEEPALIVE $KEEPALIVE_S s for run_exec"; sleep "$KEEPALIVE_S"

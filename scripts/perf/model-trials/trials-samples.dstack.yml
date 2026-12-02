@@ -1,0 +1,29 @@
+# Samples rerun for trials-audiocpp (2026-12-02): see samples_rerun.sh. One 24 GB card (sm_86/sm_89, which the image's
+# audio.cpp build covers), the same image, inputs and voices as trials-audiocpp.
+type: task
+name: trials-samples
+image: ghcr.io/talaria-works/tts-trial-audiocpp:d3964d7e-5d9ae81502a1
+registry_auth:
+  username: ${{ secrets.ghcr_user }}
+  password: ${{ secrets.ghcr_pull }}
+fleets: [narrate-eval]
+# 2026-12-02: three cheap 24 GB hosts never started the runner (image pull); these regions started today's other boxes
+regions: [fr-france, in-india, ca-alberta]
+resources:
+  gpu: 24GB..48GB:1
+  memory: 32GB..
+  disk: 100GB..
+max_price: 0.6
+spot_policy: on-demand
+max_duration: 2h
+retry:
+  on_events: [no-capacity]
+  duration: 30m
+shell: bash
+working_dir: /workflow
+env:
+  PY: /opt/qa/bin/python
+  PYTHONPATH: /opt/folivox/src
+  TRIAL_SERVER: /opt/audiocpp/bin/audiocpp_server
+commands:
+  - ulimit -c 0; bash /workflow/samples_rerun.sh

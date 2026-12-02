@@ -1,0 +1,78 @@
+[
+ {
+  "name": "ct-s2",
+  "bins": "${WC_BINS}/c2-m",
+  "exe": "fish_drama3_codec_source_test",
+  "args": [
+   "--stream-decode",
+   "fish_audio",
+   "cuda",
+   "/w/s2pro-q8/fish-audio-s2-pro-q8_0.gguf",
+   "/in/s2-fixture-300.json",
+   "/out/ct-s2",
+   "--log"
+  ],
+  "timeout": 180
+ },
+ {
+  "name": "ct-d3",
+  "bins": "${WC_BINS}/c2-m",
+  "exe": "fish_drama3_codec_source_test",
+  "args": [
+   "--stream-decode",
+   "fish_drama3",
+   "cuda",
+   "/w/fish-drama3/drama-3-backbone-8bit-experts-Q3_K_S.gguf",
+   "/in/d3-fixture-300.json",
+   "/out/ct-d3",
+   "--log"
+  ],
+  "timeout": 180,
+  "memory": "24g"
+ },
+ {
+  "name": "d3-c1w32",
+  "bins": "${WC_BINS}/c1-m",
+  "exe": "audiocpp_cli",
+  "args": [
+   "--task",
+   "tts",
+   "--family",
+   "fish_drama3",
+   "--backend",
+   "cuda",
+   "--mode",
+   "offline",
+   "--model",
+   "/w/fish-drama3/drama-3-backbone-8bit-experts-Q3_K_S.gguf",
+   "--voice-ref",
+   "assets/resources/b.wav",
+   "--reference-text",
+   "Some call me nature. Others call me Mother Nature.",
+   "--text",
+   "They were admirable things for the observer—excellent for drawing the veil from men’s motives and actions. But for the trained reasoner to admit such intrusions into his own delicate and finely adjusted temperament was to introduce a distracting factor which might throw a doubt upon all his mental results. Grit in a sensitive instrument, or a crack in one of his own high-power lenses, would not be more disturbing than a strong emotion in a nature such as his. And yet there was but one woman to him, and that woman was the late Irene Adler, of dubious and questionable memory.",
+   "--text-chunk-size",
+   "600",
+   "--max-tokens",
+   "1600",
+   "--seed",
+   "7",
+   "--threads",
+   "12",
+   "--session-option",
+   "fish_drama3.cpu_expert_layers=31",
+   "--out",
+   "/out/d3-c1w32.wav",
+   "--out-dir",
+   "/out/d3-c1w32",
+   "--out-format",
+   "float32",
+   "--session-option",
+   "fish_drama3.codec_window_frames=32",
+   "--log"
+  ],
+  "win": true,
+  "timeout": 200,
+  "memory": "24g"
+ }
+]

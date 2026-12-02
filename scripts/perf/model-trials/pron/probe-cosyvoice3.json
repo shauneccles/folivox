@@ -1,0 +1,383 @@
+{
+ "engine": "cosyvoice3",
+ "names": {
+  "Persephone": {
+   "target": "pɚ.ˈsɛ.fə.ni",
+   "target_say": "per-se'h-fuh-nee",
+   "target_arpabet": "P ER0 S EH1 F AH0 N IY0",
+   "written": {
+    "score": -0.289,
+    "text": "Then Persephone came in."
+   },
+   "espeak_respelling": {
+    "score": -1.47,
+    "text": "Then Per-se'h-fuh-nee came in."
+   },
+   "target_respelling": {
+    "score": -1.47,
+    "text": "Then Per-se'h-fuh-nee came in."
+   },
+   "target_phonemes": {
+    "score": -0.29,
+    "text": "Then [P][ER0][S][EH1][F][AH0][N][IY0] came in."
+   },
+   "espeak_phonemes": {
+    "score": -0.29,
+    "text": "Then [P][ER0][S][EH1][F][AH0][N][IY0] came in."
+   }
+  },
+  "Hephaestus": {
+   "target": "hɪ.ˈfiː.stəs",
+   "target_say": "hih-fe'e-stuhs",
+   "target_arpabet": "HH IH0 F IY1 S T AH0 S",
+   "written": {
+    "score": -1.225,
+    "text": "Then Hephaestus came in."
+   },
+   "espeak_respelling": {
+    "score": -1.096,
+    "text": "Then He'h-fee-stuhs came in."
+   },
+   "target_respelling": {
+    "score": -0.545,
+    "text": "Then Hih-fe'e-stuhs came in."
+   },
+   "target_phonemes": {
+    "score": 0.0,
+    "text": "Then [HH][IH0][F][IY1][S][T][AH0][S] came in."
+   },
+   "espeak_phonemes": {
+    "score": -1.255,
+    "text": "Then [HH][EH1][F][IY0][S][T][AH0][S] came in."
+   }
+  },
+  "Tiresias": {
+   "target": "taɪ.ˈɹiː.siː.əs",
+   "target_say": "ty-re'e-see-uhs",
+   "target_arpabet": "T AY0 R IY1 S IY0 AH0 S",
+   "written": {
+    "score": -0.381,
+    "text": "Then Tiresias came in."
+   },
+   "espeak_respelling": {
+    "score": -4.789,
+    "text": "Then Ty'-er-zhuhz came in."
+   },
+   "target_respelling": {
+    "score": -1.579,
+    "text": "Then Ty-re'e-see-uhs came in."
+   },
+   "target_phonemes": {
+    "score": -0.349,
+    "text": "Then [T][AY0][R][IY1][S][IY0][AH0][S] came in."
+   },
+   "espeak_phonemes": {
+    "score": -3.403,
+    "text": "Then [T][AY1][ER0][ZH][AH0][Z] came in."
+   }
+  },
+  "Clytemnestra": {
+   "target": "klaɪ.təm.ˈnɛs.tɹə",
+   "target_say": "kly-tuhm-ne's-truh",
+   "target_arpabet": "K L AY0 T AH0 M N EH1 S T R AH0",
+   "written": {
+    "score": -0.741,
+    "text": "Then Clytemnestra came in."
+   },
+   "espeak_respelling": {
+    "score": -0.866,
+    "text": "Then Kly'-tmnes-truh came in."
+   },
+   "target_respelling": {
+    "score": -1.819,
+    "text": "Then Kly-tuhm-ne's-truh came in."
+   },
+   "target_phonemes": {
+    "score": -0.44,
+    "text": "Then [K][L][AY0][T][AH0][M][N][EH1][S][T][R][AH0] came in."
+   },
+   "espeak_phonemes": {
+    "score": -1.157,
+    "text": "Then [K][L][AY1][T][M][N][EH0][S][T][R][AH0] came in."
+   }
+  },
+  "Iphigenia": {
+   "target": "ɪ.fɪ.dʒɪ.ˈnaɪ.ə",
+   "target_say": "ih-fih-jih-ny'-uh",
+   "target_arpabet": "IH0 F IH0 JH IH0 N AY1 AH0",
+   "written": {
+    "score": -2.073,
+    "text": "Then Iphigenia came in."
+   },
+   "espeak_respelling": {
+    "score": -2.763,
+    "text": "Then Ih-fy-je'e-nee-uh came in."
+   },
+   "target_respelling": {
+    "score": -2.067,
+    "text": "Then Ih-fih-jih-ny'-uh came in."
+   },
+   "target_phonemes": {
+    "score": -0.661,
+    "text": "Then [IH0][F][IH0][JH][IH0][N][AY1][AH0] came in."
+   },
+   "espeak_phonemes": {
+    "score": -2.617,
+    "text": "Then [IH0][F][AY0][JH][IY1][N][IY0][AH0] came in."
+   }
+  },
+  "Eurydice": {
+   "target": "jʊ.ˈɹɪ.dɪ.siː",
+   "target_say": "yu-ri'h-dih-see",
+   "target_arpabet": "Y UH0 R IH1 D IH0 S IY0",
+   "written": {
+    "score": -0.15,
+    "text": "Then Eurydice came in."
+   },
+   "espeak_respelling": {
+    "score": -2.336,
+    "text": "Then Yo'o-rih-dis came in."
+   },
+   "target_respelling": {
+    "score": -1.077,
+    "text": "Then Yu-ri'h-dih-see came in."
+   },
+   "target_phonemes": {
+    "score": -0.297,
+    "text": "Then [Y][UH0][R][IH1][D][IH0][S][IY0] came in."
+   },
+   "espeak_phonemes": {
+    "score": -1.501,
+    "text": "Then [Y][UW1][R][IH0][D][IH0][S] came in."
+   }
+  },
+  "Ganymede": {
+   "target": "ˈɡæ.nɪ.miːd",
+   "target_say": "ga'-nih-meed",
+   "target_arpabet": "G AE1 N IH0 M IY0 D",
+   "written": {
+    "score": -0.176,
+    "text": "Then Ganymede came in."
+   },
+   "espeak_respelling": {
+    "score": -0.898,
+    "text": "Then Ga'-nih-meed came in."
+   },
+   "target_respelling": {
+    "score": -0.898,
+    "text": "Then Ga'-nih-meed came in."
+   },
+   "target_phonemes": {
+    "score": -0.041,
+    "text": "Then [G][AE1][N][IH0][M][IY0][D] came in."
+   },
+   "espeak_phonemes": {
+    "score": -0.041,
+    "text": "Then [G][AE1][N][IH0][M][IY0][D] came in."
+   }
+  },
+  "Ahriman": {
+   "target": "ˈɑː.ɹɪ.mən",
+   "target_say": "a'h-rih-muhn",
+   "target_arpabet": "AA1 R IH0 M AH0 N",
+   "written": {
+    "score": -1.058,
+    "text": "Then Ahriman came in."
+   },
+   "espeak_respelling": {
+    "score": -2.073,
+    "text": "Then A'h-rih-muhn came in."
+   },
+   "target_respelling": {
+    "score": -2.073,
+    "text": "Then A'h-rih-muhn came in."
+   },
+   "target_phonemes": {
+    "score": -1.639,
+    "text": "Then [AA1][R][IH0][M][AH0][N] came in."
+   },
+   "espeak_phonemes": {
+    "score": -1.639,
+    "text": "Then [AA1][R][IH0][M][AH0][N] came in."
+   }
+  },
+  "Thucydides": {
+   "target": "θuː.ˈsɪ.dɪ.diːz",
+   "target_say": "thoo-si'h-dih-deez",
+   "target_arpabet": "TH UW0 S IH1 D IH0 D IY0 Z",
+   "written": {
+    "score": -0.313,
+    "text": "Then Thucydides came in."
+   },
+   "espeak_respelling": {
+    "score": -1.79,
+    "text": "Then Thu'h-sih-diedz came in."
+   },
+   "target_respelling": {
+    "score": -0.935,
+    "text": "Then Thoo-si'h-dih-deez came in."
+   },
+   "target_phonemes": {
+    "score": -0.099,
+    "text": "Then [TH][UW0][S][IH1][D][IH0][D][IY0][Z] came in."
+   },
+   "espeak_phonemes": {
+    "score": -3.013,
+    "text": "Then [TH][AH1][S][IH0][D][AY0][D][Z] came in."
+   }
+  },
+  "Aeschylus": {
+   "target": "ˈɛs.kɪ.ləs",
+   "target_say": "e'h-skih-luhs",
+   "target_arpabet": "EH1 S K IH0 L AH0 S",
+   "written": {
+    "score": -0.417,
+    "text": "Then Aeschylus came in."
+   },
+   "espeak_respelling": {
+    "score": -4.177,
+    "text": "Then E'e-shih-luhs came in."
+   },
+   "target_respelling": {
+    "score": -2.457,
+    "text": "Then E'h-skih-luhs came in."
+   },
+   "target_phonemes": {
+    "score": -0.459,
+    "text": "Then [EH1][S][K][IH0][L][AH0][S] came in."
+   },
+   "espeak_phonemes": {
+    "score": -3.026,
+    "text": "Then [IY1][SH][IH0][L][AH0][S] came in."
+   }
+  },
+  "Xerxes": {
+   "target": "ˈzɜːk.siːz",
+   "target_say": "zu'rk-seez",
+   "target_arpabet": "Z ER1 K S IY0 Z",
+   "written": {
+    "score": -0.399,
+    "text": "Then Xerxes came in."
+   },
+   "espeak_respelling": {
+    "score": -0.33,
+    "text": "Then Zu'rk-siz came in."
+   },
+   "target_respelling": {
+    "score": -0.147,
+    "text": "Then Zu'rk-seez came in."
+   },
+   "target_phonemes": {
+    "score": -0.067,
+    "text": "Then [Z][ER1][K][S][IY0][Z] came in."
+   },
+   "espeak_phonemes": {
+    "score": -1.042,
+    "text": "Then [Z][ER1][K][S][IH0][Z] came in."
+   }
+  },
+  "Cuchulain": {
+   "target": "kuː.ˈhʌ.lɪn",
+   "target_say": "koo-hu'h-lin",
+   "target_arpabet": "K UW0 HH AH1 L IH0 N",
+   "written": {
+    "score": -2.728,
+    "text": "Then Cuchulain came in."
+   },
+   "espeak_respelling": {
+    "score": -2.335,
+    "text": "Then Ku'h-choo-layn came in."
+   },
+   "target_respelling": {
+    "score": -0.854,
+    "text": "Then Koo-hu'h-lin came in."
+   },
+   "target_phonemes": {
+    "score": -0.54,
+    "text": "Then [K][UW0][HH][AH1][L][IH0][N] came in."
+   },
+   "espeak_phonemes": {
+    "score": -3.075,
+    "text": "Then [K][AH1][CH][UW0][L][EY0][N] came in."
+   }
+  },
+  "Taliesin": {
+   "target": "tæl.ˈjɛ.sɪn",
+   "target_say": "tal-ye'h-sin",
+   "target_arpabet": "T AE0 L Y EH1 S IH0 N",
+   "written": {
+    "score": -1.367,
+    "text": "Then Taliesin came in."
+   },
+   "espeak_respelling": {
+    "score": -2.235,
+    "text": "Then Ta'-lih-sin came in."
+   },
+   "target_respelling": {
+    "score": -2.065,
+    "text": "Then Tal-ye'h-sin came in."
+   },
+   "target_phonemes": {
+    "score": -0.277,
+    "text": "Then [T][AE0][L][Y][EH1][S][IH0][N] came in."
+   },
+   "espeak_phonemes": {
+    "score": -2.653,
+    "text": "Then [T][AE1][L][IH0][S][IH0][N] came in."
+   }
+  },
+  "Leicester": {
+   "target": "ˈlɛs.tɚ",
+   "target_say": "le'h-ster",
+   "target_arpabet": "L EH1 S T ER0",
+   "written": {
+    "score": 0.0,
+    "text": "Then Leicester came in."
+   },
+   "espeak_respelling": {
+    "score": -1.414,
+    "text": "Then Le'h-ster came in."
+   },
+   "target_respelling": {
+    "score": -1.414,
+    "text": "Then Le'h-ster came in."
+   },
+   "target_phonemes": {
+    "score": 0.0,
+    "text": "Then [L][EH1][S][T][ER0] came in."
+   },
+   "espeak_phonemes": {
+    "score": 0.0,
+    "text": "Then [L][EH1][S][T][ER0] came in."
+   }
+  },
+  "Worcester": {
+   "target": "ˈwʊs.tɚ",
+   "target_say": "wu'-ster",
+   "target_arpabet": "W UH1 S T ER0",
+   "written": {
+    "score": -0.798,
+    "text": "Then Worcester came in."
+   },
+   "espeak_respelling": {
+    "score": -0.521,
+    "text": "Then Wu'-ster came in."
+   },
+   "target_respelling": {
+    "score": -0.521,
+    "text": "Then Wu'-ster came in."
+   },
+   "target_phonemes": {
+    "score": -0.454,
+    "text": "Then [W][UH1][S][T][ER0] came in."
+   },
+   "espeak_phonemes": {
+    "score": -0.454,
+    "text": "Then [W][UH1][S][T][ER0] came in."
+   }
+  }
+ },
+ "load_s": 5.0,
+ "renders": 65,
+ "render_s": 42.7
+}
