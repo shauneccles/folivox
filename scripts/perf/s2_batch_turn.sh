@@ -10,7 +10,7 @@
 # the end; nothing polls it. Requests have no timeout and nothing is killed.
 set -uo pipefail
 SB=${SB:-batch-spike-sandbox}
-SCRATCH=${TALARIA_BIG_SCRATCH:?}
+SCRATCH=${BIG_SCRATCH:?}
 LOCKS=("$HOME/.local/state/homelab/am5-gpu.lock" "$HOME/.cache/homelab-tests/hs-decide-gpu.lock" "$SCRATCH/perf-gpu.lock")
 hdr=${FOLIVOX_JOBS_HEADER:?set FOLIVOX_JOBS_HEADER to the jobs API header file}
 

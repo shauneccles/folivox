@@ -12,7 +12,7 @@
 # Run it through commit-gate.sh when one is in force (gate first, then the locks).
 set -uo pipefail
 SB=${SB:-s2-bucket-sandbox}
-SCRATCH=${TALARIA_BIG_SCRATCH:?}
+SCRATCH=${BIG_SCRATCH:?}
 LOCKS=("$HOME/.local/state/homelab/am5-gpu.lock" "$HOME/.cache/homelab-tests/hs-decide-gpu.lock" "$SCRATCH/perf-gpu.lock")
 hdr=${FOLIVOX_JOBS_HEADER:?set FOLIVOX_JOBS_HEADER to the jobs API header file}
 NCCL=/opt/folivox/lib/python3.11/site-packages/nvidia/nccl/lib
