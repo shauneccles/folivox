@@ -37,6 +37,7 @@ def pick_device(requested: str = "auto") -> str:
 class CosyVoiceEngine(TTSEngine):
     name = "cosyvoice3"
     languages = ("ru", "en", "zh", "ja", "ko", "de", "es", "fr", "it")
+    pronunciation = "phonemes"  # [ARPA] tokens and stress marks (folivox.text.pronounce)
 
     def __init__(self, model_dir: str | None = None, device: str = "auto", threads: int | None = None,
                  fp16: bool = False, llm: str = "rl"):

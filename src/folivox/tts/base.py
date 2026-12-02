@@ -34,6 +34,14 @@ class TTSEngine:
     local: bool = True  # False → a paid cloud API (the text leaves the computer)
     in_process: bool = True  # False: the model runs in another process (an audio.cpp server, a worker), not this one
     parallel: int = 1  # fragments prepared at the same time
+    # How the engine takes a custom pronunciation (folivox.text.pronounce): "phonemes" (CosyVoice 3's [ARPA] tokens
+    # and stress marks), "phoneme_tags" (Fish S2's <|phoneme_start|> tag for one word) or "respelling" (the entry's
+    # plain respelling, or one made from its phonemes): the safe default, since an engine reads markup it does not
+    # know aloud or babbles it.
+    pronunciation: str = "respelling"
+    # Text forms the engine skips on every seed (VoxCPM2: words in parentheses and after a sentence's last dash), so
+    # the text it is given has them as commas (folivox.text.chunk.asides_as_commas).
+    asides_as_commas: bool = False
 
     def prepare(self, text: str, voice: Voice, seed: int = 0, lang: str = "") -> tuple[Any, float]:
         """Stage 1, thread-safe w.r.t. :meth:`finish`. Returns (intermediate, seconds). ``lang`` is the language of

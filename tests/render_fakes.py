@@ -54,7 +54,7 @@ def native_render(book, opts, events):
 
     native.server_command = lambda server: [sys.executable, str(Path(__file__).with_name("native_fakes.py"))]
     native.Server.log_tail = staticmethod(lambda n=600: "")
-    native.reference_wav = lambda voice: voice.wav
+    native.reference_wav = lambda voice, rate=24000: voice.wav
     events.plan(20, 0, 2, 2)
     if opts.tts == "cosyvoice3":
         engine = native.NativeCosyVoiceEngine(threads=opts.threads, **config.native_options())
@@ -88,7 +88,7 @@ def overlap_render(book, opts, events):
 
     native.server_command = lambda server: [sys.executable, str(Path(__file__).with_name("native_fakes.py"))]
     native.Server.log_tail = staticmethod(lambda n=600: "")
-    native.reference_wav = lambda voice: voice.wav
+    native.reference_wav = lambda voice, rate=24000: voice.wav
     events.plan(20, 0, 2, 2)
     engine = None
     try:

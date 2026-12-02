@@ -350,6 +350,9 @@ class FishS2Engine(FishEngine):
     name = "fish-s2"
     ahead = True  # 0.3-0.7 s of Whisper per 13 s fragment hidden. Drama 3 is not: its fragments take 80-235 s, so a
     # request ahead would gain nothing and hold a Stop, or a retake, for a whole fragment
+    # S2 follows Fish's phoneme tag (the 2026-12-01 spike, the 2026-12-02 check); Drama 3 gets the respelling until a
+    # check shows it follows the tag
+    pronunciation = "phoneme_tags"
 
 
 class FishDrama3Engine(FishEngine):

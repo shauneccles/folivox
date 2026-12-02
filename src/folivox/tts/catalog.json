@@ -12,6 +12,10 @@
    "guests": "guest-usable",
    "why": "Apache-2.0"
   },
+  "voxcpm2": {
+   "guests": "guest-usable",
+   "why": "Apache-2.0 (OpenBMB's VoxCPM2 weights; audio.cpp's GGUF of them is Apache-2.0 too): no licence to accept"
+  },
   "fish-s2": {
    "guests": "guest-with-terms",
    "why": "Fish Audio Research License: free non-commercial use; whoever makes it available to others gives them a copy of the licence and shows Built with Fish Audio"

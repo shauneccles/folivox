@@ -368,7 +368,8 @@ def test_a_phoneme_only_entry_on_fish_is_reported(tmp_path, monkeypatch):
     ev, j = Rec(), Journal(tmp_path / "j")
     plan(book, opts, j, "v", ev)
     j.close()
-    assert "Pronunciations: «Kvothe Arliden» is given as phonemes only; Fish engines read it as written" in ev.warnings
+    assert ("Pronunciations: «Kvothe Arliden» is given only as phonemes, which fish-s2 cannot use for it, and has no "
+            "respelling, so it is read as written") in ev.warnings
 
 
 def test_a_split_fragment_checks_text_without_the_fish_tag():

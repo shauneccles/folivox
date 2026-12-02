@@ -21,6 +21,8 @@ export interface EngineCaps {
   attribution?: string | null;
   /** For a guest: the licence they accept once before their first book with it, and whether they have; else null. */
   terms?: { id: string; accepted: boolean } | null;
+  /** A short plain line about the reader, shown under it when chosen (absent from an older server). */
+  about?: string | null;
 }
 
 /** A reader's licence, as the studio serves it to a guest (GET /api/v2/terms/{id}). */

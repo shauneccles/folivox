@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 ACUTE = "́"
@@ -104,6 +105,21 @@ class Entry:
     raw: str = ""  # the value as written right of the separator, for the rows to show
     order: int = 0  # position in the file (the entries are matched longest first, but listed in file order)
 
+    @cached_property
+    def respelled(self) -> str | None:
+        """The plain respelling an engine without phoneme input reads for a one-word entry given only as phonemes,
+        made from them (readings.respell, as the pronunciation sheet makes its own); None for any other entry, or
+        phonemes it cannot respell. Quality control keeps the word as written for it: the phoneme check listens to
+        the entry's phonemes, which the respelling says."""
+        if self.plain is not None or not self.phonemes or re.search(r"\s", self.word.strip()):
+            return None
+        from folivox.text import readings
+
+        try:
+            return readings.respell(readings.from_arpabet(self.rich[1:-1].replace("][", " ")))
+        except ValueError:
+            return None
+
 
 @dataclass
 class Lexicon:
@@ -181,7 +197,9 @@ class Lexicon:
         ``local``: the engine takes stress marks and phonemes. ``quality_control``: the text the recording is
         compared with, so no markup at all and phonemes are replaced by their respelling (or left as written).
         ``phoneme_tags``: the engine (Fish S2) takes ARPAbet in its own tag, one word per tag: an entry for one word
-        with phonemes is written that way; a phrase or a wildcard gets its respelling.
+        with phonemes is written that way; a phrase or a wildcard gets its respelling. An engine that takes neither
+        (``local=False``) gets the entry's respelling, or for a word given only as phonemes one made from them
+        (:attr:`Entry.respelled`).
         """
         if not self.entries or not text:
             return text
@@ -202,8 +220,10 @@ class Lexicon:
                     value = FISH_PHONEMES.format(e.rich[1:-1].replace("][", " "))
                 elif e.plain is not None:
                     value = strip_stress(e.plain)
+                elif e.respelled:
+                    value = e.respelled
                 else:
-                    return m.group(0)  # phonemes on an online engine and no respelling given: leave the word
+                    return m.group(0)  # phonemes it cannot respell (a phrase) on an engine without phonemes
                 value = _match_case(m.group(1), value)
                 return put(value + (m.group(2) if e.wildcard else ""))
 
@@ -244,11 +264,12 @@ class Lexicon:
         return Lexicon(sorted(kept, key=lambda e: -len(e.word)), list(self.warnings))
 
     def unusable_here(self, local: bool, phoneme_tags: bool = False) -> list[str]:
-        """Entries that cannot be used with this engine (phonemes only, an online engine; on Fish, a phrase or a
-        wildcard given as phonemes only)."""
+        """Entries that cannot be used with this engine: given only as phonemes it cannot respell (a phrase), for an
+        engine without phoneme input (on Fish S2, a phrase or a wildcard given as phonemes only)."""
         if local:
             return []
-        return [e.word for e in self.entries if e.plain is None and not (phoneme_tags and _taggable(e))]
+        return [e.word for e in self.entries
+                if e.plain is None and not (phoneme_tags and _taggable(e)) and not e.respelled]
 
 
 FISH_PHONEMES = "<|phoneme_start|>{}<|phoneme_end|>"  # Fish S2's ARPAbet, one word per tag

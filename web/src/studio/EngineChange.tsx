@@ -45,6 +45,12 @@ function WeightsNote({ owner, engine }: { owner: boolean; engine: string }) {
   return <p className="mt-1 text-sm text-muted-foreground">{copy.voice.cosyvoiceWeights}</p>;
 }
 
+/** Under the chosen reader: what it is good at, when its name alone does not say (VoxCPM2). */
+function AboutNote({ caps }: { caps: EngineCaps | undefined }) {
+  if (!caps?.about) return null;
+  return <p className="mt-1 text-sm text-muted-foreground">{caps.about}</p>;
+}
+
 /** Under the chosen reader: the line its licence asks to show ("Built with Fish Audio"), and, for a guest who accepts
  *  its licence, what books made with it are for (owner decision 2026-12-02). */
 function LicenceNote({ caps, owner }: { caps: EngineCaps | undefined; owner: boolean }) {
@@ -79,6 +85,7 @@ export function EngineChange({ ref, engines: all, left, owner = false, engine, o
     return (
       <div className="my-2">
         <p className="text-sm text-muted-foreground">{line}</p>
+        <AboutNote caps={caps} />
         <LicenceNote caps={caps} owner={owner} />
         <WeightsNote owner={owner} engine={engine} />
       </div>
@@ -103,6 +110,7 @@ export function EngineChange({ ref, engines: all, left, owner = false, engine, o
           </SelectContent>
         </Select>
       </Field>
+      <AboutNote caps={caps} />
       <LicenceNote caps={caps} owner={owner} />
       <WeightsNote owner={owner} engine={engine} />
     </div>

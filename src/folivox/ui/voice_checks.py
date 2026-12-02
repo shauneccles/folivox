@@ -245,7 +245,9 @@ def family_of(engine: str) -> str | None:
         return "cosyvoice3"
     if engine.startswith("fish"):
         return "fish_drama3" if "drama" in engine else "fish_audio"
-    return None
+    from folivox.pipeline import engine_class
+
+    return getattr(engine_class(engine), "native_family", None)  # a native-only reader (VoxCPM2)
 
 
 def summary(state, entry) -> dict | None:

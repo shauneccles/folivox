@@ -66,7 +66,7 @@ def studio(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_UNLOADS", str(tmp_path / "unloads.jsonl"))
     monkeypatch.setattr(native, "server_command", lambda server: [sys.executable, str(FAKE)])
     monkeypatch.setattr(native.Server, "log_tail", staticmethod(lambda n=600: ""))
-    monkeypatch.setattr(native, "reference_wav", lambda voice: voice.wav)
+    monkeypatch.setattr(native, "reference_wav", lambda voice, rate=24000: voice.wav)
     monkeypatch.setattr(warm, "_last", None)
     monkeypatch.setattr(warm, "card_mib", lambda spec: 12288.0)  # a 12 GB card
     config.load.cache_clear()

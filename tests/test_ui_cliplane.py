@@ -67,7 +67,7 @@ def studio(tmp_path, monkeypatch):
         w.setsampwidth(2)
         w.setframerate(24000)
         w.writeframes(b"\0\0" * 24000 * 6)
-    monkeypatch.setattr(native, "reference_wav", lambda voice: voice.wav)
+    monkeypatch.setattr(native, "reference_wav", lambda voice, rate=24000: voice.wav)
     lanes: list[ClipLane] = []
 
     class Studio:

@@ -2619,7 +2619,7 @@ function optionsVisibility() {
   maxFragmentHint();
   const cloud = ENG.cloud(), qaOn = $("#o-qa").value === "1", ru = !book || book.lang === "ru";
   const row = (id, show) => { $("#" + id).parentElement.hidden = !show; };
-  row("o-speed", !cloud); row("o-max_chars", true); row("o-device", !cloud && !(rtNative() && (ENG.cur() || {}).name === "cosyvoice3"));
+  row("o-speed", !cloud); row("o-max_chars", true); row("o-device", !cloud && !(ENG.cur() || {}).native_only && !(rtNative() && (ENG.cur() || {}).name === "cosyvoice3"));
   row("o-stress", !cloud && ru); row("o-takes", qaOn); row("o-qa_level", qaOn);
 }
 $("#o-qa").addEventListener("change", optionsVisibility);

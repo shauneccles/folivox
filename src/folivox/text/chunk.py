@@ -61,6 +61,7 @@ class ChunkOptions:
     lexicon: Lexicon | None = None  # the book's custom pronunciations
     local_engine: bool = True  # False: an online or Fish engine, which takes respellings, no stress marks or phonemes
     phoneme_tags: bool = False  # Fish S2: a one-word entry's phonemes in Fish's own tag
+    asides_as_commas: bool = False  # VoxCPM2: parentheses and a sentence's last dash given as commas (asides_as_commas)
     mixed: bool = True  # find stretches of another script (Latin in Russian text, …) and read them in their language
     speaks: frozenset[str] | None = None  # languages the engine can read (None: not checked)
     fallbacks: Counter = field(default_factory=Counter)  # {language: fragments the engine cannot read in it}
@@ -199,10 +200,41 @@ def _poem_text(stanza: str) -> str:
         "" if re.search(r"[.!?…]$", lines[-1]) else ".") if lines else ""
 
 
+# A dash between words (an em dash, two hyphens, or a spaced en dash; not the en dash of a range such as 1914–1918),
+# and a sentence's end.
+_DASH = re.compile(r"\s*(?:—|--|\s–)\s*")
+_SENTENCE = re.compile(r"[^.!?…]*(?:[.!?…]+[\"'”’»)]*|$)")
+
+
+def asides_as_commas(text: str) -> str:
+    """Parentheses and a sentence's unpaired last dash as commas: "a patient (for I had now returned to civil
+    practice), when" → "a patient, for I had now returned to civil practice, when"; "I was mad—insane." → "I was mad,
+    insane.". VoxCPM2 leaves those words out on every seed (the 2026-12-03 deeper trial, f012, f112, f133), and reads
+    them with commas. A pair of dashes in one sentence ("One night—it was in March—I was") is an aside it reads, so
+    it is kept."""
+
+    def sentence(s: str) -> str:
+        dashes = list(_DASH.finditer(s))
+        if len(dashes) % 2 and re.search(r"\w", s[dashes[-1].end():]):  # a last dash with words after it
+            d = dashes[-1]
+            s = s[:d.start()] + ", " + s[d.end():]
+        return s
+
+    text = "".join(sentence(m.group(0)) for m in _SENTENCE.finditer(text) if m.group(0))
+    text = re.sub(r"\s*\(\s*", ", ", text)
+    text = re.sub(r"\s*\)\s*(?=[\w\"'“‘])", ", ", text)
+    text = re.sub(r"\s*\)", "", text)
+    text = re.sub(r"(?:\s*,){2,}", ",", text)  # "practice), when" made two commas
+    text = re.sub(r",\s*(?=[.!?…;:])", "", text)  # "(aside)." made ", aside,."
+    return re.sub(r"^\s*,\s*", "", text)
+
+
 def finalize(text: str, opts: ChunkOptions) -> tuple[str, str]:
     """Model input (stress marks, custom pronunciations) and the plain text that quality control compares with."""
     tts = languages.get(opts.lang).stress(text, opts.stress)
     source = strip_marks(tts)
+    if opts.asides_as_commas:  # the engine's text only: quality control compares with the book's own
+        tts = asides_as_commas(tts)
     if opts.lexicon:
         tts = opts.lexicon.apply(tts, local=opts.local_engine, phoneme_tags=opts.phoneme_tags)
         source = opts.lexicon.apply(source, quality_control=True)

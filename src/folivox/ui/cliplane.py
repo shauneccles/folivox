@@ -32,13 +32,14 @@ from folivox.pipeline import (
     _seed,
     clip_text,
     context_clip_text,
+    engine_class,
     is_cloud,
     is_fish,
     load_engine,
     take_settings,
     tone_clip_text,
 )
-from folivox.tts import native
+from folivox.tts import native, voxcpm2
 from folivox.tts.base import synth_timeout
 from folivox.ui import clip_facts, warm
 from folivox.ui.clipcache import ClipCache
@@ -155,16 +156,21 @@ def route(spec: native.Spec | None, online: bool, busy: bool, registered: bool, 
 def synthesize_native(server, family: str, text: str, voice, seed: int, speed: float, refs: Path):
     """One clip from an audio.cpp server (a started one, or a render's through ``native.Remote``): the same request a
     render sends. ``refs``: where a Fish reference recording is kept."""
-    if family == "cosyvoice3":
-        ref = native.reference_wav(voice)
-    else:
+    fish_family = family in native.FISH_FAMILIES
+    if fish_family:
         from folivox.tts import fish
 
         ref = fish.to_reference_wav(voice.wav, Path(refs) / f"{voice.id}.wav")
+    else:  # CosyVoice 3 at 24 kHz, VoxCPM2 at 44.1 kHz
+        ref = native.reference_wav(voice, REFERENCE_RATES.get(family, 24000))
     audio, sr = server.speech(text, ref, voice.transcript, seed, synth_timeout(len(text)))
-    if family == "cosyvoice3":
+    if not fish_family:
         audio = native.change_speed(audio, sr, speed)
     return audio, sr
+
+
+# the reference clip each native family expects, as its engine resamples it (native.NativeReader.reference_rate)
+REFERENCE_RATES = {"cosyvoice3": 24000, voxcpm2.FAMILY: voxcpm2.REFERENCE_RATE}
 
 
 def _message(e: Exception) -> str:
@@ -221,6 +227,9 @@ class ClipLane:
 
         if runtime.cosyvoice_native(opts.tts, opts.runtime or None):
             return native.cosyvoice_spec(threads=opts.threads, **config.native_options())
+        reader = engine_class(opts.tts)
+        if getattr(reader, "native_family", None):  # a native-only reader (VoxCPM2), as its render starts it
+            return reader.native_spec(opts.threads)
         if is_fish(opts.tts):
             build = builds.build_for(opts.tts, opts.tts_build, runtime=runtime.resolve(opts.tts, opts.runtime or None))
             if build.backend == "native":

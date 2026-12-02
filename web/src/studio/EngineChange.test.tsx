@@ -93,4 +93,16 @@ describe("EngineChange", () => {
     expect(line.className).toContain("text-muted-foreground");
     expect(screen.queryByRole("combobox")).toBeNull();
   });
+
+  it("under VoxCPM2 a guest and the owner read its short plain line; under a reader with none, nothing", () => {
+    const vox: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2", about: "Sounds the most like the voice you pick." };
+    const guest = show(null, "voxcpm2", [COSY, vox]);
+    expect(screen.getByText("Sounds the most like the voice you pick.").className).toContain("text-muted-foreground");
+    guest.view.unmount();
+    const alone = show(null, "voxcpm2", [vox], true);
+    expect(screen.getByText("Sounds the most like the voice you pick.")).toBeTruthy();
+    alone.view.unmount();
+    show(null, "cosyvoice3", [COSY, vox]);
+    expect(screen.queryByText("Sounds the most like the voice you pick.")).toBeNull();
+  });
 });
