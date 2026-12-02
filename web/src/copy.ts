@@ -94,6 +94,8 @@ export const copy = {
     readOnline: "Read by an online service, paid",
     /** The owner's note under CosyVoice 3, which the studio runs with f16 weights (the owner's choice, 2026-12-01). */
     cosyvoiceWeights: "q8_0 weights: about 14% faster and 0.8 GB less of the graphics card's memory, with a slightly different voice.",
+    /** A guest's note under a reader whose licence they accept (Fish S2 Pro, Fish Drama 3; owner decision 2026-12-02). */
+    personalUse: "Books made with this reader are for personal, non-commercial use.",
     librivox: "The built-in voices are LibriVox readers.",
     yours: "Your voices",
     studioVoices: "The studio's voices",
@@ -607,6 +609,7 @@ export const copy = {
       open_classic_keys: "Open the classic studio",
       open_classic: "Open the classic studio",
       check_again: "Check again",
+      read_terms: "Read the terms",
     },
     /** The More options button, naming what this reader shows there: "More options: speed, spending cap". */
     more: (parts: string[]) => (parts.length ? `More options: ${parts.join(", ")}` : "More options"),
@@ -743,6 +746,10 @@ export const copy = {
     templateHeading: "New guests start with",
     templateNote: "These settings are used for everyone you invite from now on.",
     editorEngines: "Readers they may use",
+    /** After a reader whose licence a guest accepts before their first book with it. */
+    withTerms: (label: string) => `${label} (they accept its licence first)`,
+    /** An owner-only reader given before the guard: kept on the person, but guests can't make books with it. */
+    ownerOnlyKept: (label: string) => `${label} (only you can use it now)`,
     editorEngine: "Reader they start with",
     editorVoice: "Voice they start with",
     editorVoicePlaceholder: "No voice chosen",
@@ -765,6 +772,35 @@ export const copy = {
     save: "Save",
     saved: "Saved.",
     empty: "Nobody has been invited yet.",
+  },
+  /** The licence a guest accepts once before their first book with a reader (Fish S2 Pro, Fish Drama 3). */
+  terms: {
+    heading: (reader: string) => `Before your first book with ${reader}`,
+    intro: (reader: string) => `${reader} is made by Fish Audio. You can use it here for free, on their terms.`,
+    /** The owner's own words for both readers (2026-12-02). */
+    notice: "This reader's licence allows personal, non-commercial use. Please check you're keeping to it.",
+    /** The short version, by licence; the full text follows and is what counts. */
+    points: {
+      "fish-research": [
+        "Books made with this reader are for personal, non-commercial use.",
+        "Don't sell them, rent them out or earn money from them in any way.",
+        "Use only your own voice, a made-up voice, or the voice of someone who agreed.",
+        "Don't use what it makes to train other voice or AI programs.",
+      ],
+      "fish-community": [
+        "Books made with this reader are for personal, non-commercial use.",
+        "Use only your own voice, a made-up voice, or the voice of someone who agreed, and never pretend to be someone else.",
+        "Don't try to remove the hidden mark that shows the sound was made by a computer.",
+        "Don't use what it makes to train other voice or AI programs.",
+      ],
+    } as Record<string, string[]>,
+    full: "Read the full licence",
+    loading: "Loading the licence...",
+    failed: "The licence can't be shown right now.",
+    tryAgain: "Try again",
+    accept: "I accept",
+    notNow: "Not now",
+    accepted: (when: string) => `You accepted this licence on ${when}.`,
   },
   queue: {
     heading: "Everyone's jobs",

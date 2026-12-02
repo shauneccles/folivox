@@ -15,6 +15,29 @@ export interface EngineCaps {
   ready: boolean;
   /** Why it can't, in the preflight's words; null when it can. */
   why: string | null;
+  /** Who may use it, by its licence (absent from an older server). */
+  guests?: "guest-usable" | "guest-with-terms" | "owner-only";
+  /** The line its licence asks the studio to show wherever it is chosen or shown ("Built with Fish Audio"). */
+  attribution?: string | null;
+  /** For a guest: the licence they accept once before their first book with it, and whether they have; else null. */
+  terms?: { id: string; accepted: boolean } | null;
+}
+
+/** A reader's licence, as the studio serves it to a guest (GET /api/v2/terms/{id}). */
+export interface Terms {
+  id: string;
+  name: string;
+  version: string;
+  sha256: string;
+  /** The readers it covers, by name. */
+  readers: string[];
+  text: string;
+  /** The licence's attribution notice, kept with every copy. */
+  notice: string | null;
+  attribution: string;
+  page: string;
+  accepted: boolean;
+  accepted_at: string | null;
 }
 
 export interface Me {
@@ -359,6 +382,8 @@ export interface Person extends Template {
   revoked: boolean;
   spent: number;
   left: number | null;
+  /** The licences this guest accepted: {licence id: {version, sha256, accepted_at}}. */
+  terms?: Record<string, { version: string; sha256: string; accepted_at: string }>;
 }
 
 export interface Pronounce {

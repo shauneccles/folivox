@@ -278,6 +278,24 @@ describe("People", () => {
     })));
   });
 
+  it("the editor never offers an owner-only reader; one given before stays, named so, to be taken away", async () => {
+    const S2: EngineCaps = { ...FISH, guests: "guest-with-terms" };
+    const LATER: EngineCaps = { ...COSY, name: "trial-x", label: "Trial X", guests: "owner-only" };
+    const me: Me = { ...OWNER_ME, engines: [COSY, S2, LATER] };
+    const first = page(fake({ me: async () => me }), <People />, me);
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
+    let dialog = await titled(copy.people.editHeading("Gina"));
+    expect(within(dialog).getByRole("checkbox", { name: copy.people.withTerms("Fish S2 Pro"), hidden: true })).toBeTruthy();
+    expect(within(dialog).queryByRole("checkbox", { name: /Trial X/, hidden: true })).toBeNull();
+    first.unmount();
+    const kept = person({ engines: ["cosyvoice3", "trial-x"] });
+    page(fake({ me: async () => me, people: async () => [OWNER_ROW, kept] }), <People />, me);
+    fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
+    dialog = await titled(copy.people.editHeading("Gina"));
+    const tick = within(dialog).getByRole("checkbox", { name: copy.people.ownerOnlyKept("Trial X"), hidden: true });
+    expect(tick.getAttribute("aria-checked")).toBe("true");
+  });
+
   it("the editor shows the server's refusal", async () => {
     const updatePerson = vi.fn(async () => { throw new ApiFailure("default_engine must be one of the person's engines", 400); });
     page(fake({ updatePerson }));

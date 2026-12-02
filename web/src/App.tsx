@@ -132,7 +132,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
       <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={voicePicked} onVoiceName={setVoiceName}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
-        noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} card={card("make")} />
+        noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} onTermsAccepted={onJobEnded} card={card("make")} />
     </div>
   );
 }

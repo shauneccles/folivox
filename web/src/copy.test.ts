@@ -42,7 +42,7 @@ function strings(group: unknown, path: string, out: [string, string][] = []): [s
 
 describe("copy", () => {
   it("no guest string says fragment, take, CER, phoneme, score or threshold", () => {
-    const said = (["listen", "remake", "tones", "words", "make"] as const).flatMap((g) => strings(copy[g], g));
+    const said = (["listen", "remake", "tones", "words", "make", "terms"] as const).flatMap((g) => strings(copy[g], g));
     expect(said.length).toBeGreaterThan(80);
     expect(said.filter(([path]) => path.startsWith("words.inBook.")).length).toBeGreaterThan(20);
     const bad = said.filter(([, text]) => JARGON.test(text)).map(([path, text]) => `${path}: ${text}`);

@@ -45,6 +45,18 @@ function WeightsNote({ owner, engine }: { owner: boolean; engine: string }) {
   return <p className="mt-1 text-sm text-muted-foreground">{copy.voice.cosyvoiceWeights}</p>;
 }
 
+/** Under the chosen reader: the line its licence asks to show ("Built with Fish Audio"), and, for a guest who accepts
+ *  its licence, what books made with it are for (owner decision 2026-12-02). */
+function LicenceNote({ caps, owner }: { caps: EngineCaps | undefined; owner: boolean }) {
+  if (!caps?.attribution && (owner || !caps?.terms)) return null;
+  return (
+    <>
+      {caps.attribution ? <p className="mt-1 text-sm text-muted-foreground">{caps.attribution}</p> : null}
+      {!owner && caps.terms ? <p className="mt-1 text-sm text-muted-foreground">{copy.voice.personalUse}</p> : null}
+    </>
+  );
+}
+
 /** The reader line. With another reader to pick it is the choice itself, a Select named Reader; with none, the owner
  *  reads the reader's full name and a guest reads where it runs. Under CosyVoice 3 the owner reads WeightsNote. */
 export function EngineChange({ ref, engines: all, left, owner = false, engine, onEngine }: Props) {
@@ -67,6 +79,7 @@ export function EngineChange({ ref, engines: all, left, owner = false, engine, o
     return (
       <div className="my-2">
         <p className="text-sm text-muted-foreground">{line}</p>
+        <LicenceNote caps={caps} owner={owner} />
         <WeightsNote owner={owner} engine={engine} />
       </div>
     );
@@ -90,6 +103,7 @@ export function EngineChange({ ref, engines: all, left, owner = false, engine, o
           </SelectContent>
         </Select>
       </Field>
+      <LicenceNote caps={caps} owner={owner} />
       <WeightsNote owner={owner} engine={engine} />
     </div>
   );

@@ -101,13 +101,17 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
   }
 
   const chosenEngines = engines.filter((e) => settings.engines.includes(e.name));
+  // an owner-only reader is never offered; one given before the guard stays listed (ticked) so it can be taken away
+  const offered = engines.filter((e) => e.guests !== "owner-only" || value.engines.includes(e.name));
+  const tickLabel = (e: EngineCaps) =>
+    e.guests === "owner-only" ? copy.people.ownerOnlyKept(e.label) : e.guests === "guest-with-terms" ? copy.people.withTerms(e.label) : e.label;
   const paidTicked = chosenEngines.some((e) => e.paid);
   return (
     <form noValidate className={stack} onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
         <legend className="mb-2 p-0 font-medium">{copy.people.editorEngines}</legend>
-        {engines.map((e) => (
-          <Tick key={e.name} checked={settings.engines.includes(e.name)} onChange={(on) => toggle(e.name, on)} label={e.label} />
+        {offered.map((e) => (
+          <Tick key={e.name} checked={settings.engines.includes(e.name)} onChange={(on) => toggle(e.name, on)} label={tickLabel(e)} />
         ))}
       </fieldset>
       <Field>

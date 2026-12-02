@@ -2,7 +2,7 @@ import { createContext, createElement, useContext, useMemo, useState, type React
 import type {
   Audit, Book, BookChapters, CheckReport, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
   Invited, JobEvent, KeptReader, Me, Person, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
-  SayChips, SayChoice, Voice, WordList, WordSaved, WordUses,
+  SayChips, SayChoice, Terms, Voice, WordList, WordSaved, WordUses,
 } from "./types";
 import { copy } from "../copy";
 
@@ -51,6 +51,10 @@ export interface Api {
   template(): Promise<Template>;
   putTemplate(changes: Partial<Template>): Promise<Template>;
   queue(): Promise<Entry[]>;
+  /** A reader's licence as the studio serves it, for a guest to read before their first book with it. */
+  terms(licenceId: string): Promise<Terms>;
+  /** The guest accepts the licence text they were shown (its sha256). */
+  acceptTerms(licenceId: string, sha256: string): Promise<{ id: string; accepted: boolean; accepted_at: string }>;
   /** The readers kept ready on the graphics card (owner only). */
   warm(): Promise<KeptReader[]>;
   /** Free it now: the kept readers are stopped; answers how many. */
@@ -218,6 +222,8 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     template: () => call("/people/template"),
     putTemplate: (changes) => call("/people/template", send("PUT", changes)),
     queue: async () => (await call<{ jobs: Entry[] }>("/queue")).jobs,
+    terms: (lid) => call(`/terms/${id(lid)}`),
+    acceptTerms: (lid, sha256) => call(`/terms/${id(lid)}`, send("POST", { sha256 })),
     warm: async () => (await call<{ kept: KeptReader[] }>("/warm")).kept,
     freeWarm: async () => (await call<{ freed: number }>("/warm/free", send("POST"))).freed,
     books: async () => (await call<{ books: Book[] }>("/books")).books,

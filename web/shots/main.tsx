@@ -8,12 +8,15 @@ import { createRoot } from "react-dom/client";
 import { Preferences } from "@ui-sdk/react/preferences";
 import { ApiProvider, type Api } from "../src/api/client";
 import type { Audit, EngineCaps, Entry, Me, Place, Remake, SayChips, SayChoice, SoundChoice, ToneTag, WordItem, WordUses } from "../src/api/types";
+import { PersonEditor } from "../src/owner/PersonEditor";
 import { Queue } from "../src/owner/Queue";
 import { VoiceCheck } from "../src/owner/VoiceCheck";
 import { colorScheme } from "../src/shell/scheme";
 import { MeContext } from "../src/shell/useMe";
 import { Audiobooks } from "../src/studio/Audiobooks";
+import { EngineChange } from "../src/studio/EngineChange";
 import { ListenSheet } from "../src/studio/ListenSheet";
+import { MakeStep } from "../src/studio/MakeStep";
 import { RemakeStrip } from "../src/studio/RemakeStrip";
 import { Tones } from "../src/studio/Tones";
 import { WordsToCheck } from "../src/studio/WordsToCheck";
@@ -240,6 +243,62 @@ const scenes: Record<string, () => ReactNode> = {
     );
   },
 };
+
+// ---- Fish S2 Pro for guests (2026-12-02): the licence a guest accepts once, Built with Fish Audio ----------------------
+const S2: EngineCaps = { ...FISH, label: "Fish S2 Pro", voice_kinds: ["recorded", "designed"], attribution: "Built with Fish Audio",
+  guests: "guest-with-terms", terms: { id: "fish-research", accepted: false } };
+const DRAMA: EngineCaps = { ...S2, name: "fish-drama3", label: "Fish Drama 3", terms: { id: "fish-community", accepted: false } };
+const S2_GUEST: Me = { ...GUEST, engines: [{ ...COSY, guests: "guest-usable", attribution: null, terms: null }, S2, DRAMA], default_engine: "fish-s2" };
+// the start of the licence's own text (Fish Audio Research License, 2026-03-07, as the catalog pins it)
+const LICENCE_TEXT = "# FISH AUDIO RESEARCH LICENSE AGREEMENT\n\n**Last Updated: March 7, 2026**\n\n## I. INTRODUCTION\n\nThis Agreement applies to any individual person or entity (\"You\", \"Your\" or \"Licensee\") that uses or distributes any portion or element of the Fish Audio Materials or Derivative Works thereof for any Research, Non-Commercial, or Commercial purpose. Capitalized terms not otherwise defined herein are defined in Section V below.\n\nThis Agreement is intended to allow research and non-commercial uses of the Materials free of charge. Any Commercial use of the Materials requires a separate license from Fish Audio.\n\nBy clicking \"I Accept\" or by using, distributing, or accessing any portion or element of the Fish Audio Materials or Derivative Works, You agree that You have read, understood and are bound by the terms of this Agreement. If You are acting on behalf of a company, organization or other entity, then \"You\" includes you and that entity, and You agree that You: (i) are an authorized representative of such entity with the authority to bind such entity to this Agreement, and (ii) You agree to the terms of this Agreement on that entity's behalf.\n\n## II. RESEARCH & NON-COMMERCIAL USE LICENSE\n\nSubject to the terms of this Agreement, Fish Audio grants You a non-exclusive, worldwide, non-transferable, non-sublicensable, revocable and royalty-free limited license under Fish Audio's intellectual property or other rights owned by Fish Audio embodied in the Fish Audio Materials to use, reproduce, distribute, and create Derivative Works of, and make modifications to, the Fish Audio Materials for any Research or Non-Commercial Purpose.\n\n\"Research Purpose\" means academic or scientific advancement, and in each case, is not primarily intended for commercial advantage or monetary compensation to You or others.\n\n\"Non-Commercial Purpose\" means any purpose other than a Research Purpose that is not\n\n…";
+const TERMS_API = {
+  terms: async () => ({ id: "fish-research", name: "Fish Audio Research License", version: "2026-03-07", sha256: "aa7d92",
+    readers: ["Fish S2 Pro"], text: LICENCE_TEXT, attribution: "Built with Fish Audio", page: "", accepted: false, accepted_at: null,
+    notice: "This model is licensed under the Fish Audio Research License, Copyright © 39 AI, INC. All Rights Reserved." }),
+  acceptTerms: async () => ({ id: "fish-research", accepted: true, accepted_at: "2026-12-02T09:00:00Z" }),
+};
+const s2plan = { chapters: [1], engine: "fish-s2", voice: "grandad", options: {} };
+
+scenes.s2guest = () => (
+  <ApiProvider api={api({
+    ...TERMS_API,
+    preflight: async () => ({ estimate: { seconds: 2040, usd: 0 }, problems: [{ code: "terms_needed", blocking: true, fix: "read_terms",
+      message: "Before your first book with this reader, read its terms and accept them." }] }),
+  })}>
+    <Page me={S2_GUEST} title="Make an audiobook">
+      <section className="rounded-lg border border-border bg-card p-4">
+        <EngineChange engines={S2_GUEST.engines} left={5} engine="fish-s2" onEngine={() => {}} />
+      </section>
+      <div className="mt-3">
+        <MakeStep me={S2_GUEST} bookId="b1" chapters={[1]} engine="fish-s2" voice="grandad" voiceName="Grandad" onFix={() => {}} pollMs={60_000} />
+      </div>
+    </Page>
+  </ApiProvider>
+);
+
+scenes.s2done = () => {
+  const entries = [entry({ id: "e1", label: "The Odyssey · Book I", plan: s2plan }), entry({ id: "e2", label: "Through the Looking-Glass",
+    created: NOW - 7200, plan: { ...s2plan, engine: "cosyvoice3", voice: "bella" } })];
+  return (
+    <ApiProvider api={api({ ...TERMS_API, jobs: async () => entries, preflight: async () => ({ estimate: { seconds: 2040, usd: 0 }, problems: [] }) })}>
+      <Page me={{ ...S2_GUEST, engines: S2_GUEST.engines.map((e) => ({ ...e, terms: e.terms ? { ...e.terms, accepted: true } : null })) }}>
+        <MakeStep me={S2_GUEST} bookId="b1" chapters={[1]} engine="fish-s2" voice="grandad" voiceName="Grandad" onFix={() => {}} pollMs={60_000} />
+      </Page>
+    </ApiProvider>
+  );
+};
+
+scenes.s2people = () => (
+  <ApiProvider api={api({ voices: async () => [{ id: "bella", name: "Bella", gender: "f", lang: "en", kind: "bundled", mine: false, shared: false,
+    usable: true, reason: null, person: null, peaks: [], seconds: 3 }] })}>
+    <Page me={OWNER} title="Edit Gina">
+      <PersonEditor engines={[{ ...COSY, guests: "guest-usable" }, { ...S2, terms: null }, { ...DRAMA, terms: null },
+        { ...COSY, name: "openai", label: "OpenAI online — paid", local: false, paid: true, guests: "guest-usable" }]}
+        personId="g1" value={{ engines: ["cosyvoice3", "fish-s2"], default_engine: "fish-s2", default_voice: "bella", may_design: false,
+          allowance_usd: 5, allowance_period: "month", deliver_abs: false }} onSave={async () => {}} />
+    </Page>
+  </ApiProvider>
+);
 
 const scene = new URLSearchParams(location.search).get("scene") ?? "library";
 createRoot(document.getElementById("root")!).render(

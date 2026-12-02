@@ -36,6 +36,8 @@ interface Props {
   onAgain: (entry: Entry) => void;
   /** Whether a reader costs money: trying a paid render again asks first. */
   paid: (engine: string) => boolean;
+  /** The line a reader's licence asks to show with what it made ("Built with Fish Audio"); null for most readers. */
+  attribution?: (engine: string) => string | null;
   /** The owner reads a failure's raw text under Details. */
   owner: boolean;
   /** How long Undo is offered after Remove (ms). */
@@ -45,6 +47,8 @@ interface Props {
 const LIVE = new Set(["waiting", "running"]);
 
 /** Running entries first, then waiting ones by place in line, then ended ones, newest first. */
+const NO_ATTRIBUTION = () => null;
+
 export function libraryOrder(entries: Entry[]): Entry[] {
   const rank = (e: Entry) => (e.state === "running" ? 0 : e.state === "waiting" ? 1 : 2);
   return [...entries].sort((a, b) =>
@@ -65,7 +69,7 @@ function announcement(was: string, entry: Entry): string | null {
 
 /** The person's audiobooks: live ones first, then the newest. Each row has at most two controls and a More menu:
  *  Cancel while it can; Download once made; Try again once failed or stopped; Remove from More, with Undo. */
-export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain, paid, owner, undoMs = UNDO_MS }: Props) {
+export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain, paid, attribution = NO_ATTRIBUTION, owner, undoMs = UNDO_MS }: Props) {
   // a re-make (or a part made again) shows inside its book's row, never as a row of its own
   const books = libraryOrder(entries.filter((e) => e.kind === "render" && !e.remake_of));
   const { items: remakes } = useRemakes();
@@ -90,7 +94,7 @@ export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain,
         <ul className="m-0 grid list-none gap-2.5 p-0">
           {books.map((e) => (
             <Audiobook key={e.id} entry={e} onEntry={onEntry} onRemoved={onRemoved} onAgain={onAgain} paid={paid} owner={owner}
-              undoMs={undoMs} focus={focus} child={entries.find((c) => c.remake_of === e.id && LIVE.has(c.state)) ?? null}
+              builtWith={e.plan ? attribution(e.plan.engine) : null} undoMs={undoMs} focus={focus} child={entries.find((c) => c.remake_of === e.id && LIVE.has(c.state)) ?? null}
               remakes={remakes.filter((r) => r.books.some((b) => b.entry_id === e.id))} />
           ))}
         </ul>
@@ -99,9 +103,11 @@ export function Audiobooks({ entries, onEntry, onRemoved, focus = null, onAgain,
   );
 }
 
-function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, focus, child = null, remakes = [] }: {
+function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, builtWith = null, undoMs, focus, child = null, remakes = [] }: {
   entry: Entry; onEntry: (entry: Entry) => void; onRemoved: (entryId: string) => void; onAgain: (entry: Entry) => void;
   paid: (engine: string) => boolean; owner: boolean; undoMs: number; focus: RowFocus | null;
+  /** The reader's attribution, shown under the date ("Built with Fish Audio"). */
+  builtWith?: string | null;
   /** Its live re-make (or part made again): the row says "Re-making", keeps Download and offers Cancel re-making. */
   child?: Entry | null;
   /** The automatic re-makes that touch this book, for the review sheet's footer. */
@@ -237,6 +243,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, undoMs, fo
             <div className="flex min-w-0 flex-1 flex-col">
               <strong className="font-serif text-base font-medium">{entry.label}</strong>
               <small className="text-[0.8125rem] text-muted-foreground">{copy.make.madeAt(entry.created)}</small>
+              {builtWith ? <small className="text-[0.8125rem] text-muted-foreground">{builtWith}</small> : null}
               {remakeLine ? <small className="mt-1 text-[0.8125rem] text-muted-foreground">{remakeLine}</small> : null}
               {soon ? <small className="mt-1 text-[0.8125rem] text-muted-foreground">{copy.make.gettingReady}</small> : null}
               {entry.state === "done" && !gone && places > 0 && !remaking ? (

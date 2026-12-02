@@ -5,12 +5,14 @@ import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
 import { usePoll } from "../shell/usePoll";
+import { shortReader } from "../shell/readers";
 import { Audiobooks, UNDO_MS, type RowFocus } from "./Audiobooks";
 import { otherChoices } from "./EngineChange";
 import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
 import { Player, type PreviewMade } from "./Player";
 import { Problems, type Fix } from "./Problems";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
+import { TermsSheet } from "./TermsSheet";
 import { usePreflight } from "./usePreflight";
 import type { VoiceArea } from "./VoiceStep";
 
@@ -36,6 +38,8 @@ interface Props {
   voiceArea?: VoiceArea;
   /** One of the person's jobs ended (done, failed or stopped): what they have left may have changed. */
   onJobEnded?: () => void;
+  /** The person accepted a reader's licence: what /me says about their readers changed. */
+  onTermsAccepted?: () => void;
   /** How often the queue is asked; tests shorten it. */
   pollMs?: number;
   /** How long Undo is offered after an audiobook is removed; tests shorten it. */
@@ -69,7 +73,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
@@ -78,6 +82,7 @@ export function MakeStep({
   const [choices, setChoices] = useState<Choices>(DEFAULT_CHOICES);
   const [confirm, setConfirm] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [focusCap, setFocusCap] = useState(0);
   /** What the server answered a submit with, per kind, until the plan changes. */
   const [refused, setRefused] = useState<Refused>(NONE_REFUSED);
@@ -152,6 +157,7 @@ export function MakeStep({
     if (fix === "confirm_cost") return !!caps?.paid && !ticked; // the tick, when shown, is the fix
     if (fix === "raise_cap") return owner && !!caps?.paid;
     if (fix === "open_classic_keys" || fix === "open_classic") return owner;
+    if (fix === "read_terms") return !!caps?.terms;
     return true;
   }
 
@@ -160,6 +166,7 @@ export function MakeStep({
       renderCheck.recheck();
       previewCheck.recheck();
     } else if (code === "confirm_cost") setConfirm(true);
+    else if (code === "read_terms") setTermsOpen(true);
     else if (code === "raise_cap") {
       setMoreOpen(true);
       setFocusCap((n) => n + 1);
@@ -229,6 +236,7 @@ export function MakeStep({
         <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
         {error ? <p role="alert" className="text-destructive">{error}</p> : null}
         {made ? <p role="status">{copy.make.done}</p> : null}
+        {made && caps?.attribution ? <p className="text-sm text-muted-foreground">{caps.attribution}</p> : null}
         <div className="mt-3.5 flex flex-wrap gap-2.5">
           <button type="button" className={`${button.secondary} flex-1 basis-48`} disabled={previewOff} onClick={() => start("preview")}>
             <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
@@ -240,10 +248,16 @@ export function MakeStep({
           <p className="text-sm text-muted-foreground">{copy.make.keepsGoing}</p>
         ) : null}
         {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
+        {caps?.terms ? (
+          <TermsSheet licenceId={caps.terms.id} reader={shortReader(caps.label)} attribution={caps.attribution ?? null} open={termsOpen}
+            onOpenChange={setTermsOpen}
+            onAccepted={() => { setTermsOpen(false); renderCheck.recheck(); previewCheck.recheck(); onTermsAccepted?.(); }} />
+        ) : null}
       </StepCard>
       <Audiobooks entries={entries} onEntry={update} onRemoved={forget} focus={focusRow} owner={owner} undoMs={undoMs}
         onAgain={(entry) => { focusOn(entry.id); update(entry); }}
-        paid={(name) => !!me.engines.find((e) => e.name === name)?.paid} />
+        paid={(name) => !!me.engines.find((e) => e.name === name)?.paid}
+        attribution={(name) => me.engines.find((e) => e.name === name)?.attribution ?? null} />
     </>
   );
 }

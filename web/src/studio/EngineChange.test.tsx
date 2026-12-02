@@ -67,6 +67,25 @@ describe("EngineChange", () => {
     expect(online.view.container.textContent).not.toContain("OpenAI");
   });
 
+  it("under Fish S2 Pro: Built with Fish Audio, and for a guest what its books are for", () => {
+    const S2: EngineCaps = { ...COSY, name: "fish-s2", label: "Fish S2 Pro", attribution: "Built with Fish Audio",
+      guests: "guest-with-terms", terms: { id: "fish-research", accepted: false } };
+    const guest = show(null, "fish-s2", [COSY, S2]);
+    expect(screen.getByText("Built with Fish Audio").className).toContain("text-muted-foreground");
+    expect(screen.getByText(copy.voice.personalUse)).toBeTruthy();
+    guest.view.unmount();
+    const alone = show(null, "fish-s2", [S2]); // one reader: the line still says it
+    expect(screen.getByText("Built with Fish Audio")).toBeTruthy();
+    alone.view.unmount();
+    const owner = show(null, "fish-s2", [COSY, { ...S2, terms: null }], true);
+    expect(screen.getByText("Built with Fish Audio")).toBeTruthy();
+    expect(screen.queryByText(copy.voice.personalUse)).toBeNull(); // the owner accepted in the classic studio
+    owner.view.unmount();
+    show(null, "cosyvoice3", [COSY, S2]);
+    expect(screen.queryByText("Built with Fish Audio")).toBeNull();
+    expect(screen.queryByText(copy.voice.personalUse)).toBeNull();
+  });
+
   it("the owner with one reader reads its full name, quietly", () => {
     show(null, "cosyvoice3", [COSY], true);
     const line = screen.getByText(copy.voice.reader("CosyVoice 3"));
