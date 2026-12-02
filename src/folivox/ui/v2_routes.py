@@ -778,6 +778,10 @@ def routes(ApiError, state) -> list[Route]:
             try:
                 mark_held([eid])
                 work()
+            except preflight.LicenceRefused as e:  # expected: the reader's licence was not accepted meanwhile
+                diag.event("held re-make not started: licence", level=30, entry=eid, why=e.problem.code)
+                if note is not None:
+                    record(eid, "error", note)
             except Exception as e:  # noqa: BLE001 — one held re-make that cannot start does not stop the next
                 diag.event("held re-make not started", level=40, exc_info=True, entry=eid)
                 if note is not None:  # the person was told it would follow: say it didn't (m2)

@@ -254,10 +254,11 @@ def look_ahead(state) -> str:
 
 
 def _licence_gate(state, pid: str, engine: str) -> None:
-    """The clip lane's licence gate: the person's licences, as every other synthesis checks them."""
+    """The clip lane's licence gate: the person's licences, as every other synthesis checks them. A voice check's test
+    lines go on the person's own check line ("check:<person>"): that is the same person."""
     from folivox.ui import preflight
 
-    preflight.require_licence(state.people.get(pid), engine)
+    preflight.require_licence(state.people.get(pid.removeprefix("check:")), engine)
 
 
 def create_app(token: str | None = None, port: int | None = None, data_dir: Path | None = None,

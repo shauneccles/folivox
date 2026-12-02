@@ -183,8 +183,11 @@ def test_the_clip_lane_refuses_a_reader_the_guest_may_not_use(studio):  # noqa: 
     with pytest.raises(preflight.LicenceRefused) as refused:
         studio.ui.lane.gate(p.id, "fish-s2")
     assert refused.value.problem.code == "terms_needed"
+    with pytest.raises(preflight.LicenceRefused):  # the voice check's own line of the lane: still this person's
+        studio.ui.lane.gate(f"check:{p.id}", "fish-s2")
     studio.ui.lane.gate(p.id, "cosyvoice3")
     studio.ui.lane.gate("owner", "fish-s2")
+    studio.ui.lane.gate("check:owner", "fish-s2")
     studio.ui.people.accept_terms(p.id, builds.load().licences["fish-research"])
     studio.ui.lane.gate(p.id, "fish-s2")
 

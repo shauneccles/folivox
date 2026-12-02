@@ -157,6 +157,33 @@ def test_a_part_of_an_s2_book_is_made_again_only_after_the_licence_is_accepted(s
     studio.renders.go.set()
 
 
+def test_a_held_part_refused_later_is_logged_as_expected_not_as_a_crash(studio, monkeypatch):  # noqa: F811
+    """Re-review nit: a part asked while a re-make of its book runs waits for it; when the licence refuses it then (the
+    acceptance gone meanwhile), the log says so as a warning, with no traceback, and the book row says it failed."""
+    from folivox import diag
+
+    events = []
+    real = diag.event
+    monkeypatch.setattr(diag, "event", lambda msg, level=20, exc_info=None, **f: (events.append((msg, level, exc_info)),
+                                                                              real(msg, level, exc_info, **f)))
+    ann, p = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    studio.ui.people.accept_terms(p.id, builds.load().licences["fish-research"])
+    eid, (ka, kb) = rendered(studio, ann)
+    studio.ui.queue.get(eid).payload["engine"] = "fish-s2"
+    studio.renders.go.clear()
+    first = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [ka]})
+    assert first.status_code == 202 and first.json()["after_remake"] is False
+    until(lambda: studio.ui.queue.get(first.json()["id"]).state == "running")
+    held = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [kb]})
+    assert held.status_code == 202 and held.json()["after_remake"] is True
+    studio.ui.people.update(p.id, terms={})  # the acceptance gone: a new licence text, say
+    studio.renders.go.set()
+    until(lambda: any(m.startswith("held re-make not started") for m, _, _ in events))
+    [(msg, level, exc_info)] = [e for e in events if e[0].startswith("held re-make not started")]
+    assert level == 30 and not exc_info
+    until(lambda: (studio.ui.queue.get(eid).payload.get("last_remake") or {}).get("state") == "error")
+
+
 def test_a_queued_render_of_a_reader_the_guest_may_not_use_never_starts(studio):  # noqa: F811
     """Whatever queues a render, its start checks the licence too (here: a plan queued straight into the queue)."""
     ann, p = studio.guest(engines=["cosyvoice3", "fish-s2"])

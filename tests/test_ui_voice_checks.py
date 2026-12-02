@@ -420,6 +420,25 @@ def test_a_guest_hears_s2_test_lines_only_after_accepting_its_licence(checks, mo
     assert checks.synth.engines[-1] == "fish-s2"
 
 
+def test_a_check_line_with_s2_is_refused_until_the_guest_accepts_its_licence(checks, tmp_path):
+    """Re-review R1: a test line goes on the person's check line of the lane ("check:<person>"); the lane's licence gate
+    reads that as the person, so a line no route would ask for is still refused."""
+    import shutil
+
+    _, p = checks.guest(engines=["cosyvoice3", "fish-s2"])
+    wav = tmp_path / "ann.flac"
+    shutil.copy(PACKAGE_DIR / "en-ben-tucker.flac", wav)
+    with pytest.raises(preflight.LicenceRefused) as refused:
+        voice_checks.test_line(checks.ui.lane, p.id, "k", "fish-s2", "Everything was made fast.", wav,
+                               SPEECH.transcript, "en")
+    assert refused.value.problem.code == "terms_needed" and checks.synth.engines == []
+    checks.ui.people.accept_terms(p.id, builds.load().licences["fish-research"])
+    made = voice_checks.test_line(checks.ui.lane, p.id, "k", "fish-s2", "Everything was made fast.", wav,
+                                  SPEECH.transcript, "en")
+    made.done.wait(5)
+    assert checks.synth.engines == ["fish-s2"]
+
+
 def test_try_renders_the_chosen_transcript(checks):
     from folivox.voices.likeness import texts
 
