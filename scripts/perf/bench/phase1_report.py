@@ -42,7 +42,7 @@ HEAD = ("| Variant | GPU used before (MiB) | GPU peak (MiB) | Win shared growth 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--results", default=f"{os.environ.get('FOLIVOX_PERF_DIR') or os.environ.get('TALARIA_BIG_SCRATCH') or os.path.expanduser('~/.cache/folivox-perf')}/perf-sandbox/results")
+    ap.add_argument("--results", default=f"{os.environ.get('FOLIVOX_PERF_DIR') or os.environ.get('BIG_SCRATCH') or os.path.expanduser('~/.cache/folivox-perf')}/perf-sandbox/results")
     ap.add_argument("labels", nargs="*")
     a = ap.parse_args()
     root = Path(a.results)

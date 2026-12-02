@@ -371,7 +371,7 @@ def compare(a_path: str, b_path: str) -> str:
 
 
 def main() -> int:
-    big = os.environ.get("FOLIVOX_PERF_DIR") or os.environ.get("TALARIA_BIG_SCRATCH") or os.path.expanduser("~/.cache/folivox-perf")
+    big = os.environ.get("FOLIVOX_PERF_DIR") or os.environ.get("BIG_SCRATCH") or os.path.expanduser("~/.cache/folivox-perf")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--engines", default="cosyvoice3")
     p.add_argument("--repeats", type=int, default=3)
