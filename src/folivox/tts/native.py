@@ -162,6 +162,7 @@ class Server:
         self.lock = threading.Lock()  # one request at a time: the server serialises them anyway
         self.borrowed: Registered | None = None  # another process's server (see borrow): requests only
         self.idle_until: float | None = None  # time.monotonic() at which its idle timer stops it, while one runs
+        self.last_cut = False  # the last request's generation stopped at its budget (the server's log said so)
 
     def adopt(self, entry: Registered) -> None:
         """Send this object's requests to a server another process started and stops (see :func:`borrow`)."""
@@ -345,6 +346,23 @@ class Server:
         self.stop()
 
     @staticmethod
+    def _log_size() -> int:
+        try:
+            return native_setup.log_file().stat().st_size
+        except OSError:
+            return 0
+
+    @staticmethod
+    def _log_since(mark: int) -> bytes:
+        """What the server wrote to its log after ``mark`` (a size from _log_size); empty if the log was cut."""
+        try:
+            with native_setup.log_file().open("rb") as f:
+                f.seek(mark)
+                return f.read(4_000_000)
+        except OSError:
+            return b""
+
+    @staticmethod
     def log_tail(n: int = 600) -> str:
         try:
             return "Last log lines: " + native_setup.log_file().read_text(encoding="utf-8", errors="replace")[-n:]
@@ -356,8 +374,12 @@ class Server:
         with self.lock:
             if not self._up():
                 raise ServerGone("the native engine is not running")
+            mark = self._log_size()
             try:
-                return speech_request(self.port, self.spec.family, text, ref_wav, ref_text, seed, timeout)
+                audio = speech_request(self.port, self.spec.family, text, ref_wav, ref_text, seed, timeout,
+                                       is_windowed(self.spec))
+                self.last_cut = BUDGET_REACHED in self._log_since(mark)
+                return audio
             except TimeoutError:
                 self._stop_stuck()  # a stuck generation: the next call starts a fresh server
                 raise SynthTimeout(f"The native engine did not answer in {timeout:.0f} s and was stopped. Progress "
@@ -376,6 +398,14 @@ FISH_FAMILIES = ("fish_audio", "fish_drama3")
 # frame), filled the 12 GB card (2026-12-02, docs/perf/2026-12-01/phase1-bench.md, q8).
 FISH_SERVER_CHUNK = {"fish_audio": FISH_TEXT_CHUNK, "fish_drama3": 200}
 FISH_BUDGET_FRAMES = 1024  # the server's default max_tokens for a Fish generation, S2 and Drama 3 alike
+# With the windowed codec (a server that declares fish_drama3.codec_window_frames), the codec no longer fills the card,
+# so Drama 3 goes back to one generation per fragment, as S2 does, with room for its slower speech: a 580-character
+# fragment took 1,089 frames (docs/perf/2026-12-02-fish-backports/wave3-windowed-codec.md, point 5). The server may
+# lower this to fit its context; a take it stops early is caught by its log line (BUDGET_REACHED).
+DRAMA3_ONE_GENERATION = True
+DRAMA3_MAX_TOKENS = 1400
+# What Drama 3's server writes to its log when a generation stops at its budget, not at the end of the text.
+BUDGET_REACHED = b"generation budget reached"
 FISH_FRAME_SAMPLES = 2048  # samples of 44.1 kHz audio a Fish codec frame decodes to
 
 
@@ -386,20 +416,35 @@ def at_budget(samples: int, sr: int) -> bool:
     return sr > 0 and abs(samples * 44100 / sr - FISH_BUDGET_FRAMES * FISH_FRAME_SAMPLES) <= 44100 / sr
 
 
+def fish_options(family: str, windowed: bool = False) -> dict[str, str]:
+    """The request options of a Fish speech request: tags kept whole, in chunks of FISH_SERVER_CHUNK; one generation
+    of up to DRAMA3_MAX_TOKENS frames for Drama 3 on a server with the windowed codec (``windowed``)."""
+    if family == "fish_drama3" and windowed and DRAMA3_ONE_GENERATION:
+        return {"text_chunk_mode": "tag_aware", "text_chunk_size": str(FISH_TEXT_CHUNK),
+                "max_tokens": str(DRAMA3_MAX_TOKENS)}
+    return {"text_chunk_mode": "tag_aware", "text_chunk_size": str(FISH_SERVER_CHUNK[family])}
+
+
+def is_windowed(spec: Spec) -> bool:
+    """Whether the server runs its Fish codec in windows (set by folivox.tts.fish.session_options)."""
+    return any(k == f"{spec.family}.codec_window_frames" for k, _ in spec.options)
+
+
 def speech_request(port: int, family: str, text: str, ref_wav: Path, ref_text: str, seed: int,
-                   timeout: float) -> tuple[np.ndarray, int]:
+                   timeout: float, windowed: bool = False) -> tuple[np.ndarray, int]:
     """One speech request to the server on ``port``, the same body for a render and for a clip. A refusal raises
     :class:`Refused`; a timeout or a failed connection raises what urllib does.
 
     A Fish request keeps tags whole (``tag_aware``: by default S2 cut "[whisper in small voice]" at its 200-character
     chunk and read "small voice" aloud), in chunks of FISH_SERVER_CHUNK: one generation for S2, so a tag in front covers
-    the whole fragment; 200 characters for Drama 3."""
+    the whole fragment; 200 characters for Drama 3, or one generation on a server with the windowed codec
+    (:func:`fish_options`)."""
     body = {"model": family, "input": text, "voice_ref": str(ref_wav), "reference_text": ref_text,
             "seed": int(seed), "response_format": "wav"}
     if family == "cosyvoice3":
         body["options"] = {"template_name": "zero_shot"}
     elif family in FISH_FAMILIES:
-        body["options"] = {"text_chunk_mode": "tag_aware", "text_chunk_size": str(FISH_SERVER_CHUNK[family])}
+        body["options"] = fish_options(family, windowed)
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/audio/speech",
                                  json.dumps(body, ensure_ascii=False).encode("utf-8"),
                                  {"Content-Type": "application/json"})

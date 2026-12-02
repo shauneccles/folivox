@@ -1019,3 +1019,92 @@ def test_drama3_requests_keep_tags_whole_in_chunks_of_200(tmp_path, monkeypatch)
     assert len(AESOP_586) == 586
     native.speech_request(1, "fish_drama3", AESOP_586, tmp_path / "ref.wav", "Reference.", 7, 0)
     assert bodies[0]["options"] == {"text_chunk_mode": "tag_aware", "text_chunk_size": "200"}
+
+
+def _declare(server: Path, family: str, *names: str) -> None:
+    """A model_specs/<family>.json beside a (fake) server, in audio.cpp's layout, declaring these session options."""
+    specs = server.parent / "model_specs"
+    specs.mkdir(exist_ok=True)
+    session = [{"name": n, "type": "int", "required": False} for n in names]
+    (specs / f"{family}.json").write_text(json.dumps({"family": family, "options": {"session": session}}),
+                                          encoding="utf-8")
+
+
+def test_newer_fish_session_options_go_only_to_a_server_that_declares_them(fake_engine, tmp_path, monkeypatch):
+    """The windowed codec (32 frames) and the S2 reference disk cache are options of the studio's audio.cpp build: a
+    server whose model_specs/fish_audio.json declares them gets them, an older one keeps its defaults."""
+    from folivox.tts import builds, fish, fish_setup, licences
+
+    voice, _ = fake_engine
+    monkeypatch.setenv("FAKE_CONFIG_LOG", str(tmp_path / "configs.jsonl"))
+    monkeypatch.setattr(builds, "detect_hardware", lambda: builds.Hardware("darwin", "arm64", 64.0, 50.0))
+    monkeypatch.setattr(fish_setup, "is_ready", lambda b: True)
+    monkeypatch.setattr(licences, "require", lambda b: None)
+    monkeypatch.setattr(fish, "to_reference_wav", lambda src, dst: Path(src))
+    monkeypatch.setattr(builds, "weights_dir", lambda b: tmp_path / "w")
+
+    def started() -> dict:
+        engine = fish.FishS2Engine(build="auto", runtime="native")
+        try:
+            engine.synthesize("One voice.", voice, seed=3)
+        finally:
+            engine.close()
+            native.shutdown_all()
+        cfg = json.loads((tmp_path / "configs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        return cfg["models"][0]["session_options"]
+
+    old = started()
+    assert "fish_audio.codec_window_frames" not in old and "fish_audio.reference_cache_dir" not in old
+    _declare(tmp_path / "audiocpp_server", "fish_audio", "reference_cache_slots", "codec_window_frames",
+             "codec_overlap", "reference_cache_dir")
+    new = started()
+    assert new["fish_audio.codec_window_frames"] == 32
+    assert new["fish_audio.reference_cache_dir"] == str(ns.root() / "reference-cache")
+    assert new["fish_audio.reference_cache_slots"] == old["fish_audio.reference_cache_slots"]
+
+
+def test_drama3_gets_prefill_reuse_and_the_codec_window_when_declared(tmp_path):
+    from folivox.tts import fish
+
+    server = tmp_path / "audiocpp_server"
+    server.write_bytes(b"x")
+    assert ns.declared_session_options(server, "fish_drama3") == frozenset()
+    assert fish.session_options("fish_drama3", ns.declared_session_options(server, "fish_drama3")) == ()
+    _declare(server, "fish_drama3", "cpu_expert_layers", "reuse_prefill", "codec_window_frames")
+    declared = ns.declared_session_options(server, "fish_drama3")
+    assert fish.session_options("fish_drama3", declared) == (("fish_drama3.codec_window_frames", 32),
+                                                             ("fish_drama3.reuse_prefill", True))
+    (server.parent / "model_specs" / "fish_drama3.json").write_text("{not json", encoding="utf-8")
+    assert ns.declared_session_options(server, "fish_drama3") == frozenset()  # unreadable: nothing new is sent
+
+
+def test_drama3_is_one_generation_a_fragment_on_a_windowed_server(tmp_path, monkeypatch):
+    """With the windowed codec the codec no longer fills the card, so Drama 3 goes back to one generation a fragment,
+    as S2 does, with max_tokens above the 1,024 frames a 580-character fragment outgrew (1,089 frames)."""
+    bodies = _capture_speech(monkeypatch)
+    native.speech_request(1, "fish_drama3", AESOP_586, tmp_path / "ref.wav", "Reference.", 7, 0, True)
+    native.speech_request(1, "fish_audio", AESOP_586, tmp_path / "ref.wav", "Reference.", 7, 0, True)
+    assert bodies[0]["options"] == {"text_chunk_mode": "tag_aware", "text_chunk_size": "600", "max_tokens": "1400"}
+    assert bodies[1]["options"] == {"text_chunk_mode": "tag_aware", "text_chunk_size": "600"}
+    spec = native.Spec(tmp_path / "s", tmp_path / "m", "cuda", family="fish_drama3",
+                       options=(("fish_drama3.codec_window_frames", 32),))
+    assert native.is_windowed(spec) and not native.is_windowed(native.Spec(tmp_path / "s", tmp_path / "m", "cuda",
+                                                                          family="fish_drama3"))
+
+
+def test_a_take_the_server_logs_as_cut_at_its_budget_is_flagged(fake_engine, monkeypatch):
+    """Drama 3's server may lower max_tokens to fit its context, so a cut take is not always the asked length; the
+    server says "generation budget reached" in its log, and the take is flagged (FishEngine.cut_at_budget)."""
+    voice, _ = fake_engine
+    spec = native.Spec(ns.server_path(), Path(os.environ[ns.MODEL_ENV]), "cpu", family="fish_drama3")
+    server = native.Server(spec)
+    server.start()
+    try:
+        server.speech("Whole.", voice.wav, voice.transcript, 7, 30)
+        assert server.last_cut is False
+        monkeypatch.setenv("FAKE_MODE", "budget")
+        server.restart()
+        server.speech("Cut short.", voice.wav, voice.transcript, 7, 30)
+        assert server.last_cut is True
+    finally:
+        server.stop()

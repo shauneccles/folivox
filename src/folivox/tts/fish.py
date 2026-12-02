@@ -61,7 +61,28 @@ def native_spec(build) -> native.Spec:
             ("fish_audio.reference_cache_slots", REFERENCE_SLOTS),)
     except native_setup.NativeError as e:
         raise FishError(str(e)) from e
+    opts += session_options(family, native_setup.declared_session_options(server, family))
     return native.Spec(server, gguf, backend, family=family, device=device, options=opts)
+
+
+# The windowed codec decode (fish_audio / fish_drama3.codec_window_frames): 32 frames keep its graph at about 0.4 GB
+# on the card where a whole generation took about 5.8 MiB a frame, at the same speed as 64
+# (docs/perf/2026-12-02-fish-backports/wave3-windowed-codec.md). Its overlap with generation is on by default.
+CODEC_WINDOW_FRAMES = 32
+
+
+def session_options(family: str, declared: frozenset[str]) -> tuple[tuple[str, object], ...]:
+    """The newer session options of a Fish server, each only when the server declares it
+    (native_setup.declared_session_options): the windowed codec; for Drama 3, reuse of the last prefill on a retake
+    (the same codes, about 1.8 s saved a retake); for S2, encoded reference voices kept on disk across restarts."""
+    wanted: list[tuple[str, object]] = [(f"{family}.codec_window_frames", CODEC_WINDOW_FRAMES)]
+    if family == "fish_drama3":
+        wanted.append(("fish_drama3.reuse_prefill", True))
+    else:
+        from folivox.tts import native_setup
+
+        wanted.append(("fish_audio.reference_cache_dir", str(native_setup.reference_cache_dir())))
+    return tuple((k, v) for k, v in wanted if k in declared)
 
 
 def to_reference_wav(src: Path, dst: Path) -> Path:
@@ -285,10 +306,14 @@ class FishEngine(TTSEngine):
 
     def cut_at_budget(self, audio: np.ndarray, sr: int) -> bool:
         """Whether a native take stopped at the server's generation budget (its end may be missing): the render
-        fails such a take whatever the recogniser hears (folivox.pipeline._best_take)."""
+        fails such a take whatever the recogniser hears (folivox.pipeline._best_take). A take exactly FISH_BUDGET_FRAMES
+        long, or one the server logged as stopped at its budget (Drama 3 says so; its budget may be lower than asked,
+        to fit its context)."""
         from folivox.tts import native
 
-        return bool(self.native) and native.at_budget(len(audio), sr)
+        if not self.native:
+            return False
+        return native.at_budget(len(audio), sr) or bool(getattr(self._server, "last_cut", False))
 
     def _synth_native(self, text: str, voice: Voice, seed: int) -> tuple[np.ndarray, float]:
         from folivox.tts import native
