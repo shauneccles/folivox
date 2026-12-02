@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from folivox.providers import ProviderError
+from folivox.tts.builds import OWNER_ONLY
 from folivox.ui.capabilities import EngineCaps, engine_caps
 from folivox.ui.people import Person
 from folivox.voices import VoiceEntry
@@ -23,6 +24,8 @@ ENGINE_NOT_INSTALLED = "This reader isn't ready yet. Ask the studio's owner."
 ENGINE_NOT_INSTALLED_OWNER = "This engine isn't set up yet. Choose it in the classic studio to install it."
 LICENCE_NEEDED = "This reader's licence hasn't been accepted yet. Ask the studio's owner."
 LICENCE_NEEDED_OWNER = "This engine's licence hasn't been accepted yet. Choose it in the classic studio to accept it."
+OWNER_ONLY_READER = "This reader is kept for the studio's owner. Pick another reader."  # a grant from before the guard
+TERMS_NEEDED = "Before your first book with this reader, read its terms and accept them."
 # A book in a language the reader cannot read is blocked only when detection over at least this many letters of its text
 # agrees with the book's language; a short text ("Ann's own tale." reads as Czech) or a language from the file's
 # details (an EPUB's dc:language, a DOCX's language property) that the text does not confirm is told as a note
@@ -93,6 +96,8 @@ class Env:
     estimate: Callable[[str, str, list[int], str, dict], Estimate]  # (book_id, engine, chapters, kind, options)
     left: Callable[[Person], float | None]  # allowance left; None: unlimited (the owner)
     price_known: Callable[[str], bool]  # an online engine publishes a price (a guest's allowance can hold it)
+    guest_class: Callable[[str], str]  # guest-usable | guest-with-terms | owner-only (folivox.tts.builds)
+    terms_due: Callable[[Person, str], bool]  # (person, engine): a licence this guest has yet to accept
 
 
 def _usd(x: float) -> str:
@@ -164,6 +169,11 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
             caps = env.caps(plan.engine)
         except ProviderError:  # one of theirs the studio no longer has (a plugin removed): not set up here
             problem("engine_not_installed", *not_installed)
+    if caps is not None and not owner:
+        if env.guest_class(plan.engine) == OWNER_ONLY:
+            problem("owner_only", OWNER_ONLY_READER, "pick_engine")
+        elif env.terms_due(plan.person, plan.engine):
+            problem("terms_needed", TERMS_NEEDED, "read_terms")
     if caps is None:
         if not plan.voice:
             problem("voice_unknown", VOICE_UNKNOWN, "pick_voice")
@@ -224,6 +234,8 @@ def readiness(person: Person, caps: EngineCaps, env: Env) -> str | None:
     checks as :func:`check`, with no book: installed (a guest's model already here), licence accepted, a key for an
     online reader, and a price a guest's allowance can hold."""
     owner = person.role == "owner"
+    if not owner and env.guest_class(caps.name) == OWNER_ONLY:
+        return OWNER_ONLY_READER
     if caps.local:
         if not env.installed(caps.name) or not (owner or env.weights_ready(caps.name)):
             return ENGINE_NOT_INSTALLED_OWNER if owner else ENGINE_NOT_INSTALLED
@@ -278,7 +290,7 @@ def studio_env(state) -> Env:
     from folivox.tts import runtime as tts_runtime
     from folivox.tts.cloud import CHARS_PER_SECOND, generator_class
     from folivox.ui.app import PREVIEW_CHARS, key_state
-    from folivox.ui.capabilities import voice_reason, voice_visible
+    from folivox.ui.capabilities import terms_due, voice_reason, voice_visible
 
     hardware = functools.cache(builds.detect_hardware)
 
@@ -367,4 +379,5 @@ def studio_env(state) -> Env:
                key_present=key_present, saved_voice=saved_voice, book_languages=book_languages, reads=engine_reads,
                speaks=engine_speaks, detected=detected,
                language_name=language_name, memory=memory, estimate=estimate, left=state.ledger.left,
-               price_known=price_known)
+               price_known=price_known, guest_class=builds.guest_class,
+               terms_due=lambda person, engine: terms_due(person, engine) is not None)

@@ -6,6 +6,7 @@ import pytest
 pytest.importorskip("starlette")
 pytest.importorskip("multipart")
 import test_ui_clips as clips  # noqa: E402
+import test_ui_guest_terms as terms  # noqa: E402
 import test_ui_listen as listen  # noqa: E402
 import test_ui_remake as remakes  # noqa: E402
 import test_ui_v2_books as books  # noqa: E402
@@ -27,7 +28,8 @@ MATRICES = [("/api/v2/books/x", books.ROUTES),
             ("/api/v2/voices/checks/x", voice_checks.DRAFT_ROUTES),
             ("/api/v2/voices/design/x", [(m, s) for m, s, _ in voices.DESIGN_ROUTES]),
             ("/api/v2/people/x", [(m, s) for m, s, _ in people.PEOPLE_ROUTES]),
-            ("/api/v2/remakes/x", remakes.REMAKE_ROUTES)]
+            ("/api/v2/remakes/x", remakes.REMAKE_ROUTES),
+            ("/api/v2/terms/x", terms.TERMS_ROUTES)]
 
 
 def test_every_v2_route_with_an_id_is_in_a_404_matrix(tmp_path):

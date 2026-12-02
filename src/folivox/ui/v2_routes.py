@@ -27,11 +27,11 @@ from folivox.outbox import ENV as outbox_env
 from folivox.outbox import deliver as deliver_staged
 from folivox.pipeline import RenderOptions
 from folivox.providers import ProviderError
-from folivox.tts import ENGINES
+from folivox.tts import ENGINES, builds, licences
 from folivox.tts.consent import is_public
 from folivox.ui import listen, outputs, plain, preflight, voice_checks, warm
 from folivox.ui.allowance import OverAllowance
-from folivox.ui.capabilities import engine_caps, voice_kind, voice_reason, voice_shared, voice_visible
+from folivox.ui.capabilities import engine_caps, terms_due, voice_kind, voice_reason, voice_shared, voice_visible
 from folivox.ui.jobs import Job, new_job_id
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import DEFAULT_TEMPLATE, OWNER_ID, Person
@@ -55,6 +55,17 @@ MISSING_TTL = 30.0  # seconds an entry's "its file is gone" answer is kept (read
 ADDED_OPTIONS = ("tts", "tts_voice", "use_markup")  # what a job's stored options hold beyond what was asked
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
+TERMS_UNAVAILABLE = "The terms can't be shown right now. Try again in a while."
+TERMS_NOT_YOURS = "None of your readers needs these terms."
+TERMS_CHANGED = "These terms have changed. Read them again."
+OWNER_ACCEPTS_CLASSIC = "The owner accepts licences in the classic studio."
+
+
+def owner_only_grant(engine: str) -> str:
+    from folivox.ui.capabilities import LABELS
+
+    name = LABELS.get(engine, engine).split(" — ")[0]
+    return f"{name} can't be given to guests: its licence keeps it for the studio's owner."
 
 
 def slug(name: str) -> str:
@@ -116,7 +127,11 @@ def routes(ApiError, state) -> list[Route]:
                     diag.event("reader check failed", level=40, exc_info=True, engine=name)
                     why = preflight.READINESS_UNKNOWN
                 fields = asdict(caps)
-                out.append({**fields, "voice_kinds": sorted(fields["voice_kinds"]), "ready": why is None, "why": why})
+                lic = builds.guest_terms(name)
+                terms = (None if p.id == OWNER_ID or lic is None
+                         else {"id": lic.id, "accepted": terms_due(p, name) is None})
+                out.append({**fields, "voice_kinds": sorted(fields["voice_kinds"]), "ready": why is None, "why": why,
+                            "guests": builds.guest_class(name), "terms": terms})
         return out
 
     async def me(request: Request):
@@ -167,6 +182,10 @@ def routes(ApiError, state) -> list[Route]:
                 if not isinstance(v, list) or not all(isinstance(n, str) and n in known for n in v) or not v:
                     raise ApiError("engines must be a list of engine names this studio has")
                 v = list(dict.fromkeys(v))
+                held = set(current.get("engines") or ())  # a grant from before the guard stays (owner decision)
+                barred = [n for n in v if n not in held and builds.guest_class(n) == builds.OWNER_ONLY]
+                if barred:
+                    raise ApiError(owner_only_grant(barred[0]))
             elif k == "default_engine":
                 if not isinstance(v, str) or v not in known:
                     raise ApiError("default_engine must be an engine this studio has")
@@ -232,6 +251,44 @@ def routes(ApiError, state) -> list[Route]:
     async def put_template(request: Request):
         changes = settings(await json_object(request), tuple(DEFAULT_TEMPLATE), state.people.template())
         return JSONResponse(state.people.set_template(**changes))
+
+    # ---- a reader's licence, as a guest accepts it once before their first book with it --------------------------
+    def terms_of(request: Request) -> tuple[Person, object]:
+        """The person asking and the licence named; a guest only sees the terms of a reader they were given."""
+        p = person_of(request)
+        lic = builds.load().licences.get(request.path_params["licence_id"])
+        if lic is None:
+            raise ApiError("Not found", 404)
+        if p.id != OWNER_ID and not any((t := builds.guest_terms(e)) is not None and t.id == lic.id for e in p.engines):
+            raise ApiError(TERMS_NOT_YOURS, 403)
+        return p, lic
+
+    def accepted_record(p: Person, lic) -> dict | None:
+        rec = p.terms.get(lic.id) if p.id != OWNER_ID and isinstance(p.terms, dict) else None
+        return rec if isinstance(rec, dict) and licences.is_accepted(lic, {lic.id: rec}) else None
+
+    async def get_terms(request: Request):
+        p, lic = terms_of(request)
+        try:
+            text = await asyncio.to_thread(licences.fetch_text, lic)  # the pinned file, checked against its hash
+        except licences.LicenceError:
+            raise ApiError(TERMS_UNAVAILABLE, 503) from None
+        rec = accepted_record(p, lic)
+        readers = [engine_caps(e).label.split(" — ")[0] for e in ENGINES.names()
+                   if (t := builds.guest_terms(e)) is not None and t.id == lic.id]
+        return JSONResponse({"id": lic.id, "name": lic.name, "version": lic.version, "sha256": lic.text_sha256,
+                             "readers": readers, "text": text, "notice": licences.NOTICE.get(lic.id),
+                             "attribution": licences.ATTRIBUTION, "page": lic.page, "accepted": rec is not None,
+                             "accepted_at": rec["accepted_at"] if rec else None})
+
+    async def accept_terms(request: Request):
+        p, lic = terms_of(request)
+        if p.id == OWNER_ID:
+            raise ApiError(OWNER_ACCEPTS_CLASSIC)
+        if (await json_object(request)).get("sha256") != lic.text_sha256:
+            raise ApiError(TERMS_CHANGED, 409)  # not the text this studio shows now
+        record = state.people.accept_terms(p.id, lic)
+        return JSONResponse({"id": lic.id, "accepted": True, "accepted_at": record["accepted_at"]})
 
     async def whole_queue(request: Request):
         return JSONResponse({"jobs": await job_items(state.queue.entries(None), False)})
@@ -1408,6 +1465,8 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/people/{person_id}/link", owners(reissue), methods=["POST"]),
            Route("/api/v2/people/{person_id}", owners(change_person), methods=["PATCH"]),
            Route("/api/v2/people/{person_id}", owners(revoke_person), methods=["DELETE"]),
+           Route("/api/v2/terms/{licence_id}", get_terms),
+           Route("/api/v2/terms/{licence_id}", accept_terms, methods=["POST"]),
            Route("/api/v2/queue", owners(whole_queue)),
            Route("/api/v2/warm", owners(warm_kept)),
            Route("/api/v2/warm/free", owners(warm_free), methods=["POST"]),

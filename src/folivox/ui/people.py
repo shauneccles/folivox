@@ -8,7 +8,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Literal
 
@@ -35,6 +35,8 @@ class Person:
     deliver_abs: bool
     created: float
     revoked: bool = False
+    # licences this guest accepted before using a reader that needs them: {licence id: {version, sha256, accepted_at}}
+    terms: dict = field(default_factory=dict)
 
 
 _PERSON_FIELDS = {f.name for f in fields(Person)}
@@ -86,6 +88,8 @@ class People:
                 p = Person(**{k: v for k, v in g.items() if k in _PERSON_FIELDS})
             except (TypeError, AttributeError):
                 continue
+            if not isinstance(p.terms, dict):
+                p.terms = {}  # unreadable: asked again
             self._guests[p.id] = p
         self._template = template
         self._codes = {h: c for h, c in codes.items() if isinstance(c, dict) and c.get("pid") in self._guests}
@@ -200,6 +204,21 @@ class People:
                 setattr(p, k, v)
             self._save()
             return p
+
+    def accept_terms(self, pid: str, lic) -> dict:
+        """Record that a guest accepted a licence (a :class:`folivox.tts.builds.Licence`) as it is now: its version,
+        the sha256 of the text they were shown and when (UTC). A newer text asks again (see capabilities.terms_due)."""
+        if pid == OWNER_ID:
+            raise ValueError("the owner accepts licences in the classic studio")
+        record = {"version": lic.version, "sha256": lic.text_sha256,
+                  "accepted_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))}
+        with self._lock:
+            p = self._guests.get(pid)
+            if p is None:
+                raise ValueError(f"unknown person: {pid}")
+            p.terms = {**p.terms, lic.id: record}
+            self._save()
+        return record
 
     def revoke(self, pid: str) -> Person:
         if pid == OWNER_ID:

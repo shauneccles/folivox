@@ -6,6 +6,41 @@
   "fishaudio",
   "audio-cpp"
  ],
+ "engines": {
+  "comment": "Who may use each engine, by its licence: guest-usable (any guest the owner gives it to), guest-with-terms (a guest accepts the licence of its builds once before the first render) or owner-only (never given to a guest; no engine here is, today). An engine missing here (a plugin) is owner-only.",
+  "cosyvoice3": {
+   "guests": "guest-usable",
+   "why": "Apache-2.0"
+  },
+  "fish-s2": {
+   "guests": "guest-with-terms",
+   "why": "Fish Audio Research License: free non-commercial use; whoever makes it available to others gives them a copy of the licence and shows Built with Fish Audio"
+  },
+  "fish-drama3": {
+   "guests": "guest-with-terms",
+   "why": "Fish Audio Community License: the owner's guests are family, counted as the owner (owner ruling 2026-12-02); each accepts the licence, whose use restrictions bind them, and the studio shows Built with Fish Audio"
+  },
+  "fish": {
+   "guests": "guest-usable",
+   "why": "online service, paid from the owner's key and the guest's allowance"
+  },
+  "gemini": {
+   "guests": "guest-usable",
+   "why": "online service, paid from the owner's key and the guest's allowance"
+  },
+  "openai": {
+   "guests": "guest-usable",
+   "why": "online service, paid from the owner's key and the guest's allowance"
+  },
+  "elevenlabs": {
+   "guests": "guest-usable",
+   "why": "online service, paid from the owner's key and the guest's allowance"
+  },
+  "cartesia": {
+   "guests": "guest-usable",
+   "why": "online service, paid from the owner's key and the guest's allowance"
+  }
+ },
  "licences": {
   "fish-research": {
    "name": "Fish Audio Research License",

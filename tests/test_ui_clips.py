@@ -4,6 +4,7 @@ from __future__ import annotations
 import string
 import threading
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -84,6 +85,16 @@ def test_a_guest_hears_a_word_and_it_is_marked_heard(clips):
     assert row(ann, bid, "Zarathustra")["heard"] is True
     again = post(ann, bid).json()
     assert again["state"] == "done" and again["cached"] is True
+
+
+def test_a_guest_hears_no_s2_clip_before_accepting_its_terms(clips, monkeypatch):
+    real = preflight.studio_env
+    monkeypatch.setattr(preflight, "studio_env", lambda state: replace(  # S2 set up here
+        real(state), installed=lambda e: True, weights_ready=lambda e: True, licence_accepted=lambda e: True))
+    ann, _ = clips.guest(engines=["cosyvoice3", "fish-s2"])
+    bid = clips.book(ann, text=lecture(MYSTERY))
+    r = post(ann, bid, engine="fish-s2")
+    assert r.status_code == 412 and r.json()["error"] == preflight.TERMS_NEEDED
 
 
 def test_a_clip_with_say_it_like_is_not_marked_heard(clips, synth):
@@ -513,6 +524,7 @@ def test_what_a_clip_can_ask_for(clips, monkeypatch):
     r = post(ann, bid, engine="fish-s2")
     assert r.status_code == 412 and r.json() == {"error": preflight.ENGINE_NOT_INSTALLED}
     monkeypatch.setattr(preflight, "readiness", lambda *a, **k: None)
+    monkeypatch.setattr(capabilities, "terms_due", lambda *a: None)  # S2's terms accepted
     why = capabilities.voice_reason(catalog.find(EN_VOICE), "fish-s2", clips.ui.owners)
     assert why
     r = post(ann, bid, engine="fish-s2")

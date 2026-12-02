@@ -77,7 +77,9 @@ def fake_env(owners, **over) -> Env:
         estimate=lambda book_id, engine, chapters, kind, options: Estimate(3600.0, 0.0 if engine_caps(engine).local
                                                                           else USD),
         left=lambda who: None if who.role == "owner" else who.allowance_usd,
-        price_known=lambda engine: True)
+        price_known=lambda engine: True,
+        guest_class=builds.guest_class,
+        terms_due=lambda who, engine: False)
     return Env(**{**base, **over})
 
 
@@ -105,6 +107,41 @@ def test_engine_not_allowed(owners):
     want = [Problem("engine_not_allowed", "This reader isn't available to you.", True, "pick_engine")]
     assert problems(plan(person(engines=["cosyvoice3"]), engine="fish-s2"), fake_env(owners)) == want
     assert problems(plan(engine="no-such-engine"), fake_env(owners)) == want  # the owner too
+
+
+def test_a_guest_never_renders_an_owner_only_reader(owners):
+    """A future owner-only model, played by Drama 3 (none is owner-only today), granted before the guard."""
+    env = fake_env(owners, guest_class=lambda e: builds.OWNER_ONLY if e == "fish-drama3" else builds.guest_class(e))
+    want = Problem("owner_only", preflight.OWNER_ONLY_READER, True, "pick_engine")
+    assert want in problems(plan(GUEST, engine="fish-drama3"), env)
+    assert want not in problems(plan(OWNER, engine="fish-drama3"), env)
+    assert want not in problems(plan(GUEST, engine="fish-drama3"), fake_env(owners))  # Drama 3 itself: guests may
+    assert preflight.readiness(GUEST, engine_caps("fish-drama3"), env) == preflight.OWNER_ONLY_READER
+    assert preflight.readiness(OWNER, engine_caps("fish-drama3"), env) is None
+
+
+def test_a_guest_accepts_the_terms_before_the_first_s2_book(owners):
+    due = fake_env(owners, terms_due=lambda who, engine: engine == "fish-s2")
+    want = Problem("terms_needed", "Before your first book with this reader, read its terms and accept them.", True,
+                   "read_terms")
+    assert want in problems(plan(GUEST, engine="fish-s2"), due)
+    assert want in problems(plan(GUEST, engine="fish-s2", kind="preview"), due)
+    assert want not in problems(plan(GUEST, engine="fish-s2"), fake_env(owners))
+    assert want not in problems(plan(OWNER, engine="fish-s2"), due)  # the owner accepts in the classic studio
+    assert preflight.readiness(GUEST, engine_caps("fish-s2"), due) is None  # still offered: the check asks for them
+
+
+def test_terms_are_due_until_the_guest_accepts_this_text():
+    lic = builds.load().licences["fish-research"]
+    ann = person(engines=["cosyvoice3", "fish-s2"])
+    assert cap.terms_due(ann, "fish-s2") == lic
+    record = {"version": lic.version, "sha256": lic.text_sha256, "accepted_at": "2026-12-02T09:00:00Z"}
+    assert cap.terms_due(replace(ann, terms={"fish-research": record}), "fish-s2") is None
+    old = {**record, "sha256": "0" * 64}  # accepted an earlier text: asked again
+    assert cap.terms_due(replace(ann, terms={"fish-research": old}), "fish-s2") == lic
+    assert cap.terms_due(ann, "cosyvoice3") is None
+    assert cap.terms_due(replace(ann, terms={"fish-research": record}), "fish-drama3").id == "fish-community"
+    assert cap.terms_due(OWNER, "fish-s2") is None
 
 
 def test_engine_not_installed(owners):

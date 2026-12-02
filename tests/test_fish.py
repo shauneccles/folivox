@@ -71,6 +71,36 @@ def test_catalog_refuses_unsafe_entries():
             builds.parse(data)
 
 
+def test_every_engine_says_whether_guests_may_use_it():
+    from folivox.tts import ENGINES
+
+    assert builds.guest_class("cosyvoice3") == "guest-usable"
+    assert builds.guest_class("fish-s2") == "guest-with-terms"
+    assert builds.guest_class("fish-drama3") == "guest-with-terms"  # guests are family (owner ruling 2026-12-02)
+    assert builds.guest_class("gemini") == "guest-usable"
+    assert builds.guest_terms("fish-s2").id == "fish-research"
+    assert builds.guest_terms("fish-drama3").id == "fish-community"  # each with its own licence
+    assert builds.guest_terms("cosyvoice3") is None and builds.guest_terms("gemini") is None
+    assert builds.OWNER_ONLY not in builds.load().guests.values()  # kept for future models; none today
+    assert set(ENGINES.names()) <= set(builds.load().guests)  # every engine the studio ships is declared
+    assert builds.guest_class("someone-elses-plugin") == "owner-only"  # undeclared: its licence is not known
+
+
+def test_catalog_refuses_an_engine_without_a_guest_class():
+    data = copy.deepcopy(raw_catalog())
+    del data["engines"]["fish-s2"]
+    with pytest.raises(CatalogError, match="fish-s2"):
+        builds.parse(data)
+    data = copy.deepcopy(raw_catalog())
+    data["engines"]["cosyvoice3"]["guests"] = "everyone"
+    with pytest.raises(CatalogError, match="guests"):
+        builds.parse(data)
+    data = copy.deepcopy(raw_catalog())
+    next(b for b in data["builds"] if b["engine"] == "fish-s2")["licence"] = "fish-community"
+    with pytest.raises(CatalogError, match="one licence"):  # whose terms would a guest accept?
+        builds.parse(data)
+
+
 # -- hardware choice --------------------------------------------------------------------------------------
 
 def test_fit_levels():

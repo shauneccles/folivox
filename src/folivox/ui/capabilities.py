@@ -41,6 +41,7 @@ class EngineCaps:
     speed: bool
     device: bool
     quality_check: bool
+    attribution: str | None = None  # "Built with Fish Audio": shown wherever the reader is chosen or shown
 
 
 def engine_caps(name: str) -> EngineCaps:
@@ -60,7 +61,36 @@ def engine_caps(name: str) -> EngineCaps:
         name=name, label=LABELS.get(name, name), local=not cloud, paid=cloud, voice_kinds=frozenset(kinds),
         speed=not cloud and not fish,
         device=name == "cosyvoice3" and runtime.resolve(name) == "pytorch",
-        quality_check=not cloud)
+        quality_check=not cloud, attribution=attribution(name) if not cloud else None)
+
+
+def attribution(engine: str) -> str | None:
+    """The line the engine's licence asks the studio to show (both Fish licences: "Built with Fish Audio")."""
+    from folivox.tts import licences
+    from folivox.tts.builds import is_fish_engine
+
+    return licences.ATTRIBUTION if is_fish_engine(engine) else None
+
+
+def guest_class(engine: str) -> str:
+    """guest-usable, guest-with-terms or owner-only, as the catalog says (see folivox.tts.builds)."""
+    from folivox.tts import builds
+
+    return builds.guest_class(engine)
+
+
+def terms_due(person, engine: str):
+    """The licence this guest has to accept before using the engine, or None: the engine needs none, the person is
+    the owner (who accepts in the classic studio), or they accepted this very text (same version and sha256)."""
+    from folivox.tts import builds, licences
+
+    if person.role == "owner":
+        return None
+    lic = builds.guest_terms(engine)
+    if lic is None:
+        return None
+    record = person.terms.get(lic.id) if isinstance(person.terms, dict) else None
+    return None if isinstance(record, dict) and licences.is_accepted(lic, {lic.id: record}) else lic
 
 
 def voice_kind(entry: VoiceEntry, owners: Owners) -> VoiceKind:

@@ -38,6 +38,33 @@ def test_invite_uses_template_and_gives_g_id(people):
     assert code and people.get(p.id) == p
 
 
+def test_an_older_people_file_loads_as_it_is(tmp_path, clock):
+    """A file from before licence terms: its guests keep their readers (an owner-only one too), nothing is rewritten."""
+    path = tmp_path / "people.json"
+    path.write_text(json.dumps({"template": {}, "codes": {}, "guests": [{
+        "id": "g-00000001", "name": "Ann", "role": "guest", "engines": ["cosyvoice3", "fish-drama3"],
+        "default_engine": "fish-drama3", "default_voice": "", "may_design": False, "allowance_usd": 0.0,
+        "allowance_period": "month", "deliver_abs": False, "created": 1.0}]}), encoding="utf-8")
+    before = path.read_bytes()
+    ann = People(path, clock).get("g-00000001")
+    assert ann.engines == ["cosyvoice3", "fish-drama3"] and ann.default_engine == "fish-drama3" and ann.terms == {}
+    assert path.read_bytes() == before
+
+
+def test_accepted_terms_are_kept_with_the_date_and_hash(people, tmp_path, clock):
+    from folivox.tts import builds
+
+    lic = builds.load().licences["fish-research"]
+    p, _ = people.invite("Ann")
+    record = people.accept_terms(p.id, lic)
+    assert record == {"version": "2026-03-07", "sha256": lic.text_sha256, "accepted_at": "1970-01-01T00:16:40Z"}
+    assert People(tmp_path / "people.json", clock).get(p.id).terms == {"fish-research": record}
+    with pytest.raises(ValueError):
+        people.accept_terms("owner", lic)
+    with pytest.raises(ValueError):
+        people.accept_terms("g-nobody", lic)
+
+
 def test_code_is_stored_hashed(people, tmp_path):
     _, code = people.invite("Ann")
     assert code not in (tmp_path / "people.json").read_text(encoding="utf-8")

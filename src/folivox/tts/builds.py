@@ -23,6 +23,10 @@ WEIGHT_SUFFIXES = (".safetensors", ".gguf")  # tensor containers, no pickle and 
 # Files a build may contain besides safetensors: plain text/config. Anything else (pickle, scripts) is refused.
 TEXT_SUFFIXES = (".json", ".md", ".txt", ".jinja", ".gitattributes")
 TEXT_NAMES = ("LICENSE", "NOTICE", ".gitattributes")
+# Who may use an engine, by its licence (the catalog's "engines" section): any guest the owner gives it to; a guest who
+# accepted the licence of its builds first; or the owner alone, never a guest.
+GUEST_USABLE, GUEST_WITH_TERMS, OWNER_ONLY = "guest-usable", "guest-with-terms", "owner-only"
+GUEST_CLASSES = (GUEST_USABLE, GUEST_WITH_TERMS, OWNER_ONLY)
 
 
 class CatalogError(ValueError):
@@ -86,6 +90,7 @@ class Catalog:
     runtimes: dict[str, Runtime]
     trusted_orgs: tuple[str, ...]
     extra: dict = field(default_factory=dict)
+    guests: dict[str, str] = field(default_factory=dict)  # engine -> one of GUEST_CLASSES
 
     def build(self, build_id: str) -> Build:
         for b in self.builds:
@@ -128,7 +133,28 @@ def parse(data: dict) -> Catalog:
         builds.append(build)
     if len({b.id for b in builds}) != len(builds):
         raise CatalogError("Duplicate build ids")
-    return Catalog(tuple(builds), licences, runtimes, trusted)
+    guests = _guest_classes(data.get("engines", {}), builds)
+    return Catalog(tuple(builds), licences, runtimes, trusted, guests=guests)
+
+
+def _guest_classes(engines: dict, builds: list[Build]) -> dict[str, str]:
+    """The "engines" section: each engine's guest class. Every engine with builds is declared, and a guest-with-terms
+    engine's builds share one licence (the terms a guest accepts)."""
+    out = {}
+    for name, entry in engines.items():
+        if name == "comment":
+            continue
+        cls = entry.get("guests") if isinstance(entry, dict) else None
+        if cls not in GUEST_CLASSES:
+            raise CatalogError(f"engine {name}: guests must be one of {', '.join(GUEST_CLASSES)}")
+        out[name] = cls
+    for b in builds:
+        if b.engine not in out:
+            raise CatalogError(f"engine {b.engine}: no guests entry (who may use it)")
+    for name, cls in out.items():
+        if cls == GUEST_WITH_TERMS and len({b.licence for b in builds if b.engine == name}) != 1:
+            raise CatalogError(f"engine {name}: a guest-with-terms engine's builds must share one licence")
+    return out
 
 
 def _validate(b: Build, licences: dict, runtimes: dict) -> None:
@@ -371,6 +397,20 @@ def default_engine(hw: Hardware | None = None) -> str:
 
 def is_fish_engine(name: str) -> bool:
     return name in load().engines()
+
+
+def guest_class(engine: str, cat: Catalog | None = None) -> str:
+    """Whether guests may use this engine (one of GUEST_CLASSES). An engine the catalog does not declare (a plugin) is
+    owner-only: its licence is not known."""
+    return (cat or load()).guests.get(engine, OWNER_ONLY)
+
+
+def guest_terms(engine: str, cat: Catalog | None = None) -> Licence | None:
+    """The licence a guest accepts before their first render with a guest-with-terms engine; None for the others."""
+    cat = cat or load()
+    if guest_class(engine, cat) != GUEST_WITH_TERMS:
+        return None
+    return cat.licences[next(b.licence for b in cat.builds if b.engine == engine)]
 
 
 def build_for(engine: str, build_id: str | None = None, hw: Hardware | None = None,

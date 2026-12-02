@@ -45,6 +45,14 @@ POINTS: dict[str, list[tuple[str, str]]] = {
     ],
 }
 ATTRIBUTION = "Built with Fish Audio"
+# The attribution notice each licence asks to keep in a "Notice" file with copies (section IV(a)); the studio shows it
+# with the licence text it gives a guest.
+NOTICE = {
+    "fish-research": "This model is licensed under the Fish Audio Research License, Copyright © 39 AI, INC. All Rights "
+                     "Reserved.",
+    "fish-community": "These Fish Audio Materials are licensed under the Fish Audio Community License, Version 1.0. "
+                      "Copyright © 39 AI, INC. All Rights Reserved.",
+}
 DISCLAIMER = "This is a summary, not legal advice; the full licence text is what binds you."
 
 
