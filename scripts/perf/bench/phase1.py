@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-BIG = os.environ.get("FOLIVOX_PERF_DIR") or os.environ.get("TALARIA_BIG_SCRATCH") or os.path.expanduser("~/.cache/folivox-perf")
+BIG = os.environ.get("FOLIVOX_PERF_DIR") or os.environ.get("BIG_SCRATCH") or os.path.expanduser("~/.cache/folivox-perf")
 SLOTS = os.environ.get("PERF_SLOTS") or os.path.expanduser("~/.claude/skills/machine-load/slots.sh")
 LIVE = os.environ.get("FOLIVOX_STUDIO_CONTAINER", "narrate-folivox-1")
 STUDIO_URL = os.environ.get("FOLIVOX_STUDIO_URL", "http://localhost:8765")
@@ -282,13 +282,16 @@ def log(msg: str):
 def gpu_state() -> dict:
     q = sh(["nvidia-smi", "--query-gpu=memory.used,utilization.gpu,power.draw", "--format=csv,noheader,nounits"])
     apps = sh(["nvidia-smi", "--query-compute-apps=pid,process_name", "--format=csv,noheader"])
-    holders = []
+    holders, unread = [], []
     for name in sh(["docker", "ps", "--format", "{{.Names}}"]).stdout.split():
-        top = sh(["docker", "top", name, "-eo", "args"]).stdout
-        if "audiocpp_server" in top or "nsys" in top:
+        # dockerd refuses ps output without a PID column, so "-eo args" alone failed for every container
+        top = sh(["docker", "top", name, "-eo", "pid,args"])
+        if top.returncode:
+            unread.append(name)  # not read is not "no server": say so in the result
+        elif "audiocpp_server" in top.stdout or "nsys" in top.stdout:
             holders.append(name)
     return {"gpu": q.stdout.strip(), "apps": apps.stdout.strip().splitlines(), "loadavg": os.getloadavg(),
-            "containers_with_servers": holders}
+            "containers_with_servers": holders, "containers_unread": unread}
 
 
 _HELD = False  # True while run_group holds the locks for several variants
