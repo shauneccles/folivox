@@ -41,3 +41,7 @@ web/node_modules/
 
 # clean environment of scripts/check.sh (mirrors CI)
 .venv-ci/
+
+# Design notes, specs, mockups, screenshots and agent notes live in the private folivox-notes repo, not in this public fork
+/design/
+/docs/superpowers/
