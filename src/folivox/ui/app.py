@@ -253,6 +253,13 @@ def look_ahead(state) -> str:
     return outcome
 
 
+def _licence_gate(state, pid: str, engine: str) -> None:
+    """The clip lane's licence gate: the person's licences, as every other synthesis checks them."""
+    from folivox.ui import preflight
+
+    preflight.require_licence(state.people.get(pid), engine)
+
+
 def create_app(token: str | None = None, port: int | None = None, data_dir: Path | None = None,
                render=None, services: dict | None = None, network: bool = False,
                allowed_hosts: set[str] | None = None, open_access: bool = False,
@@ -542,6 +549,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.manager.on_done = job_done
     state.queue = JobQueue(state.manager, state.data_dir / "queue.json")  # its worker starts with the server
     state.lane = ClipLane(state.data_dir, state.manager, synth=services.get("clips"))
+    state.lane.gate = lambda pid, engine: _licence_gate(state, pid, engine)
     state.manager.before_start = state.lane.handoff
     state.manager.keep_warm = warm.lease  # a render's native server is the studio's, kept warm between jobs
     state.manager.on_gpu_done = lambda job: look_ahead(state)

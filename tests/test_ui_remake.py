@@ -11,7 +11,8 @@ from test_ui_v2_jobs import OWNER, PAID_USD, paid, studio, until  # noqa: E402, 
 
 from folivox.journal import Journal, Take  # noqa: E402
 from folivox.text.chunk import Chunk  # noqa: E402
-from folivox.ui import remake  # noqa: E402
+from folivox.tts import builds  # noqa: E402
+from folivox.ui import preflight, remake  # noqa: E402
 
 ODYSSEY = [  # three chapters, "Telemachus" in two parts
     ["Tell me, O Muse, of that ingenious hero who travelled far and wide.",
@@ -237,6 +238,29 @@ def test_cancel_leaves_the_book_as_it_was(studio, clock):  # noqa: F811
     studio.renders.go.set()
     assert ann.post(f"/api/v2/remakes/{pending['id']}/confirm").status_code == 200  # Try again
     until(lambda: strip(ann, pending["id"])["state"] == "done")
+
+
+def test_a_respelling_re_makes_an_s2_book_only_after_the_licence_is_accepted(studio, clock):  # noqa: F811
+    """Review finding 2: the re-make of a book made with Fish S2 before its licence was accepted queues nothing and
+    says why; Try again asks the licence first, then makes it."""
+    ann, p = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    eid, _ = made(studio, ann)
+    studio.ui.queue.get(eid).payload["engine"] = "fish-s2"  # made with Fish S2 before the terms existed
+    bid = studio.ui.queue.get(eid).book_id
+    pending = respell(ann, bid, "tel-em-uh-kus")
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    assert remakes_of(studio, eid) == []
+    got = strip(ann, pending["id"])
+    assert (got["state"], got["why"]) == ("error", preflight.TERMS_NEEDED)
+    r = ann.post(f"/api/v2/remakes/{pending['id']}/confirm")
+    assert r.status_code == 422 and r.json()["problems"][0]["code"] == "terms_needed"
+    assert remakes_of(studio, eid) == []
+    studio.ui.people.accept_terms(p.id, builds.load().licences["fish-research"])
+    studio.renders.go.clear()
+    assert ann.post(f"/api/v2/remakes/{pending['id']}/confirm").status_code == 200
+    assert len(remakes_of(studio, eid)) == 1
+    studio.renders.go.set()
 
 
 def test_done_replaces_the_download(studio, clock):  # noqa: F811

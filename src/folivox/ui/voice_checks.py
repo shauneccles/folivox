@@ -171,8 +171,9 @@ class Checks:
             if not caps.local or (person.role != "owner" and engine not in person.engines):
                 continue
             try:
-                if preflight.readiness(person, caps, env) or env.voice_reason(entry, engine):
-                    continue
+                if preflight.readiness(person, caps, env) or preflight.licence_gate(person, engine, env) \
+                        or env.voice_reason(entry, engine):
+                    continue  # a guest's reader whose licence they haven't accepted: CosyVoice 3 checks it
             except Exception:  # noqa: BLE001 — a reader that cannot say whether it is ready is not used
                 continue
             return engine

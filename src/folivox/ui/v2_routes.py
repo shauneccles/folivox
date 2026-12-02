@@ -56,6 +56,7 @@ ADDED_OPTIONS = ("tts", "tts_voice", "use_markup")  # what a job's stored option
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for
 TERMS_UNAVAILABLE = "The terms can't be shown right now. Try again in a while."
+TERMS_MISMATCH = "The terms can't be shown right now. Ask the studio's owner."
 TERMS_NOT_YOURS = "None of your readers needs these terms."
 TERMS_CHANGED = "These terms have changed. Read them again."
 OWNER_ACCEPTS_CLASSIC = "The owner accepts licences in the classic studio."
@@ -170,8 +171,9 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError("The request body must be a JSON object")
         return body
 
-    def settings(body: dict, allowed: tuple[str, ...], current: dict) -> dict:
-        """The fields of a person or the template that a body changes, checked; nothing is changed here."""
+    def settings(body: dict, allowed: tuple[str, ...], current: dict, template: bool = False) -> dict:
+        """The fields of a person or the template that a body changes, checked; nothing is changed here. A guest keeps
+        an owner-only reader given before the guard; the template never does (every invite would copy it)."""
         bad = sorted(set(body) - set(allowed))
         if bad:
             raise ApiError(f"Can't change: {', '.join(bad)}")
@@ -182,7 +184,7 @@ def routes(ApiError, state) -> list[Route]:
                 if not isinstance(v, list) or not all(isinstance(n, str) and n in known for n in v) or not v:
                     raise ApiError("engines must be a list of engine names this studio has")
                 v = list(dict.fromkeys(v))
-                held = set(current.get("engines") or ())  # a grant from before the guard stays (owner decision)
+                held = set() if template else set(current.get("engines") or ())  # a grant from before the guard stays
                 barred = [n for n in v if n not in held and builds.guest_class(n) == builds.OWNER_ONLY]
                 if barred:
                     raise ApiError(owner_only_grant(barred[0]))
@@ -249,7 +251,7 @@ def routes(ApiError, state) -> list[Route]:
         return JSONResponse(state.people.template())
 
     async def put_template(request: Request):
-        changes = settings(await json_object(request), tuple(DEFAULT_TEMPLATE), state.people.template())
+        changes = settings(await json_object(request), tuple(DEFAULT_TEMPLATE), state.people.template(), template=True)
         return JSONResponse(state.people.set_template(**changes))
 
     # ---- a reader's licence, as a guest accepts it once before their first book with it --------------------------
@@ -271,7 +273,12 @@ def routes(ApiError, state) -> list[Route]:
         p, lic = terms_of(request)
         try:
             text = await asyncio.to_thread(licences.fetch_text, lic)  # the pinned file, checked against its hash
-        except licences.LicenceError:
+        except licences.LicenceMismatch as e:  # the vendor's file changed: only a catalog update helps
+            diag.event("licence text does not match the catalog; guests can't accept it", level=30, licence=lic.id,
+                       error=str(e))
+            raise ApiError(TERMS_MISMATCH, 503) from None
+        except licences.LicenceError as e:
+            diag.event("licence text could not be fetched", level=30, licence=lic.id, error=str(e))
             raise ApiError(TERMS_UNAVAILABLE, 503) from None
         rec = accepted_record(p, lic)
         readers = [engine_caps(e).label.split(" — ")[0] for e in ENGINES.names()
@@ -456,6 +463,8 @@ def routes(ApiError, state) -> list[Route]:
         if person is None or person.revoked:
             raise ValueError("This person can no longer render")
         p = entry.payload
+        if (refused := preflight.licence_gate(person, p["engine"])) is not None:  # whatever queued it
+            raise ValueError(refused.message)
         options = dict(p["options"])
         if person.role != "owner" and engine_caps(p["engine"]).paid:  # never past what the allowance has left
             # what the reservation holds, less what earlier runs of a resumed render spent from it
@@ -655,8 +664,10 @@ def routes(ApiError, state) -> list[Route]:
         Make this part again and the automatic re-make (Wave 2). Its journal makes only the parts whose takes are not
         kept. ``usd``: a paid re-make's price, held from the allowance (OverAllowance when it is not there); ``paid``:
         the person agreed to pay (a paid reader whose price is not known has no ``usd``). The finished book's plan is
-        kept in its journal, so a re-make that stops puts it back (fold)."""
+        kept in its journal, so a re-make that stops puts it back (fold). The licence gate runs first
+        (preflight.LicenceRefused): nothing is held or queued for a reader the person may not use now."""
         p = entry.payload
+        preflight.require_licence(state.people.get(entry.pid), p["engine"])
         rid = None
         if usd > 0:
             person = state.people.get(entry.pid)

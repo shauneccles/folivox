@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -14,7 +15,8 @@ from test_ui_clips import Synth  # noqa: E402
 from test_ui_v2_jobs import OWNER, studio, until  # noqa: E402, F401
 
 from folivox import voices as catalog  # noqa: E402
-from folivox.ui import voice_checks  # noqa: E402
+from folivox.tts import builds  # noqa: E402
+from folivox.ui import preflight, voice_checks  # noqa: E402
 from folivox.voices import PACKAGE_DIR  # noqa: E402
 from folivox.voices import check as checking  # noqa: E402
 
@@ -397,6 +399,25 @@ def test_someone_elses_draft_is_404(checks):
     r = bob.post("/api/v2/voices", data={"name": "Bob reads", "gender": "m", "lang": "en", "consent": "true",
                                          "check": token})
     assert r.status_code == 404
+
+
+def test_a_guest_hears_s2_test_lines_only_after_accepting_its_licence(checks, monkeypatch):
+    """Review finding 1: the voice check and "try a line" picked a guest's default reader, Fish S2, with its licence not
+    yet accepted. Until then CosyVoice 3 makes them; after, Fish S2 does."""
+    real = preflight.studio_env
+    monkeypatch.setattr(preflight, "studio_env", lambda state: replace(  # Fish S2 set up here
+        real(state), installed=lambda e: True, weights_ready=lambda e: True, licence_accepted=lambda e: True))
+    ann, p = checks.guest(engines=["cosyvoice3", "fish-s2"], default_engine="fish-s2")
+    x, sr = speech()
+    token = upload(ann, x, sr)["token"]
+    draft_done(ann, token)  # the automatic check's test lines
+    r = ann.post(f"/api/v2/voices/checks/{token}/try", json={"transcript": "Everything was made fast."})
+    assert r.status_code == 200, r.text
+    assert checks.synth.engines and set(checks.synth.engines) == {"cosyvoice3"}
+    checks.ui.people.accept_terms(p.id, builds.load().licences["fish-research"])
+    r = ann.post(f"/api/v2/voices/checks/{token}/try", json={"transcript": "Everything was made fast, again."})
+    assert r.status_code == 200, r.text
+    assert checks.synth.engines[-1] == "fish-s2"
 
 
 def test_try_renders_the_chosen_transcript(checks):

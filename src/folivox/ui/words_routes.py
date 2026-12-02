@@ -338,8 +338,8 @@ def routes(ApiError, state) -> list[Route]:
         why = preflight.readiness(person, caps, env)
         if why:
             raise ApiError(why, 412)
-        if not owner and env.terms_due(person, engine):
-            raise ApiError(preflight.TERMS_NEEDED, 412)
+        if (refused := preflight.licence_gate(person, engine, env)) is not None:
+            raise ApiError(refused.message, 412)
         if caps.local:
             if not voice:
                 raise ApiError(cliplane.NO_VOICE, 400)

@@ -52,7 +52,7 @@ function LicenceNote({ caps, owner }: { caps: EngineCaps | undefined; owner: boo
   return (
     <>
       {caps.attribution ? <p className="mt-1 text-sm text-muted-foreground">{caps.attribution}</p> : null}
-      {!owner && caps.terms ? <p className="mt-1 text-sm text-muted-foreground">{copy.voice.personalUse}</p> : null}
+      {!owner && caps.terms ? <p className="mt-1 text-sm text-muted-foreground">{copy.voice.personalUse(caps.terms.id)}</p> : null}
     </>
   );
 }

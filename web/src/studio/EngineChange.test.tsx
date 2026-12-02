@@ -72,18 +72,19 @@ describe("EngineChange", () => {
       guests: "guest-with-terms", terms: { id: "fish-research", accepted: false } };
     const guest = show(null, "fish-s2", [COSY, S2]);
     expect(screen.getByText("Built with Fish Audio").className).toContain("text-muted-foreground");
-    expect(screen.getByText(copy.voice.personalUse)).toBeTruthy();
+    expect(screen.getByText(copy.voice.personalUse("fish-research"))).toBeTruthy();
+    expect(copy.voice.personalUse("fish-research")).toBe("Books made with this reader are for personal, non-commercial use.");
     guest.view.unmount();
     const alone = show(null, "fish-s2", [S2]); // one reader: the line still says it
     expect(screen.getByText("Built with Fish Audio")).toBeTruthy();
     alone.view.unmount();
     const owner = show(null, "fish-s2", [COSY, { ...S2, terms: null }], true);
     expect(screen.getByText("Built with Fish Audio")).toBeTruthy();
-    expect(screen.queryByText(copy.voice.personalUse)).toBeNull(); // the owner accepted in the classic studio
+    expect(screen.queryByText(copy.voice.personalUse("fish-research"))).toBeNull(); // the owner accepted in the classic studio
     owner.view.unmount();
     show(null, "cosyvoice3", [COSY, S2]);
     expect(screen.queryByText("Built with Fish Audio")).toBeNull();
-    expect(screen.queryByText(copy.voice.personalUse)).toBeNull();
+    expect(screen.queryByText(copy.voice.personalUse("fish-research"))).toBeNull();
   });
 
   it("the owner with one reader reads its full name, quietly", () => {

@@ -132,6 +132,7 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
         </p>
         {bar === "drain" ? <Draining left={settleLeft} settle={item.settle} /> : bar === "progress" ? <Bar done={item.done} total={parts} /> : null}
         {extra ? <p className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">{extra}</p> : null}
+        {failed && item.why && !error ? <p className="m-0 mt-1 text-[0.8125rem] text-muted-foreground">{item.why}</p> : null}
         {error ? <p role="alert" className="m-0 mt-1 text-destructive">{error}</p> : null}
       </div>
       {actions.length ? (

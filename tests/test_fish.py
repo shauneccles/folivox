@@ -71,19 +71,25 @@ def test_catalog_refuses_unsafe_entries():
             builds.parse(data)
 
 
-def test_every_engine_says_whether_guests_may_use_it():
+def test_guest_terms_are_the_licence_of_the_engines_builds():
+    """What a guest accepts follows from the catalog's builds, not from a list kept beside them: an engine moved to
+    guest-with-terms asks for its own builds' licence, and one moved to owner-only asks for nothing (it is refused)."""
+    data = copy.deepcopy(raw_catalog())
+    data["engines"]["fish-s2"]["guests"] = "owner-only"
+    data["engines"]["fish-drama3"]["guests"] = "guest-with-terms"
+    cat = builds.parse(data)
+    assert builds.guest_class("fish-s2", cat) == builds.OWNER_ONLY and builds.guest_terms("fish-s2", cat) is None
+    drama = {b.licence for b in cat.builds if b.engine == "fish-drama3"}
+    assert drama == {builds.guest_terms("fish-drama3", cat).id}
+    assert builds.guest_terms("cosyvoice3", cat) is None  # guest-usable: nothing to accept
+    assert builds.guest_class("someone-elses-plugin", cat) == builds.OWNER_ONLY  # undeclared: its licence unknown
+
+
+def test_every_engine_the_studio_ships_is_declared():
+    """A new engine left out of the catalog's engines section would silently become owner-only for guests."""
     from folivox.tts import ENGINES
 
-    assert builds.guest_class("cosyvoice3") == "guest-usable"
-    assert builds.guest_class("fish-s2") == "guest-with-terms"
-    assert builds.guest_class("fish-drama3") == "guest-with-terms"  # guests are family (owner ruling 2026-12-02)
-    assert builds.guest_class("gemini") == "guest-usable"
-    assert builds.guest_terms("fish-s2").id == "fish-research"
-    assert builds.guest_terms("fish-drama3").id == "fish-community"  # each with its own licence
-    assert builds.guest_terms("cosyvoice3") is None and builds.guest_terms("gemini") is None
-    assert builds.OWNER_ONLY not in builds.load().guests.values()  # kept for future models; none today
-    assert set(ENGINES.names()) <= set(builds.load().guests)  # every engine the studio ships is declared
-    assert builds.guest_class("someone-elses-plugin") == "owner-only"  # undeclared: its licence is not known
+    assert set(ENGINES.names()) <= set(builds.load().guests)
 
 
 def test_catalog_refuses_an_engine_without_a_guest_class():
@@ -195,7 +201,7 @@ def test_licence_text_is_checked_against_the_catalog_hash(tmp_path, monkeypatch)
     # cached now: no network needed
     assert licences.fetch_text(forged, opener=lambda *a, **k: 1 / 0) == "the licence"
     other = builds.Licence(lic.id, lic.name, lic.version, lic.commercial, lic.text_url, "f" * 64, lic.page)
-    with pytest.raises(licences.LicenceError, match="does not match"):
+    with pytest.raises(licences.LicenceMismatch, match="does not match"):  # told apart from a network failure
         licences.fetch_text(other, opener=lambda req, timeout: Resp(body))
 
 

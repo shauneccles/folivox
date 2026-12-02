@@ -14,6 +14,7 @@ import json
 import os
 import re
 import threading
+from dataclasses import asdict
 from pathlib import Path
 
 from starlette.requests import Request
@@ -246,6 +247,11 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError(ONLY_BOOK_OWNER, 403)
         if entry.state in ("waiting", "running"):
             raise ApiError("This book is still being made.", 409)
+        from folivox.ui import preflight
+
+        refused = preflight.licence_gate(state.people.get(entry.pid), entry.payload["engine"])
+        if refused is not None:  # checked before any take is forgotten: the book stays as it is
+            return JSONResponse({"problems": [asdict(refused)]}, status_code=422)
         caps = engine_caps(entry.payload["engine"])
         usd = None
         if caps.paid:  # every part made again on a paid reader shows its price and asks first (review I1)
@@ -275,6 +281,8 @@ def routes(ApiError, state) -> list[Route]:
                 j.close()
 
         def start():
+            # the gate again, before a take is forgotten: a start held for a running re-make runs later
+            preflight.require_licence(state.people.get(entry.pid), entry.payload["engine"])
             n = forget()
             return state.requeue(entry, {"remake_of": entry.id, "remake": {"word": "", "say": "", "parts": n},
                                          "retake_keys": list(keys)}, usd=usd or 0.0, paid=caps.paid)
@@ -286,11 +294,9 @@ def routes(ApiError, state) -> list[Route]:
             note = {"word": "", "voice": None, "keys": list(keys)}
             now = await asyncio.to_thread(state.when_free, entry.id, lambda: made.append(start()), note)
         except OverAllowance as e:
-            from dataclasses import asdict
-
-            from folivox.ui import preflight
-
             return JSONResponse({"problems": [asdict(preflight.over_allowance(usd or 0.0, e.left))]}, status_code=422)
+        except preflight.LicenceRefused as e:
+            return JSONResponse({"problems": [asdict(e.problem)]}, status_code=422)
         if not now:
             return JSONResponse({**state.job_item(entry, guest), "after_remake": True}, status_code=202)
         return JSONResponse({**state.job_item(made[0], guest), "after_remake": False}, status_code=202)

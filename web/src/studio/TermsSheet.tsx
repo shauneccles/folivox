@@ -4,6 +4,7 @@ import { ApiFailure, useApi } from "../api/client";
 import type { Terms } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
+import { LicenceText } from "./LicenceText";
 
 interface Props {
   /** The licence to accept (a reader's `terms.id`). */
@@ -26,7 +27,8 @@ interface Props {
 export function TermsSheet({ licenceId, reader, attribution, open, onOpenChange, onAccepted }: Props) {
   const api = useApi();
   const [terms, setTerms] = useState<Terms | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** Why the text couldn't be shown (the server's words when it said), else null. */
+  const [failed, setFailed] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,9 +36,12 @@ export function TermsSheet({ licenceId, reader, attribution, open, onOpenChange,
   useEffect(() => {
     if (!open) return;
     let live = true;
-    setFailed(false);
+    setFailed(null);
     setError(null);
-    api.terms(licenceId).then((t) => { if (live) setTerms(t); }, () => { if (live) setFailed(true); });
+    api.terms(licenceId).then(
+      (t) => { if (live) setTerms(t); },
+      (e: unknown) => { if (live) setFailed(e instanceof ApiFailure && e.said ? e.message : copy.terms.failed); },
+    );
     return () => { live = false; };
   }, [api, licenceId, open, reload]);
 
@@ -55,7 +60,7 @@ export function TermsSheet({ licenceId, reader, attribution, open, onOpenChange,
     }
   }
 
-  const points = copy.terms.points[licenceId] ?? [copy.voice.personalUse];
+  const points = copy.terms.points[licenceId] ?? [];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogBackdrop />
@@ -63,13 +68,16 @@ export function TermsSheet({ licenceId, reader, attribution, open, onOpenChange,
         <div aria-hidden="true" className="mx-auto -mt-3 mb-3 h-1 w-10 rounded-full bg-border sm:hidden" />
         <DialogTitle>{copy.terms.heading(reader)}</DialogTitle>
         <p className="m-0 mt-1 text-sm text-muted-foreground">{copy.terms.intro(reader)}</p>
-        <p className="mb-0 mt-3 rounded-lg border-l-[3px] border-input bg-muted p-3">{copy.terms.notice}</p>
+        <div className="mt-3 rounded-lg border-l-[3px] border-input bg-muted p-3">
+          <p className="m-0 font-medium">{copy.voice.personalUse(licenceId)}</p>
+          <p className="m-0 mt-1">{copy.terms.check}</p>
+        </div>
         <ul className="mb-0 mt-3 grid list-disc gap-1.5 pl-5">
           {points.map((p) => <li key={p}>{p}</li>)}
         </ul>
         {failed ? (
           <div className="mt-3 grid gap-2">
-            <p className="m-0 text-sm text-destructive">{copy.terms.failed}</p>
+            <p className="m-0 text-sm text-destructive">{failed}</p>
             <button type="button" className={`${button.secondarySmall} w-fit`} onClick={() => setReload((n) => n + 1)}>{copy.terms.tryAgain}</button>
           </div>
         ) : terms === null ? (
@@ -78,9 +86,9 @@ export function TermsSheet({ licenceId, reader, attribution, open, onOpenChange,
           <details className="mt-3">
             <summary className="cursor-pointer font-medium">{copy.terms.full}</summary>
             <div role="region" aria-label={terms.name} tabIndex={0}
-              className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border p-3 text-sm">
-              {terms.notice ? <p className="m-0 mb-3 font-medium">{terms.notice}</p> : null}
-              {terms.text}
+              className="mt-2 max-h-72 overflow-y-auto break-words rounded-lg border border-border p-3 text-sm">
+              {terms.notice ? <p className="m-0 mb-3 italic">{terms.notice}</p> : null}
+              <LicenceText text={terms.text} />
             </div>
           </details>
         )}

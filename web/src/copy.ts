@@ -94,8 +94,10 @@ export const copy = {
     readOnline: "Read by an online service, paid",
     /** The owner's note under CosyVoice 3, which the studio runs with f16 weights (the owner's choice, 2026-12-01). */
     cosyvoiceWeights: "q8_0 weights: about 14% faster and 0.8 GB less of the graphics card's memory, with a slightly different voice.",
-    /** A guest's note under a reader whose licence they accept (Fish S2 Pro, Fish Drama 3; owner decision 2026-12-02). */
-    personalUse: "Books made with this reader are for personal, non-commercial use.",
+    /** A guest's note under a reader whose licence they accept (owner decision 2026-12-02), by licence. Fish S2's
+     *  licence is non-commercial; Drama 3's allows some commercial use, but books made here are for personal use. */
+    personalUse: (licence: string) =>
+      licence === "fish-research" ? "Books made with this reader are for personal, non-commercial use." : "Books made with this reader are for personal use.",
     librivox: "The built-in voices are LibriVox readers.",
     yours: "Your voices",
     studioVoices: "The studio's voices",
@@ -777,19 +779,19 @@ export const copy = {
   terms: {
     heading: (reader: string) => `Before your first book with ${reader}`,
     intro: (reader: string) => `${reader} is made by Fish Audio. You can use it here for free, on their terms.`,
-    /** The owner's own words for both readers (2026-12-02). */
-    notice: "This reader's licence allows personal, non-commercial use. Please check you're keeping to it.",
-    /** The short version, by licence; the full text follows and is what counts. */
+    /** What the studio asks, said once at the top of the sheet: what books made here are for, and the licence. */
+    check: "Please check you're keeping to this reader's licence.",
+    /** The short version, by licence, after the line on what books made here are for; the full text follows and is
+     *  what counts. */
     points: {
       "fish-research": [
-        "Books made with this reader are for personal, non-commercial use.",
         "Don't sell them, rent them out or earn money from them in any way.",
         "Use only your own voice, a made-up voice, or the voice of someone who agreed.",
         "Don't use what it makes to train other voice or AI programs.",
       ],
       "fish-community": [
-        "Books made with this reader are for personal, non-commercial use.",
         "Use only your own voice, a made-up voice, or the voice of someone who agreed, and never pretend to be someone else.",
+        "Never make sexual content with a child's voice, or with a real person's voice without their consent.",
         "Don't try to remove the hidden mark that shows the sound was made by a computer.",
         "Don't use what it makes to train other voice or AI programs.",
       ],

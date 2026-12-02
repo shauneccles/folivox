@@ -27,24 +27,46 @@ function sheet(api: Partial<Api>, licenceId = "fish-research") {
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name, hidden: true }));
 
 describe("TermsSheet", () => {
-  it("shows the owner's notice, the short version, the full text with its notice, and Built with Fish Audio", async () => {
+  it("says once what books are for, then the short version, the full text with its notice, and Built with Fish Audio", async () => {
     sheet({ terms: async () => TERMS });
     expect(await screen.findByText(/This Agreement is intended to allow/)).toBeTruthy();
     expect(screen.getByText(copy.terms.heading("Fish S2 Pro"))).toBeTruthy();
-    expect(screen.getByText(copy.terms.notice)).toBeTruthy();
-    expect(screen.getByText("Books made with this reader are for personal, non-commercial use.")).toBeTruthy();
+    expect(screen.getByText(copy.terms.check)).toBeTruthy();
+    // S2's licence is non-commercial: the studio says so, once
+    expect(screen.getAllByText("Books made with this reader are for personal, non-commercial use.")).toHaveLength(1);
+    expect(document.body.textContent!.match(/personal/g)).toHaveLength(1);
     for (const p of copy.terms.points["fish-research"]!) expect(screen.getByText(p)).toBeTruthy();
     expect(screen.getByText(TERMS.notice!)).toBeTruthy();
     expect(screen.getByText("Built with Fish Audio")).toBeTruthy();
   });
 
-  it("Drama 3 shows its own licence's short version", async () => {
-    sheet({ terms: async () => ({ ...TERMS, id: "fish-community", readers: ["Fish Drama 3"] }) }, "fish-community");
+  it("Drama 3 shows its own licence's short version, and never calls that licence non-commercial", async () => {
+    sheet({ terms: async () => ({ ...TERMS, id: "fish-community", readers: ["Fish Drama 3"], text: "# FISH AUDIO COMMUNITY LICENSE AGREEMENT",
+      notice: "These Fish Audio Materials are licensed under the Fish Audio Community License, Version 1.0." }) }, "fish-community");
     for (const p of copy.terms.points["fish-community"]!) expect(await screen.findByText(p)).toBeTruthy();
-    expect(screen.getByText(copy.terms.notice)).toBeTruthy();
+    expect(screen.getByText("Books made with this reader are for personal use.")).toBeTruthy();
+    expect(screen.getByText("Please check you're keeping to this reader's licence.")).toBeTruthy();
+    expect(screen.getByText(/sexual content/)).toBeTruthy(); // the licence's IV(b)(iii)
+    expect(document.body.textContent).not.toMatch(/non-commercial/);
   });
 
-  it("I accept sends the hash of the text shown, then hands back", async () => {
+  it("the full licence reads as formatted text, not Markdown", async () => {
+    const text = "# FISH AUDIO RESEARCH LICENSE AGREEMENT\n\n**Last Updated: March 7, 2026**\n\n## I. INTRODUCTION\n\n"
+      + "This Agreement is intended to allow\nresearch uses.\n\n- **Website:** [https://fish.audio](https://fish.audio)\n"
+      + "- **Email:** business@fish.audio\n\n[a trap](javascript:alert(1))";
+    sheet({ terms: async () => ({ ...TERMS, text }) });
+    const region = await screen.findByRole("region", { name: TERMS.name, hidden: true });
+    expect(region.querySelector("h3")!.textContent).toBe("FISH AUDIO RESEARCH LICENSE AGREEMENT");
+    expect(region.querySelector("h4")!.textContent).toBe("I. INTRODUCTION");
+    expect(region.querySelector("strong")!.textContent).toBe("Last Updated: March 7, 2026");
+    expect(region.textContent).toContain("This Agreement is intended to allow research uses.");
+    expect(region.querySelectorAll("li")).toHaveLength(2);
+    expect(region.querySelector("a")!.getAttribute("href")).toBe("https://fish.audio");
+    expect(region.querySelectorAll("a")).toHaveLength(1); // a javascript: link stays text
+    expect(region.textContent).not.toMatch(/[#*]|\]\(/);
+  });
+
+  it("I accept sends back the licence's pinned hash the server gave with the text, then hands back", async () => {
     const acceptTerms = vi.fn(async () => ({ id: "fish-research", accepted: true, accepted_at: "2026-12-02T09:00:00Z" }));
     const { onAccepted } = sheet({ terms: async () => TERMS, acceptTerms });
     await screen.findByText(/This Agreement is intended to allow/);
@@ -53,10 +75,11 @@ describe("TermsSheet", () => {
     expect(acceptTerms).toHaveBeenCalledWith("fish-research", "aa7d92");
   });
 
-  it("I accept waits for the text; a text that can't be fetched says so, and Try again asks again", async () => {
-    const terms = vi.fn().mockRejectedValueOnce(new ApiFailure("The terms can't be shown right now.", 503)).mockResolvedValue(TERMS);
+  it("I accept waits for the text; a text that can't be fetched says why, and Try again asks again", async () => {
+    const said = "The terms can't be shown right now. Ask the studio's owner.";
+    const terms = vi.fn().mockRejectedValueOnce(new ApiFailure(said, 503)).mockResolvedValue(TERMS);
     sheet({ terms });
-    expect(await screen.findByText(copy.terms.failed)).toBeTruthy();
+    expect(await screen.findByText(said)).toBeTruthy();
     expect((screen.getByRole("button", { name: copy.terms.accept, hidden: true }) as HTMLButtonElement).disabled).toBe(true);
     press(copy.terms.tryAgain);
     expect(await screen.findByText(/This Agreement is intended to allow/)).toBeTruthy();

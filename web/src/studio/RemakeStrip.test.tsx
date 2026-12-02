@@ -38,6 +38,15 @@ const strips = (api: Api) => render(<ApiProvider api={api}><Strips /></ApiProvid
 
 afterEach(() => remakeStore.reset());
 
+describe("a re-make the licence gate stopped", () => {
+  it("says why under its failure, so Try again is understood", () => {
+    const why = "Before your first book with this reader, read its terms and accept them.";
+    render(<ApiProvider api={fake([[]])}><RemakeStrip item={r({ state: "error", why })} /></ApiProvider>);
+    expect(screen.getByText(why)).toBeTruthy();
+    expect(screen.getByRole("button", { name: copy.remake.tryAgain })).toBeTruthy();
+  });
+});
+
 describe("RemakeStrip", () => {
   it("a save shows soon with Undo, then running with Cancel", async () => {
     const api = fake([[base], [r({ state: "running", done: 4, entries: ["e2"] })]]);

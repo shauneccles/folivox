@@ -60,6 +60,10 @@ class LicenceError(RuntimeError):
     pass
 
 
+class LicenceMismatch(LicenceError):
+    """The vendor's pinned file no longer matches the hash in the catalog: Folivox needs a catalog update."""
+
+
 class LicenceNotAccepted(LicenceError):
     def __init__(self, licence: Licence):
         self.licence = licence
@@ -135,7 +139,7 @@ def fetch_text(lic: Licence, opener=urllib.request.urlopen) -> str:
     except OSError as e:
         raise LicenceError(f"Could not download the licence text ({e}). Read it at {lic.page} and try again") from e
     if hashlib.sha256(raw).hexdigest() != lic.text_sha256:
-        raise LicenceError(f"The licence text at {lic.text_url} does not match the version Folivox knows. Read it "
+        raise LicenceMismatch(f"The licence text at {lic.text_url} does not match the version Folivox knows. Read it "
                            f"at {lic.page}; update Folivox before installing")
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(raw)

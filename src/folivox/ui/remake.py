@@ -166,11 +166,16 @@ class Remakes:
 
     def tick(self) -> None:
         """Queue every re-make whose settle is over; forget the ones that ended long ago."""
+        from folivox.ui import preflight
+
         now = self.clock()
         with self._lock:
             for r in list(self._items.values()):
                 if r["state"] == "soon" and r["due"] <= now:
-                    self._queue(r)
+                    try:
+                        self._queue(r)
+                    except preflight.LicenceRefused:
+                        pass  # ended as an error, with why: Try again asks again once the guest accepted
                 elif r["ended_at"] is not None and now - r["ended_at"] > KEEP_ENDED:
                     del self._items[r["id"]]
 
@@ -218,7 +223,7 @@ class Remakes:
             r = self._mine(pid, rid)
             if r["state"] not in ("ask", "error", "cancelled"):
                 raise LookupError(rid)
-            r["entries"], r["ended_at"], r["stopping"], r["dropped"] = {}, None, False, False
+            r["entries"], r["ended_at"], r["stopping"], r["dropped"], r["why"] = {}, None, False, False, None
             self._queue(r, paid=r["paid"])
 
     def listing(self, pid: str | None) -> list[dict]:
@@ -260,9 +265,16 @@ class Remakes:
         """One render per touched book. The whole price is checked first and a failure takes back what was queued,
         so a confirm never leaves one book queued and paid for (review I5). A book whose re-make (or part made again)
         is still live waits for it to end (review C1)."""
+        from folivox.ui import preflight
         from folivox.ui.allowance import OverAllowance
 
         books = [b for b in r["books"] if (o := self.state.queue.get(b["entry_id"])) is not None and o.state == "done"]
+        person = self.state.people.get(r["pid"])
+        for b in books:  # the licence gate before anything is held or queued: a refused re-make queues no book
+            refused = preflight.licence_gate(person, self.state.queue.get(b["entry_id"]).payload["engine"])
+            if refused is not None:
+                r["state"], r["ended_at"], r["why"] = "error", self.clock(), refused.message
+                raise preflight.LicenceRefused(refused)
         if paid:
             total = sum(r["costs"].get(b["entry_id"]) or 0.0 for b in books if b["entry_id"] in r["charged"])
             person = self.state.people.get(r["pid"])
@@ -387,7 +399,7 @@ class Remakes:
                 "due": r["due"], "left": max(0.0, round(r["due"] - self.clock(), 1)), "settle": SETTLE_SECONDS,
                 "usd": r["usd"], "paid": r["paid"], "reader": r["reader"], "done": done,
                 "total": total, "position": position, "again": r["again"], "set_aside": r["set_aside"],
-                "entries": list(r["entries"])}
+                "entries": list(r["entries"]), "why": r.get("why")}
 
 
 def routes(ApiError, state) -> list[Route]:
@@ -401,15 +413,16 @@ def routes(ApiError, state) -> list[Route]:
 
     def acting(name: str):
         async def handler(request: Request):
+            from folivox.ui import preflight
             from folivox.ui.allowance import OverAllowance
 
             try:
                 await asyncio.to_thread(getattr(state.remakes, name), who(request), request.path_params["remake_id"])
             except LookupError:
                 raise ApiError("Not found", 404) from None
+            except preflight.LicenceRefused as e:
+                return JSONResponse({"problems": [asdict(e.problem)]}, status_code=422)
             except OverAllowance as e:
-                from folivox.ui import preflight
-
                 r = state.remakes._items.get(request.path_params["remake_id"]) or {}
                 return JSONResponse({"problems": [asdict(preflight.over_allowance(r.get("usd") or 0.0, e.left))]},
                                     status_code=422)

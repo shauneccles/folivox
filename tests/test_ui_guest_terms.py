@@ -66,6 +66,17 @@ def test_the_owner_cannot_give_an_owner_only_reader_to_a_guest(studio, owner_onl
     assert studio.ui.people.template()["engines"] == ["cosyvoice3"]
 
 
+def test_an_owner_only_reader_in_the_template_is_refused_and_never_copied(studio, owner_only):  # noqa: F811
+    """Review finding 3: the template is no route to a grant. One saved before the guard is refused when saved again,
+    and an invite leaves it out (the start reader moves to the first left)."""
+    studio.ui.people.set_template(engines=["cosyvoice3", "fish-drama3"], default_engine="fish-drama3")
+    r = studio.owner.put("/api/v2/people/template", json={"engines": ["cosyvoice3", "fish-drama3"]}, headers=OWNER)
+    assert r.status_code == 400 and "Fish Drama 3" in r.json()["error"]
+    made = studio.owner.post("/api/v2/people", json={"name": "Cal"}, headers=OWNER).json()["person"]
+    assert (made["engines"], made["default_engine"]) == (["cosyvoice3"], "cosyvoice3")
+    assert studio.ui.people.get(made["id"]).engines == ["cosyvoice3"]
+
+
 def test_s2_drama3_and_cosyvoice_can_be_given(studio):  # noqa: F811
     _, ann = studio.guest()
     r = studio.owner.patch(f"/api/v2/people/{ann.id}",
@@ -146,6 +157,36 @@ def test_terms_that_cannot_be_fetched_say_so_plainly(studio, monkeypatch):  # no
     ann, _ = studio.guest(engines=["cosyvoice3", "fish-s2"])
     r = ann.get("/api/v2/terms/fish-research")
     assert r.status_code == 503 and r.json()["error"] == "The terms can't be shown right now. Try again in a while."
+
+
+def test_a_licence_text_that_no_longer_matches_warns_the_owner(studio, monkeypatch):  # noqa: F811
+    """Review finding 4: not a network blip. The guest is told to ask the owner, and the owner's log has a warning."""
+    from folivox import diag
+
+    events = []
+    monkeypatch.setattr(diag, "event", lambda msg, level=20, **fields: events.append((msg, level, fields)))
+
+    def changed(lic, opener=None):
+        raise licences.LicenceMismatch("The licence text does not match the version Folivox knows")
+
+    monkeypatch.setattr(licences, "fetch_text", changed)
+    ann, _ = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    r = ann.get("/api/v2/terms/fish-research")
+    assert r.status_code == 503 and r.json()["error"] == "The terms can't be shown right now. Ask the studio's owner."
+    warned = [(m, f) for m, level, f in events if level == 30]
+    assert len(warned) == 1 and "does not match" in warned[0][0] and warned[0][1]["licence"] == "fish-research"
+
+
+def test_the_clip_lane_refuses_a_reader_the_guest_may_not_use(studio):  # noqa: F811
+    """The lane's own gate, under every clip (a word, a voice check's test line): the same check as the preflight."""
+    _, p = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    with pytest.raises(preflight.LicenceRefused) as refused:
+        studio.ui.lane.gate(p.id, "fish-s2")
+    assert refused.value.problem.code == "terms_needed"
+    studio.ui.lane.gate(p.id, "cosyvoice3")
+    studio.ui.lane.gate("owner", "fish-s2")
+    studio.ui.people.accept_terms(p.id, builds.load().licences["fish-research"])
+    studio.ui.lane.gate(p.id, "fish-s2")
 
 
 def test_accepting_records_the_date_and_hash_on_the_person(studio, text):  # noqa: F811

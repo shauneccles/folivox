@@ -188,6 +188,8 @@ class ClipLane:
         self.cache = ClipCache(self.data_dir / "clips")
         self.on_start: Callable[[Clip], None] = lambda clip: None
         self.on_end: Callable[[Clip], None] = lambda clip: None
+        # the studio's licence gate (preflight.require_licence for the person): (pid, engine), raises when refused
+        self.gate: Callable[[str, str], None] = lambda pid, engine: None
         self._cv = threading.Condition()  # guards everything below
         self._gpu = threading.Lock()  # held while a local clip is made and while a job starts
         self._yielding = 0  # jobs waiting for the GPU lock: the worker takes no local clip meanwhile
@@ -250,7 +252,9 @@ class ClipLane:
     # -- asking -----------------------------------------------------------------------------------------------------
     def submit(self, req: ClipRequest, prep: Prepared) -> Clip:
         """A cached clip is done at once (``on_end`` runs, ``on_start`` does not); any other joins its person's line,
-        and the person's earlier waiting clip is cancelled."""
+        and the person's earlier waiting clip is cancelled. The licence gate runs first: a refused clip is never made,
+        nor handed out from the cache."""
+        self.gate(req.pid, req.opts.tts)
         clip = Clip(uuid.uuid4().hex[:12], req.pid, req.book_id, req.word,
                     not req.say and req.tone is None and not req.plain and req.context is None,
                     created=self._clock())

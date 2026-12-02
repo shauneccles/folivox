@@ -13,7 +13,8 @@ from test_ui_v2_jobs import OWNER, studio, until  # noqa: E402, F401
 
 from folivox.journal import Journal, Take  # noqa: E402
 from folivox.text.chunk import Chunk  # noqa: E402
-from folivox.ui import listen  # noqa: E402
+from folivox.tts import builds  # noqa: E402
+from folivox.ui import listen, preflight  # noqa: E402
 
 NAME = "Telemachus sat among the suitors, heavy at heart. He saw the stranger at the gate."
 WORD = "Then the goddess went down to the ships and spoke to the swineherd at length."
@@ -133,6 +134,40 @@ def test_retake_forgets_the_take_and_moves_its_seed(studio):  # noqa: F811
     finally:
         j.close()
     studio.renders.go.set()
+
+
+def test_a_part_of_an_s2_book_is_made_again_only_after_the_licence_is_accepted(studio):  # noqa: F811
+    """Review finding 2: an S2 book from before the licence terms (or before the licence changed). Make this part again
+    asks for the licence first, and the book keeps every take until then."""
+    ann, p = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    eid, (ka, kb) = rendered(studio, ann)
+    studio.ui.queue.get(eid).payload["engine"] = "fish-s2"  # made with Fish S2 before the terms existed
+    r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [kb]})
+    assert r.status_code == 422
+    assert [(x["code"], x["fix"]) for x in r.json()["problems"]] == [("terms_needed", "read_terms")]
+    j = Journal(studio.ui.queue.get(eid).payload["work_dir"])
+    try:
+        assert j.take(kb) is not None and j.audio_path(kb).exists()  # nothing forgotten
+    finally:
+        j.close()
+    assert [e for e in studio.ui.queue.entries(None) if e.payload.get("remake_of") == eid] == []
+    studio.ui.people.accept_terms(p.id, builds.load().licences["fish-research"])
+    studio.renders.go.clear()
+    assert ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [kb]}).status_code == 202
+    studio.renders.go.set()
+
+
+def test_a_queued_render_of_a_reader_the_guest_may_not_use_never_starts(studio):  # noqa: F811
+    """Whatever queues a render, its start checks the licence too (here: a plan queued straight into the queue)."""
+    ann, p = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    eid, _ = rendered(studio, ann)
+    payload = {**studio.ui.queue.get(eid).payload, "engine": "fish-s2"}
+    for k in ("output", "work_dir", "remake_of", "remake"):
+        payload.pop(k, None)
+    new = studio.ui.queue.submit(p.id, "render", "Tale", studio.ui.queue.get(eid).book_id, payload)
+    until(lambda: studio.ui.queue.get(new.id).state == "error")
+    assert studio.ui.queue.get(new.id).error == preflight.TERMS_NEEDED
+    assert studio.renders.seen[-1] != new.id
 
 
 def test_job_item_counts_places(studio):  # noqa: F811

@@ -334,6 +334,8 @@ export interface Remake {
   say: string;
   before: string;
   state: "soon" | "ask" | "waiting" | "running" | "done" | "cancelled" | "error";
+  /** Why a re-make ended as an error before anything was made (the licence gate's words); null otherwise. */
+  why?: string | null;
   /** The book the respelling was saved on, and the list it went to: Put back the old way saves there. */
   book_id: string;
   scope: "yours" | "book";

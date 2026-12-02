@@ -25,10 +25,12 @@ class Synth:
 
     def __init__(self):
         self.gate, self.started, self.seen, self.fail, self.cost = threading.Event(), threading.Event(), [], None, 0.002
+        self.engines = []  # the reader each request asked for
         self.gate.set()
 
     def __call__(self, req, text):
         self.seen.append((req.word, req.say, text.text))
+        self.engines.append(req.opts.tts)
         self.started.set()
         if not self.gate.wait(10):
             raise RuntimeError("the test never released the reader")

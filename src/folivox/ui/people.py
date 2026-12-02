@@ -145,12 +145,23 @@ class People:
         self._codes[_hash(code)] = {"pid": pid, "expires": self.clock() + INVITE_TTL}
         return code
 
+    def _guest_template(self) -> dict:
+        """The template as a new guest gets it: never an owner-only reader (one a template saved before the guard
+        holds is left out, and the start reader moves to the first one left)."""
+        from folivox.tts import builds
+
+        t = self.template()
+        engines = [e for e in t["engines"] if builds.guest_class(e) != builds.OWNER_ONLY] or ["cosyvoice3"]
+        if t["default_engine"] not in engines:
+            t["default_engine"], t["default_voice"] = engines[0], ""
+        return {**t, "engines": engines}
+
     def invite(self, name: str) -> tuple[Person, str]:
         with self._lock:
             pid = "g-" + secrets.token_hex(4)
             while pid in self._guests:
                 pid = "g-" + secrets.token_hex(4)
-            p = Person(id=pid, name=name, role="guest", created=self.clock(), **self.template())
+            p = Person(id=pid, name=name, role="guest", created=self.clock(), **self._guest_template())
             self._guests[pid] = p
             code = self._new_code(pid)
             self._save()

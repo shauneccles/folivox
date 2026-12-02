@@ -169,11 +169,8 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
             caps = env.caps(plan.engine)
         except ProviderError:  # one of theirs the studio no longer has (a plugin removed): not set up here
             problem("engine_not_installed", *not_installed)
-    if caps is not None and not owner:
-        if env.guest_class(plan.engine) == OWNER_ONLY:
-            problem("owner_only", OWNER_ONLY_READER, "pick_engine")
-        elif env.terms_due(plan.person, plan.engine):
-            problem("terms_needed", TERMS_NEEDED, "read_terms")
+    if caps is not None and (refused := licence_gate(plan.person, plan.engine, env)) is not None:
+        out.append(refused)
     if caps is None:
         if not plan.voice:
             problem("voice_unknown", VOICE_UNKNOWN, "pick_voice")
@@ -227,6 +224,43 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
         if why:
             problem("memory", _without_env(why) if owner else MEMORY_BUSY)
     return out, est
+
+
+class LicenceRefused(Exception):
+    """A guest's synthesis the licence gate refused; ``problem`` says why, in the preflight's words."""
+
+    def __init__(self, problem: Problem):
+        super().__init__(problem.message)
+        self.problem = problem
+
+
+def licence_gate(person: Person | None, engine: str, env: Env | None = None) -> Problem | None:
+    """The one licence check every synthesis for a person passes: a render or preview (:func:`check`), a part made
+    again or a re-make (the queue's requeue, and the start of any queued render), a word clip and a voice check's test
+    line (the clip lane). A guest never uses an owner-only reader, nor a reader whose licence they have yet to accept
+    (this very text: a new one asks again). None: allowed (the owner always is). ``env`` None: the catalog and the
+    person's own record."""
+    if person is None or person.role == "owner":
+        return None
+    if env is not None:
+        guest_class, due = env.guest_class(engine), env.terms_due(person, engine)
+    else:
+        from folivox.tts import builds
+        from folivox.ui.capabilities import terms_due
+
+        guest_class, due = builds.guest_class(engine), terms_due(person, engine) is not None
+    if guest_class == OWNER_ONLY:
+        return Problem("owner_only", OWNER_ONLY_READER, True, "pick_engine")
+    if due:
+        return Problem("terms_needed", TERMS_NEEDED, True, "read_terms")
+    return None
+
+
+def require_licence(person: Person | None, engine: str, env: Env | None = None) -> None:
+    """:func:`licence_gate`, raising :class:`LicenceRefused` when it refuses."""
+    refused = licence_gate(person, engine, env)
+    if refused is not None:
+        raise LicenceRefused(refused)
 
 
 def readiness(person: Person, caps: EngineCaps, env: Env) -> str | None:
