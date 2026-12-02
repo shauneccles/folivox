@@ -32,8 +32,10 @@ DEFAULT_IDLE = 600.0  # seconds a job's server stays warm after the job
 
 # Measured peaks of one server on the card, MiB (RTX 3080 Ti, audio.cpp v0.9.4; see folivox.ui.clip_facts). A family
 # not here (Drama 3, which takes the whole card, or one not measured) counts as the whole card.
-# VoxCPM2: the 2026-12-03 deeper trial, its server alone (7.7 GB on the card with Whisper and the desktop).
-PEAK_MIB = {"cosyvoice3": 4813, "fish_audio": 10547, "voxcpm2": 3800}
+# VoxCPM2: measured 2026-12-03 as clip_facts measured the others (scripts/spikes/clip_queue_spike.py's measure(): the card's
+# used memory every 0.2 s through a load, clips, a fragment and clips during fragments), the desktop's 2,244 included; the
+# same turn measured CosyVoice 3 at 5,742.
+PEAK_MIB = {"cosyvoice3": 4813, "fish_audio": 10547, "voxcpm2": 6908}
 
 # The reader a server family is, in the studio's words (the owner's Queue: "CosyVoice 3 is kept ready…").
 FAMILY_LABEL = {"cosyvoice3": "CosyVoice 3", "fish_audio": "Fish S2 Pro", "fish_drama3": "Fish Drama 3",
