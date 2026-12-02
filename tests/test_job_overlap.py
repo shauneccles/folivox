@@ -64,6 +64,7 @@ def studio(tmp_path, monkeypatch):
     gates.mkdir()
     monkeypatch.setenv("GATES", str(gates))
     monkeypatch.setenv(ns.SERVER_ENV, str(srv))
+    monkeypatch.setenv("FOLIVOX_NATIVE_BACKEND", "cpu")  # the fakes are a CPU server
     monkeypatch.setenv(ns.MODEL_ENV, str(model))
     monkeypatch.setenv(ns.DIR_ENV, str(tmp_path / "native"))
     monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))

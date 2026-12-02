@@ -172,6 +172,7 @@ def test_plan_lists_only_what_is_missing(tmp_path, monkeypatch):
     with pytest.raises(ns.NativeError):
         ns.plan("fp8")
     monkeypatch.setenv(ns.SERVER_ENV, str(FAKE))
+    monkeypatch.setenv("FOLIVOX_NATIVE_BACKEND", "cpu")  # the fakes are a CPU server
     monkeypatch.setenv(ns.MODEL_ENV, str(FAKE))  # a build and a model of your own
     assert ns.plan("q8_0").lines == []
 
@@ -227,6 +228,7 @@ def fake_engine(tmp_path, monkeypatch):
     srv.write_bytes(b"x")
     model.write_bytes(b"x")
     monkeypatch.setenv(ns.SERVER_ENV, str(srv))
+    monkeypatch.setenv("FOLIVOX_NATIVE_BACKEND", "cpu")  # the fakes are a CPU server
     monkeypatch.setenv(ns.MODEL_ENV, str(model))
     monkeypatch.setattr(native, "server_command", lambda server: [sys.executable, str(FAKE)])
     monkeypatch.setattr(native.Server, "log_tail", staticmethod(lambda n=600: ""))
@@ -1108,3 +1110,50 @@ def test_a_take_the_server_logs_as_cut_at_its_budget_is_flagged(fake_engine, mon
         assert server.last_cut is True
     finally:
         server.stop()
+
+
+# ---- the backend of a named server (FOLIVOX_NATIVE_SERVER: an image's own build) ----------------------------------
+
+
+def test_a_named_server_without_its_backend_is_refused_never_run_on_the_cpu(tmp_path, monkeypatch):
+    # the studio image's case: its own server named, no install record in a fresh data volume; the backend was then
+    # read from that missing record as "cpu" and every render ran on the CPU
+    monkeypatch.setenv(ns.SERVER_ENV, str(FAKE))
+    monkeypatch.delenv("FOLIVOX_NATIVE_BACKEND", raising=False)
+    monkeypatch.setattr(ns, "installed_binary", lambda backend="auto": None)
+    with pytest.raises(ns.NativeError, match="FOLIVOX_NATIVE_BACKEND"):
+        ns.server_backend()  # was "cpu"
+    monkeypatch.setenv("FOLIVOX_NATIVE_BACKEND", "gpu")
+    with pytest.raises(ns.NativeError, match="got 'gpu'"):
+        ns.server_backend()
+
+
+def test_a_named_server_runs_on_the_backend_its_variable_says(monkeypatch):
+    monkeypatch.setenv(ns.SERVER_ENV, str(FAKE))
+    monkeypatch.setenv(ns.BACKEND_ENV, "CUDA")
+    monkeypatch.setattr(ns, "installed_binary", lambda backend="auto": (_ for _ in ()).throw(AssertionError("read")))
+    assert ns.server_backend() == "cuda"
+    assert ns.server_backend("vulkan") == "vulkan"  # an explicit choice still wins
+
+
+def test_without_a_named_server_the_installed_build_still_says_the_backend(monkeypatch):
+    monkeypatch.delenv(ns.SERVER_ENV, raising=False)
+    monkeypatch.delenv(ns.BACKEND_ENV, raising=False)
+    build = ns.candidates("linux-x64")[0]
+    monkeypatch.setattr(ns, "installed_binary", lambda backend="auto": (build, FAKE))
+    assert ns.env_backend() is None
+    assert ns.server_backend() == build.backend
+
+
+def test_the_studio_health_check_fails_while_the_named_server_has_no_backend(tmp_path, monkeypatch, capsys):
+    from starlette.testclient import TestClient
+
+    from folivox.ui.app import create_app
+
+    monkeypatch.setenv(ns.SERVER_ENV, str(FAKE))
+    monkeypatch.delenv(ns.BACKEND_ENV, raising=False)
+    c = TestClient(create_app(data_dir=tmp_path))
+    assert c.get("/healthz").status_code == 503
+    assert "FOLIVOX_NATIVE_BACKEND" in capsys.readouterr().err  # said once, at startup
+    monkeypatch.setenv(ns.BACKEND_ENV, "cuda")
+    assert TestClient(create_app(data_dir=tmp_path / "b")).get("/healthz").json() == {"ok": True}

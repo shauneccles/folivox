@@ -58,6 +58,7 @@ def studio(tmp_path, monkeypatch):
     srv.write_bytes(b"x")
     model.write_bytes(b"x")
     monkeypatch.setenv(ns.SERVER_ENV, str(srv))
+    monkeypatch.setenv("FOLIVOX_NATIVE_BACKEND", "cpu")  # the fakes are a CPU server
     monkeypatch.setenv(ns.MODEL_ENV, str(model))
     monkeypatch.setenv(ns.DIR_ENV, str(tmp_path / "native"))  # the registry, shared with the render processes
     monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))

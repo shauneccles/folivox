@@ -52,9 +52,9 @@ def native_spec(build) -> native.Spec:
     if server is None:
         raise FishError("The native engine is not installed: run  folivox runtime install  "
                         f"(or folivox engines install {build.id})")
-    backend = native_setup.server_backend()
     gguf = builds.weights_dir(build) / build.files[0]["path"]
     try:
+        backend = native_setup.server_backend()
         device = native_setup.choose_device(server, backend, config.native_options().get("device"))
         opts = native_setup.drama3_options(gguf, backend, device, config.native_options().get(
             "drama3_cpu_expert_layers")) if family == "fish_drama3" else (

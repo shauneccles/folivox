@@ -56,6 +56,7 @@ def studio(tmp_path, monkeypatch):
     srv.write_bytes(b"x")
     model.write_bytes(b"x")
     monkeypatch.setenv(ns.SERVER_ENV, str(srv))
+    monkeypatch.setenv("FOLIVOX_NATIVE_BACKEND", "cpu")  # the fakes are a CPU server
     monkeypatch.setenv(ns.MODEL_ENV, str(model))
     monkeypatch.setattr(native, "server_command", lambda server: [sys.executable, str(FAKE)])
     monkeypatch.setattr(native.Server, "log_tail", staticmethod(lambda n=600: ""))
