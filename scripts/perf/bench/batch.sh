@@ -7,7 +7,7 @@
 # bench_render.py, text/aesop_fragments.json, shim/nvidia-smi (gpu/nvidia-smi-shim.sh) and runs/.
 # PERF_CONTAINER: the sandbox container (default perf-pipeline-sandbox).
 here=$(cd "$(dirname "$0")" && pwd)
-dir=${FOLIVOX_PERF_DIR:-${TALARIA_BIG_SCRATCH:-$HOME/.cache/folivox-perf}}
+dir=${FOLIVOX_PERF_DIR:-${BIG_SCRATCH:-$HOME/.cache/folivox-perf}}
 sb=${PERF_SANDBOX:-$dir/perf-pipeline-sandbox/gpu}
 ctr=${PERF_CONTAINER:-perf-pipeline-sandbox}
 hdr="$1"; shift

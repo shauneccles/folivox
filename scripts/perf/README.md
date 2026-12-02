@@ -36,7 +36,7 @@ model flags override them.
 
 | Variable | Default | Used by |
 | --- | --- | --- |
-| `FOLIVOX_PERF_DIR` | `$TALARIA_BIG_SCRATCH`, else `~/.cache/folivox-perf` | the sandboxes' host folders, the perf GPU lock, the guard's HOLD file |
+| `FOLIVOX_PERF_DIR` | `$BIG_SCRATCH`, else `~/.cache/folivox-perf` | the sandboxes' host folders, the perf GPU lock, the guard's HOLD file |
 | `FOLIVOX_JOBS_HEADER` | none | a curl header file with the studio's token, for the studio guard (never printed) |
 | `FOLIVOX_STUDIO_URL` | `http://localhost:8765` | the studio guard |
 | `FOLIVOX_STUDIO_CONTAINER` | `narrate-folivox-1` | the studio guard (no `audiocpp_server` may run in it) |
