@@ -54,7 +54,7 @@ def configured_nets() -> list | None:
     try:
         return [ipaddress.ip_network(x, strict=False) for x in raw] or None
     except ValueError as e:
-        raise SystemExit(f"FOLIVOX_UI_ALLOWED_NETS: {e}. Use comma-separated CIDR, e.g. 192.168.1.0/24.") from None
+        raise SystemExit(f"FOLIVOX_UI_ALLOWED_NETS: {e}. Use comma-separated CIDR, e.g. 192.0.2.0/24.") from None
 
 
 def configured_token() -> str | None:

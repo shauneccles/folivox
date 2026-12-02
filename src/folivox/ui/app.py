@@ -2107,7 +2107,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         if ip is None or not any(ip in n for n in nets):
             return JSONResponse({"error": "This studio runs without a password and only answers clients from "
                                           "private networks. To allow yours set FOLIVOX_UI_ALLOWED_NETS "
-                                          "(comma-separated CIDR, e.g. 192.168.1.0/24), or set FOLIVOX_UI_TOKEN "
+                                          "(comma-separated CIDR, e.g. 192.0.2.0/24), or set FOLIVOX_UI_TOKEN "
                                           "and remove FOLIVOX_UI_AUTH=off."}, status_code=403)
         if not host_names:  # no names chosen by the owner: refuse public-looking ones (DNS rebinding)
             bare = (host[:host.index("]") + 1] if host.startswith("[") else host.partition(":")[0]).lower()
