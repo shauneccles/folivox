@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import importlib.util
 import json
 import os
 import sqlite3
@@ -192,3 +193,63 @@ def test_studio_guard(fake_studio, tmp_path, jobs, top, hold, code):
     r = run("sh", str(PERF / "gpu/guard.sh"), str(tmp_path / "hdr"), env=env)
     assert r.returncode == code, r.stdout + r.stderr
     assert "test" not in r.stdout + r.stderr  # the token is never printed
+
+
+# .wslconfig's memory=64GB on the AM5: a container allowed this much can take every byte WSL has.
+WSL_BYTES = 64 * 2**30
+UNITS = {"b": 1, "k": 2**10, "m": 2**20, "g": 2**30}
+
+
+@pytest.fixture
+def docker_calls(tmp_path, monkeypatch):
+    """A docker stand-in that knows no container (ps lists none, inspect fails) and writes each call's arguments to
+    a log, one call a line, tab-separated. Returns a reader of the docker run calls' --memory in bytes (None: none)."""
+    bin_ = tmp_path / "docker-bin"
+    bin_.mkdir()
+    log = tmp_path / "docker.log"
+    (bin_ / "docker").write_text('#!/bin/sh\nIFS="$(printf \'\\t\')"\nprintf "%s\\n" "$*" >> "$DOCKER_LOG"\n'
+                                 '[ "$1" = inspect ] && exit 1\nexit 0\n')
+    (bin_ / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+
+    def limits() -> list[int | None]:
+        out = []
+        for args in (line.split("\t") for line in log.read_text().splitlines()):
+            if args[0] != "run":
+                continue
+            given = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--memory", "-m")]
+            given += [a.split("=", 1)[1] for a in args if a.startswith("--memory=")]
+            out.append(int(given[0][:-1]) * UNITS[given[0][-1].lower()] if given else None)
+        return out
+    return limits
+
+
+def start_audiocpp_sandbox(tmp_path):
+    return run("bash", str(PERF / "audiocpp/audiocpp_sandbox.sh"), str(tmp_path / "sb"), env=dict(os.environ))
+
+
+def start_sigterm_repro(tmp_path):
+    (tmp_path / "hdr").write_text("x-folivox-token: test\n")
+    env = {**os.environ, "REPRO_DIR": str(tmp_path / "repro"), "FOLIVOX_JOBS_HEADER": str(tmp_path / "hdr")}
+    return run("bash", str(PERF / "audiocpp/sigterm/batch.sh"), env=env)
+
+
+def start_pipeline_sandbox(tmp_path):
+    spec = importlib.util.spec_from_file_location("bench_pipeline", PERF / "bench/bench_pipeline.py")
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
+    bench.ensure_container("perf-observe-test", "homelab/folivox:fork", tmp_path / "sb", ROOT)
+    return subprocess.CompletedProcess([], 0, "", "")
+
+
+@pytest.mark.parametrize("start", [start_audiocpp_sandbox, start_sigterm_repro, start_pipeline_sandbox])
+def test_a_sandbox_starts_under_a_memory_limit_below_wsls(docker_calls, tmp_path, start):
+    """Each sandbox an audio.cpp server runs in is started with a limit under WSL's whole memory. On 2026-12-02 the
+    perf-sandbox (the recipe in README.md) held 13.3 GB with none (docker stats: limit 62.79 GiB, all of WSL) while
+    the Windows host reached 98% commit."""
+    r = start(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    limits = docker_calls()
+    assert limits, "no docker run"
+    assert all(limit is not None and limit < WSL_BYTES for limit in limits), limits

@@ -15,7 +15,7 @@ guard() {
 }
 NAME=audiocpp-sigterm-repro
 docker rm -f $NAME >/dev/null 2>&1
-docker run -d --rm --name $NAME --gpus all --user 1000:1000 --ulimit core=0 \
+docker run -d --rm --name $NAME --gpus all --memory 32g --user 1000:1000 --ulimit core=0 \
   -v narrate-data:/data:ro -v $R:/repro --entrypoint sleep ${IMG:-homelab/folivox:fork} infinity >/dev/null
 for run in "$@"; do
   guard

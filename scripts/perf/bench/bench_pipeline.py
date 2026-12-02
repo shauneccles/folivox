@@ -211,9 +211,9 @@ def ensure_container(name: str, image: str, sb: Path, src: Path) -> None:
     env = {"PYTHONPATH": "/src/src", "FOLIVOX_NATIVE_DIR": "/sb/native", "XDG_CONFIG_HOME": "/sb/config",
            "XDG_CACHE_HOME": "/sb/cache", "HOME": "/sb/home", "TMPDIR": "/sb/tmp", "HF_HUB_OFFLINE": "1",
            "FOLIVOX_NATIVE_THREADS": "16", "NVIDIA_DRIVER_CAPABILITIES": "compute,utility"}
-    cmd = ["docker", "run", "-d", "--name", name, "--gpus", "all", "--user", f"{os.getuid()}:{os.getgid()}",
-           "--cap-add", "SYS_PTRACE", "-v", "narrate-data:/data:ro", "-v", f"{sb}:/sb", "-v", f"{src}:/src:ro",
-           "-v", f"{HERE}:/bench:ro", "--entrypoint", "sleep"]
+    cmd = ["docker", "run", "-d", "--name", name, "--gpus", "all", "--memory", "32g",
+           "--user", f"{os.getuid()}:{os.getgid()}", "--cap-add", "SYS_PTRACE", "-v", "narrate-data:/data:ro",
+           "-v", f"{sb}:/sb", "-v", f"{src}:/src:ro", "-v", f"{HERE}:/bench:ro", "--entrypoint", "sleep"]
     for k, v in env.items():
         cmd += ["-e", f"{k}={v}"]
     sh([*cmd, image, "infinity"], capture_output=True)

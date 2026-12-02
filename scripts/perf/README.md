@@ -20,14 +20,19 @@ Smoke and behaviour tests (CPU only): `uv run pytest scripts/perf/tests -q`. The
 
 Most tools run in a **sandbox container** made from the studio's image (`homelab/folivox:fork` here; any Folivox
 image works), with the studio's data volume read-only at `/data`, a writable folder at `/sb`, the area's scripts
-mounted read-only (at `/perf`, or the checkout at `/w`), no published ports and `--network none`. Nothing is written
-to the studio's volumes: `FOLIVOX_NATIVE_DIR` points the server log, reference cache and registry into `/sb`. A
-typical sandbox (bench/README.md has the one each driver expects):
+mounted read-only (at `/perf`, or the checkout at `/w`), no published ports, `--network none` and `--memory 32g`.
+Nothing is written to the studio's volumes: `FOLIVOX_NATIVE_DIR` points the server log, reference cache and registry
+into `/sb`. A typical sandbox (bench/README.md has the one each driver expects):
 
-    docker run -d --name perf-sandbox --gpus all --network none --user 1000:1000 \
+    docker run -d --name perf-sandbox --gpus all --memory 32g --network none --user 1000:1000 \
       -v narrate-data:/data:ro -v "$FOLIVOX_PERF_DIR/perf-sandbox:/sb" -v "$PWD/scripts/perf/bench:/perf:ro" \
       -e TMPDIR=/sb/tmp -e XDG_CACHE_HOME=/sb/cache -e XDG_CONFIG_HOME=/sb/config -e HF_HUB_OFFLINE=1 \
       --entrypoint sleep homelab/folivox:fork infinity
+
+The memory limit is the studio's own (homelab's narrate compose file): Drama 3 keeps its CPU expert layers in host
+RAM, about 20 GB, and on 2026-12-02 a perf-sandbox with no limit held 13.3 GB (17.3 GB at its peak) while WSL, at its
+64 GB cap, pushed the Windows host to 98% commit. Past the limit the kernel reclaims the sandbox's own page cache
+first, so a model read twice costs a re-read, not the rest of the machine's memory.
 
 In-container paths (`/data/share/folivox/...`) follow the studio's data volume layout; the engines' `--server` and
 model flags override them.
