@@ -174,7 +174,7 @@ def test_the_bench_holds_every_gpu_lock_in_order_and_gives_them_back(tmp_path):
 def test_the_default_locks_put_homelabs_test_gate_first(monkeypatch, tmp_path):
     bench = load()
     seen = {}
-    monkeypatch.setenv("TALARIA_BIG_SCRATCH", str(tmp_path))
+    monkeypatch.setenv("BIG_SCRATCH", str(tmp_path))
     monkeypatch.setattr("sys.argv", ["bench", "--compare", "a", "b"])
     monkeypatch.setattr(bench, "compare", lambda *a: "")
     real = bench.argparse.ArgumentParser.parse_args

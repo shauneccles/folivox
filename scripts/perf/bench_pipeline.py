@@ -29,12 +29,12 @@ Flags:
   --qa / --no-qa     Whisper QA on each take (default on, as in the studio)
   --label NAME       results file name (default: the git commit of --src and the date)
   --src DIR          the checkout whose code runs (default: this one)
-  --sandbox DIR      host folder mounted at /sb (default $TALARIA_BIG_SCRATCH/perf-observe-sandbox)
+  --sandbox DIR      host folder mounted at /sb (default $BIG_SCRATCH/perf-observe-sandbox)
   --image IMAGE      default homelab/folivox:fork
   --container NAME   default perf-observe-<folder name of --src> (created when missing, removed with --cleanup)
   --voice DIR        a folder with voice.flac and voice.txt, inside the container (default the owner's voice)
   --lock FILES       the GPU locks, comma-separated, taken in this order (default homelab's test gate
-                     ~/.cache/homelab-tests/hs-decide-gpu.lock, then $TALARIA_BIG_SCRATCH/perf-gpu.lock); every render
+                     ~/.cache/homelab-tests/hs-decide-gpu.lock, then $BIG_SCRATCH/perf-gpu.lock); every render
                      runs while they are held, and they are given back after each render
   --jobs-header FILE curl header file for the studio's /api/v2/jobs (never printed); unset: no studio check
   --studio NAME      the live studio container to keep clear of (default narrate-folivox-1)
@@ -371,7 +371,7 @@ def compare(a_path: str, b_path: str) -> str:
 
 
 def main() -> int:
-    big = os.environ.get("TALARIA_BIG_SCRATCH", "")
+    big = os.environ.get("BIG_SCRATCH", "")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--engines", default="cosyvoice3")
     p.add_argument("--repeats", type=int, default=3)
@@ -395,7 +395,7 @@ def main() -> int:
         print(compare(*a.compare))
         return 0
     if a.sandbox is None:
-        p.error("--sandbox is needed when TALARIA_BIG_SCRATCH is unset")
+        p.error("--sandbox is needed when BIG_SCRATCH is unset")
     engines = [e.strip() for e in a.engines.split(",") if e.strip()]
     bad = [e for e in engines if e not in ENGINES]
     if bad:
