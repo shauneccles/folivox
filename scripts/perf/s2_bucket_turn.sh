@@ -9,7 +9,7 @@
 # sample at the start and one at the end; nothing polls it. Each check has a hard limit inside the container
 # (GPU_LIMIT seconds, 540 by default), so it ends before the locks drop, and no server outlives the turn. With
 # SB_IMAGE set, the sandbox is created after the locks are taken (--memory 16g, SB_MOUNTS) and removed at the end.
-# Run it through commit-gate.sh when one is in force (gate first, then the locks).
+# Set COMMIT_GATE to the commit gate script when one is in force: it runs inside the locks.
 set -uo pipefail
 SB=${SB:-s2-bucket-sandbox}
 SCRATCH=${BIG_SCRATCH:?}
@@ -32,7 +32,8 @@ busy() {
 
 if [ "${1:-}" != "--locked" ]; then
   if why=$(busy); then echo "DEFER (before locks): $why"; exit 75; fi
-  exec flock -w 7200 "${LOCKS[0]}" flock -w 7200 "${LOCKS[1]}" flock -w 7200 "${LOCKS[2]}" "$0" --locked "$@"
+  # The commit gate (COMMIT_GATE, when one is in force) goes inside the locks, so a wait for the GPU never holds it.
+  exec flock -w 7200 "${LOCKS[0]}" flock -w 7200 "${LOCKS[1]}" flock -w 7200 "${LOCKS[2]}" ${COMMIT_GATE:-} "$0" --locked "$@"
 fi
 shift
 if why=$(busy); then echo "DEFER (inside locks): $why"; exit 75; fi
