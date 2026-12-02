@@ -74,10 +74,13 @@ CODEC_WINDOW_FRAMES = 32
 def session_options(family: str, declared: frozenset[str]) -> tuple[tuple[str, object], ...]:
     """The newer session options of a Fish server, each only when the server declares it
     (native_setup.declared_session_options): the windowed codec; for Drama 3, reuse of the last prefill on a retake
-    (the same codes, about 1.8 s saved a retake); for S2, encoded reference voices kept on disk across restarts."""
+    (the same codes, about 1.8 s saved a retake) and its CPU expert layers read in place from the GGUF's read-only mapping
+    instead of a copy (cpu_expert_mmap: the same codes and audio, about 10 GB less RAM, a load 7.5-9.5 s shorter; the
+    2026-12-03 measure); for S2, encoded reference voices kept on disk across restarts."""
     wanted: list[tuple[str, object]] = [(f"{family}.codec_window_frames", CODEC_WINDOW_FRAMES)]
     if family == "fish_drama3":
         wanted.append(("fish_drama3.reuse_prefill", True))
+        wanted.append(("fish_drama3.cpu_expert_mmap", True))
     else:
         from folivox.tts import native_setup
 

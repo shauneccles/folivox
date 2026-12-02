@@ -1080,6 +1080,25 @@ def test_drama3_gets_prefill_reuse_and_the_codec_window_when_declared(tmp_path):
     assert ns.declared_session_options(server, "fish_drama3") == frozenset()  # unreadable: nothing new is sent
 
 
+def test_drama3_maps_its_cpu_expert_banks_only_on_a_server_that_declares_it(tmp_path):
+    """audio.cpp studio-next 93747d61 declares fish_drama3.cpu_expert_mmap: the CPU expert layers read their banks from
+    the GGUF's mapping instead of a copy (the same codes and audio, about 10 GB less RAM; folivox-notes
+    docs/perf/2026-12-03-drama3/cpu-expert-speed.md). An older server, which does not declare it, is not sent it."""
+    from folivox.tts import fish
+
+    server = tmp_path / "audiocpp_server"
+    server.write_bytes(b"x")
+    _declare(server, "fish_drama3", "cpu_expert_layers", "reuse_prefill", "codec_window_frames")
+    assert "fish_drama3.cpu_expert_mmap" not in dict(fish.session_options(
+        "fish_drama3", ns.declared_session_options(server, "fish_drama3")))
+    _declare(server, "fish_drama3", "cpu_expert_layers", "reuse_prefill", "codec_window_frames", "cpu_expert_mmap")
+    got = dict(fish.session_options("fish_drama3", ns.declared_session_options(server, "fish_drama3")))
+    assert got["fish_drama3.cpu_expert_mmap"] is True and got["fish_drama3.reuse_prefill"] is True
+    _declare(server, "fish_audio", "codec_window_frames", "cpu_expert_mmap")  # S2 is no MoE model: never sent
+    assert "fish_audio.cpu_expert_mmap" not in dict(fish.session_options(
+        "fish_audio", ns.declared_session_options(server, "fish_audio")))
+
+
 def test_drama3_is_one_generation_a_fragment_on_a_windowed_server(tmp_path, monkeypatch):
     """With the windowed codec the codec no longer fills the card, so Drama 3 goes back to one generation a fragment,
     as S2 does, with max_tokens above the 1,024 frames a 580-character fragment outgrew (1,089 frames)."""
