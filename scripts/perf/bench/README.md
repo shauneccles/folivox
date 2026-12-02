@@ -21,7 +21,7 @@ The Phase 1 sandbox (`phase1.py` expects the container `perf-sandbox` with these
 variants):
 
     mkdir -p "$FOLIVOX_PERF_DIR/perf-sandbox"
-    docker run -d --name perf-sandbox --gpus all --network none --user 1000:1000 \
+    docker run -d --name perf-sandbox --gpus all --memory 32g --network none --user 1000:1000 \
       -v narrate-data:/data:ro -v "$FOLIVOX_PERF_DIR/perf-sandbox:/sb" -v "$PWD/scripts/perf/bench:/perf:ro" \
       -e TMPDIR=/sb/tmp -e XDG_CACHE_HOME=/sb/cache -e XDG_CONFIG_HOME=/sb/config -e HF_HUB_OFFLINE=1 \
       -e FOLIVOX_NATIVE_THREADS=16 --entrypoint sleep homelab/folivox:fork infinity

@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-BIG = os.environ.get("FOLIVOX_PERF_DIR") or os.environ.get("TALARIA_BIG_SCRATCH") or os.path.expanduser("~/.cache/folivox-perf")
+BIG = os.environ.get("FOLIVOX_PERF_DIR") or os.environ.get("BIG_SCRATCH") or os.path.expanduser("~/.cache/folivox-perf")
 SLOTS = os.environ.get("PERF_SLOTS") or os.path.expanduser("~/.claude/skills/machine-load/slots.sh")
 LIVE = os.environ.get("FOLIVOX_STUDIO_CONTAINER", "narrate-folivox-1")
 STUDIO_URL = os.environ.get("FOLIVOX_STUDIO_URL", "http://localhost:8765")
