@@ -322,6 +322,8 @@ def cmd_summary(a) -> None:
 
 
 def main() -> None:
+    # timeout(1) stops a turn with SIGTERM: exit through the finally blocks, which stop the servers this started.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")

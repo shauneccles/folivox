@@ -3,10 +3,13 @@
 # Usage: FOLIVOX_JOBS_HEADER=<hdr file> scripts/perf/s2_bucket_turn.sh LABEL 'check args' [LABEL 'check args' ...]
 #
 # Each LABEL runs "python /batch/s2_bucket_check.py <check args>" inside the running container s2-bucket-sandbox
-# (homelab/folivox:fork, narrate-data read-only at /data, --network none, the builds and results under /sb), with NCCL
-# from the image on LD_LIBRARY_PATH. Exit 75 (deferred) when dmesg shows a dxg bridge failure, a studio job is active,
-# an audiocpp_server runs in the studio, or an hs-decide container runs. One nvidia-smi sample at the start and one at
-# the end; nothing polls it. Requests have no timeout and nothing is killed.
+# (homelab/folivox:fork, the weights read-only from model-weights/, never the studio's volume, --network none, the builds
+# and results under /sb), with NCCL from the image on LD_LIBRARY_PATH. Exit 75 (deferred) when dmesg shows a dxg bridge
+# failure, a studio job is active, an audiocpp_server runs in the studio, or an hs-decide container runs. One nvidia-smi
+# sample at the start and one at the end; nothing polls it. Each check has a hard limit inside the container
+# (GPU_LIMIT seconds, 540 by default), so it ends before the locks drop, and no server outlives the turn. With
+# SB_IMAGE set, the sandbox is created after the locks are taken (--memory 16g, SB_MOUNTS) and removed at the end.
+# Run it through commit-gate.sh when one is in force (gate first, then the locks).
 set -uo pipefail
 SB=${SB:-s2-bucket-sandbox}
 SCRATCH=${TALARIA_BIG_SCRATCH:?}
@@ -34,6 +37,13 @@ fi
 shift
 if why=$(busy); then echo "DEFER (inside locks): $why"; exit 75; fi
 echo "LOCKED $(date -u +%FT%TZ)"
+if [ -n "${SB_IMAGE:-}" ]; then
+  # A sandbox for this turn only (SB_MOUNTS: extra docker run arguments), removed when the turn ends.
+  # shellcheck disable=SC2086
+  docker run -d --name "$SB" --gpus all --memory 16g --user 1000:1000 --ulimit core=0 --network none \
+    --cgroup-parent=studio.slice --entrypoint sleep ${SB_MOUNTS:-} "$SB_IMAGE" infinity >/dev/null || exit 1
+  trap 'docker rm -f "$SB" >/dev/null 2>&1' EXIT
+fi
 nvidia-smi --query-gpu=memory.used,power.draw,clocks.sm --format=csv,noheader | sed 's/^/GPU start: /'
 rc=0
 while [ $# -ge 2 ]; do
@@ -41,7 +51,10 @@ while [ $# -ge 2 ]; do
   if why=$(busy); then echo "DEFER before $label: $why"; rc=75; break; fi
   echo "=== $label $(date -u +%T) load $(cut -d' ' -f1-3 /proc/loadavg)"
   # shellcheck disable=SC2086
-  docker exec -e LD_LIBRARY_PATH="$NCCL" "$SB" /opt/folivox/bin/python /batch/s2_bucket_check.py $args || rc=$?
+  docker exec -e LD_LIBRARY_PATH="$NCCL" "$SB" timeout -k 10 "${GPU_LIMIT:-540}" /opt/folivox/bin/python /batch/s2_bucket_check.py $args || rc=$?
+  for pid in $(docker top "$SB" -eo pid,args 2>/dev/null | awk '/audiocpp_server/ && !/awk/ {print $1}'); do
+    kill "$pid" 2>/dev/null && echo "stopped a leftover audiocpp_server ($pid)"
+  done
 done
 nvidia-smi --query-gpu=memory.used,power.draw,clocks.sm --format=csv,noheader | sed 's/^/GPU end: /'
 echo "DONE $(date -u +%FT%TZ) rc=$rc"
