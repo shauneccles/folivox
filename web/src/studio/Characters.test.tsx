@@ -129,6 +129,8 @@ describe("the run card (Task 14)", () => {
     view.unmount();
     show(castApi(), { me: OWNER });
     dialog = await openPanel();
+    // a cast is found: the run's controls wait behind Find who speaks again…
+    fireEvent.click(await within(dialog).findByRole("button", { hidden: true, name: copy.cast.again }));
     await within(dialog).findByRole("spinbutton", { hidden: true, name: copy.cast.cap });
     expect(within(dialog).queryByText(copy.cast.privacyOwner("Claude"))).toBeNull();
   });
@@ -140,6 +142,8 @@ describe("the run card (Task 14)", () => {
     }) });
     show(api);
     const dialog = await openPanel();
+    expect(within(dialog).queryByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markChosen}`) })).toBeNull();
+    fireEvent.click(await within(dialog).findByRole("button", { hidden: true, name: copy.cast.again }));
     fireEvent.click(await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markChosen}`) }));
     expect(await within(dialog).findByText("Marking who speaks… 25% · $0.50 of $3.00")).toBeTruthy();
     expect(within(dialog).getByText(copy.cast.keepsGoing)).toBeTruthy();
