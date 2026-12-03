@@ -80,7 +80,10 @@ def fake_env(owners, **over) -> Env:
         price_known=lambda engine: True,
         guest_class=builds.guest_class,
         terms_due=lambda who, engine: False)
-    return Env(**{**base, **over})
+    env = {**base, **over}
+    if "detected" not in over:  # the text reads as the book's own language unless a test says otherwise
+        env["detected"] = lambda book_id, depth: (env["book_languages"](book_id, depth)[0], 100_000)
+    return Env(**env)
 
 
 def plan(who=OWNER, engine="cosyvoice3", voice="mine", chapters=(1,), kind="render", options=None,
@@ -312,12 +315,13 @@ def test_a_book_the_reader_cannot_read_blocks(owners):
 
 
 def test_a_language_from_the_files_details_that_the_text_does_not_confirm_is_a_note(owners):
-    """An EPUB's dc:language or a DOCX's language property can be wrong: unless the text says the same, a note."""
+    """An EPUB's dc:language or a DOCX's language property can be wrong: when the text is sure of another, the note
+    offers that language (set_language), not another reader."""
     env = fake_env(owners, book_languages=lambda b, d: ("nl", []), speaks=lambda engine, lang: lang != "nl",
                    detected=lambda b, d: ("en", 50_000))
     got = problems(plan(), env)
-    assert [x for x in got if x.code == "language_unsupported"] == [
-        Problem("language_unsupported", "This reader can't read Dutch. Pick another reader.", False, "pick_engine")]
+    assert [x for x in got if x.code in ("language_unsupported", "set_language")] == [
+        Problem("set_language", "This looks like English, not Dutch.", False, "set_language", "en")]
     assert not any(x.blocking for x in got)
 
 
@@ -528,3 +532,35 @@ def test_guest_cannot_use_another_persons_voice(studio, tmp_path, monkeypatch):
     assert env.voice(bob_p, "anns") is None  # Bob's preflight says "Pick a voice."
     assert env.voice(app.state.ui.people.owner(), "anns") is entry
     assert env.voice(bob_p, catalog.bundled()[0].id) is not None  # the built-in voices are everyone's
+
+
+NAMES = {"en": "English", "de": "German", "nl": "Dutch", "ru": "Russian"}
+
+
+def test_a_book_sure_to_be_another_language_offers_it(owners):
+    env = fake_env(owners, book_languages=lambda b, d: ("en", []), detected=lambda b, d: ("de", 5000),
+                   language_name=NAMES.get)
+    assert Problem("set_language", "This looks like German, not English.", False, "set_language", "de") in \
+        problems(plan(), env)
+
+
+@pytest.mark.parametrize("seen", [("de", preflight.LANGUAGE_SURE_LETTERS - 1), ("en", 5000), (None, 0), ("xx", 5000)])
+def test_unsure_detection_offers_nothing(owners, seen):
+    env = fake_env(owners, book_languages=lambda b, d: ("en", []), detected=lambda b, d: seen, language_name=NAMES.get)
+    assert not [x for x in problems(plan(), env) if x.code == "set_language"]
+
+
+def test_set_language_replaces_the_dead_end(owners):
+    env = fake_env(owners, book_languages=lambda b, d: ("en", []), speaks=lambda engine, lang: lang != "en",
+                   detected=lambda b, d: ("de", 5000), language_name=NAMES.get)
+    codes = [x.code for x in problems(plan(), env)]
+    assert "set_language" in codes and "language_unsupported" not in codes
+
+
+def test_after_the_switch_a_reader_without_it_blocks(owners):
+    env = fake_env(owners, book_languages=lambda b, d: ("de", []), speaks=lambda engine, lang: lang == "en",
+                   detected=lambda b, d: ("de", 5000), language_name=NAMES.get)
+    got = problems(plan(), env)
+    assert Problem("language_unsupported", "This reader can't read German. Pick another reader.", True,
+                   "pick_engine") in got
+    assert not [x for x in got if x.code == "set_language"]

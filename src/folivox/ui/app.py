@@ -76,6 +76,7 @@ APP_STATIC = Path(__file__).parent / "app_static"  # the new page's build (web/)
 API_LEVEL = 6
 # The classic engine list's line under VoxCPM2 (the new studio's is web/src/copy.ts, readers.about).
 VOXCPM2_BLURB = "Sounds the most like the voice you pick. Names it gets wrong are fixed with a respelling."
+LANG_CACHE_BOOKS = 8  # language_use answers kept: the preflight asks on every check, for each open book
 NO_SPEECH = "We couldn't hear any speech in this recording. Try again somewhere quieter, or type what you said."
 # The classic handlers that routes built on state.core call after their own checks; each is called with a Request
 # carrying the path_params of its classic route.
@@ -779,7 +780,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             clean.save(f)
         return JSONResponse(clean.to_dict())
 
-    lang_cache: dict[tuple, dict] = {}
+    lang_cache: OrderedDict[tuple, dict] = OrderedDict()  # the last LANG_CACHE_BOOKS stamps, oldest first
+    lang_cache_lock = threading.Lock()
 
     def language_use(bid: str, depth: int = 2) -> dict:
         """The book's letter shares per language, what each speaker reads (``{speaker: {lang: letters}}``) and the
@@ -791,18 +793,27 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         book = state.book(bid)["book"]
         f = markup_file(bid)
         stamp = (bid, book.lang, depth, f.stat().st_mtime_ns if f.is_file() else 0)
-        if stamp not in lang_cache:
-            chapters = book.chapters(depth)
-            text = "\n".join(b.text for ch in chapters for b in ch.blocks)
-            try:
-                m = mk.Markup.load(f) if f.is_file() else mk.Markup()
-                m, _ = mk.bind(m, chapters)
-            except mk.MarkupError:
-                m = mk.Markup()
-            lang_cache.clear()
-            lang_cache[stamp] = {"shares": shares(text), "used": usage.speaker_languages(chapters, m, book.lang),
-                                 "speakers": {s.id: s.voice for s in m.speakers}}
-        return lang_cache[stamp]
+        with lang_cache_lock:
+            kept = lang_cache.get(stamp)
+            if kept is not None:
+                lang_cache.move_to_end(stamp)
+                return kept
+        # read outside the lock: a long book takes a while, and other books' answers need not wait
+        chapters = book.chapters(depth)
+        text = "\n".join(b.text for ch in chapters for b in ch.blocks)
+        try:
+            m = mk.Markup.load(f) if f.is_file() else mk.Markup()
+            m, _ = mk.bind(m, chapters)
+        except mk.MarkupError:
+            m = mk.Markup()
+        found = {"shares": shares(text), "used": usage.speaker_languages(chapters, m, book.lang),
+                 "speakers": {s.id: s.voice for s in m.speakers}}
+        with lang_cache_lock:
+            lang_cache[stamp] = found
+            lang_cache.move_to_end(stamp)
+            while len(lang_cache) > LANG_CACHE_BOOKS:  # the preflight asks on every check: several books stay
+                lang_cache.popitem(last=False)
+        return found
 
     async def book_languages(request: Request):
         """The languages of the whole book (letter shares), what each speaker reads and the gaps of their voices.

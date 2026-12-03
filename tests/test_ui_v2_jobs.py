@@ -198,7 +198,7 @@ def test_blocked_plan_is_422_with_problems(studio):
     r = studio.submit(ann, chapters=[], voice="")
     assert r.status_code == 422
     assert [p["code"] for p in r.json()["problems"]] == ["no_chapters", "voice_unknown"]
-    assert all(set(p) == {"code", "message", "blocking", "fix"} for p in r.json()["problems"])
+    assert all(set(p) == {"code", "message", "blocking", "fix", "lang"} for p in r.json()["problems"])
     assert studio.ui.queue.entries(None) == []
 
 

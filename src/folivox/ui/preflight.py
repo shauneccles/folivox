@@ -31,6 +31,7 @@ TERMS_NEEDED = "Before your first book with this reader, read its terms and acce
 # agrees with the book's language; a short text ("Ann's own tale." reads as Czech) or a language from the file's
 # details (an EPUB's dc:language, a DOCX's language property) that the text does not confirm is told as a note
 LANGUAGE_SURE_LETTERS = 1000
+SET_LANGUAGE = "set_language"  # the code and the fix of "This looks like German, not English." (Problem.lang)
 MEMORY_BUSY = "The studio is busy right now. Try again in a few minutes."  # a guest's memory gate (the owner's: detail)
 NO_KEY = "The online service isn't connected yet. Ask the studio's owner."
 NO_KEY_OWNER = "Add the key in the classic studio, under Advanced settings, API keys."
@@ -59,6 +60,7 @@ class Problem:
     message: str
     blocking: bool
     fix: str | None = None  # a UI action name, never prose
+    lang: str | None = None  # set_language's language: the one the text reads as
 
 
 @dataclass(frozen=True)
@@ -210,9 +212,14 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
         if owner and cap is not None and est.usd is not None and cap < est.usd:
             problem("cap_below_estimate", f"The spending cap is below the estimate of {_usd(est.usd)}.", "raise_cap")
 
-    book_lang, others = env.book_languages(plan.book_id, int(options.get("depth", 2)))
-    if not env.speaks(plan.engine, book_lang):
-        seen, letters = env.detected(plan.book_id, int(options.get("depth", 2)))
+    depth = int(options.get("depth", 2))
+    book_lang, others = env.book_languages(plan.book_id, depth)
+    seen, letters = env.detected(plan.book_id, depth)
+    other = other_language(book_lang, seen, letters)
+    if other is not None:  # the book's language is the wrong one: offer the text's, not another reader
+        out.append(Problem(SET_LANGUAGE, f"This looks like {env.language_name(other)}, not "
+                                         f"{env.language_name(book_lang)}.", False, SET_LANGUAGE, other))
+    elif not env.speaks(plan.engine, book_lang):
         sure = seen == book_lang and letters >= LANGUAGE_SURE_LETTERS
         problem("language_unsupported", f"This reader can't read {env.language_name(book_lang)}. Pick another reader.",
                 "pick_engine", blocking=sure)
@@ -229,6 +236,27 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
         if why:
             problem("memory", _without_env(why) if owner else MEMORY_BUSY)
     return out, est
+
+
+def other_language(book_lang: str, seen: str | None, letters: int) -> str | None:
+    """The language the text is sure to be in when it isn't the book's: the largest share by letters, over at least
+    LANGUAGE_SURE_LETTERS letters, a language the studio knows. None: no other language to offer."""
+    from folivox import lang as languages
+
+    if not seen or seen == book_lang or letters < LANGUAGE_SURE_LETTERS:
+        return None
+    try:
+        return languages.get(seen).code
+    except ValueError:
+        return None
+
+
+def text_language(use: dict) -> tuple[str | None, int]:
+    """From a book's language use (StudioCore.language_use): the language its text reads as (the largest share by
+    letters) and how many letters were read."""
+    shares = use["shares"]
+    letters = sum(n for used in use["used"].values() for n in used.values())
+    return max(shares, key=shares.get, default=None), letters
 
 
 class LicenceRefused(Exception):
@@ -400,8 +428,7 @@ def studio_env(state) -> Env:
     def detected(book_id: str, depth: int) -> tuple[str | None, int]:
         """The language the text reads as (the largest share by letters, as the studio detects it), and the letters
         that were read."""
-        shares = state.core.language_use(book_id, depth)["shares"]
-        return max(shares, key=shares.get, default=None), sum(letters_of(book_id, depth).values())
+        return text_language(state.core.language_use(book_id, depth))
 
     def estimate(book_id: str, engine: str, chapters: list[int], kind: str, options: dict) -> Estimate:
         if not chapters:

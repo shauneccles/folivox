@@ -276,3 +276,31 @@ def test_the_split_waits_for_a_running_markup_task(tmp_path):
     assert r.status_code == 409
     assert r.json() == {"error": "This book's cast and tags are being made. Try again when they're done."}
     assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "de"}).status_code == 200
+
+
+GERMAN = ("Fuchs.txt", ("Der Fuchs lebte am Fluss und sah jeden Morgen den Booten zu, die langsam vorbeizogen. "
+                        "Im Winter war das Wasser kalt, und die Kinder liefen über das Eis zur Schule. ").encode() * 12)
+
+
+def test_chapters_name_the_language_the_text_reads_as(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    r = ann.post("/api/v2/books", files={"file": GERMAN})
+    assert r.status_code == 200, r.text
+    bid = r.json()["book_id"]
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "en"}).json()["detected"] == "de"
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "de"}).json()["detected"] is None
+
+
+def test_language_use_keeps_several_books(tmp_path, monkeypatch):
+    from folivox.lang import detect
+
+    app, owner = make(tmp_path)
+    a = upload(owner, OWNER)["book_id"]
+    b = owner.post("/api/v2/books", files={"file": PARTS}, headers=OWNER).json()["book_id"]
+    calls = []
+    real = detect.shares
+    monkeypatch.setattr(detect, "shares", lambda text: calls.append(1) or real(text))
+    for bid in (a, b, a, b):
+        app.state.ui.core.language_use(bid, 2)
+    assert len(calls) == 2
