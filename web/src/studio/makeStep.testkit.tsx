@@ -79,7 +79,7 @@ export const S2: EngineCaps = { ...FISH, attribution: "Built with Fish Audio", g
 
 // ---- the whole Studio: the three steps together ----------------------------------------------------------------
 export const BOOK: Book = {
-  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 1000, name: "moby.epub", used: 0, warnings: [], depth: 2,
+  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 1000, name: "moby.epub", used: 0, warnings: [], depth: 2, voices: "one",
   person: { id: "g1", name: "Gina" },
 };
 export const voice = (id: string, name: string): Voice => ({

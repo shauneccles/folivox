@@ -6,7 +6,7 @@ import { copy } from "../copy";
 import { BookStep } from "./BookStep";
 
 const BOOK: Book = {
-  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 1000, name: "moby.epub", used: 0, warnings: [], depth: 2,
+  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 1000, name: "moby.epub", used: 0, warnings: [], depth: 2, voices: "one",
   person: { id: "g1", name: "Gina" },
 };
 

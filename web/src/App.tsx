@@ -154,7 +154,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
         pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded} compareVoice={compareVoice}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
-        bookStamp={book ? `${book.lang}:${book.depth}` : ""} chapterNote={chapterNote ?? undefined}
+        bookStamp={book ? `${book.lang}:${book.depth}:${book.voices}` : ""} bookVoices={book?.voices} chapterNote={chapterNote ?? undefined}
         noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} onTermsAccepted={onJobEnded} card={card("make")}
         toCompare={guest ? pick?.readers.length ?? 0 : undefined} picking={guest && picking} />
     </div>

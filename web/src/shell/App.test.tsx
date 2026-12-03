@@ -30,7 +30,7 @@ const COSY: EngineCaps = {
 };
 const READER: Me = { ...GUEST, engines: [COSY], default_voice: "bella" };
 const BOOK: Book = {
-  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 900, name: "moby.epub", used: 0, warnings: [], depth: 2,
+  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 900, name: "moby.epub", used: 0, warnings: [], depth: 2, voices: "one",
   person: { id: "g1", name: "Gina" },
 };
 const voice = (id: string, name: string): Voice => ({

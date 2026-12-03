@@ -127,6 +127,14 @@ describe("MakeStep, once the render is done", () => {
     expect(screen.getAllByRole("button").length).toBe(before);
   });
 
+  it("switching the book to its cast brings back Make the audiobook", async () => {
+    const view = make(fake({ jobs: async () => [rendered({ plan: { ...plan, voices: "one" } })] }));
+    await screen.findByText(copy.make.done);
+    view.again({ bookVoices: "cast" });
+    expect(await screen.findByRole("button", { name: copy.make.render })).toBeTruthy();
+    expect(screen.queryByText(copy.make.done)).toBeNull();
+  });
+
   it("changing the voice, reader or chapters brings back Make the audiobook", async () => {
     const view = make(fake({ jobs: async () => [rendered()] }));
     await screen.findByText(copy.make.done);
@@ -241,6 +249,14 @@ describe("MakeStep, making and its status", () => {
     expect(samePlan({ ...plan, voice: "adam", options: { a: 2, b: 1 } }, now)).toBe(false);
     expect(samePlan(null, now)).toBe(false);
     expect(samePlan(undefined, now)).toBe(false);
+  });
+
+  it("samePlan tells one voice from the cast, a plan without voices being one voice", () => {
+    const now = { chapters: [1, 2], engine: "cosyvoice3", voice: "bella", options: {} };
+    expect(samePlan({ ...plan, voices: "one" }, { ...now, voices: "cast" })).toBe(false);
+    expect(samePlan({ ...plan, voices: "cast" }, now)).toBe(false);
+    expect(samePlan({ ...plan, voices: "cast" }, { ...now, voices: "cast" })).toBe(true);
+    expect(samePlan(plan, { ...now, voices: "one" })).toBe(true);
   });
 
   it("while a book is being made, the page says it can be closed", async () => {

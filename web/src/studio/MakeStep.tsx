@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Blocked, useApi, words } from "../api/client";
-import type { Entry, Estimate, Me, PlanBody, Problem } from "../api/types";
+import type { BookVoices, Entry, Estimate, Me, PlanBody, Problem } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
@@ -35,6 +35,8 @@ interface Props {
   onFix: (fix: Fix, problem: Problem) => void;
   /** What the server reads beside the plan ("en:2", the book's language and split): a change checks again. */
   bookStamp?: string;
+  /** The book's saved choice: read by one voice, or by its cast (several voices). */
+  bookVoices?: BookVoices;
   /** Said beside the length when a new split made the chosen chapters hold more than was chosen (review N1). */
   chapterNote?: string;
   /** The reader has no voice it can use: picking a voice cannot help, changing the reader can. */
@@ -63,13 +65,14 @@ function summary(chapters: number, estimate: Estimate, paid: boolean, voiceName:
     .join(" · ");
 }
 
-/** Whether a render asked as `asked` is the plan now on the page: same reader and voice, the same chapters and options. */
-export function samePlan(asked: Entry["plan"], now: { chapters: number[]; engine: string; voice: string; options: Record<string, unknown> }): boolean {
+/** Whether a render asked as `asked` is the plan now on the page: same reader and voice, the same chapters and options,
+ *  and read by one voice or by the book's cast alike (either side without `voices` is one voice). */
+export function samePlan(asked: Entry["plan"], now: { chapters: number[]; engine: string; voice: string; options: Record<string, unknown>; voices?: BookVoices }): boolean {
   if (!asked) return false;
   const sorted = (c: number[]) => JSON.stringify([...c].sort((a, b) => a - b));
   const opts = (o: Record<string, unknown>) => JSON.stringify(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   return asked.engine === now.engine && asked.voice === now.voice && sorted(asked.chapters) === sorted(now.chapters)
-    && opts(asked.options ?? {}) === opts(now.options);
+    && opts(asked.options ?? {}) === opts(now.options) && (asked.voices ?? "one") === (now.voices ?? "one");
 }
 
 /** The checks' own words that a new check may change: one that couldn't run, a studio too busy for now. */
@@ -82,7 +85,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
@@ -218,12 +221,12 @@ export function MakeStep({
     (best, e) => (best === null || e.created >= best.created ? e : best), null);
   const asked = latest?.plan;
   // the options count too: after a speed change, Make makes a new audiobook, so it is no "Done" (review M12)
-  const made = latest?.state === "done" && samePlan(asked, { chapters, engine, voice, options });
+  const made = latest?.state === "done" && samePlan(asked, { chapters, engine, voice, options, voices: bookVoices });
 
   /** Make while this same plan is already waiting or running goes to its row instead of queuing it again. */
   function make() {
     const same = entries.find((e) => e.kind === "render" && LIVE.has(e.state) && e.book_id === bookId
-      && samePlan(e.plan, { chapters, engine, voice, options }));
+      && samePlan(e.plan, { chapters, engine, voice, options, voices: bookVoices }));
     if (same) focusOn(same.id);
     else start("render");
   }

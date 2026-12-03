@@ -77,10 +77,15 @@ export interface Book {
   person: PersonRef;
   /** The book's saved split: 1 fewer, longer chapters; 2 usual; 3 or more, more and shorter. */
   depth: number;
+  /** Read by one voice, or by the book's cast (several voices). */
+  voices: BookVoices;
   /** Only in answers that read the book (one book, an upload, a paste), not in the list. */
   cover?: CoverKind;
   has_cover?: boolean;
 }
+
+/** One voice reads the book, or its cast does (the markup's speakers, each in their own voice). */
+export type BookVoices = "one" | "cast";
 
 /** The details written into the audiobook; "" keeps the book's own (narrator: the voice's name). */
 export interface BookMeta {
@@ -314,7 +319,7 @@ export interface Entry {
   /** A finished render whose audio file is no longer on the server. */
   missing?: boolean;
   /** A render's or preview's plan as it was asked, to check before trying it again; null for another kind. */
-  plan?: { chapters: number[]; engine: string; voice: string; options: Record<string, unknown> } | null;
+  plan?: { chapters: number[]; engine: string; voice: string; options: Record<string, unknown>; voices?: BookVoices } | null;
   /** A render's places to listen to (so far, while it runs). */
   listen?: number;
   /** Waiting, and its reader was made ready ahead: "Starting soon" (Wave 2). */
