@@ -28,7 +28,7 @@ LINES = [("Anna", "\"Come here at once, all of you, before the rain starts,\" sa
 TALE = "Chapter 1\n\n" + "\n\n".join(text for _, text in LINES) + "\n"
 
 
-def cast_tale(s, c, headers=None, anna=EN_VOICE, bob=""):
+def cast_tale(s, c, headers=None, anna=EN_VOICE, bob="", doubt=True):
     """A book whose markup gives Anna three lines and Bob one, with a character list as a run leaves it."""
     bid = s.book(c, headers, TALE)
     book = s.ui.book(bid)["book"]
@@ -38,6 +38,8 @@ def cast_tale(s, c, headers=None, anna=EN_VOICE, bob=""):
         m.speaker(sid).voice = voice
     for b, (who, text) in enumerate(LINES):  # each quote, up to "said"
         m.assign(0, b, 0, text.index(" said"), 1 if who == "Anna" else 2)
+    if doubt:  # a place to check: the text names Anna, the speech is marked as Bob's
+        m.chapter(0).review = [{"b": 3, "code": "attribution", "named": "Anna", "marked": "Bob"}]
     mk.stamp(m, book.chapters(2))
     data = s.ui.data_dir
     (data / "markup").mkdir(parents=True, exist_ok=True)
@@ -62,7 +64,8 @@ def owners_voice(s, tmp_path, monkeypatch, name="Narrator"):
 
 
 CAST_ROUTES = [("GET", "/cast", None), ("PATCH", "/cast/1", {"voice": EN_VOICE}),
-               ("PATCH", "/cast/everyone-else", {"voice": EN_VOICE})]
+               ("PATCH", "/cast/everyone-else", {"voice": EN_VOICE}), ("GET", "/cast/doubts", None),
+               ("POST", "/cast/doubts", {"chapter": 0, "b": 3, "action": "fine"})]
 
 
 @pytest.mark.parametrize(("method", "suffix", "body"), CAST_ROUTES)
@@ -92,7 +95,7 @@ def test_the_cast_lists_each_character_with_lines_and_voice(studio):  # noqa: F8
     rows = [(c["id"], c["name"], c["lines"], c["minor"], c["voice"], c["gender"]) for c in got["characters"]]
     assert rows == [(1, "Anna", 3, False, EN_VOICE, "f"), (2, "Bob", 1, True, "", "m")]
     assert got["characters"][0]["voice_name"] == catalog.find(EN_VOICE).name
-    assert (got["stale"], got["doubts"], got["first_run"]) == (0, 0, False)
+    assert (got["stale"], got["doubts"], got["first_run"]) == (0, 1, False)
     assert got["run"]["state"] == "idle"
 
 
@@ -401,3 +404,50 @@ def test_route_matrix_cast_run(rstudio, method, suffix, body):
     assert rstudio.holder["llm"].calls == []
 
 
+
+
+# ---- places to check (Task 10) ---------------------------------------------------------------------------------------
+
+def test_the_places_to_check_say_why_and_who_reads_each_part(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = cast_tale(studio, ann)
+    [place] = ann.get(f"/api/v2/books/{bid}/cast/doubts").json()["places"]
+    assert (place["chapter"], place["b"], place["code"]) == (0, 3, "attribution")
+    assert place["why"] == "The text names Anna, but this is marked as Bob's."
+    quote = LINES[3][1][:LINES[3][1].index(" said")]
+    assert place["parts"] == [{"text": quote, "speaker": 2, "name": "Bob"},
+                              {"text": " said Bob.", "speaker": 0, "name": ""}]
+
+
+def test_sounds_right_drops_the_place(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = cast_tale(studio, ann)
+    r = ann.post(f"/api/v2/books/{bid}/cast/doubts", json={"chapter": 0, "b": 3, "action": "fine"})
+    assert r.status_code == 200, r.text
+    assert ann.get(f"/api/v2/books/{bid}/cast/doubts").json()["places"] == []
+    m = mk.Markup.load(studio.ui.data_dir / "markup" / f"{bid}.json")
+    assert [s.speaker for s in m.chapters[0].spans if s.block == 3] == [2]  # who reads it is unchanged
+
+
+def test_choosing_who_says_a_part_changes_its_reader_and_drops_the_place(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = cast_tale(studio, ann)
+    r = ann.post(f"/api/v2/books/{bid}/cast/doubts", json={"chapter": 0, "b": 3, "part": 0, "speaker": 1})
+    assert r.status_code == 200, r.text
+    m = mk.Markup.load(studio.ui.data_dir / "markup" / f"{bid}.json")
+    assert [(s.start, s.speaker) for s in m.chapters[0].spans if s.block == 3] == [(0, 1)]
+    assert m.chapters[0].review == []
+    for bad in ({"chapter": 0, "b": 3, "part": 5, "speaker": 1}, {"chapter": 0, "b": 3, "part": 0, "speaker": 9},
+                {"chapter": 0, "b": 3, "action": "maybe"}, {"chapter": 0, "b": "3", "action": "fine"}):
+        assert ann.post(f"/api/v2/books/{bid}/cast/doubts", json=bad).status_code == 400, bad
+    assert ann.post(f"/api/v2/books/{bid}/cast/doubts", json={"chapter": 7, "b": 0, "action": "fine"}
+                    ).status_code == 404
+
+
+def test_the_owner_reads_a_guests_places_but_settles_none(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = cast_tale(studio, ann)
+    assert len(studio.owner.get(f"/api/v2/books/{bid}/cast/doubts", headers=OWNER).json()["places"]) == 1
+    r = studio.owner.post(f"/api/v2/books/{bid}/cast/doubts", json={"chapter": 0, "b": 3, "action": "fine"},
+                          headers=OWNER)
+    assert r.status_code == 403 and r.json()["error"] == v2_cast.ONLY_BOOK_OWNER

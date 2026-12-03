@@ -38,6 +38,21 @@ NO_ALLOWANCE = "Finding who speaks is paid from an allowance, and you have none.
 NO_PRICE = "The price of the book's model isn't known, so it can't be paid for from here."
 NO_MODEL = "The book's model can't be asked right now."
 BUSY = tags_routes.BUSY
+PLACE_BAD = "Name a place to check, and either Sounds right or who says the part"
+CHANGED = "This chapter's text changed since it was marked. Find who speaks in it again first."
+WHY = {  # a place to check, in words: the classic page's (rv.*), with the reader's names
+    "attribution": "The text names {named}, but this is marked as {marked}'s.",
+    "gender": "The text points at {says}, but this is marked as {marked}'s.",
+}
+WHY_UNREAD = "The model gave no usable answer for this paragraph."
+
+
+def why_of(place: dict) -> str:
+    words = WHY.get(place.get("code", ""))
+    if words is None:
+        return WHY_UNREAD
+    says = {"f": "a woman", "m": "a man"}.get(place.get("says", ""), "someone else")
+    return words.format(named=place.get("named", ""), marked=place.get("marked", ""), says=says)
 
 
 def run_file(data_dir: Path, book_id: str) -> Path:
@@ -397,7 +412,84 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             t.cancel.set()
         return JSONResponse({"ok": True})
 
-    routes = [Route("/api/v2/books/{book_id}/cast/run", get_run),
+    def parts_of(markup: mk.Markup, n: int, b: int, text: str) -> list[dict]:
+        """The paragraph in the pieces each speaker reads (consecutive pieces of one speaker joined)."""
+        out: list[dict] = []
+        for seg in markup.segments(n, b, text):
+            if out and out[-1]["speaker"] == seg.speaker:
+                out[-1]["text"] += seg.text
+            else:
+                out.append({"text": seg.text, "speaker": seg.speaker})
+        for p in out:
+            sp = markup.speaker(p["speaker"]) if p["speaker"] else None
+            p["name"] = sp.name if sp else ""
+        return out
+
+    def places_of(bid: str) -> list[dict]:
+        depth = book_settings.load(state.data_dir, bid).depth
+        chapters = state.book(bid)["book"].chapters(depth)
+        mp = markup_routes.book_files(state, bid)[1]
+        try:
+            markup = mk.Markup.load(mp) if mp.is_file() else mk.Markup(depth=depth)
+        except (mk.MarkupError, OSError, ValueError):
+            return []
+        bound, _ = mk.bind(markup, chapters)
+        out = []
+        for n, cm in sorted(bound.chapters.items()):
+            for place in sorted(cm.review, key=lambda r: r.get("b", -1)):
+                b = place.get("b", -1)
+                if not 0 <= b < len(chapters[n].blocks):
+                    continue
+                out.append({"chapter": n, "b": b, "code": place.get("code", ""), "why": why_of(place),
+                            "parts": parts_of(bound, n, b, chapters[n].blocks[b].text)})
+        return out
+
+    async def get_places(request: Request):
+        bid, _ = seen(request)
+        return JSONResponse({"places": await asyncio.to_thread(places_of, bid)})
+
+    async def settle_place(request: Request):
+        bid, _ = own(request)
+        body = await json_object(request)
+        n, b = body.get("chapter"), body.get("b")
+        if any(isinstance(x, bool) or not isinstance(x, int) for x in (n, b)):
+            raise ApiError(PLACE_BAD)
+        fine = "action" in body
+        if fine and body["action"] != "fine":
+            raise ApiError(PLACE_BAD)
+        part, sid = body.get("part"), body.get("speaker")
+        if not fine and any(isinstance(x, bool) or not isinstance(x, int) for x in (part, sid)):
+            raise ApiError(PLACE_BAD)
+        if running(bid):
+            raise ApiError(MARKUP_RUNNING, 409)
+        depth = book_settings.load(state.data_dir, bid).depth
+        chapters = state.book(bid)["book"].chapters(depth)
+        if not 0 <= n < len(chapters) or not 0 <= b < len(chapters[n].blocks):
+            raise ApiError("Not found", 404)
+        text = chapters[n].blocks[b].text
+
+        def change(m: mk.Markup) -> None:
+            cm = m.chapters.get(n)
+            if cm is not None and cm.sig and cm.sig != mk.chapter_sig(chapters[n]):
+                raise ApiError(CHANGED, 409)
+            if not fine:
+                if sid != 0 and m.speaker(sid) is None:
+                    raise ApiError(PLACE_BAD)
+                parts = parts_of(m, n, b, text)
+                if not 0 <= part < len(parts):
+                    raise ApiError(PLACE_BAD)
+                start = sum(len(p["text"]) for p in parts[:part])
+                m.assign(n, b, start, start + len(parts[part]["text"]), sid)
+            cm = m.chapter(n)
+            cm.review = [r for r in cm.review if r.get("b") != b]
+            mk.stamp(m, chapters)
+
+        await asyncio.to_thread(tags_routes.change_markup, state, bid, change)
+        return JSONResponse({"places": await asyncio.to_thread(places_of, bid)})
+
+    routes = [Route("/api/v2/books/{book_id}/cast/doubts", get_places),
+              Route("/api/v2/books/{book_id}/cast/doubts", settle_place, methods=["POST"]),
+              Route("/api/v2/books/{book_id}/cast/run", get_run),
               Route("/api/v2/books/{book_id}/cast/run", start_run, methods=["POST"]),
               Route("/api/v2/books/{book_id}/cast/run/state", run_state),
               Route("/api/v2/books/{book_id}/cast/run/cancel", cancel_run, methods=["POST"]),
