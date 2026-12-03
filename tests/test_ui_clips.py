@@ -662,3 +662,53 @@ def jobs_opts(clips, bid):
     v = catalog.find(EN_VOICE)
     return RenderOptions(output=clips.tmp_path / "x.m4b", voice_wav=v.path, voice_text=v.transcript, lang="en",
                          tts="cosyvoice3", qa=False, max_takes=1)
+
+
+# ---- a reader's sample of the book's line, for Try another reader (reader choice, 2026-12-03)
+def sample(c, bid, engine="cosyvoice3", voice=EN_VOICE, headers=None, **extra):
+    return c.post("/api/v2/clips", json={"book_id": bid, "sample": True, "engine": engine, "voice": voice, **extra},
+                  headers=headers or {})
+
+
+def test_a_sample_clip_reads_the_books_line_with_the_books_words(clips, synth):
+    from test_ui_words import put
+
+    ann, _ = clips.guest()
+    bid = clips.book(ann)
+    assert put(ann, bid, "quiet", "kwy-et", "book").status_code == 200
+    r = sample(ann, bid)
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "done"
+    word, say, text = synth.seen[-1]
+    assert (word, say) == ("", None)
+    assert text.startswith("Once there was a fox in a") and "kwy" in text and "quiet" not in text
+
+
+def test_a_sample_clip_is_cached_per_reader_and_voice(clips, synth):
+    ann, _ = paid_guest(clips)
+    bid = clips.book(ann)
+    assert sample(ann, bid).json()["cached"] is False
+    assert sample(ann, bid).json()["cached"] is True
+    assert len(synth.seen) == 1
+    other_voice = next(v.id for v in catalog.bundled() if v.lang == "en" and v.id != EN_VOICE)
+    assert sample(ann, bid, voice=other_voice).json()["cached"] is False
+    online = sample(ann, bid, engine="openai", voice="alloy")
+    assert online.status_code == 200, online.text
+    assert online.json()["cached"] is False and synth.engines == ["cosyvoice3", "cosyvoice3", "openai"]
+
+
+def test_a_sample_clip_passes_the_licence_gate(clips, synth, monkeypatch):
+    real = preflight.studio_env
+    monkeypatch.setattr(preflight, "studio_env", lambda state: replace(
+        real(state), installed=lambda e: True, weights_ready=lambda e: True, licence_accepted=lambda e: True))
+    ann, _ = clips.guest(engines=["cosyvoice3", "fish-drama3"])
+    r = sample(ann, clips.book(ann), engine="fish-drama3")
+    assert r.status_code == 412 and r.json()["error"] == preflight.TERMS_NEEDED
+    assert synth.seen == []
+
+
+def test_a_sample_clip_names_no_sentence_or_tag(clips):
+    ann, _ = clips.guest()
+    bid = clips.book(ann)
+    assert sample(ann, bid, use="c0.b0.0").status_code == 400
+    assert sample(ann, bid, tone={"chapter": 0, "b": 0, "at": 0, "tag": "whisper", "with": True}).status_code == 400

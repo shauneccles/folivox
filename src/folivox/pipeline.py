@@ -389,9 +389,11 @@ def clip_text(word: str, say: str | None, opts: RenderOptions, engine, book_lang
 def context_clip_text(passage: str, word: str, say: str | None, opts: RenderOptions, engine,
                       book_lang: str) -> ClipText:
     """What the engine is given to say a passage of the book with `word` said as `say` (a lexicon value; None:
-    as written): the render's own text path, so the book's other entries apply too and Fish gets its phoneme tag."""
+    as written): the render's own text path, so the book's other entries apply too and Fish gets its phoneme tag.
+    An empty `word`: the passage as the book reads it (a reader's sample)."""
     copts = chunk_options(opts, engine, book_lang)
-    copts.lexicon = (copts.lexicon or Lexicon()).with_entry(word, say)
+    if word:
+        copts.lexicon = (copts.lexicon or Lexicon()).with_entry(word, say)
     chunks = plan_chapter(Chapter("", [Block(BlockKind.PARAGRAPH, passage)]), copts)
     return ClipText(" ".join(c.text for c in chunks), " ".join(c.source for c in chunks),
                     chunks[0].lang if chunks else "")
