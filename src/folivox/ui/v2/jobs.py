@@ -20,7 +20,7 @@ from folivox import config
 from folivox.audio.assemble import safe_name
 from folivox.outbox import ENV as outbox_env
 from folivox.pipeline import RenderOptions
-from folivox.ui import listen, media, outputs, plain, preflight
+from folivox.ui import book_settings, listen, media, outputs, plain, preflight
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import (
     engine_caps,
@@ -53,6 +53,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         options = body.get("options") or {}
         if not isinstance(options, dict) or not isinstance(body.get("chapters") or [], list):
             raise ApiError("chapters must be a list and options an object")
+        # the book's saved split, whatever the request says: the preflight, the estimate and the render agree
+        options = {**options, "depth": book_settings.load(state.data_dir, book_id).depth}
         person = person_of(request)
         if person.id != OWNER_ID and "preview_chars" in options:  # a guest's preview is the studio's at most
             try:

@@ -1006,3 +1006,31 @@ def test_free_it_now_ends_starting_soon(studio, monkeypatch):
     assert studio.owner.post("/api/v2/warm/free", headers=OWNER).status_code == 200
     assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False
     studio.renders.go.set()
+
+
+def test_a_render_uses_the_books_saved_split_and_language(studio):
+    ann, _ = studio.guest()
+    bid = studio.book(ann)
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1, "lang": "de"}).status_code == 200
+    e = studio.queued(ann, book=bid, options={"depth": 3})
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, e["id"]) == "done")
+    assert (studio.renders.seen[-1].depth, studio.renders.seen[-1].lang) == (1, "de")
+
+
+def test_the_preflight_checks_at_the_saved_split(studio, monkeypatch):
+    seen = []
+    real = preflight.check
+
+    def check(plan, env):
+        seen.append(plan.options.get("depth"))
+        return real(plan, env)
+
+    monkeypatch.setattr(preflight, "check", check)
+    ann, _ = studio.guest()
+    bid = studio.book(ann)
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).status_code == 200
+    body = {"book_id": bid, "chapters": [1], "engine": "cosyvoice3", "voice": EN_VOICE, "kind": "render",
+            "options": {"depth": 3}}
+    assert ann.post("/api/v2/preflight", json=body).status_code == 200
+    assert seen == [1]
