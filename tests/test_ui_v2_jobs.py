@@ -583,7 +583,7 @@ def test_try_again_resubmits_an_ended_entrys_plan(studio):
     assert (again["book_id"], again["label"], again["mp3"]) == (a["book_id"], a["label"], True)
     # the plan a page checks before it asks again: what was asked, without the studio's own render settings
     assert a["plan"] == again["plan"] == {"chapters": [1], "engine": "cosyvoice3", "voice": EN_VOICE,
-                                          "options": {"mp3": True}}
+                                          "options": {"mp3": True}, "voices": "one"}
     assert studio.ui.owners.owner_of("job", again["id"]) == ann_p.id
     studio.renders.go.set()
     until(lambda: studio.state_of(ann, again["id"]) == "done")
@@ -1021,6 +1021,60 @@ def test_a_render_uses_the_books_saved_split_and_language(studio):
 PARTS_TEXT = ("PART ONE\n\nCHAPTER 1\n\nOnce there was a fox who lived by the river and watched the boats.\n\n"
               "CHAPTER 2\n\nThe fox went to the town and saw the market and its people.\n\n"
               "PART TWO\n\nCHAPTER 3\n\nAt the end the fox came home again and slept.\n")
+
+
+def cast_book(studio, c, voice=EN_VOICE, headers=None):
+    """A book whose markup gives speaker 1, Anna, a voice and a line in its first chapter, as a markup run leaves it."""
+    from folivox import markup as mk
+
+    bid = studio.book(c, headers)
+    book = studio.ui.book(bid)["book"]
+    m = mk.Markup(depth=2)
+    m.ensure_speaker(1, "Anna")
+    m.speaker(1).voice = voice
+    m.assign(0, 0, 0, 4, 1)
+    mk.stamp(m, book.chapters(2))
+    f = studio.ui.data_dir / "markup" / f"{bid}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    m.save(f)
+    return bid
+
+
+def test_one_voice_and_several_voices_are_two_jobs(studio):
+    """Review Focus 1: a one-voice and a several-voice Make of one book wait as two jobs, never merged as one."""
+    studio.busy()
+    ann, _ = studio.guest()
+    bid = cast_book(studio, ann)
+    one = studio.queued(ann, book=bid)
+    cast = studio.submit(ann, book=bid, voices="cast")
+    assert cast.status_code == 202, cast.text
+    assert (one["plan"]["voices"], cast.json()["plan"]["voices"]) == ("one", "cast")
+    again = studio.submit(ann, book=bid, voices="cast")  # the same cast Make while it waits: the one in line
+    assert again.status_code == 200 and again.json()["id"] == cast.json()["id"]
+
+
+def test_the_saved_setting_decides_a_make(studio):
+    studio.busy()
+    ann, _ = studio.guest()
+    bid = cast_book(studio, ann)
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"voices": "cast"}).status_code == 200
+    e = studio.queued(ann, book=bid)
+    assert e["plan"]["voices"] == "cast"
+    assert studio.ui.queue.get(e["id"]).payload["options"]["use_markup"] is True
+
+
+def test_try_again_keeps_several_voices(studio):
+    """Review Focus 2: Try again makes the job as it was made, its cast with it, whatever the book says now."""
+    studio.busy()
+    ann, _ = studio.guest()
+    bid = cast_book(studio, ann)
+    a = studio.queued(ann, book=bid, voices="cast")
+    assert ann.post(f"/api/v2/jobs/{a['id']}/cancel").json()["state"] == "cancelled"
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"voices": "one"}).status_code == 200
+    r = ann.post(f"/api/v2/jobs/{a['id']}/again")
+    assert r.status_code == 202, r.text
+    assert r.json()["plan"]["voices"] == "cast"
+    assert studio.ui.queue.get(r.json()["id"]).payload["options"]["use_markup"] is True
 
 
 def test_try_again_reproduces_the_job_as_it_was_made(studio):

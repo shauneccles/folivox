@@ -75,6 +75,7 @@ class Plan:
     kind: Literal["preview", "render"]
     options: dict
     confirm_cost: bool
+    voices: Literal["one", "cast"] = "one"  # one voice reads the book, or its cast (the markup's speakers) does
 
 
 @dataclass(frozen=True)
@@ -115,20 +116,21 @@ def _without_env(message: str) -> str:
     return _ENV_CLAUSE.sub("", message)
 
 
-def _applicable(caps: EngineCaps, options: dict) -> dict:
+def _applicable(caps: EngineCaps, options: dict, voices: str = "one") -> dict:
     keys = set(COMMON_OPTIONS)
     for wanted, group in ((caps.local, LOCAL_OPTIONS), (caps.speed, SPEED_OPTIONS), (caps.device, DEVICE_OPTIONS),
                           (caps.quality_check, QUALITY_OPTIONS), (caps.paid, PAID_OPTIONS)):
         if wanted:
             keys |= group
-    # one voice reads the book: the speakers of the markup (several voices) are not used, its languages are
-    return {**{k: v for k, v in options.items() if k in keys}, "use_markup": False}
+    # the plan's voices decide, never the posted options: one voice reads the book with the markup's languages and
+    # tags only (build_options' language_markup); the cast reads it with the markup's speakers too
+    return {**{k: v for k, v in options.items() if k in keys}, "use_markup": voices == "cast"}
 
 
-def applicable_options(engine: str, options: dict) -> dict:
+def applicable_options(engine: str, options: dict, voices: str = "one") -> dict:
     """The options the engine uses, to build RenderOptions from; the rest are dropped instead of warned about after
     the click."""
-    return _applicable(engine_caps(engine), options)
+    return _applicable(engine_caps(engine), options, voices)
 
 
 def spending_cap(options: dict) -> float | None:
@@ -207,7 +209,7 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     elif not owner and env.saved_voice(plan.engine, plan.voice):
         problem("voice_unusable", OWNERS_CLOUD_VOICE, "pick_voice")
 
-    options = _applicable(caps, plan.options)
+    options = _applicable(caps, plan.options, plan.voices)
     est = env.estimate(plan.book_id, plan.engine, plan.chapters, plan.kind, options)
     if caps.paid:
         out.extend(spend_problems(plan.person, est.usd, plan.confirm_cost, env.left(plan.person)))

@@ -65,9 +65,13 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             chapters = [int(n) for n in body.get("chapters") or []]
         except (TypeError, ValueError):
             raise ApiError("chapters must be chapter numbers") from None
+        # one voice or the cast: as asked (Try again checks the job as it was made), else as saved for the book
+        voices = body.get("voices")
+        if voices not in book_settings.VOICES:
+            voices = book_settings.load(state.data_dir, book_id).voices
         return preflight.Plan(person=person, book_id=book_id, chapters=chapters,
                               engine=str(body.get("engine") or ""), voice=str(body.get("voice") or ""), kind=kind,
-                              options=options, confirm_cost=body.get("confirm_cost") is True)
+                              options=options, confirm_cost=body.get("confirm_cost") is True, voices=voices)
 
     async def checked(plan: preflight.Plan) -> tuple[list[preflight.Problem], preflight.Estimate]:
         def run():
@@ -92,14 +96,14 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         problems, estimate = await checked(plan)
         if any(p.blocking for p in problems):
             return unprocessable(problems)
-        options = preflight.applicable_options(plan.engine, plan.options)
+        options = preflight.applicable_options(plan.engine, plan.options, plan.voices)
         options["tts"] = plan.engine
         if not engine_caps(plan.engine).local:
             options["tts_voice"] = plan.voice  # an online engine's voice is the provider's, not a catalog voice
         info = state.core.library_read().get(plan.book_id)
         label = str(info.get("title") or "") if isinstance(info, dict) else ""
         asked = {"chapters": plan.chapters, "engine": plan.engine, "voice": plan.voice,
-                 "options": {k: v for k, v in options.items() if k not in ADDED_OPTIONS}}
+                 "options": {k: v for k, v in options.items() if k not in ADDED_OPTIONS}, "voices": plan.voices}
         with submitting:  # the check and the queuing as one step: two tabs' Make can't both pass the check
             same = live_twin(plan.person.id, plan.kind, plan.book_id, asked)
             if same is not None:  # Make again while it waits or runs: the one in line, not a second (review M17)
@@ -122,7 +126,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         reader, voice, chapters and options (the page's samePlan, on the server)."""
         def same(p: dict | None) -> bool:
             return p is not None and sorted(p["chapters"]) == sorted(asked["chapters"]) \
-                and (p["engine"], p["voice"], p["options"]) == (asked["engine"], asked["voice"], asked["options"])
+                and (p["engine"], p["voice"], p["options"], p["voices"]) \
+                == (asked["engine"], asked["voice"], asked["options"], asked["voices"])
 
         return next((e for e in state.queue.entries(pid) if e.kind == kind and e.book_id == book_id
                      and e.state in ("waiting", "running") and not e.payload.get("remake_of") and same(plan_asked(e))),
@@ -309,6 +314,10 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
 
     state.queue.ended.append(forget_revoked)
 
+    def voices_of(payload: dict) -> str:
+        """A queued job's voices, from its stored options: the cast when it read the markup's speakers."""
+        return "cast" if (payload.get("options") or {}).get("use_markup") else "one"
+
     def plan_asked(entry: Entry) -> dict | None:
         """A render's or preview's plan as it was asked (a page checks it before it tries again), without the render
         settings the studio added to it; None for another kind."""
@@ -316,7 +325,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         if entry.kind not in ("render", "preview") or "engine" not in p:
             return None
         options = {k: v for k, v in (p.get("options") or {}).items() if k not in ADDED_OPTIONS}
-        return {"chapters": p["chapters"], "engine": p["engine"], "voice": p["voice"], "options": options}
+        return {"chapters": p["chapters"], "engine": p["engine"], "voice": p["voice"], "options": options,
+                "voices": voices_of(p)}
 
     def job_item(entry: Entry, for_guest: bool) -> dict:
         """A queue entry with its job; for a guest, with no paths and its errors in plain words."""
@@ -430,7 +440,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         # the job as it was made, its own split and chapters with it: only a new Make takes the book's saved split
         plan = preflight.Plan(person=person_of(request), book_id=entry.book_id, chapters=list(p["chapters"]),
                               engine=p["engine"], voice=p["voice"], kind=entry.kind, options=dict(p["options"]),
-                              confirm_cost=isinstance(body, dict) and body.get("confirm_cost") is True)
+                              confirm_cost=isinstance(body, dict) and body.get("confirm_cost") is True,
+                              voices=voices_of(p))
         require(request, "book", plan.book_id)
         return await submit(request, plan)
 

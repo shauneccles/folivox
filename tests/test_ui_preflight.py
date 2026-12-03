@@ -368,6 +368,12 @@ def test_appendix_2_fish_bundled_speaker_not_offered(owners):
         assert applicable_options(engine, {})["use_markup"] is False
 
 
+def test_several_voices_keep_the_markup():
+    """A cast Make reads the markup's speakers: use_markup follows the plan's voices, never the posted options."""
+    assert applicable_options("cosyvoice3", {}, "cast")["use_markup"] is True
+    assert applicable_options("cosyvoice3", {"use_markup": True}, "one")["use_markup"] is False
+
+
 def test_appendix_3_public(owners):
     for engine in ("fish-s2", "fish-drama3"):
         assert problems(plan(engine=engine, voice="famous"), fake_env(owners)) == [
