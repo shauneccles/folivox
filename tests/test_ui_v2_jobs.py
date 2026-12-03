@@ -1150,6 +1150,23 @@ def test_a_speaker_voice_the_guest_cant_use_is_never_read(studio, monkeypatch, t
     assert read_cast(studio) == {"Anna": v.id}
 
 
+def test_the_cast_copy_goes_with_its_entry_and_its_book(studio):
+    """Re-check n2: the copy of the cast a render read is deleted when its entry is forgotten, and when its book is
+    removed: a guest's character names never outlive either."""
+    ann, _ = studio.guest()
+    bid = cast_book(studio, ann)
+    first = made_now(studio, ann, book=bid, voices="cast")
+    copy = studio.renders.seen[-1].markup
+    assert copy.is_file() and copy.parent.name == "markup-cast"
+    assert ann.delete(f"/api/v2/jobs/{first['id']}").status_code == 200
+    assert not copy.exists()
+    made_now(studio, ann, book=bid, voices="cast", voice=OTHER_VOICE)
+    copy = studio.renders.seen[-1].markup
+    assert copy.is_file()
+    assert ann.delete(f"/api/v2/books/{bid}").status_code == 200
+    assert not copy.exists()
+
+
 def test_everyone_else_reads_who_has_no_voice_it_can_use(studio):
     """Owner decision 7: the characters without a voice of their own, and those whose voice can't be read, are read by
     Everyone else's voice; a book with none set reads them in the narrator's."""

@@ -445,6 +445,11 @@ def licence_gate(person: Person | None, engine: str, env: Env | None = None) -> 
     return None
 
 
+def cast_copy(data_dir: Path, book_id: str, entry_id: str) -> Path:
+    """Where a cast render's copy of the cast is kept: deleted with its entry and with its book."""
+    return Path(data_dir) / "markup-cast" / f"{Path(book_id).name}.{Path(entry_id).name}.json"
+
+
 def cast_markup(state, person: Person, book_id: str, payload: dict, out: Path) -> Path | None:
     """The markup a cast render reads, written to ``out``: the book's, with every character this render can't read in
     their own voice (none set, or one this reader or this person can't use now) given Everyone else's voice, or the

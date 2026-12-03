@@ -177,7 +177,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         opts = state.core.build_options(body, book_entry, entry.kind)
         if preflight.voices_of(p) == "cast" and opts.markup is not None:  # the cast as this render can read it now
             opts.markup = preflight.cast_markup(state, person, entry.book_id, p,
-                                                state.data_dir / "markup-cast" / f"{entry.id}.json")
+                                                preflight.cast_copy(state.data_dir, entry.book_id, entry.id))
         opts.outbox = delivered
         if person.role != "owner":
             if delivered:
@@ -305,10 +305,12 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
     state.queue.ended.append(keep_work)
 
     def forget(entry: Entry) -> bool:
-        """An ended entry leaves the queue (and queue.json); its files stay. False when it is still live."""
+        """An ended entry leaves the queue (and queue.json); its files stay, but for the copy of the cast it read (a
+        guest's character names, re-check n2). False when it is still live."""
         if not state.queue.remove(entry.id):
             return False
         state.owners.drop("job", entry.id)
+        preflight.cast_copy(state.data_dir, entry.book_id, entry.id).unlink(missing_ok=True)  # the cast it read
         missing_cache.pop(entry.id, None)
         return True
 

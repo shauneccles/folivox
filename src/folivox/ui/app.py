@@ -572,7 +572,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         for sub, pattern in (("markup", f"{bid}.json"), ("characters", f"{bid}.json"), ("meta", f"{bid}.json"),
                              ("pronounce", f"{bid}.txt"), ("pronounce", f"{bid}.words.json"),
                              ("llm-cache", f"{bid}.sqlite*"), ("covers", f"{bid}.*"),
-                             ("book-settings", f"{bid}.json")):
+                             ("book-settings", f"{bid}.json"), ("markup-cast", f"{bid}.*.json")):
             d = state.data_dir / sub
             for f in (d.glob(pattern) if d.is_dir() else []):
                 f.unlink(missing_ok=True)
