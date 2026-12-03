@@ -26,6 +26,11 @@ FW_MODEL = "large-v3-turbo"
 # int8_float16 holds about 1 GB less of the card (folivox.qa.phonemes.WHISPER_PEAK_MIB), which Drama 3 uses.
 WHISPER_COMPUTE_ENV = "FOLIVOX_WHISPER_COMPUTE"
 WHISPER_CUDA_COMPUTE = ("int8_float16", "float16")
+# Threads of a CPU Whisper that checks each take while the engine synthesises the next one on the same CPU (a Drama 3
+# render whose card has no room for Whisper, folivox.tts.native_setup.drama3_whisper_on_card). The engine's own expert
+# layers are memory bound and use FOLIVOX_NATIVE_THREADS; FOLIVOX_WHISPER_CPU_THREADS overrides the count.
+WHISPER_CPU_THREADS_ENV = "FOLIVOX_WHISPER_CPU_THREADS"
+WHISPER_CPU_THREADS = 4
 
 
 class ASRUnavailable(RuntimeError):
@@ -48,6 +53,17 @@ def whisper_cuda_compute() -> str:
     if raw not in WHISPER_CUDA_COMPUTE:
         raise ValueError(f"{WHISPER_COMPUTE_ENV} must be one of {', '.join(WHISPER_CUDA_COMPUTE)} (got {raw!r})")
     return raw
+
+
+def whisper_cpu_threads() -> int:
+    """Threads for a CPU Whisper beside a synthesis that uses the CPU too: ``FOLIVOX_WHISPER_CPU_THREADS``, unset
+    :data:`WHISPER_CPU_THREADS`."""
+    raw = os.environ.get(WHISPER_CPU_THREADS_ENV, "").strip()
+    if not raw:
+        return WHISPER_CPU_THREADS
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"{WHISPER_CPU_THREADS_ENV} must be a whole number of threads, 1 or more (got {raw!r})")
+    return int(raw)
 
 
 def installed() -> bool:
@@ -158,7 +174,8 @@ class FasterWhisper(ASR):
     name = "faster-whisper"
 
     def __init__(self, language: str = "ru", model: str | None = None, device: str | None = None,
-                 compute_type: str | None = None):
+                 compute_type: str | None = None, cpu_threads: int | None = None):
+        """``cpu_threads``: threads on the CPU (None: CTranslate2's own default); not used on a card."""
         super().__init__(language)
         from folivox import gpu
 
@@ -185,8 +202,10 @@ class FasterWhisper(ASR):
 
         def load(dev: str):
             with watch_repo("Speech recognition model", _fw_repo(self.model)):
+                cpu = {"cpu_threads": cpu_threads} if dev == "cpu" and cpu_threads else {}
                 return with_retries(lambda: WhisperModel(self.model, device=dev,
-                                                         compute_type=self.compute_type if dev == "cuda" else "int8"),
+                                                         compute_type=self.compute_type if dev == "cuda" else "int8",
+                                                         **cpu),
                                     f"the speech-recognition model {self.model}")
         try:
             if device == "cuda":
@@ -311,10 +330,13 @@ def _warn_rosetta() -> None:
             "Speech recognition falls back to faster-whisper on the CPU.")
 
 
-def auto(language: str = "ru", device: str | None = None, **kwargs) -> ASR:
-    """mlx-whisper on Apple Silicon, faster-whisper elsewhere (``device="cpu"`` keeps it off the GPU)."""
+def auto(language: str = "ru", device: str | None = None, cpu_threads: int | None = None, **kwargs) -> ASR:
+    """mlx-whisper on Apple Silicon, faster-whisper elsewhere (``device="cpu"`` keeps it off the GPU, with
+    ``cpu_threads`` threads when given)."""
     if sys.platform == "darwin" and platform.machine() == "arm64" and not os.environ.get("FOLIVOX_NO_MLX"):
         return MLXWhisper(language, **kwargs)
+    if cpu_threads:
+        kwargs["cpu_threads"] = cpu_threads
     _warn_rosetta()
     return FasterWhisper(language, device=device, **kwargs)
 

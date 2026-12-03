@@ -1239,6 +1239,42 @@ def _gpu_left(engine) -> bool:
         return True
 
 
+def qa_asr_options(opts: RenderOptions) -> dict:
+    """Where the render's QA recogniser loads: on the CPU when the render runs there; on the CPU with
+    folivox.qa.asr.whisper_cpu_threads threads for a Drama 3 render on an NVIDIA card that cannot hold Drama 3 whole
+    beside Whisper (folivox.tts.native_setup.drama3_whisper_on_card), so that card memory goes to Drama 3's expert
+    layers; else its own choice (the card when it is large enough, folivox.gpu.whisper_device).
+
+    2026-12-04, RTX 3080 Ti 12 GB: Whisper int8_float16 held 1.2-1.45 GB beside Drama 3, about four expert layers; on
+    the CPU it checks a take while the next one is synthesised (folivox-notes docs/perf/2026-12-04-drama3-vram)."""
+    if opts.asr not in ("auto", "faster-whisper"):
+        return {}
+    if opts.device == "cpu":
+        return {"device": "cpu"} if opts.asr == "auto" else {}
+    if opts.tts != "fish-drama3":
+        return {}
+    import sys
+
+    from folivox import config
+    from folivox.qa import asr
+    from folivox.tts import builds, native_setup
+    from folivox.tts import runtime as tts_runtime
+
+    if sys.platform == "darwin" and opts.asr == "auto":
+        return {}  # mlx-whisper on Apple Silicon; Metal shares memory with the CPU
+    try:
+        b = builds.build_for(opts.tts, opts.tts_build, runtime=tts_runtime.resolve(opts.tts, opts.runtime or None))
+    except builds.CatalogError:
+        return {}
+    if b.backend != "native":
+        return {}
+    gpu_gb = native_setup.nvidia_memory_gb()
+    if gpu_gb is None or native_setup.drama3_whisper_on_card(
+            b.size_bytes / 2**30, gpu_gb, config.native_options().get("drama3_cpu_expert_layers")):
+        return {}
+    return {"device": "cpu", "cpu_threads": asr.whisper_cpu_threads()}
+
+
 def release_gpu(engine, asr, events: Events) -> None:
     """Synthesis is over: give the GPU back before the CPU work (chapter finishing, the m4b), so the studio can start
     the next job meanwhile. A local engine is closed (a server borrowed from the studio goes back to it; one this
@@ -1350,9 +1386,7 @@ def _render(book: Book, opts: RenderOptions, events: Events) -> Path:
             events.stage("asr", f"Loading speech recognition for QA ({opts.asr})")
             try:
                 with timing.stage("asr_load"):
-                    asr = ASR_PROVIDERS.create(opts.asr, language=opts.lang,
-                                               **({"device": "cpu"} if opts.device == "cpu" and opts.asr == "auto"
-                                                  else {}))
+                    asr = ASR_PROVIDERS.create(opts.asr, language=opts.lang, **qa_asr_options(opts))
             except Exception as e:  # noqa: BLE001 — QA is optional; do not block the whole render
                 events.warning(f"Speech recognition could not be loaded ({e}); rendering without the quality check")
                 asr = None

@@ -418,22 +418,41 @@ def drama3_cpu_expert_layers(model_gb: float, gpu_gb: float | None, resident_gb:
     return int(max(0, min(40, -(-need // per_layer)))) if need > 0 else 0
 
 
-def drama3_residents_gb(gpu_gb: float | None) -> float:
-    """GiB the render's quality check holds on the card next to Drama 3, at the measured peaks in folivox.qa.phonemes:
-    Whisper (large-v3-turbo, at the compute type it will load with: int8_float16 unless FOLIVOX_WHISPER_COMPUTE says
-    float16) when the card is large enough for the QA to put it there
-    (folivox.gpu.whisper_device), and the phoneme model when its own rule puts it there (phonemes.device_for; next to
-    Drama 3 that is the CPU).
+def drama3_whisper_on_card(model_gb: float, gpu_gb: float | None, configured=None) -> bool:
+    """Whether a Drama 3 render keeps the QA's Whisper on its NVIDIA card: only when the card is large enough for
+    Whisper at all (folivox.gpu.whisper_device's rule) and Drama 3 fits it whole beside Whisper, every expert layer on
+    the card (``configured``: the cpu_expert_layers setting, as in :func:`drama3_options`). Sizes in GiB.
+
+    Otherwise Whisper runs on the CPU (int8, folivox.qa.asr.whisper_cpu_threads), checking each take while the next
+    fragment is synthesised, and the 1.2-1.45 GiB it held goes to Drama 3: about four more expert layers of the Q3
+    build on a 12 GB card (folivox-notes docs/perf/2026-12-04-drama3-vram)."""
+    from folivox import gpu
+
+    if not gpu_gb or gpu_gb * 2**30 / 1e9 < gpu.MIN_WHISPER_VRAM_GB:
+        return False
+    value = os.environ.get("FOLIVOX_DRAMA3_CPU_EXPERT_LAYERS") or configured
+    if value not in (None, "", "auto"):
+        return int(value) == 0
+    from folivox.qa import phonemes
+
+    whisper = phonemes.whisper_peak_mib() / 1024
+    return drama3_cpu_expert_layers(model_gb, gpu_gb - DRAMA3_OTHERS_GB, whisper + DRAMA3_MARGIN_GB) == 0
+
+
+def drama3_residents_gb(gpu_gb: float | None, model_gb: float, configured=None) -> float:
+    """GiB the render's quality check holds on the card next to Drama 3 (a ``model_gb`` GiB build), at the measured
+    peaks in folivox.qa.phonemes: Whisper (large-v3-turbo, at the compute type it will load with: int8_float16 unless
+    FOLIVOX_WHISPER_COMPUTE says float16) when :func:`drama3_whisper_on_card` keeps it there, and the phoneme model
+    when its own rule puts it there (phonemes.device_for; next to Drama 3 that is the CPU).
 
     Without them Drama 3 kept 25 of its Q3 build's expert layers on the CPU on a 12 GB RTX 3080 Ti, the card spilled
     1.3-2.0 GB into the host's shared memory, and a fragment took up to 4 times as long; with 30 to 32 a pass took half
     the time and spilled a third as much (2026-12-01)."""
     if not gpu_gb:
         return 0.0
-    from folivox import gpu
     from folivox.qa import phonemes
 
-    whisper = gpu_gb * 2**30 / 1e9 >= gpu.MIN_WHISPER_VRAM_GB  # whisper_device's rule, in its decimal GB
+    whisper = drama3_whisper_on_card(model_gb, gpu_gb, configured)
     mib = phonemes.whisper_peak_mib() if whisper else 0
     if phonemes.device_for("fish-drama3", gpu_gb * 1024, whisper) == "cuda":
         mib += phonemes.PEAK_MIB
@@ -470,7 +489,7 @@ def drama3_options(model: Path, backend: str, device: int | None, configured=Non
             return ()
         gpu_gb = nvidia_memory_gb(device)
         value = drama3_cpu_expert_layers(size, drama3_budget_gb(gpu_gb, device),
-                                         drama3_residents_gb(gpu_gb) + DRAMA3_MARGIN_GB)
+                                         drama3_residents_gb(gpu_gb, size) + DRAMA3_MARGIN_GB)
         if value is None:
             return ()
     return (("fish_drama3.cpu_expert_layers", int(value)),)
