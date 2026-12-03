@@ -146,6 +146,27 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
                 "why": d.get("why", ""), "before": text[a:d["at"]].lstrip(), "after": text[d["at"]:e].rstrip(),
                 "word": word, "used_here": bool(given) if engine else True, "own_sound": own_sound}
 
+    def typed_items(n: int, ch, engine: str) -> list[dict]:
+        """The directions typed into the chapter's own text ("[whispering]"): read by the same rule as a tag, so the
+        list says which the reader acts on, in what spelling, and which it leaves out (2026-12-04)."""
+        from folivox.text.brackets import directions
+        from folivox.tts import tags
+
+        out = []
+        for b, block in enumerate(ch.blocks):
+            text = block.text
+            for d in directions(text):
+                a, e = ts.sentence_of(text, d.start)
+                rest = text[d.end:e].strip()
+                word = rest.split(maxsplit=1)[0].strip(".,;:!?\"“”‘’()") if rest else ""
+                given = tags.render(engine, d.tag) if engine else ""
+                spelled = given[1:-1] if given.startswith("[") else ""
+                out.append({"chapter": n, "b": b, "at": d.start, "tag": d.tag, "state": "typed", "by": "", "why": "",
+                            "before": text[a:d.start].strip(), "after": rest, "word": word,
+                            "used_here": bool(given) if engine else True,
+                            "given": spelled if spelled and spelled != d.tag else None, "own_sound": None})
+        return out
+
     async def get_tags(request: Request):
         bid = request.path_params["book_id"]
         require(request, "book", bid)
@@ -163,6 +184,7 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
                 [item(n, ch, {"b": m.block, "at": m.at, "tag": m.tag}, "used", engine) for m in cm.marks
                  if m.block < len(ch.blocks) and m.at < len(ch.blocks[m.block].text)]
                 + [item(n, ch, d, "suggested", engine) for d in cm.suggestions])
+            items += typed_items(n, ch, engine)  # the book's own text: never stale
             items.sort(key=lambda x: (x["b"], x["at"]))
             owner = state.owners.owner_of("book", bid)
             known = state.people.get(owner)
