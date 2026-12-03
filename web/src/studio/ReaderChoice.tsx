@@ -67,6 +67,8 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
   const [terms, setTerms] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const retry = useRef(new Set<string>());
+  /** A paid sample being made, seen through even when the panel asks again; what comes next waits for it. */
+  const inflight = useRef<Promise<void> | null>(null);
   const panel = useRef<HTMLElement>(null);
   const caps = (name: string) => me.engines.find((e) => e.name === name);
   const due = (r: ReaderPick["readers"][number]) => r.terms === "due" && !accepted.includes(r.engine) && !caps(r.engine)?.terms?.accepted;
@@ -85,20 +87,39 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
     let timer: number | undefined;
     const here = scope;
     const book = bookId;
-    const set = (name: string, card: Card) => {
-      if (live) setMade((all) => ({ ...all, [here]: { ...all[here], [name]: card } }));
-    };
+    const put = (name: string, card: Card) => setMade((all) => ({ ...all, [here]: { ...all[here], [name]: card } }));
+    const set = (name: string, card: Card) => { if (live) put(name, card); };
     const wait = (ms: number) => new Promise<void>((r) => { timer = window.setTimeout(r, ms); });
+    /** A paid sample is seen through to its end, whatever happens to the panel: it may be billed already, so it is
+     *  never cancelled, and its card always ends made or failed. */
+    async function seeThrough(name: string): Promise<void> {
+      put(name, { state: "making" });
+      const pause = (ms: number) => new Promise<void>((r) => { window.setTimeout(r, ms); });
+      try {
+        const own = (await api.voices(name)).filter((v) => v.usable); // its own voices, in the book's language
+        const said = (own.find((v) => v.lang === lang) ?? own[0])?.id ?? "";
+        let clip: ClipState = await api.clip({ book_id: book, word: "", say: null, engine: name, voice: said, sample: true });
+        while (clip.state === "waiting" || clip.state === "making") {
+          await pause(pollMs);
+          clip = await api.clipState(clip.clip_id);
+        }
+        if (clip.state === "done" && clip.url) put(name, { state: "done", url: clip.url });
+        else put(name, { state: "failed", message: clip.state === "error" && clip.error ? clip.error : copy.readers.failed });
+      } catch (e) {
+        put(name, { state: "failed", message: refusal(e) });
+      }
+    }
     async function make(name: string): Promise<void> {
+      if (caps(name)?.paid) {
+        const run = seeThrough(name);
+        inflight.current = run;
+        await run;
+        if (inflight.current === run) inflight.current = null;
+        return;
+      }
       set(name, { state: "making" });
       try {
-        let said = voice;
-        if (caps(name)?.local === false) { // an online reader reads in one of its own voices, in the book's language
-          const own = (await api.voices(name)).filter((v) => v.usable);
-          said = (own.find((v) => v.lang === lang) ?? own[0])?.id ?? "";
-          if (!live) return;
-        }
-        let clip: ClipState = await api.clip({ book_id: book, word: "", say: null, engine: name, voice: said, sample: true });
+        let clip: ClipState = await api.clip({ book_id: book, word: "", say: null, engine: name, voice, sample: true });
         while (live && (clip.state === "waiting" || clip.state === "making")) {
           current = clip.clip_id;
           await wait(pollMs);
@@ -114,6 +135,7 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
       }
     }
     void (async () => {
+      if (inflight.current) await inflight.current; // a paid sample still being made: the rest wait behind it
       for (const r of readers) {
         if (!live) return;
         const had = madeNow.current[here]?.[r.engine];
