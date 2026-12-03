@@ -41,6 +41,15 @@ class Task:
         return out
 
 
+HEAVY_VOTE = 1000  # a person's own correction of a gender or an age: later windows don't outvote it
+
+
+def correct_character(c, what: str, value: str) -> None:
+    """A person's correction of a character's ``what`` ("gender" or "age"): it stands against the windows later."""
+    setattr(c, what, value)
+    c.vote(what, value, HEAVY_VOTE)
+
+
 PREVIEW_ANALYSE = 6  # windows read for a preview of the characters
 PREVIEW_MARK = 3  # windows marked for a preview
 
@@ -225,6 +234,161 @@ def run_tags(state, book_id: str, chapters: set[int] | None, llm, model: str, bu
     return t
 
 
+def run_cast(state, book_id: str, mode: str, chapters: set[int] | None, llm, model: str, budget, depth: int = 2,
+             batch: bool = False, on_end=None) -> Task:
+    """Start finding who speaks in the book, in the book's markup task: ``mode`` "preview" (a sample, minutes) or
+    "best" (every chapter chosen, 0-based; None: every chapter; the whole book read, the characters looked at again,
+    doubtful places asked about again). Its spend counts on ``budget``; a reply already in the book's cache is free,
+    so a run stopped and started again pays only for what it hasn't asked. The classic ``/llm/start`` and the v2 cast
+    run both start it; ``on_end(task)`` runs once it has ended, whatever the end."""
+    book = state.book(book_id)["book"]
+    every = book.chapters(depth)
+    bp, mp, cp = book_files(state, book_id)
+    for f in (bp, mp, cp):
+        f.parent.mkdir(parents=True, exist_ok=True)
+    with _starting:
+        t = state.markup_tasks.setdefault(book_id, Task())
+        if t.state == "running":
+            raise Busy(book_id)
+        t.llm, t.release, t.budget, t.reason = llm, False, budget, ""
+        t.state, t.task, t.message, t.stats = "running", mode, "", {}
+        t.stage, t.done, t.total = "", 0, 0
+        t.cancel.clear()
+    read_strands = ml.BATCH_READ_STRANDS if batch else 0
+    mark_strands = ml.BATCH_MARK_STRANDS if batch else 0
+
+    def progress(stage: str, done: int, total: int, message: str) -> None:
+        t.stage, t.done, t.total, t.message = stage, done, total, message
+
+    def work() -> None:
+        try:
+            cache = ml.open_cache(cp, cancelled=t.cancel.is_set,
+                                  waiting=lambda: progress("waiting", 0, 0, "waiting for the batch collection of "
+                                                           "this book to finish"))
+            if cache is None:
+                t.state = "cancelled"
+                unload(t)
+                return
+            runner = ml.Runner(llm, model, cache, cancelled=t.cancel.is_set, budget=budget)
+            try:
+                bible = ml.Bible.load(bp) if bp.is_file() else ml.Bible()
+                markup = mk.Markup.load(mp) if mp.is_file() else mk.Markup(depth=depth)
+
+                def save_b(b) -> None:
+                    b.save(bp)
+
+                def save_m(m, b) -> None:
+                    mk.stamp(m, every)
+                    m.save(mp)
+                    b.save(bp)
+
+                preview = mode == "preview"
+                bible = ml.analyse(every, book.lang, runner, bible, save=save_b, progress=progress,
+                                   max_windows=PREVIEW_ANALYSE if preview else None, cancelled=t.cancel.is_set,
+                                   strands=read_strands)
+                if not preview and not t.cancel.is_set():
+                    ml.consolidate(every, book.lang, bible, runner, save=save_b, progress=progress,
+                                   cancelled=t.cancel.is_set)
+                if not t.cancel.is_set():
+                    markup, stats = ml.annotate(every, book.lang, bible, runner, markup,
+                                                chapter_filter=None if preview else chapters, save=save_m,
+                                                progress=progress, cancelled=t.cancel.is_set, depth=depth,
+                                                max_windows=PREVIEW_MARK if preview else None, strands=mark_strands)
+                    t.stats = dict(stats.__dict__)
+                    if not preview and not t.cancel.is_set():
+                        settled, left = ml.second_opinion(every, book.lang, bible, runner, markup, save=save_m,
+                                                          progress=progress, cancelled=t.cancel.is_set)
+                        t.stats.update(settled=settled, to_check=left)
+                    mk.stamp(markup, every)
+                    markup.save(mp)
+                    bible.save(bp)
+                t.state = "cancelled" if t.cancel.is_set() else "done"
+            except ml.CostCapReached as e:  # progress is saved; a higher cap carries on
+                t.state, t.reason, t.message = "cancelled", "cost_cap", str(e)
+            except Exception as e:  # noqa: BLE001 — shown to the user; progress is saved
+                t.state, t.message = "error", str(e)
+            finally:
+                cache.close()
+                unload(t)
+        finally:
+            if on_end is not None:
+                on_end(t)
+
+    threading.Thread(target=work, daemon=True, name="folivox-llm-markup").start()
+    return t
+
+
+def run_cost(book, chapters, bible, speech, extra: int, llm: str | None, model: str | None) -> dict:
+    """Tokens and USD of each mode with the chosen (or configured) language model, as the page shows them."""
+    from folivox import config
+    from folivox import markup_cost as mc
+    from folivox.llm import LLMS
+
+    provider = config.provider("llm", llm) or LLMS.default
+    model = model or mc.default_model(provider)
+    if mc.is_local(provider):
+        return {"provider": provider, "model": model, "local": True}
+    try:
+        price = mc.price_of(provider, model)
+    except ValueError as e:
+        return {"provider": provider, "model": model, "error": str(e)}
+    runs = {"preview": mc.estimate(chapters, book.lang, bible, price, model=model, provider=provider,
+                                   analyse=mc.analyse_windows(chapters, bible, PREVIEW_ANALYSE),
+                                   annotate=mc.annotate_windows(chapters, None, PREVIEW_MARK)),
+            "best": mc.estimate(chapters, book.lang, bible, price, model=model, provider=provider,
+                                analyse=mc.analyse_windows(chapters, bible), annotate=speech, extra_calls=extra)}
+    if has_batches(provider):  # the same run through Message Batches, at half price
+        runs["best_batch"] = mc.estimate(chapters, book.lang, bible, price, model=model, provider=provider,
+                                         analyse=mc.analyse_windows(chapters, bible), annotate=speech,
+                                         extra_calls=extra, batch=True, batch_reading=True)
+    return {"provider": provider, "model": model, "local": mc.is_local(provider),
+            "modes": {k: v.to_dict() for k, v in runs.items()}}
+
+
+def estimate_run(state, bid: str, depth: int, chapter: str | None = None, picked: set[int] | None = None,
+                 llm: str | None = None, model: str | None = None) -> dict:
+    """How many model calls an automatic run needs at split ``depth`` (the page turns them into time for the chosen
+    model), and what each mode costs: over the speech of ``picked`` (0-based chapters; empty or None: every one) or of
+    ``chapter`` (1-based). ml.LLMError for a character list that can't be read."""
+    picked = picked or set()
+    entry = state.book(bid)
+    chapters = entry["book"].chapters(depth)
+    bp = book_files(state, bid)[0]
+    bible = ml.Bible.load(bp) if bp.is_file() else ml.Bible()
+    every = ml.windows(chapters, ml.WINDOW_CHARS, only_speech=False)
+    speech = [w for w in ml.windows(chapters, ml.WINDOW_CHARS, only_speech=True)
+              if (not chapter or w.chapter == int(chapter) - 1) and (not picked or w.chapter in picked)]
+    left = max(bible.total_windows - bible.done_windows, 0) if bible.total_windows else len(every)
+    every_speech = ml.windows(chapters, ml.WINDOW_CHARS, only_speech=True)
+    stale: list[int] = []  # chapters whose text is not the text that was marked (their markup is ignored)
+    mp = book_files(state, bid)[1]
+    if mp.is_file():
+        try:
+            saved = mk.Markup.load(mp)
+            book_chs = entry["book"].chapters(saved.depth)
+            stale = [i for i, cm in sorted(saved.chapters.items())
+                     if i >= len(book_chs) or (cm.sig and cm.sig != mk.chapter_sig(book_chs[i]))]
+        except (mk.MarkupError, OSError, ValueError):
+            stale = []
+    paragraphs = sum(len(w.blocks) for w in speech)
+    modes = {"preview": {"analyse": min(PREVIEW_ANALYSE, len(every)),
+                         "annotate": min(PREVIEW_MARK, len(every_speech))},
+             "best": {"analyse": len(every) if bible.sampled else left, "annotate": len(speech),
+                      # the second look: the merge and the unsure characters, then the doubtful places (measured:
+                      # about 1 in 100 paragraphs after the rule check was tuned)
+                      "extra": 8 + round(0.02 * paragraphs)}}
+    best = modes["best"]  # batch mode: rounds of minutes each, a window of every strand per round
+    rounds = -(-best["analyse"] // ml.BATCH_READ_STRANDS) + -(-best["annotate"] // ml.BATCH_MARK_STRANDS)
+    best["batch"] = {"rounds": rounds, "secs": rounds * ml.BATCH_ROUND_SECONDS}
+    # the average window of each stage (a short book has short windows, and the page counts time by them)
+    read_chars = round(sum(len(w.text()) for w in every) / len(every)) if every else ml.WINDOW_CHARS
+    mark_chars = round(sum(len(w.text()) for w in speech) / len(speech)) if speech else ml.WINDOW_CHARS
+    cost = run_cost(entry["book"], chapters, bible, speech, modes["best"]["extra"], llm, model)
+    return {"analyse_windows": left, "annotate_windows": len(speech), "window_chars": mark_chars,
+            "read_chars": read_chars, "cost": cost, "modes": modes, "chars": sum(len(w.text()) for w in every),
+            "speech_chapters": sorted({w.chapter for w in every_speech}), "stale_chapters": stale}
+
+
 def routes(api_error, state, services: dict) -> list[Route]:
     tasks: dict[str, Task] = {}
     pull = Pull()
@@ -287,7 +451,7 @@ def routes(api_error, state, services: dict) -> list[Route]:
             if old is not None:
                 for what in ("gender", "age"):
                     if getattr(c, what) != getattr(old, what):
-                        c.vote(what, getattr(c, what), 1000)
+                        correct_character(c, what, getattr(c, what))
         f.parent.mkdir(parents=True, exist_ok=True)
         bible.save(f)
         return JSONResponse(bible.to_dict())
@@ -377,79 +541,18 @@ def routes(api_error, state, services: dict) -> list[Route]:
         pull.cancel.set()
         return JSONResponse(pull.snapshot())
 
-    def run_cost(book, chapters, bible, speech, extra: int, llm: str | None, model: str | None) -> dict:
-        """Tokens and USD of each mode with the chosen (or configured) language model, as the page shows them."""
-        from folivox import config
-        from folivox import markup_cost as mc
-        from folivox.llm import LLMS
-
-        provider = config.provider("llm", llm) or LLMS.default
-        model = model or mc.default_model(provider)
-        if mc.is_local(provider):
-            return {"provider": provider, "model": model, "local": True}
-        try:
-            price = mc.price_of(provider, model)
-        except ValueError as e:
-            return {"provider": provider, "model": model, "error": str(e)}
-        runs = {"preview": mc.estimate(chapters, book.lang, bible, price, model=model, provider=provider,
-                                       analyse=mc.analyse_windows(chapters, bible, PREVIEW_ANALYSE),
-                                       annotate=mc.annotate_windows(chapters, None, PREVIEW_MARK)),
-                "best": mc.estimate(chapters, book.lang, bible, price, model=model, provider=provider,
-                                    analyse=mc.analyse_windows(chapters, bible), annotate=speech, extra_calls=extra)}
-        if has_batches(provider):  # the same run through Message Batches, at half price
-            runs["best_batch"] = mc.estimate(chapters, book.lang, bible, price, model=model, provider=provider,
-                                             analyse=mc.analyse_windows(chapters, bible), annotate=speech,
-                                             extra_calls=extra, batch=True, batch_reading=True)
-        return {"provider": provider, "model": model, "local": mc.is_local(provider),
-                "modes": {k: v.to_dict() for k, v in runs.items()}}
-
     async def estimate(request: Request):
         """How many model calls an automatic run needs (the page turns them into time for the chosen model)."""
         bid = request.path_params["book_id"]
-        entry = state.book(bid)
-        depth = int(request.query_params.get("depth", 2))
-        chapter = request.query_params.get("chapter")
+        state.book(bid)
         picked = {int(x) - 1 for x in request.query_params.get("chapters", "").split(",") if x.strip().isdigit()}
-        chapters = entry["book"].chapters(depth)
-        bp = files(bid)[0]
         try:
-            bible = ml.Bible.load(bp) if bp.is_file() else ml.Bible()
+            return JSONResponse(estimate_run(state, bid, int(request.query_params.get("depth", 2)),
+                                             request.query_params.get("chapter"), picked,
+                                             request.query_params.get("llm") or None,
+                                             request.query_params.get("model") or None))
         except ml.LLMError as e:
             raise api_error(str(e)) from None
-        every = ml.windows(chapters, ml.WINDOW_CHARS, only_speech=False)
-        speech = [w for w in ml.windows(chapters, ml.WINDOW_CHARS, only_speech=True)
-                  if (not chapter or w.chapter == int(chapter) - 1) and (not picked or w.chapter in picked)]
-        left = max(bible.total_windows - bible.done_windows, 0) if bible.total_windows else len(every)
-        every_speech = ml.windows(chapters, ml.WINDOW_CHARS, only_speech=True)
-        stale: list[int] = []  # chapters whose text is not the text that was marked (their markup is ignored)
-        mp = files(bid)[1]
-        if mp.is_file():
-            try:
-                saved = mk.Markup.load(mp)
-                book_chs = entry["book"].chapters(saved.depth)
-                stale = [i for i, cm in sorted(saved.chapters.items())
-                         if i >= len(book_chs) or (cm.sig and cm.sig != mk.chapter_sig(book_chs[i]))]
-            except (mk.MarkupError, OSError, ValueError):
-                stale = []
-        paragraphs = sum(len(w.blocks) for w in speech)
-        modes = {"preview": {"analyse": min(PREVIEW_ANALYSE, len(every)),
-                             "annotate": min(PREVIEW_MARK, len(every_speech))},
-                 "best": {"analyse": len(every) if bible.sampled else left, "annotate": len(speech),
-                          # the second look: the merge and the unsure characters, then the doubtful places (measured:
-                          # about 1 in 100 paragraphs after the rule check was tuned)
-                          "extra": 8 + round(0.02 * paragraphs)}}
-        best = modes["best"]  # batch mode: rounds of minutes each, a window of every strand per round
-        rounds = -(-best["analyse"] // ml.BATCH_READ_STRANDS) + -(-best["annotate"] // ml.BATCH_MARK_STRANDS)
-        best["batch"] = {"rounds": rounds, "secs": rounds * ml.BATCH_ROUND_SECONDS}
-        # the average window of each stage (a short book has short windows, and the page counts time by them)
-        read_chars = round(sum(len(w.text()) for w in every) / len(every)) if every else ml.WINDOW_CHARS
-        mark_chars = round(sum(len(w.text()) for w in speech) / len(speech)) if speech else ml.WINDOW_CHARS
-        cost = run_cost(entry["book"], chapters, bible, speech, modes["best"]["extra"],
-                        request.query_params.get("llm") or None, request.query_params.get("model") or None)
-        return JSONResponse({"analyse_windows": left, "annotate_windows": len(speech), "window_chars": mark_chars,
-                             "read_chars": read_chars, "cost": cost,
-                             "modes": modes, "chars": sum(len(w.text()) for w in every),
-                             "speech_chapters": sorted({w.chapter for w in every_speech}), "stale_chapters": stale})
 
     def make_budget(body: dict, model: str):
         """The run's spend counter with the optional cap (``max_cost``, USD), checked as the render's Fish cap is."""
@@ -521,6 +624,12 @@ def routes(api_error, state, services: dict) -> list[Route]:
             except Busy:
                 raise api_error("The language model is already working on this book", 409) from None
             return JSONResponse(started.snapshot(), status_code=202)
+        if what in ("preview", "best"):
+            try:
+                started = run_cast(state, bid, what, chapter_filter, llm, model, budget, depth=depth, batch=batch)
+            except Busy:
+                raise api_error("The language model is already working on this book", 409) from None
+            return JSONResponse(started.snapshot(), status_code=202)
         bp, mp, cp = files(bid)
         for f in (bp, mp, cp):
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -567,59 +676,9 @@ def routes(api_error, state, services: dict) -> list[Route]:
                 unload(t)
             return cache
 
-        def work_mode() -> None:
-            """The two ways the page offers: a preview (a sample, minutes) or the best that can be done (every
-            chapter chosen, the whole book read, the characters looked at again, doubtful places asked about again)."""
-            cache = open_cache()
-            if cache is None:
-                return
-            runner = ml.Runner(llm, model, cache, cancelled=t.cancel.is_set, budget=budget)
-            try:
-                bible = ml.Bible.load(bp) if bp.is_file() else ml.Bible()
-                markup = mk.Markup.load(mp) if mp.is_file() else mk.Markup(depth=depth)
-
-                def save_b(b) -> None:
-                    b.save(bp)
-
-                def save_m(m, b) -> None:
-                    mk.stamp(m, chapters)
-                    m.save(mp)
-                    b.save(bp)
-
-                preview = what == "preview"
-                bible = ml.analyse(chapters, book.lang, runner, bible, save=save_b, progress=progress,
-                                   max_windows=PREVIEW_ANALYSE if preview else None, cancelled=t.cancel.is_set,
-                                   strands=read_strands)
-                if not preview and not t.cancel.is_set():
-                    ml.consolidate(chapters, book.lang, bible, runner, save=save_b, progress=progress,
-                                   cancelled=t.cancel.is_set)
-                if not t.cancel.is_set():
-                    markup, stats = ml.annotate(chapters, book.lang, bible, runner, markup,
-                                                chapter_filter=None if preview else chapter_filter, save=save_m,
-                                                progress=progress, cancelled=t.cancel.is_set, depth=depth,
-                                                max_windows=PREVIEW_MARK if preview else None, strands=mark_strands)
-                    t.stats = dict(stats.__dict__)
-                    if not preview and not t.cancel.is_set():
-                        settled, left = ml.second_opinion(chapters, book.lang, bible, runner, markup, save=save_m,
-                                                          progress=progress, cancelled=t.cancel.is_set)
-                        t.stats.update(settled=settled, to_check=left)
-                    mk.stamp(markup, chapters)
-                    markup.save(mp)
-                    bible.save(bp)
-                t.state = "cancelled" if t.cancel.is_set() else "done"
-            except ml.CostCapReached as e:  # progress is saved; a higher cap carries on
-                t.state, t.reason, t.message = "cancelled", "cost_cap", str(e)
-            except Exception as e:  # noqa: BLE001 — shown to the user; progress is saved
-                t.state, t.message = "error", str(e)
-            finally:
-                cache.close()
-                unload(t)
-
         def work() -> None:
             if what == "prompts":
                 return work_prompts()
-            if what in ("preview", "best"):
-                return work_mode()
             cache = open_cache()
             if cache is None:
                 return
