@@ -6,6 +6,7 @@ import type { Book, EngineCaps, Entry, Me, PlanBody, ReaderPick, Template, Voice
 import { copy } from "../copy";
 import { usePoll } from "./usePoll";
 import { page } from "./useMe";
+import { NO_CAST } from "../studio/makeStep.testkit";
 
 const GUEST: Me = {
   id: "g1", name: "Gina", role: "guest", engines: [], default_engine: "cosyvoice3", default_voice: "anna",
@@ -51,6 +52,7 @@ function studio(extra: Partial<Api> = {}): Api {
       problems: p.chapters.length ? [] : [{ code: "no_chapters", message: "Pick at least one chapter.", blocking: true, fix: "pick_all_chapters" }],
       estimate: { seconds: 60, usd: 0 },
     }),
+    ...NO_CAST,
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
     tones: async () => ({ chapter: 0, chapters: 1, title: "", stale: false, items: [] }),

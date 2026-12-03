@@ -4,6 +4,7 @@ import { App } from "./App";
 import { ApiProvider, type Api } from "./api/client";
 import type { Book, EngineCaps, Me, Template, Voice } from "./api/types";
 import { copy } from "./copy";
+import { NO_CAST } from "./studio/makeStep.testkit";
 
 const COSY: EngineCaps = {
   name: "cosyvoice3", label: "CosyVoice 3", local: true, paid: false, voice_kinds: ["bundled", "recorded", "designed"],
@@ -48,6 +49,7 @@ function fake(me: Me): Api {
     template: async () => TEMPLATE,
     ownVoices: async () => [],
     preflight: async () => ({ problems: [], estimate: { seconds: 60, usd: 0.5 } }),
+    ...NO_CAST,
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
     tones: async () => ({ chapter: 0, chapters: 1, title: "", stale: false, items: [] }),

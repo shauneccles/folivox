@@ -51,7 +51,7 @@ const lastBook = {
 
 /** The steps a fix carries out in, opened first; the others are done in Make it. */
 const FIX_STEP: Partial<Record<Fix, StepId>> = {
-  pick_all_chapters: "book", pick_language: "book", pick_engine: "voice", pick_voice: "voice",
+  pick_all_chapters: "book", pick_language: "book", pick_engine: "voice", pick_voice: "voice", open_cast: "voice",
 };
 
 /** The three steps: the book, the voice, and making it, one open at a time. A book opening folds Book and opens Voice;
@@ -68,6 +68,8 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   const [voiceName, setVoiceName] = useState("");
   const [noVoices, setNoVoices] = useState(false);
   const [voiceArea, setVoiceArea] = useState<VoiceArea>({ messages: [], failed: false });
+  /** How many voices the open book's cast reads with (Make with N voices). */
+  const [castVoices, setCastVoices] = useState(0);
   const bookStep = useRef<BookStepHandle>(null);
   const voiceStep = useRef<VoiceStepHandle>(null);
   const bookId = book?.book_id ?? null;
@@ -143,6 +145,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
       else if (code === "pick_language") bookStep.current?.chooseLanguage();
       else if (code === "pick_engine") voiceStep.current?.pickEngine();
       else if (code === "pick_voice") voiceStep.current?.pickVoice();
+      else if (code === "open_cast") voiceStep.current?.openCast(problem?.speaker ?? null);
     });
   }
 
@@ -152,9 +155,11 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
       <BookStep ref={bookStep} book={book} onBook={open} onClose={closeBook} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
       <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={voicePicked} onVoiceName={setVoiceName}
         pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded} compareVoice={compareVoice}
-        onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")} />
+        onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")}
+        chapters={chapters} ownBook={!book?.person || book.person.id === me.id} bookVoices={book?.voices ?? "one"}
+        onBookVoices={(voices) => setBook((b) => (b ? { ...b, voices } : b))} onCastVoices={setCastVoices} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
-        bookStamp={book ? `${book.lang}:${book.depth}:${book.voices}` : ""} bookVoices={book?.voices} chapterNote={chapterNote ?? undefined}
+        bookStamp={book ? `${book.lang}:${book.depth}:${book.voices}` : ""} bookVoices={book?.voices} castVoices={castVoices} chapterNote={chapterNote ?? undefined}
         noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} onTermsAccepted={onJobEnded} card={card("make")}
         toCompare={guest ? pick?.readers.length ?? 0 : undefined} picking={guest && picking} />
     </div>

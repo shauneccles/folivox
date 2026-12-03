@@ -151,7 +151,11 @@ export function People() {
                   </th>
                   <Cell label={copy.people.readers}>{readersOf(p)}</Cell>
                   <Cell label={copy.people.canDescribe}>{yesNo(p.may_design)}</Cell>
-                  <Cell label={copy.people.allowance}>{p.role === "owner" ? copy.people.noLimit : copy.people.allowanceLine(p.allowance_usd, p.allowance_period, p.spent)}</Cell>
+                  <Cell label={copy.people.allowance}>
+                    {p.role === "owner" ? copy.people.noLimit : copy.people.allowanceLine(p.allowance_usd, p.allowance_period, p.spent)}
+                    {p.role !== "owner" && p.cast_spent ? <span className="block text-small text-muted-foreground">{copy.people.castSpent(p.cast_spent)}</span> : null}
+                    {p.role !== "owner" && p.cast_over_cap ? <span className="block text-small text-destructive">{copy.people.castOverCap(p.cast_over_cap)}</span> : null}
+                  </Cell>
                   <Cell label={copy.people.deliver}>{yesNo(p.deliver_abs)}</Cell>
                   <Cell>{copy.people.joined(p.created)}</Cell>
                   <td role="cell" className="flex flex-wrap items-center gap-2 max-sm:empty:hidden sm:row-start-1 sm:justify-end lg:col-span-2">

@@ -82,6 +82,14 @@ describe("People", () => {
     expect(within(owner).queryByRole("button")).toBeNull();
   });
 
+  it("shows what Characters cost each guest, and what batches took past a cap (Ruling 16)", async () => {
+    page(fake({ people: async () => [OWNER_ROW, person({ cast_spent: 0.4, cast_over_cap: 0.4 }), person({ id: "g2", name: "Hal" })] }));
+    const row = await screen.findByRole("row", { name: /Gina/ });
+    expect(within(row).getByText(copy.people.castSpent(0.4))).toBeTruthy();
+    expect(within(row).getByText(copy.people.castOverCap(0.4))).toBeTruthy();
+    expect(within(screen.getByRole("row", { name: /Hal/ })).queryByText(/^Characters/)).toBeNull(); // nothing spent on it
+  });
+
   it("the heading counts everyone, the owner first, then the newest", async () => {
     page(fake({ people: async () => [person({ id: "a", name: "A", created: 5 }), person({ id: "b", name: "B", created: 9 }), { ...OWNER_ROW, created: 1 }] }));
     expect(await screen.findByRole("heading", { name: "People · 3" })).toBeTruthy();

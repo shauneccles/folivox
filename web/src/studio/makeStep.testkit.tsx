@@ -87,6 +87,13 @@ export const voice = (id: string, name: string): Voice => ({
 });
 export const VOICES = [voice("bella", "Bella"), voice("adam", "Adam"), voice("clara", "Clara"), voice("dora", "Dora"), voice("emil", "Emil")];
 
+/** A book no run has read yet: Characters asks for its cast once the book is open. */
+export const NO_CAST = {
+  cast: async () => ({ everyone_else: { voice: "", voice_name: "", narrator: true, warning: null }, characters: [], unassigned: 0,
+    voices_needed: 0, doubts: 0, stale: 0, run: { state: "idle" }, first_run: true }),
+  castState: async () => ({ state: "idle" }),
+} as const;
+
 export function studio(me: Me, preflight: Api["preflight"] = async () => ({ problems: [], estimate: FREE })): Api {
   return fake({
     me: async () => me,
@@ -97,6 +104,7 @@ export function studio(me: Me, preflight: Api["preflight"] = async () => ({ prob
     voices: async () => VOICES,
     voiceSample: (id: string) => `/api/v2/voices/${id}/sample`,
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
+    ...NO_CAST,
     preflight,
   } as unknown as Partial<Api>);
 }

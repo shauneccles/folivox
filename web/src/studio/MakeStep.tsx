@@ -37,6 +37,8 @@ interface Props {
   bookStamp?: string;
   /** The book's saved choice: read by one voice, or by its cast (several voices). */
   bookVoices?: BookVoices;
+  /** How many voices the book's cast reads with: a book read by its cast says "Make with N voices". */
+  castVoices?: number;
   /** Said beside the length when a new split made the chosen chapters hold more than was chosen (review N1). */
   chapterNote?: string;
   /** The reader has no voice it can use: picking a voice cannot help, changing the reader can. */
@@ -85,7 +87,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
@@ -255,7 +257,7 @@ export function MakeStep({
             <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
             {copy.make.preview}
           </button>
-          <button type="button" className={`${made ? button.quiet : button.primary} flex-1 basis-48`} disabled={renderOff} onClick={make}>{made ? copy.make.makeAgain : copy.make.render}</button>
+          <button type="button" className={`${made ? button.quiet : button.primary} flex-1 basis-48`} disabled={renderOff} onClick={make}>{made ? copy.make.makeAgain : bookVoices === "cast" && castVoices > 1 ? copy.make.renderCast(castVoices) : copy.make.render}</button>
         </div>
         {entries.some((e) => e.kind === "render" && LIVE.has(e.state)) ? (
           <p className="text-sm text-muted-foreground">{copy.make.keepsGoing}</p>
