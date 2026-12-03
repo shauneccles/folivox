@@ -23,9 +23,11 @@ export interface Preflight {
  * recheck() is called. Every ask takes a new number, and an answer is shown only while its number is the latest, so a
  * slow answer for an earlier plan never replaces the answer for the current one.
  */
-export function usePreflight(plan: PlanBody | null): Preflight {
+export function usePreflight(plan: PlanBody | null, stamp = ""): Preflight {
   const api = useApi();
-  const key = plan ? JSON.stringify(plan) : "";
+  // `stamp`: what the server reads beside the plan (the book's language and split): a change asks again, unsent
+  const body = plan ? JSON.stringify(plan) : "";
+  const key = body && `${body}\n${stamp}`;
   const latest = useRef(0);
   const [round, setRound] = useState(0);
   const recheck = useCallback(() => setRound((n) => n + 1), []);
@@ -41,8 +43,8 @@ export function usePreflight(plan: PlanBody | null): Preflight {
     const ask = ++latest.current;
     if (!key) return;
     const timer = setTimeout(() => {
-      api.preflight(JSON.parse(key) as PlanBody).then(
-        (r) => { if (ask === latest.current) setAnswer({ key, problems: r.problems, estimate: r.estimate, asked: JSON.parse(key) as PlanBody }); },
+      api.preflight(JSON.parse(body) as PlanBody).then(
+        (r) => { if (ask === latest.current) setAnswer({ key, problems: r.problems, estimate: r.estimate, asked: JSON.parse(body) as PlanBody }); },
         (e: unknown) => {
           if (ask !== latest.current || e instanceof Unauthorized) return; // the ended screen says that one
           const failed: Problem = { code: "preflight_failed", message: copy.make.checkFailed, blocking: true, fix: null };

@@ -3,6 +3,7 @@ import type { Problem } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { CLASSIC } from "../routes";
+import { languageName } from "./VoiceList";
 
 /** The fix actions the server names (src/folivox/ui/preflight.py); any other is shown as a plain note. */
 export type Fix = keyof typeof copy.make.fixes;
@@ -15,7 +16,8 @@ interface Props {
   problems: Problem[];
   /** Whether this page can carry out the fix here; one it can't leaves the problem as a plain note. */
   can: (fix: Fix) => boolean;
-  onFix: (fix: Fix) => void;
+  /** `problem`: the line whose fix was pressed (set_language carries its language). */
+  onFix: (fix: Fix, problem: Problem) => void;
   /** A guest's fix for the reader says what their reader line says: Try another reader (review M11). */
   guest?: boolean;
 }
@@ -43,7 +45,7 @@ export function Problems({ problems, can, onFix, guest = false }: Props) {
                 {fix === "open_classic_keys" || fix === "open_classic" ? (
                   <a href={CLASSIC} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2 no-underline`}>{copy.make.fixes[fix]}</a>
                 ) : fix ? (
-                  <button type="button" onClick={() => onFix(fix)} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2`}>{guest && fix === "pick_engine" ? copy.readers.tryAnother : copy.make.fixes[fix]}</button>
+                  <button type="button" onClick={() => onFix(fix, p)} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2`}>{label(fix, p, guest)}</button>
                 ) : null}
               </div>
             </li>
@@ -52,6 +54,12 @@ export function Problems({ problems, can, onFix, guest = false }: Props) {
       </ul>
     </>
   );
+}
+
+/** A fix's button: Use German names the language; a guest's reader fix says what their reader line says. */
+function label(fix: Fix, p: Problem, guest: boolean): string {
+  if (fix === "set_language" && p.lang) return copy.make.useLanguage(languageName(p.lang));
+  return guest && fix === "pick_engine" ? copy.readers.tryAnother : copy.make.fixes[fix];
 }
 
 function Icon({ blocking }: { blocking: boolean }) {

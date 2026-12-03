@@ -54,7 +54,7 @@ describe("MakeStep", () => {
     await screen.findByText("No chapters.");
     for (const code of ["pick_all_chapters", "pick_engine", "pick_voice"] as const) {
       fireEvent.click(button(copy.make.fixes[code]));
-      expect(onFix).toHaveBeenLastCalledWith(code);
+      expect(onFix).toHaveBeenLastCalledWith(code, problems.find((p) => p.fix === code));
     }
     // the cost tick is the fix for an unconfirmed cost: no second line, no Agree button
     const tick = screen.getByRole("checkbox", { name: copy.make.confirmCost(0.4, 0.4) });
@@ -77,6 +77,18 @@ describe("MakeStep", () => {
     const unknown = screen.getByText("Something new.").closest("li")!;
     expect(within(unknown).queryByRole("button")).toBeNull();
     expect(onFix).toHaveBeenCalledTimes(3);
+  });
+
+  it("This looks like German, not English: Use German hands the problem, with its language, to the page", async () => {
+    const german = { ...problem("set_language", "This looks like German, not English.", "set_language", false), lang: "de" };
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [german], estimate: FREE }));
+    const onFix = vi.fn();
+    make(fake({ preflight }), { onFix });
+    const line = (await screen.findByText("This looks like German, not English.")).closest("li")!;
+    const use = within(line).getByRole("button", { name: "Use German" });
+    expect(copy.make.useLanguage("German")).toBe("Use German");
+    fireEvent.click(use);
+    expect(onFix).toHaveBeenLastCalledWith("set_language", german);
   });
 
   it("with no chapters chosen the summary says so", async () => {

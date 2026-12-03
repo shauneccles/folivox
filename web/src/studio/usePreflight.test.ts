@@ -43,6 +43,16 @@ describe("usePreflight", () => {
     expect(view.result.current.pending).toBe(false);
   });
 
+  it("a changed stamp asks again for the same plan, and sends no stamp", async () => {
+    const { api, calls } = controlled();
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(ApiProvider, { api, children });
+    const view = renderHook((stamp: string) => usePreflight(plan("bella"), stamp), { wrapper, initialProps: "en:2" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    view.rerender("de:2");
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(calls.map((c) => c.body)).toEqual([plan("bella"), plan("bella")]);
+  });
+
   it("waits 250 ms after the last change and asks once, for the latest plan", async () => {
     const { api, calls } = controlled();
     const view = hook(api, plan("bella"));

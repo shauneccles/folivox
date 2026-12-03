@@ -31,8 +31,10 @@ interface Props {
   voice: string;
   /** The chosen voice's name, for the preview's label. */
   voiceName: string;
-  /** The fixes another step carries out: pick_all_chapters, pick_engine, pick_voice. */
-  onFix: (fix: Fix) => void;
+  /** The fixes another step carries out: pick_all_chapters, pick_engine, pick_voice, set_language (with its problem). */
+  onFix: (fix: Fix, problem: Problem) => void;
+  /** What the server reads beside the plan ("en:2", the book's language and split): a change checks again. */
+  bookStamp?: string;
   /** The reader has no voice it can use: picking a voice cannot help, changing the reader can. */
   noVoices?: boolean;
   /** What the voice step already shows: those messages, and while its list failed the voice problems, aren't repeated. */
@@ -78,7 +80,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
@@ -107,8 +109,8 @@ export function MakeStep({
   useEffect(() => { setRefused(NONE_REFUSED); setError(null); }, [planKey]);
   // A preview reads less than the whole render (its cost, its allowance), so each is checked as itself; both wait for
   // the same change and each drops its own stale answers.
-  const renderCheck = usePreflight(plan && { ...plan, kind: "render" });
-  const previewCheck = usePreflight(plan && { ...plan, kind: "preview" });
+  const renderCheck = usePreflight(plan && { ...plan, kind: "render" }, bookStamp);
+  const previewCheck = usePreflight(plan && { ...plan, kind: "preview" }, bookStamp);
   const estimate = renderCheck.estimate;
   // A tick agrees to one cost, once: another book, chapter choice, reader or option asks again, as does an estimate
   // that changes from one it named, and each paid job it started (see start). The spending cap changes no cost, so
@@ -167,7 +169,7 @@ export function MakeStep({
     return true;
   }
 
-  function fix(code: Fix) {
+  function fix(code: Fix, problem: Problem) {
     if (code === "check_again") {
       renderCheck.recheck();
       previewCheck.recheck();
@@ -176,7 +178,7 @@ export function MakeStep({
     else if (code === "raise_cap") {
       setMoreOpen(true);
       setFocusCap((n) => n + 1);
-    } else onFix(code);
+    } else onFix(code, problem);
   }
 
   function update(entry: Entry) {

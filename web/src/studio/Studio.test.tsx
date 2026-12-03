@@ -53,7 +53,7 @@ describe("Studio", () => {
     make(fake({ preflight }), { me: { ...GUEST, engines: [COSY, FISH] }, engine: "fish-s2", noVoices: true, onFix, toCompare: 2 });
     fireEvent.click(await screen.findByRole("button", { name: copy.readers.tryAnother }));
     expect(screen.queryByRole("button", { name: copy.make.fixes.pick_engine })).toBeNull();
-    expect(onFix).toHaveBeenCalledWith("pick_engine");
+    expect(onFix).toHaveBeenCalledWith("pick_engine", expect.objectContaining({ code: "voice_unusable" }));
     expect(screen.queryByRole("button", { name: copy.make.fixes.pick_voice })).toBeNull();
   });
 
@@ -153,7 +153,7 @@ describe("Studio", () => {
     const preflight = async () => ({ problems: [problem("language", "This reader can't read German.", "pick_engine", false)], estimate: FREE });
     make(fake({ preflight }), { me: broke, engine: "openai", voice: "alloy", voiceName: "Alloy", onFix, toCompare: 2 });
     fireEvent.click(await screen.findByRole("button", { name: copy.readers.tryAnother }));
-    expect(onFix).toHaveBeenCalledWith("pick_engine");
+    expect(onFix).toHaveBeenCalledWith("pick_engine", expect.objectContaining({ code: "language" }));
   });
 
   it("the fixes reach the step that owns them", async () => {

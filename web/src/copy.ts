@@ -696,7 +696,10 @@ export const copy = {
       open_classic: "Open the classic studio",
       check_again: "Check again",
       read_terms: "Read the terms",
+      set_language: "Use this language",
     },
+    /** The fix of "This looks like German, not English.": the book's language, saved for it. */
+    useLanguage: (name: string) => `Use ${name}`,
     /** The More options button, naming what this reader shows there: "More options: speed, spending cap". */
     more: (parts: string[]) => (parts.length ? `More options: ${parts.join(", ")}` : "More options"),
     moreParts: { speed: "speed", cap: "spending cap" },

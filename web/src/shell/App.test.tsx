@@ -167,6 +167,25 @@ describe("the steps unfold in turn", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("Use German, from Before you start, saves the book's language and checks again", async () => {
+    let lang = "en";
+    const german = { code: "set_language", message: "This looks like German, not English.", blocking: false, fix: "set_language", lang: "de" };
+    const preflight = vi.fn(async (p: PlanBody) => ({ problems: lang === "en" && p.chapters.length ? [german] : [], estimate: { seconds: 60, usd: 0 } }));
+    const putBookSettings = vi.fn(async (_id: string, changes: { lang?: string }) => {
+      lang = changes.lang ?? lang;
+      return { book_id: "b1", title: "Moby", author: "Melville", lang, lang_name: "Deutsch", chars: 900, estimated_seconds: 60,
+        chapters: [{ n: 1, title: "One", chars: 500, seconds: 30 }, { n: 2, title: "Two", chars: 500, seconds: 30 }],
+        warnings: [], depth: 2, cover: "", has_cover: false, detected: null, marked_stale: {} };
+    });
+    open(studio({ preflight, putBookSettings } as Partial<Api>));
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    fireEvent.click(await screen.findByRole("button", { name: MAKE_FOLDED }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use German" }));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { lang: "de" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Use German" })).toBeNull());
+    expect(screen.queryByText("This looks like German, not English.")).toBeNull();
+  });
+
   it("a removed book isn't opened again on the next visit, and Undo remembers it again", async () => {
     localStorage.setItem(`folivox.book.${READER.id}`, "b1");
     open(studio({ deleteBook: async () => {} } as Partial<Api>));

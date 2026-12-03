@@ -26,6 +26,8 @@ import { languageName } from "./VoiceList";
 export interface BookStepHandle {
   /** Chooses every chapter and puts the focus on All chapters. */
   selectAll(): void;
+  /** Saves the book's language (Before you start's "Use German"); its chapters come again, all chosen. */
+  setLanguage(lang: string): void;
 }
 
 interface Props {
@@ -177,6 +179,11 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, onClose
     selectAll: () => {
       change(chapters.map((c) => c.n));
       all.current?.focus();
+    },
+    setLanguage: (lang: string) => {
+      if (!bookId) return;
+      setError(null);
+      api.putBookSettings(bookId, { lang }).then(resplit, (e: unknown) => setError(words(e, copy.somethingWentWrong)));
     },
   }));
 

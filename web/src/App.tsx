@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiFailure, useApi } from "./api/client";
-import type { Book, Me } from "./api/types";
+import type { Book, Me, Problem } from "./api/types";
 import { copy } from "./copy";
 import { BookStep, type BookStepHandle } from "./studio/BookStep";
 import { MakeStep } from "./studio/MakeStep";
@@ -126,7 +126,11 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   }
 
   // The step opens first, so the fix runs once its content is no longer inert.
-  function fix(code: Fix) {
+  function fix(code: Fix, problem?: Problem) {
+    if (code === "set_language") { // done where it is: Book saves the language and the check runs again
+      if (problem?.lang) bookStep.current?.setLanguage(problem.lang);
+      return;
+    }
     const step = FIX_STEP[code];
     if (step) show(step);
     requestAnimationFrame(() => {
@@ -144,6 +148,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
         pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded} compareVoice={compareVoice}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
+        bookStamp={book ? `${book.lang}:${book.depth}` : ""}
         noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} onTermsAccepted={onJobEnded} card={card("make")}
         toCompare={guest ? pick?.readers.length ?? 0 : undefined} picking={guest && picking} />
     </div>
