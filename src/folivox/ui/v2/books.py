@@ -17,7 +17,7 @@ from folivox.ui.capabilities import (
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import OWNER_ID, Person
 from folivox.ui.sessions import person_of
-from folivox.ui.v2.common import BOOK_BUSY, DEPTH_BAD, LANGUAGE_UNKNOWN, MARKUP_RUNNING
+from folivox.ui.v2.common import BOOK_BUSY, CHOSEN_BAD, DEPTH_BAD, LANGUAGE_UNKNOWN, MARKUP_RUNNING
 
 
 def build(v2: SimpleNamespace) -> SimpleNamespace:
@@ -123,6 +123,9 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 lang = None
             if lang is None:
                 raise ApiError(LANGUAGE_UNKNOWN)
+        chosen = body.get("chosen")  # the chapters chosen at the old split, carried to the new one
+        if chosen is not None and (not isinstance(chosen, list) or any(type(n) is not int for n in chosen)):
+            raise ApiError(CHOSEN_BAD)
 
         if depth != now.depth:
             task = getattr(state, "markup_tasks", {}).get(bid)
@@ -136,7 +139,10 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             book_settings.save(state.data_dir, bid, book_settings.BookSettings(depth, lang))
             if lang:
                 book.lang = lang
-            return chapters_at(bid, depth)
+            out = chapters_at(bid, depth)
+            if chosen is not None:
+                out["chosen"], out["grew"] = book_settings.carried(book, chosen, now.depth, depth)
+            return out
 
         return JSONResponse(await asyncio.to_thread(save))
 

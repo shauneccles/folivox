@@ -1023,9 +1023,9 @@ PARTS_TEXT = ("PART ONE\n\nCHAPTER 1\n\nOnce there was a fox who lived by the ri
               "PART TWO\n\nCHAPTER 3\n\nAt the end the fox came home again and slept.\n")
 
 
-def test_try_again_follows_the_saved_split_with_the_same_text_chosen(studio):
-    """Review m2: the saved split wins on Try again too; the chapters chosen before (Part one, at the coarse split)
-    become the chapters holding the same text at the new one (chapters 1 and 2)."""
+def test_try_again_reproduces_the_job_as_it_was_made(studio):
+    """Review N1: Try again makes the job again with its own split and chapters, whatever the book's split is now:
+    Part one, chosen at the coarse split, stays Part one, never chapters 1 and 2 of a finer split, nor more text."""
     studio.busy()
     ann, _ = studio.guest()
     bid = studio.book(ann, text=PARTS_TEXT)
@@ -1035,13 +1035,13 @@ def test_try_again_follows_the_saved_split_with_the_same_text_chosen(studio):
     assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 2}).status_code == 200
     r = ann.post(f"/api/v2/jobs/{a['id']}/again")
     assert r.status_code == 202, r.text
-    assert r.json()["plan"]["chapters"] == [1, 2]
+    assert r.json()["plan"]["chapters"] == [1]
     studio.renders.go.set()
     until(lambda: studio.state_of(ann, r.json()["id"]) == "done")
-    assert studio.renders.seen[-1].depth == 2
+    assert studio.renders.seen[-1].depth == 1
 
 
-def test_the_chosen_chapters_carry_to_another_split():
+def test_the_chosen_chapters_carry_to_another_split_saying_when_they_grow():
     from folivox.book import Block, BlockKind, Book, Section
     from folivox.ui import book_settings
 
@@ -1050,10 +1050,11 @@ def test_the_chosen_chapters_carry_to_another_split():
                                         Section("Chapter 2", [Block(p, "The fox went to the town.")])])
     book = Book(title="T", lang="en", sections=[one, Section("Part Two", [Block(p, "The fox came home.")])])
     assert [len(book.chapters(d)) for d in (1, 2)] == [2, 3]
-    assert book_settings.at_split(book, [1], 1, 2) == [1, 2]
-    assert book_settings.at_split(book, [2], 1, 2) == [3]
-    assert book_settings.at_split(book, [2, 3], 2, 1) == [1, 2]
-    assert book_settings.at_split(book, [3], 2, 2) == [3]
+    assert book_settings.carried(book, [2], 2, 1) == ([1], True)  # chapter 2 alone is now inside Part One
+    assert book_settings.carried(book, [1, 2], 2, 1) == ([1], False)
+    assert book_settings.carried(book, [3], 2, 1) == ([2], False)
+    assert book_settings.carried(book, [1], 1, 2) == ([1, 2], False)
+    assert book_settings.carried(book, [3], 2, 2) == ([3], False)
 
 
 def test_the_preflight_checks_at_the_saved_split(studio, monkeypatch):

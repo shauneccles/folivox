@@ -219,6 +219,26 @@ def test_a_stale_accept_is_409(checks):
     assert r.status_code == 409 and r.json()["error"] == voice_checks.STALE
 
 
+def test_a_rerender_reproduces_the_job_as_it_was_made(checks):
+    """Review N1: a voice's re-render keeps the job's own split and chapters, whatever the book's split is now."""
+    from test_ui_v2_jobs import PARTS_TEXT
+
+    ann, _ = checks.guest()
+    v = record(ann)
+    checked(checks, ann, v["id"])
+    checks.renders.go.set()
+    book = checks.book(ann, text=PARTS_TEXT)
+    assert ann.put(f"/api/v2/books/{book}/settings", json={"depth": 1}).status_code == 200
+    e = checks.queued(ann, book=book, voice=v["id"], chapters=[1])
+    until(lambda: checks.state_of(ann, e["id"]) == "done")
+    assert ann.put(f"/api/v2/books/{book}/settings", json={"depth": 2}).status_code == 200
+    r = ann.post(f"/api/v2/voices/{v['id']}/rerender", json={"book_ids": [book], "confirm_cost": False})
+    assert r.status_code == 202, r.text
+    [job] = r.json()["jobs"]
+    payload = checks.ui.queue.get(job["id"]).payload
+    assert (payload["chapters"], payload["options"]["depth"]) == ([1], 1)
+
+
 def test_the_rerender_offer_lists_the_readers_books_with_time(checks):
     ann, _ = checks.guest()
     v = record(ann)

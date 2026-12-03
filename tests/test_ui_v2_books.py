@@ -295,6 +295,20 @@ def test_chapters_name_the_language_the_text_reads_as(tmp_path):
     assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "de"}).json()["detected"] is None
 
 
+def test_a_split_change_carries_the_chosen_chapters_and_says_when_they_grow(tmp_path):
+    """Review N1: the chapters chosen at the old split come back at the new one, with whether they now hold more text
+    than was chosen (the Make step says so before anything is made)."""
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = ann.post("/api/v2/books", files={"file": PARTS}).json()["book_id"]
+    got = ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1, "chosen": [2]}).json()
+    assert (got["chosen"], got["grew"]) == ([1], True)
+    got = ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 2, "chosen": [1]}).json()
+    assert (got["chosen"], got["grew"]) == ([1, 2], False)
+    assert "chosen" not in ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).json()
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"chosen": ["x"]}).status_code == 400
+
+
 def test_language_use_keeps_several_books(tmp_path, monkeypatch):
     from folivox.lang import detect
 

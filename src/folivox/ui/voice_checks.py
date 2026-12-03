@@ -427,8 +427,6 @@ def routes(ApiError, state, *, submit, voice_item):
     async def post_rerender(request: Request):
         import json
 
-        from folivox.ui import book_settings
-
         entry, person = their_voice(request)
         body = await request.json()
         if not isinstance(body, dict) or not isinstance(body.get("book_ids", []), list):
@@ -439,10 +437,9 @@ def routes(ApiError, state, *, submit, voice_item):
         for book_id in [b for b in latest if b in wanted]:
             old = state.queue.get(latest[book_id])
             p = old.payload
-            chapters, options = book_settings.replanned(state.data_dir, book_id, state.book(book_id)["book"],
-                                                        p["chapters"], dict(p["options"]))
-            plan = preflight.Plan(person=person, book_id=book_id, chapters=chapters, engine=p["engine"],
-                                  voice=entry.id, kind="render", options=options,
+            # the job as it was made, its own split and chapters with it, in the new voice
+            plan = preflight.Plan(person=person, book_id=book_id, chapters=list(p["chapters"]), engine=p["engine"],
+                                  voice=entry.id, kind="render", options=dict(p["options"]),
                                   confirm_cost=body.get("confirm_cost") is True)
             resp = await submit(request, plan)
             got = json.loads(resp.body)
