@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiProvider, Blocked, type Api } from "../api/client";
+import { ApiProvider, Blocked, Unauthorized, type Api } from "../api/client";
 import type { EngineCaps, Entry, Me, Remake } from "../api/types";
 import { copy } from "../copy";
 import { MeContext } from "../shell/useMe";
@@ -149,6 +149,18 @@ describe("RemakeStrip", () => {
     expect(within(rows[0]!).getByText("2nd in line")).toBeTruthy();
     expect(rows[0]!.textContent).not.toMatch(/undefined/);
     expect(within(rows[0]!).getByRole("link", { name: copy.make.download("Alice", false) })).toBeTruthy();
+  });
+
+  it("its poll stops when the session ends (review I4: no raw setInterval)", async () => {
+    const live = r({ state: "running" });
+    let calls = 0;
+    const api = { ...fake([[live]]), remakes: vi.fn(async () => { calls += 1; if (calls > 1) throw new Unauthorized(); return [live]; }) } as unknown as Api;
+    strips(api);
+    await waitFor(() => expect(calls).toBeGreaterThan(1));
+    await act(async () => { await new Promise((done) => setTimeout(done, 60)); });
+    const after = calls;
+    await act(async () => { await new Promise((done) => setTimeout(done, 60)); });
+    expect(calls).toBe(after);
   });
 
   it("the ask names no reader, for the owner or a guest (review I1)", () => {

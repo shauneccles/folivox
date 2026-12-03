@@ -4,6 +4,7 @@ import type { CheckReport, CheckState, Light, Proposal } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { usePoll } from "../shell/usePoll";
+import { followClip, waitWords } from "./followClip";
 import { nowPlaying } from "./nowPlaying";
 import { Sample } from "./VoiceList";
 
@@ -172,21 +173,29 @@ function Wave({ file, seconds, start, end }: { file: File; seconds: number; star
 }
 
 /** ▶ With your choices: a test line made on the press, then played; made again when the choices change. */
-function TryButton({ token, transcript, window }: { token: string; transcript: string; window: string | null }) {
+function TryButton({ token, transcript, window, pollMs = 1000 }: { token: string; transcript: string; window: string | null; pollMs?: number }) {
   const api = useApi();
   const [made, setMade] = useState<string | null>(null);
   const [state, setState] = useState<"idle" | "making" | "failed">("idle");
+  /** Why the line waits, in words (the studio is busy with a book), while it does. */
+  const [wait, setWait] = useState<string | null>(null);
+  const following = useRef<AbortController | null>(null);
+  useEffect(() => () => following.current?.abort(), []);
   const asked = JSON.stringify([transcript, window]);
-  useEffect(() => { setMade(null); setState("idle"); }, [asked]);
+  useEffect(() => { following.current?.abort(); setMade(null); setState("idle"); }, [asked]);
   const id = `try-${token}-${made ?? ""}`;
   async function make() {
     setState("making");
+    setWait(null);
+    const ctl = new AbortController();
+    following.current = ctl;
     try {
-      let line = await api.tryDraft(token, { transcript, window });
-      for (let n = 0; n < 600 && (line.state === "waiting" || line.state === "making"); n++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        line = await api.tryState(token, line.clip_id);
-      }
+      // followed until it ends, as every clip is (review I4); leaving the page stops following it
+      const line = await followClip(api.tryDraft(token, { transcript, window }), (cid) => api.tryState(token, cid), {
+        pollMs, signal: ctl.signal, onWait: (l) => setWait(l.state === "waiting" && l.wait ? waitWords(l.wait) : null),
+      });
+      if (!line) return;
+      setWait(null);
       if (line.state !== "done") throw new Error(line.error ?? "failed");
       setMade(line.clip_id);
       setState("idle");
@@ -206,7 +215,7 @@ function TryButton({ token, transcript, window }: { token: string; transcript: s
           {copy.check.withChoices}
         </button>
       )}
-      {state === "making" ? <span role="status" className="order-last basis-full text-sm text-muted-foreground">{copy.check.makingLine}</span> : null}
+      {state === "making" ? <span role="status" className="order-last basis-full text-sm text-muted-foreground">{wait ?? copy.check.makingLine}</span> : null}
       {state === "failed" ? <span role="status" className="order-last basis-full text-sm text-muted-foreground">{copy.check.lineFailed}</span> : null}
     </>
   );

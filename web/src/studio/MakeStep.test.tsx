@@ -729,7 +729,7 @@ describe("MakeStep", () => {
     const removeJob = vi.fn(async (id: string) => { listed.splice(listed.findIndex((e) => e.id === id), 1); });
     make(fake({ jobs: async () => listed, againJob, removeJob }));
     const list = await screen.findByRole("region", { name: copy.make.audiobooks });
-    expect(within(list).getByRole("button", { name: copy.make.again("Emma") })).toBeTruthy();
+    expect(await within(list).findByRole("button", { name: copy.make.again("Emma") })).toBeTruthy();
     fireEvent.click(await within(list).findByRole("button", { name: copy.make.again("Moby") }));
     await waitFor(() => expect(againJob).toHaveBeenCalledWith("e1", false));
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e1")); // the old row goes, so retries don't pile up

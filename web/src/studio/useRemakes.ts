@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useApi } from "../api/client";
+import { usePoll } from "../shell/usePoll";
 import type { Remake } from "../api/types";
 
 /** The states whose strip still changes: the page asks for them again while one is shown. */
@@ -50,11 +51,8 @@ export function useRemakes(pollMs = 1000) {
   const live = list.some((r) => LIVE_REMAKE.has(r.state));
   const actions = useRemakeActions();
   const { refresh } = actions;
-  useEffect(() => {
-    void refresh();
-    if (!live) return;
-    const timer = window.setInterval(() => void refresh(), pollMs);
-    return () => clearInterval(timer);
-  }, [refresh, live, pollMs]);
+  // asked once when shown, and through usePoll while one is live: it stops with the session (review I4)
+  useEffect(() => { if (!live) void refresh(); }, [refresh, live]);
+  usePoll(refresh, pollMs, live);
   return { items: list, ...actions };
 }

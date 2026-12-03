@@ -4,6 +4,7 @@ import type { ClipState, EngineCaps, Me, ReaderPick } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { readerName } from "../shell/readers";
+import { followClip, waitWords } from "./followClip";
 import { usePart } from "./useClip";
 import { ClipButton } from "./WordRow";
 import { TermsSheet } from "./TermsSheet";
@@ -35,7 +36,9 @@ interface Props {
 }
 
 type Card =
-  | { state: "waiting" | "making" }
+  | { state: "waiting" }
+  /** `wait`: why it waits, in words, while the studio is busy (review I4: a book being made, not a silent "Making") */
+  | { state: "making"; wait?: string }
   | { state: "done"; url: string }
   | { state: "failed"; message: string }
   | { state: "terms" }
@@ -83,26 +86,22 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
   useEffect(() => {
     if (!open || !bookId) return;
     let live = true;
-    let current: string | null = null;
-    let timer: number | undefined;
+    /** The free sample being followed: closing the panel stops it and cancels the clip. */
+    let following: AbortController | null = null;
     const here = scope;
     const book = bookId;
     const put = (name: string, card: Card) => setMade((all) => ({ ...all, [here]: { ...all[here], [name]: card } }));
     const set = (name: string, card: Card) => { if (live) put(name, card); };
-    const wait = (ms: number) => new Promise<void>((r) => { timer = window.setTimeout(r, ms); });
+    const making = (clip: ClipState): Card => ({ state: "making", wait: clip.state === "waiting" && clip.wait ? waitWords(clip.wait) : undefined });
     /** A paid sample is seen through to its end, whatever happens to the panel: it may be billed already, so it is
      *  never cancelled, and its card always ends made or failed. */
     async function seeThrough(name: string): Promise<void> {
       put(name, { state: "making" });
-      const pause = (ms: number) => new Promise<void>((r) => { window.setTimeout(r, ms); });
       try {
         const own = (await api.voices(name)).filter((v) => v.usable); // its own voices, in the book's language
         const said = (own.find((v) => v.lang === lang) ?? own[0])?.id ?? "";
-        let clip: ClipState = await api.clip({ book_id: book, word: "", say: null, engine: name, voice: said, sample: true });
-        while (clip.state === "waiting" || clip.state === "making") {
-          await pause(pollMs);
-          clip = await api.clipState(clip.clip_id);
-        }
+        const clip = (await followClip(api.clip({ book_id: book, word: "", say: null, engine: name, voice: said, sample: true }),
+          (id) => api.clipState(id), { pollMs, onWait: (c) => put(name, making(c)) }))!; // never aborted: seen through
         if (clip.state === "done" && clip.url) put(name, { state: "done", url: clip.url });
         else put(name, { state: "failed", message: clip.state === "error" && clip.error ? clip.error : copy.readers.failed });
       } catch (e) {
@@ -118,19 +117,20 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
         return;
       }
       set(name, { state: "making" });
+      const ctl = new AbortController();
+      following = ctl;
       try {
-        let clip: ClipState = await api.clip({ book_id: book, word: "", say: null, engine: name, voice, sample: true });
-        while (live && (clip.state === "waiting" || clip.state === "making")) {
-          current = clip.clip_id;
-          await wait(pollMs);
-          if (!live) return;
-          clip = await api.clipState(clip.clip_id);
-        }
-        current = null;
+        const clip = await followClip(api.clip({ book_id: book, word: "", say: null, engine: name, voice, sample: true }),
+          (id) => api.clipState(id), {
+            pollMs, signal: ctl.signal, onWait: (c) => set(name, making(c)),
+            cancel: (id) => { api.cancelClip(id).catch(() => {}); },
+          });
+        following = null;
+        if (!clip || !live) return;
         if (clip.state === "done" && clip.url) set(name, { state: "done", url: clip.url });
         else set(name, { state: "failed", message: clip.state === "error" && clip.error ? clip.error : copy.readers.failed });
       } catch (e) {
-        current = null;
+        following = null;
         set(name, { state: "failed", message: refusal(e) });
       }
     }
@@ -152,8 +152,7 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
     })();
     return () => {
       live = false;
-      clearTimeout(timer);
-      if (current) api.cancelClip(current).catch(() => {});
+      following?.abort();
     };
   }, [open, round, api, scope, readersKey, accepted]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -177,7 +176,9 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
   const makingAt = readers.findIndex((r) => cards[r.engine]?.state === "making");
   // a card waiting on its terms or on the guest's ask (a paid one) is not ready to hear
   const heard = readers.filter((r) => cards[r.engine]?.state === "done").length;
-  const progress = makingAt >= 0 ? copy.readers.making(makingAt + 1, readers.length)
+  const makingCard = makingAt >= 0 ? cards[readers[makingAt]!.engine] : undefined;
+  const waitsFor = makingCard?.state === "making" ? makingCard.wait : undefined;
+  const progress = makingAt >= 0 ? [copy.readers.making(makingAt + 1, readers.length), waitsFor].filter(Boolean).join(" ")
     : finished === readers.length && readers.length > 0 ? (heard === readers.length ? copy.readers.allReady : copy.readers.someReady(heard, readers.length))
     : "";
   const why = pick?.pick?.engine === engine ? (pick.pick.why === "dialogue" ? copy.readers.dialogue : copy.readers.why[engine]) : undefined;
