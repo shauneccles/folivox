@@ -447,3 +447,92 @@ def test_best_take_keeps_the_word_times_of_the_take_it_keeps(tmp_path):
     other = _SaysWrongFirst(("staff", "sword"))
     _best_take(other, Timed(other), opts, "k", TIRESIAS, TIRESIAS, kept=kept)
     assert kept["words"] is None
+
+
+# ---------------------------------------------------------------- respelled names, the owner's decision of 2026-12-03
+# The names line of the VoxCPM2 sandbox render (folivox-notes docs/perf/2026-12-03-voxcpm2/sandbox-2026-12-03.md), a
+# made-up sentence with two public-domain names: Ahriman listed with a respelling, Cuchulain with phonemes only. Every
+# reader kept it under "Needs review" (0.14 and 0.15 at the standard level) for Whisper's spelling of the sounds.
+NAMES = "That evening Ah-rih-muhn came in, and Cuchulain followed him."  # the check text: the respelling, the word
+NAMES_LEXICON = "Ahriman = Ah-rih-muhn\nCuchulain = /K UW0 HH AH1 L IH0 N/\n"
+NAMES_HEARD = [  # (what Whisper heard, take seconds): the kept takes of the sandbox renders
+    ("that evening arimun came in and kuhalin followed him", 4.74),  # CosyVoice 3, phonemes for Cuchulain
+    ("That evening Arich Muhin came in, and Kuhalin followed him.", 4.32),  # VoxCPM2, en-peter-yearsley
+    ("That evening Arir Mun came in, and Kuhalin followed him.", 3.58),  # VoxCPM2, en-anna-simon
+]
+
+
+def _names_lexicon(tmp_path):
+    from folivox.text.pronounce import Lexicon
+
+    p = tmp_path / "book.pronounce.txt"
+    p.write_text(NAMES_LEXICON, encoding="utf-8")
+    return Lexicon.load([p])
+
+
+def test_a_phoneme_only_entry_is_listed_with_its_automatic_respelling(tmp_path):
+    must = {m.tokens: m for m in W.listed(NAMES, "en", _names_lexicon(tmp_path))}
+    assert must[("cuchulain",)].respellings == ("koo-huh-lin",)
+    assert must[("ah", "rih", "muhn")].respellings == ("Ah-rih-muhn",)
+
+
+@pytest.mark.parametrize("hyp,dur", NAMES_HEARD)
+def test_a_listed_name_heard_as_its_respelling_passes(tmp_path, hyp, dur):
+    """Whisper writes a respelled name its own way ("arimun", "kuhalin"): a listed word heard as its spelling or its
+    respelling, the automatic one of a phoneme-only entry included, passes the text check."""
+    lex = _names_lexicon(tmp_path)
+    assert score(NAMES, hyp, dur, "en", "standard", W.listed(NAMES, "en", lex)) <= threshold_for(NAMES, STANDARD, "en")
+
+
+def test_a_listed_name_heard_as_its_respelling_is_heard_at_high(tmp_path):
+    """The high level's must-hear check takes the respelling too; "Arir Mun" (an r more) is still held to it."""
+    lex = _names_lexicon(tmp_path)
+    hyp, dur = NAMES_HEARD[0]
+    assert score(NAMES, hyp, dur, "en", "high", W.must_hear(NAMES, "en", lex)) <= threshold_for(NAMES, HIGH, "en")
+    hyp, dur = NAMES_HEARD[2]
+    assert score(NAMES, hyp, dur, "en", "high", W.must_hear(NAMES, "en", lex)) > threshold_for(NAMES, HIGH, "en")
+
+
+def test_a_respelled_name_heard_as_its_respelling_costs_nothing(tmp_path):
+    hyp, dur = NAMES_HEARD[0]
+    must = W.listed(NAMES, "en", _names_lexicon(tmp_path))
+    assert score(NAMES, hyp, dur, "en", "standard", must) == 0
+
+
+def test_a_listed_name_heard_as_another_word_still_fails(tmp_path):
+    """Every other word is checked as today: a name heard as neither form, and a swapped word beside the names."""
+    lex = _names_lexicon(tmp_path)
+    must = W.listed(NAMES, "en", lex)
+    wrong = "that evening arimun came in and kevin followed him"
+    swapped = "that evening arimun came in and kuhalin chased him"
+    for hyp in (wrong, swapped):
+        assert score(NAMES, hyp, 4.74, "en", "standard", must) > threshold_for(NAMES, STANDARD, "en")
+
+
+def test_best_take_keeps_a_first_take_whose_names_were_heard_as_respelled(tmp_path):
+    """The names line is kept on its first take instead of three takes and "Needs review"."""
+    from folivox.pipeline import RenderOptions, _best_take
+
+    lex = tmp_path / "book.pronounce.txt"
+    lex.write_text(NAMES_LEXICON, encoding="utf-8")
+    heard = NAMES_HEARD[0][0]
+
+    class Engine:
+        class engine:
+            local = True
+            sample_rate = 1000
+
+        def synthesize(self, key, text, seed, speed=1.0):
+            s = _Synth()
+            s.audio = (0.5 * np.sin(np.arange(4740) / 3)).astype(np.float32)
+            s.sample_rate = 1000
+            return s
+
+    class Whisper:
+        def transcribe(self, audio, sr):
+            return heard
+
+    opts = RenderOptions(output=Path("x.m4b"), voice_wav=Path("v.wav"), max_takes=3, lang="en", pronounce=(lex,),
+                         qa_phonemes="off")
+    sc, _, _, attempts = _best_take(Engine(), Whisper(), opts, "k", NAMES, NAMES)
+    assert len(attempts) == 1 and sc <= STANDARD
