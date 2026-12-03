@@ -1080,6 +1080,21 @@ def test_drama3_gets_prefill_reuse_and_the_codec_window_when_declared(tmp_path):
     assert ns.declared_session_options(server, "fish_drama3") == frozenset()  # unreadable: nothing new is sent
 
 
+def test_the_codec_overlap_is_sent_with_the_window_only_to_a_server_that_declares_it(tmp_path):
+    """Upstream audio.cpp defaults codec_window_frames to 0 and codec_overlap to false: the studio sets both."""
+    from folivox.tts import fish
+
+    server = tmp_path / "audiocpp_server"
+    server.write_bytes(b"x")
+    for family in ("fish_audio", "fish_drama3"):
+        _declare(server, family, "codec_window_frames")
+        assert dict(fish.session_options(family, ns.declared_session_options(server, family))) == {
+            f"{family}.codec_window_frames": 32}
+        _declare(server, family, "codec_window_frames", "codec_overlap")
+        got = dict(fish.session_options(family, ns.declared_session_options(server, family)))
+        assert got[f"{family}.codec_window_frames"] == 32 and got[f"{family}.codec_overlap"] is True
+
+
 def test_drama3_maps_its_cpu_expert_banks_only_on_a_server_that_declares_it(tmp_path):
     """audio.cpp studio-next 93747d61 declares fish_drama3.cpu_expert_mmap: the CPU expert layers read their banks from
     the GGUF's mapping instead of a copy (the same codes and audio, about 10 GB less RAM; folivox-notes

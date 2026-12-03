@@ -67,7 +67,8 @@ def native_spec(build) -> native.Spec:
 
 # The windowed codec decode (fish_audio / fish_drama3.codec_window_frames): 32 frames keep its graph at about 0.4 GB
 # on the card where a whole generation took about 5.8 MiB a frame, at the same speed as 64
-# (docs/perf/2026-12-02-fish-backports/wave3-windowed-codec.md). Its overlap with generation is on by default.
+# (docs/perf/2026-12-02-fish-backports/wave3-windowed-codec.md). Upstream audio.cpp (#1509) defaults the window to 0 and the
+# overlap with generation to off, so the studio sets both: the codec decodes each window while the AR model generates.
 CODEC_WINDOW_FRAMES = 32
 
 
@@ -77,7 +78,8 @@ def session_options(family: str, declared: frozenset[str]) -> tuple[tuple[str, o
     (the same codes, about 1.8 s saved a retake) and its CPU expert layers read in place from the GGUF's read-only mapping
     instead of a copy (cpu_expert_mmap: the same codes and audio, about 10 GB less RAM, a load 7.5-9.5 s shorter; the
     2026-12-03 measure); for S2, encoded reference voices kept on disk across restarts."""
-    wanted: list[tuple[str, object]] = [(f"{family}.codec_window_frames", CODEC_WINDOW_FRAMES)]
+    wanted: list[tuple[str, object]] = [(f"{family}.codec_window_frames", CODEC_WINDOW_FRAMES),
+                                        (f"{family}.codec_overlap", True)]
     if family == "fish_drama3":
         wanted.append(("fish_drama3.reuse_prefill", True))
         wanted.append(("fish_drama3.cpu_expert_mmap", True))
