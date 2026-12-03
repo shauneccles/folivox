@@ -318,7 +318,7 @@ describe("App: the guest's reader (reader choice, 2026-12-03)", () => {
   it("a guest's reader is the studio's pick once a book and a voice are known", async () => {
     const api = guestStudio();
     await openMoby(api);
-    expect(await screen.findByText(copy.readers.reader("Closest to your voice"))).toBeTruthy();
+    expect(await screen.findByText(copy.readers.reader("Closest to the chosen voice"))).toBeTruthy();
     expect(screen.getByText("Picked for you: closest to the voice you chose.")).toBeTruthy();
     expect(api.readers).toHaveBeenCalledWith("b1", "bella");
     expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull();
@@ -326,10 +326,10 @@ describe("App: the guest's reader (reader choice, 2026-12-03)", () => {
 
   it("a new voice picks again while the reader is the studio's", async () => {
     await openMoby(guestStudio());
-    await screen.findByText(copy.readers.reader("Closest to your voice"));
+    await screen.findByText(copy.readers.reader("Closest to the chosen voice"));
     fireEvent.click(await screen.findByRole("radio", { name: /Adam/ }));
     expect(await screen.findByText(copy.readers.reader("Clear and steady"))).toBeTruthy();
-    expect(screen.getByText("Picked for you: clear and steady.")).toBeTruthy();
+    expect(screen.getByText("Picked for you: a steady reader for this book's language.")).toBeTruthy();
   });
 
   it("a reader the guest chose is kept for the book", async () => {
@@ -400,7 +400,7 @@ describe("App: a guest never reads a model name outside Details (review 2026-12-
     const api = { ...studio({ readers: async () => pick }), me: async () => ({ ...THREE, engines: [COSY, VOX, OPENAI],
       allowance: { usd: 5, period: "month", left: 5 } }) } as unknown as Api;
     const view = await openMoby(api);
-    expect(await screen.findByText(copy.readers.reader("Closest to your voice"))).toBeTruthy();
+    expect(await screen.findByText(copy.readers.reader("Closest to the chosen voice"))).toBeTruthy();
     expect(screen.getByRole("button", { name: copy.readers.tryAnother })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull();
     expect(shown(view.container)).not.toMatch(/OpenAI|VoxCPM|CosyVoice/);
@@ -410,7 +410,7 @@ describe("App: a guest never reads a model name outside Details (review 2026-12-
     for (const readers of [[], [{ engine: "voxcpm2", terms: "none" as const }]]) {
       const pick: ReaderPick = { pick: readers.length ? { engine: "voxcpm2", why: "order" } : null, readers, line: LINE };
       const view = await openMoby(guestWith(async () => pick));
-      await waitFor(() => expect(screen.queryByText(copy.readers.reader(readers.length ? "Closest to your voice" : "Clear and steady"))).toBeTruthy());
+      await waitFor(() => expect(screen.queryByText(copy.readers.reader(readers.length ? "Closest to the chosen voice" : "Clear and steady"))).toBeTruthy());
       expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull();
       expect(screen.queryByRole("button", { name: copy.readers.tryAnother })).toBeNull();
       expect(shown(view.container)).not.toMatch(NAMES);
@@ -441,10 +441,10 @@ describe("App: a guest never reads a model name outside Details (review 2026-12-
   it("in the folded Voice step's summary", async () => {
     const pick: ReaderPick = { pick: { engine: "voxcpm2", why: "order" }, readers: [{ engine: "voxcpm2", terms: "none" }, { engine: "cosyvoice3", terms: "none" }], line: LINE };
     const view = await openMoby(guestWith(async () => pick));
-    await screen.findByText(copy.readers.reader("Closest to your voice"));
+    await screen.findByText(copy.readers.reader("Closest to the chosen voice"));
     fireEvent.click(await screen.findByRole("button", { name: /^Make it:/ }));
     const summary = await screen.findByRole("button", { name: /^Voice:/ });
-    expect(summary.textContent).toContain("Closest to your voice");
+    expect(summary.textContent).toContain("Closest to the chosen voice");
     expect(shown(view.container)).not.toMatch(NAMES);
   });
 });

@@ -194,7 +194,7 @@ export const copy = {
    *  Details. The owner's pickers keep the names. */
   readers: {
     trait: {
-      voxcpm2: "Closest to your voice",
+      voxcpm2: "Closest to the chosen voice",
       cosyvoice3: "Clear and steady",
       "fish-s2": "Most natural",
       "fish-drama3": "Most expressive (slower)",
@@ -206,7 +206,7 @@ export const copy = {
       fish: "Natural online voices",
     } as Record<string, string>,
     about: {
-      voxcpm2: "Sounds the most like the voice you chose.",
+      voxcpm2: "Sounds the most like the voice you picked.",
       cosyvoice3: "An even, careful reading.",
       "fish-s2": "Reads like a person telling the story.",
       "fish-drama3": "Acts out the dialogue. Takes longer to make.",
@@ -214,9 +214,9 @@ export const copy = {
     /** Why the studio picked it, after "Picked for you: ". */
     why: {
       voxcpm2: "closest to the voice you chose",
-      cosyvoice3: "clear and steady",
-      "fish-s2": "the most natural",
-      "fish-drama3": "the most expressive",
+      cosyvoice3: "a steady reader for this book's language",
+      "fish-s2": "it reads like a person telling the story",
+      "fish-drama3": "it acts out the dialogue",
     } as Record<string, string>,
     dialogue: "good with lots of dialogue",
     /** A guest's reader that has no trait: where it runs. */
@@ -231,7 +231,9 @@ export const copy = {
     reader: (trait: string) => `Reader: ${trait}`,
     tryAnother: "Try another reader",
     panel: "Readers to compare",
-    panelIntro: "Each reader reads this line from your book in your voice:",
+    /** Over the cards; with an online card among them, which reads in its own voices, it says so. */
+    panelIntro: (online: boolean) =>
+      `Each reader reads this line from your book in the voice you chose${online ? " (online readers use their own voices)" : ""}:`,
     making: (n: number, of: number) => `Making ${n} of ${of}…`,
     allReady: "All ready. Press play to listen.",
     makingOne: "Making…",
