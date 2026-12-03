@@ -22,7 +22,7 @@ from folivox.tts.cloud import generator_class  # noqa: E402
 from folivox.ui import preflight, v2_routes  # noqa: E402
 from folivox.ui.app import NO_SPEECH, create_app  # noqa: E402
 from folivox.ui.capabilities import BUNDLED_ON_FISH, GUEST_REASONS  # noqa: E402
-from folivox.ui.plain import ASR_OFF, BUSY, DESCRIBE, FAILED  # noqa: E402
+from folivox.ui.plain import ASR_OFF, BUSY, DESCRIBE, FAILED, cause  # noqa: E402
 from folivox.voicegen.cloud import CloudError, cloud_providers  # noqa: E402
 from folivox.voicegen.cloud_apis import ElevenLabs, Gemini  # noqa: E402
 from folivox.voices.design import safe_texts  # noqa: E402
@@ -417,7 +417,7 @@ def test_design_that_fails_is_billed_for_the_takes_made(studio):
     studio.gen.fail_after = 1
     e = design(ann).json()
     until(lambda: ann.get(f"/api/v2/jobs/{e['id']}").json()["state"] == "error")
-    assert ann.get(f"/api/v2/jobs/{e['id']}").json()["error"] == FAILED
+    assert ann.get(f"/api/v2/jobs/{e['id']}").json()["cause"] == "failed"  # the page words it
     assert studio.ui.ledger.open_reservations() == []
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(GEMINI_USD / 3)  # one take of three
     r = ann.post(f"/api/v2/voices/design/{e['id']}/keep", json={"take": 0, "name": "Half"})
@@ -511,9 +511,11 @@ def test_guest_hears_plain_words_when_a_design_fails(studio, kind, said):
     e = design(ann).json()
     until(lambda: ann.get(f"/api/v2/jobs/{e['id']}").json()["state"] == "error")
     got = ann.get(f"/api/v2/jobs/{e['id']}").json()
-    assert got["error"] == said and got["job"]["error"] == said and plain(json.dumps(got))
+    # the cause of what a guest would have read, and no words of the server's: the page words it (one source)
+    assert got["error"] is None and got["job"]["error"] is None and plain(json.dumps(got))
+    assert got["cause"] == got["job"]["cause"] == cause(said)
     events = ann.get(f"/api/v2/jobs/{e['id']}/events").text
-    assert said in events and plain(events)
+    assert f'"cause": "{cause(said)}"' in events and RAW not in events and plain(events)
 
 
 def test_owner_reads_the_providers_words_when_a_design_fails(studio):
@@ -531,7 +533,7 @@ def test_a_key_gone_while_a_design_waits_is_told_plainly(studio, monkeypatch):
     studio.ui.queue.start()
     until(lambda: ann.get(f"/api/v2/jobs/{e['id']}").json()["state"] == "error")
     got = ann.get(f"/api/v2/jobs/{e['id']}").json()
-    assert got["error"] == preflight.NO_KEY and plain(json.dumps(got))
+    assert got["cause"] == "no_key" and got["error"] is None and plain(json.dumps(got))
     assert studio.ui.ledger.open_reservations() == []
 
 

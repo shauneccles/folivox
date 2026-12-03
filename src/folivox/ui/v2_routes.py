@@ -547,16 +547,35 @@ def routes(ApiError, state) -> list[Route]:
             options["tts_voice"] = plan.voice  # an online engine's voice is the provider's, not a catalog voice
         info = state.core.library_read().get(plan.book_id)
         label = str(info.get("title") or "") if isinstance(info, dict) else ""
-        rid, usd = None, estimate.usd or 0.0
-        if usd > 0:
-            try:
-                rid = state.ledger.reserve(plan.person, usd, label or plan.book_id)
-            except OverAllowance as e:  # another tab's job took the money since the preflight
-                return unprocessable([preflight.over_allowance(usd, e.left)])
-        payload = {"engine": plan.engine, "voice": plan.voice, "chapters": plan.chapters, "options": options,
-                   "confirm_cost": plan.confirm_cost, "rid": rid, "usd": usd}
-        entry = enqueue(plan.person.id, plan.kind, label or plan.book_id, plan.book_id, payload)
+        asked = {"chapters": plan.chapters, "engine": plan.engine, "voice": plan.voice,
+                 "options": {k: v for k, v in options.items() if k not in ADDED_OPTIONS}}
+        with submitting:  # the check and the queuing as one step: two tabs' Make can't both pass the check
+            same = live_twin(plan.person.id, plan.kind, plan.book_id, asked)
+            if same is not None:  # Make again while it waits or runs: the one in line, not a second (review M17)
+                return JSONResponse(job_item(same, for_guest(request)), status_code=200)
+            rid, usd = None, estimate.usd or 0.0
+            if usd > 0:
+                try:
+                    rid = state.ledger.reserve(plan.person, usd, label or plan.book_id)
+                except OverAllowance as e:  # another tab's job took the money since the preflight
+                    return unprocessable([preflight.over_allowance(usd, e.left)])
+            payload = {"engine": plan.engine, "voice": plan.voice, "chapters": plan.chapters, "options": options,
+                       "confirm_cost": plan.confirm_cost, "rid": rid, "usd": usd}
+            entry = enqueue(plan.person.id, plan.kind, label or plan.book_id, plan.book_id, payload)
         return JSONResponse(job_item(entry, for_guest(request)), status_code=202)
+
+    submitting = threading.Lock()
+
+    def live_twin(pid: str, kind: str, book_id: str, asked: dict) -> Entry | None:
+        """This person's entry of the same kind and book, waiting or running, asked with the same plan: the same
+        reader, voice, chapters and options (the page's samePlan, on the server)."""
+        def same(p: dict | None) -> bool:
+            return p is not None and sorted(p["chapters"]) == sorted(asked["chapters"]) \
+                and (p["engine"], p["voice"], p["options"]) == (asked["engine"], asked["voice"], asked["options"])
+
+        return next((e for e in state.queue.entries(pid) if e.kind == kind and e.book_id == book_id
+                     and e.state in ("waiting", "running") and not e.payload.get("remake_of") and same(plan_asked(e))),
+                    None)
 
     def enqueue(pid: str, kind: str, label: str, book_id: str, payload: dict) -> Entry:
         """Queue an entry whose owner record is written before it can start; one that cannot be queued gives its
@@ -771,7 +790,7 @@ def routes(ApiError, state) -> list[Route]:
                 # why it failed, as a code the page words for everyone; the owner also reads the raw error (I5)
                 "cause": plain.cause(entry.error, entry.state) if entry.state in ("error", "cancelled") else None}
         if for_guest:
-            item["error"] = plain.job_error(entry.error, entry.state)
+            item["error"] = None  # the cause is the guest's; the page words it (one source for the words)
             item["job"] = plain.job(summary) if summary else None
         else:  # where the time went (folivox.timing): the owner's diagnostics
             item["timings"] = entry.payload.get("timings") or (summary or {}).get("timings")

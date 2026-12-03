@@ -23,7 +23,7 @@ from folivox.providers import ProviderError  # noqa: E402
 from folivox.tts import builds, saved, weights  # noqa: E402
 from folivox.tts import runtime as tts_runtime  # noqa: E402
 from folivox.tts.cloud import generator_class  # noqa: E402
-from folivox.ui import outputs, plain, preflight, v2_routes  # noqa: E402
+from folivox.ui import outputs, preflight, v2_routes  # noqa: E402
 from folivox.ui.app import PREVIEW_CHARS, create_app  # noqa: E402
 
 TOKEN = "network-token-0123456789"
@@ -33,6 +33,8 @@ BOOK = ("Tale.txt", ("Chapter 1\n\n" + "Once there was a fox in a quiet village.
 MAC = builds.Hardware("darwin", "arm64", 64.0, 50.0)
 PAID_USD = 0.5  # what the paid engine's estimate says
 EN_VOICE = next(v.id for v in catalog.bundled() if v.lang == "en")  # the book is English: no voice_language note
+# a second job of the same book needs another plan: the same one while it waits is the one in line (review M17)
+OTHER_VOICE = [v.id for v in catalog.bundled() if v.lang == "en"][1]
 
 
 def until(cond, timeout=5.0):
@@ -356,7 +358,7 @@ def test_failed_job_settles_what_it_spent(studio):
     studio.ui.manager._render = failing
     e = studio.queued(ann, **paid())
     until(lambda: studio.state_of(ann, e["id"]) == "error")
-    assert studio.entry(ann, e["id"])["error"] == plain.RENDER_FAILED  # the guest reads plain words
+    assert studio.entry(ann, e["id"])["error"] is None  # the guest reads the page's words for its cause
     assert studio.entry(studio.owner, e["id"], OWNER)["error"] == "the provider refused the request"
     # one cause for both, which the page words the same for each (review I5)
     assert studio.entry(ann, e["id"])["cause"] == studio.entry(studio.owner, e["id"], OWNER)["cause"] == "failed"
@@ -457,6 +459,24 @@ def test_over_allowance_is_refused(studio):
     assert studio.ui.ledger.open_reservations() == []
 
 
+def test_make_while_the_same_plan_waits_is_the_one_in_line(studio):
+    """Review M17 (roadmap bug 6, the server half): only the page stopped a second Make of the same plan, so two tabs
+    queued and paid for it twice. The server gives back the one in line."""
+    studio.busy()
+    ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
+    bid = studio.book(ann)
+    first = studio.queued(ann, book=bid, **paid())
+    again = studio.submit(ann, book=bid, **paid(chapters=[1]))
+    assert again.status_code == 200 and again.json()["id"] == first["id"]
+    assert len(studio.ui.queue.entries(ann_p.id)) == 1
+    assert studio.ui.ledger.left(ann_p) == pytest.approx(5.0 - PAID_USD)  # paid for once
+    other = studio.queued(ann, book=bid, **paid(chapters=[1], kind="preview"))  # another kind is another job
+    assert other["id"] != first["id"]
+    assert ann.post(f"/api/v2/jobs/{first['id']}/cancel").json()["state"] == "cancelled"
+    after = studio.queued(ann, book=bid, **paid())  # once it ended, Make makes it again
+    assert after["id"] != first["id"]
+
+
 def test_cancel_before_start_releases(studio):
     studio.busy()
     ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)
@@ -516,7 +536,7 @@ def test_a_render_stopped_by_shutdown_resumes_first(studio):
     first = studio.queued(ann, **paid())
     until(lambda: len(studio.renders.seen) == 1)
     until(lambda: studio.ui.manager.current.events and studio.ui.manager.current.events[-1]["type"] == "spend")
-    second = studio.queued(ann, **paid())
+    second = studio.queued(ann, **paid(voice="echo"))
     held = studio.ui.ledger.open_reservations()
     assert len(held) == 2
     studio.app.state.shutdown()
@@ -910,7 +930,7 @@ def test_the_next_entry_is_marked_prestarted(studio, monkeypatch):
     from folivox.ui.app import look_ahead
 
     first = studio.busy()
-    nxt = studio.queued(studio.owner, OWNER)
+    nxt = studio.queued(studio.owner, OWNER, voice=OTHER_VOICE)
     assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False
     asked = []
     monkeypatch.setattr(studio.ui.lane, "lookahead", lambda opts: asked.append(opts) or "started")
@@ -926,7 +946,7 @@ def test_a_reader_that_could_not_start_ahead_is_not_called_ready(studio, monkeyp
     from folivox.ui.app import look_ahead
 
     studio.busy()
-    nxt = studio.queued(studio.owner, OWNER)
+    nxt = studio.queued(studio.owner, OWNER, voice=OTHER_VOICE)
     monkeypatch.setattr(studio.ui.lane, "lookahead", lambda opts: "wait")
     look_ahead(studio.ui)
     assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is False
@@ -968,7 +988,7 @@ def test_free_it_now_ends_starting_soon(studio, monkeypatch):
 
     monkeypatch.setattr(warm, "free_all", lambda: 1)
     studio.busy()
-    nxt = studio.queued(studio.owner, OWNER)
+    nxt = studio.queued(studio.owner, OWNER, voice=OTHER_VOICE)
     monkeypatch.setattr(studio.ui.lane, "lookahead", lambda opts: "started")
     look_ahead(studio.ui)
     assert studio.entry(studio.owner, nxt["id"], OWNER)["prestarted"] is True

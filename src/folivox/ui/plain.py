@@ -29,8 +29,6 @@ VOICE_WORDS_SHORT = ("The words for this recording seem shorter than what it say
 VOICE_LANGUAGE = "The words for this recording don't look like the language you chose. Check the Language choice."
 VOICE_CHECK = "Listen to the recording again: it may not make a good voice."
 
-# words the studio already wrote for a guest: passed on as they are
-_PLAIN = frozenset({NO_KEY, BUSY, FAILED, RENDER_FAILED, STOPPED, OUT_OF_MEMORY, DESIGN_OFF})
 # a 401 or 403 counts only after HTTP, status or code: "line 401" or "403 chunks" is no key trouble (review I5)
 _AUTH = re.compile(r"api key|\b(?:HTTP(?:/[\d.]+)?|status(?: code)?|code)[\s:=]*40[13]\b|unauthori[sz]ed|forbidden",
                    re.IGNORECASE)
@@ -38,11 +36,9 @@ _MEMORY = re.compile(r"out of memory|OutOfMemoryError", re.IGNORECASE)
 _BUSY = re.compile(r"rate limit|request limit|quota|credits|\b429\b|too many requests", re.IGNORECASE)
 _NATIVE = re.compile(r"native (runtime|engine).*not installed", re.IGNORECASE)
 
-# Why a job failed, as a code the page words for the guest and the owner alike (review I5). One list, here.
+# Why a job failed, as a code the page words for the guest and the owner alike (review I5). One list, here; the
+# words are the page's alone (copy.failure.causes): a guest's job carries the code and no words of the server's
 CAUSES = ("stopped", "native_missing", "out_of_memory", "no_key", "busy", "failed")
-# the guest's words for each, as the API has always sent them in `error`
-_GUEST_WORDS = {"stopped": STOPPED, "native_missing": RENDER_FAILED, "out_of_memory": OUT_OF_MEMORY, "no_key": NO_KEY,
-                "busy": BUSY, "failed": RENDER_FAILED}
 _KNOWN = {STOPPED: "stopped", OUT_OF_MEMORY: "out_of_memory", NO_KEY: "no_key", BUSY: "busy", FAILED: "failed",
           RENDER_FAILED: "failed"}
 
@@ -78,20 +74,13 @@ def service_error(e: BaseException) -> str:
     return FAILED
 
 
-def job_error(text: str | None, state: str | None = None) -> str | None:
-    """A job's or queue entry's error, which crossed from the render process as text."""
-    if text is None:
-        return None
-    if text in _PLAIN and state != "cancelled":
-        return text
-    return _GUEST_WORDS[cause(text, state) or "failed"]
-
-
 def job(summary: dict) -> dict:
     """A guest's view of :meth:`Job.summary`: no result (the file is fetched by the download route, never by its
-    path), the error in plain words."""
+    path), and for an error its cause, which the page words (batch 2 re-check: one source for the words)."""
     out = {k: v for k, v in summary.items() if k not in ("result", "timings")}
-    out["error"] = job_error(summary.get("error"), summary.get("state"))
+    failed = summary.get("error") is not None or summary.get("state") == "cancelled"
+    out["error"] = None
+    out["cause"] = cause(summary.get("error"), summary.get("state")) if failed else None
     return out
 
 
@@ -105,8 +94,9 @@ def event(ev: dict) -> dict | None:
         return {k: v for k, v in ev.items() if k in ("type", "t", "name")}
     if kind in ("download", "done"):
         return {k: v for k, v in ev.items() if k not in ("name", "result")}
-    if kind in ("error", "cancelled") and "message" in ev:
-        return {**ev, "message": STOPPED if kind == "cancelled" else job_error(ev["message"])}
+    if kind in ("error", "cancelled") and "message" in ev:  # the cause, which the page words; no words of the server's
+        return {**{k: v for k, v in ev.items() if k != "message"},
+                "cause": "stopped" if kind == "cancelled" else cause(ev["message"])}
     return ev
 
 
