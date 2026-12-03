@@ -206,6 +206,41 @@ describe("ReaderChoice", () => {
     expect(onEngine).toHaveBeenCalledWith("openai");
   });
 
+  it("Try again on another card never cancels an online sample being made: it waits, and both cards end", async () => {
+    const ONLINE: EngineCaps = { ...BASE, name: "openai", label: "OpenAI online — paid", local: false, paid: true, voice_kinds: [] };
+    const me = { ...ME, engines: [VOX, COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 5 } };
+    const pick: ReaderPick = { ...PICK, readers: [...PICK.readers, { engine: "openai", terms: "none", paid: true }] };
+    const asked: string[] = [];
+    let cosyFails = true;
+    let release = () => {};
+    const onlineDone = new Promise<void>((r) => { release = r; });
+    let released = false;
+    void onlineDone.then(() => { released = true; });
+    const clip = vi.fn(async (b: { engine: string }) => {
+      asked.push(b.engine);
+      if (b.engine === "cosyvoice3" && cosyFails) { cosyFails = false; throw new Error("busy"); }
+      return { clip_id: b.engine, state: "making" } as ClipState;
+    });
+    const clipState = vi.fn(async (id: string) => (id === "openai" && !released ? { clip_id: id, state: "making" } as ClipState : done(id)));
+    const cancelClip = vi.fn(async (id: string) => ({ clip_id: id, state: "cancelled" }) as ClipState);
+    const voices = vi.fn(async () => [{ id: "alloy", name: "Alloy", lang: "en", usable: true }]);
+    show({ clip, clipState, cancelClip, voices } as unknown as Partial<Api>, { me, pick, lang: "en" });
+    tryAnother();
+    const cosy = (await screen.findByRole("heading", { name: "Clear and steady" })).closest("li")!;
+    await within(cosy).findByRole("button", { name: copy.readers.tryAgain });
+    const card = screen.getByRole("heading", { name: copy.readers.trait.openai! }).closest("li")!;
+    fireEvent.click(within(card).getByRole("button", { name: copy.readers.hear(copy.readers.trait.openai!) }));
+    await waitFor(() => expect(asked).toContain("openai"));
+    fireEvent.click(within(cosy).getByRole("button", { name: copy.readers.tryAgain }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+    expect(cancelClip).not.toHaveBeenCalledWith("openai"); // it may be billed already
+    expect(asked.filter((e) => e === "cosyvoice3")).toHaveLength(1); // the retry waits behind it
+    release();
+    await within(card).findByRole("button", { name: copy.readers.play(copy.readers.trait.openai!) });
+    await within(cosy).findByRole("button", { name: copy.readers.play("Clear and steady") });
+    await waitFor(() => expect(screen.getByText(copy.readers.allReady)).toBeTruthy());
+  });
+
   it("closing the panel cancels the clip being made and asks for no more", async () => {
     const { api } = show({ clipState: vi.fn(async (id: string) => ({ clip_id: id, state: "making" }) as ClipState) });
     tryAnother();

@@ -419,6 +419,25 @@ describe("App: a guest never reads a model name outside Details (review 2026-12-
     }
   });
 
+  it("a guest who starts on an online reader is still offered the free readers, and the studio picks one", async () => {
+    const OPENAI: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online — paid", local: false, paid: true, voice_kinds: [] };
+    const asked: string[] = [];
+    const pick: ReaderPick = { pick: { engine: "cosyvoice3", why: "order" }, line: LINE,
+      readers: [{ engine: "cosyvoice3", terms: "none", paid: false }, { engine: "openai", terms: "none", paid: true }] };
+    const api = { ...studio({
+      readers: async (_b: string, v: string) => { asked.push(v); return pick; },
+      voices: async (engine?: string) => (engine === "openai" ? [{ ...voice("alloy", "Alloy"), kind: "preset" }]
+        : [{ ...voice("bella", "Bella"), usable: false }, voice("adam", "Adam")]),
+    }), me: async () => ({ ...READER, engines: [OPENAI, COSY], default_engine: "openai", default_voice: "alloy",
+      allowance: { usd: 5, period: "month", left: 5 } }) } as unknown as Api;
+    open(api);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    // no studio voice chosen yet: the readers are compared in the first studio voice that can be used
+    await waitFor(() => expect(asked).toContain("adam"));
+    expect(await screen.findByText(copy.readers.reader("Clear and steady"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: copy.readers.tryAnother })).toBeTruthy();
+  });
+
   it("in the folded Voice step's summary", async () => {
     const pick: ReaderPick = { pick: { engine: "voxcpm2", why: "order" }, readers: [{ engine: "voxcpm2", terms: "none" }, { engine: "cosyvoice3", terms: "none" }], line: LINE };
     const view = await openMoby(guestWith(async () => pick));

@@ -124,6 +124,22 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   const local = me.engines.find((e) => e.name === engine)?.local !== false;
   useEffect(() => { if (local && voice) setLocalVoice(voice); }, [local, voice]);
   const compareVoice = local ? voice : localVoice;
+  // a guest who starts on an online reader has no studio voice yet: their readers are compared in their start voice
+  // when it is a studio one, else the first studio voice that can be used for the book's language
+  const lang = book?.lang;
+  useEffect(() => {
+    if (!guest || !bookId || local || localVoice) return;
+    const studioReader = me.engines.find((e) => e.local !== false && e.ready);
+    if (!studioReader) return;
+    let live = true;
+    api.voices(studioReader.name).then((list) => {
+      if (!live) return;
+      const usable = list.filter((v) => v.usable);
+      const first = usable.find((v) => v.id === me.default_voice) ?? usable.find((v) => v.lang === lang) ?? usable[0];
+      if (first) setLocalVoice(first.id);
+    }, () => {});
+    return () => { live = false; };
+  }, [api, guest, bookId, local, localVoice, lang, me.engines, me.default_voice]);
   useEffect(() => {
     if (!guest || !bookId || !compareVoice) { setPick(null); setPicking(false); return; }
     let live = true;
