@@ -1093,9 +1093,24 @@ def test_a_cast_make_needs_a_cast(studio):
     assert r.json()["problems"][0]["fix"] == "open_cast"
 
 
-def test_a_cast_make_is_checked_before_the_click(studio, monkeypatch, tmp_path):
-    """Review Focus 3: a speaker's voice the guest can't use (the owner's, unshared) blocks before anything is queued,
-    and names the character."""
+def read_cast(studio):
+    """{character: voice} of the markup the last render read."""
+    from folivox import markup as mk
+
+    return {sp.name: sp.voice for sp in mk.Markup.load(studio.renders.seen[-1].markup).speakers if sp.id}
+
+
+def made_now(studio, c, **over):
+    e = studio.queued(c, **over)
+    studio.renders.go.set()
+    until(lambda: studio.state_of(c, e["id"]) == "done")
+    studio.renders.go.clear()
+    return e
+
+
+def test_a_speaker_voice_the_guest_cant_use_is_never_read(studio, monkeypatch, tmp_path):
+    """Review Focus 3, with owner decision 6: a speaker's voice the guest can't use (the owner's, unshared) warns before
+    the click, naming the character, and the render reads them in the narrator's voice; shared, it reads in theirs."""
     import numpy as np
     import soundfile as sf
 
@@ -1104,15 +1119,32 @@ def test_a_cast_make_is_checked_before_the_click(studio, monkeypatch, tmp_path):
     sf.write(str(wav), (0.3 * np.sin(np.arange(24000 * 5) / 9)).astype("float32"), 24000)
     v = catalog.add("narrator", wav, "Once there was a fox.", name="Narrator", gender="f", lang="en")
     studio.ui.owners.set("voice", v.id, "owner", origin="recorded")
-    studio.busy()
     ann, _ = studio.guest()
     bid = cast_book(studio, ann, voice=v.id)
-    r = studio.submit(ann, book=bid, voices="cast")
-    assert r.status_code == 422, r.text
-    assert [(p["code"], p["message"]) for p in r.json()["problems"]] == [
-        ("cast_voice", "Anna's voice isn't available. Pick another.")]
+    r = ann.post("/api/v2/preflight", json={"book_id": bid, "chapters": [1], "engine": "cosyvoice3",
+                                            "voice": EN_VOICE, "kind": "render", "options": {}, "voices": "cast"})
+    assert [(p["code"], p["message"], p["blocking"]) for p in r.json()["problems"]] == [
+        ("cast_voice", "Anna's voice isn't available. The narrator reads Anna instead.", False)]
+    made_now(studio, ann, book=bid, voices="cast")
+    assert read_cast(studio) == {"Anna": ""}  # "": the narrator's voice
     assert studio.owner.patch(f"/api/v2/voices/{v.id}", json={"shared": True}, headers=OWNER).status_code == 200
-    assert studio.submit(ann, book=bid, voices="cast").status_code == 202
+    made_now(studio, ann, book=bid, voices="cast", voice=OTHER_VOICE)
+    assert read_cast(studio) == {"Anna": v.id}
+
+
+def test_everyone_else_reads_who_has_no_voice_it_can_use(studio):
+    """Owner decision 7: the characters without a voice of their own, and those whose voice can't be read, are read by
+    Everyone else's voice; a book with none set reads them in the narrator's."""
+    from folivox.ui import book_settings
+
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=PARTS_TEXT)
+    write_cast(studio, bid, [(0, 1, "Anna", ""), (1, 2, "Bob", "a-voice-that-is-gone"), (2, 3, "Cleo", EN_VOICE)])
+    made_now(studio, ann, book=bid, chapters=[1, 2, 3], voices="cast")
+    assert read_cast(studio) == {"Anna": "", "Bob": "", "Cleo": EN_VOICE}
+    book_settings.save(studio.ui.data_dir, bid, book_settings.BookSettings(everyone_else=OTHER_VOICE))
+    made_now(studio, ann, book=bid, chapters=[1, 2, 3], voices="cast", voice=OTHER_VOICE)
+    assert read_cast(studio) == {"Anna": OTHER_VOICE, "Bob": OTHER_VOICE, "Cleo": EN_VOICE}
 
 
 def test_a_cast_make_is_checked_on_the_chosen_chapters_only(studio):
@@ -1128,7 +1160,7 @@ def test_a_cast_make_is_checked_on_the_chosen_chapters_only(studio):
         return [(p["code"], p["message"]) for p in r.json()["problems"]]
 
     assert found([1]) == []  # Bob's voice is gone, but Bob speaks in chapter 2 only
-    assert found([2]) == [("cast_voice", "Bob's voice isn't available. Pick another.")]
+    assert found([2]) == [("cast_voice", "Bob's voice isn't available. The narrator reads Bob instead.")]
     assert found([3]) == [("no_cast", preflight.NO_CAST_CHOSEN)]  # chapter 3 isn't marked: the narrator alone
     assert found([1, 3]) == [("cast_unmarked", "1 of the chosen chapters isn't marked yet: the narrator reads it.")]
 
@@ -1155,13 +1187,11 @@ def test_a_cast_make_reads_the_cast_and_one_voice_does_not(studio, kind):
     """The render path already passes the markup when use_markup is on (build_options): these pin it for the queue."""
     ann, _ = studio.guest()
     bid = cast_book(studio, ann)
-    cast_file = studio.ui.data_dir / "markup" / f"{bid}.json"
-    for voices in ("cast", "one"):
-        e = studio.queued(ann, book=bid, voices=voices, kind=kind)
-        studio.renders.go.set()
-        until(lambda eid=e["id"]: studio.state_of(ann, eid) == "done")
-        studio.renders.go.clear()
-        assert (studio.renders.seen[-1].markup == cast_file) is (voices == "cast"), voices
+    made_now(studio, ann, book=bid, voices="cast", kind=kind)
+    assert read_cast(studio) == {"Anna": EN_VOICE}  # the cast, as this render reads it
+    made_now(studio, ann, book=bid, voices="one", kind=kind)
+    markup = studio.renders.seen[-1].markup  # the languages alone (build_options' language_markup), never the cast
+    assert markup is None or markup.parent.name == "markup-lang"
 
 
 def test_try_again_reproduces_the_job_as_it_was_made(studio):

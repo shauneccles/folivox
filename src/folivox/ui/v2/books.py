@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 
 from starlette.requests import Request
@@ -139,7 +139,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             book = state.book(bid)["book"]
             if depth != now.depth:
                 tags_routes.follow_split(state, bid, depth)
-            book_settings.save(state.data_dir, bid, book_settings.BookSettings(depth, lang, voices))
+            book_settings.save(state.data_dir, bid, replace(now, depth=depth, lang=lang, voices=voices))
             if lang:
                 book.lang = lang
             out = chapters_at(bid, depth)

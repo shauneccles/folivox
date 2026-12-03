@@ -318,6 +318,20 @@ def test_settings_save_several_voices(tmp_path):
     assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).json()["voices"] == "cast"  # kept
 
 
+def test_settings_keep_everyone_else(tmp_path):
+    """A split, language or voices change keeps the rest of the book's settings, Everyone else's voice with them."""
+    from folivox.ui import book_settings
+
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    data_dir = tmp_path / "ui"
+    book_settings.save(data_dir, bid, book_settings.BookSettings(everyone_else="en-kalynda"))
+    for body in ({"depth": 1}, {"voices": "cast"}, {"lang": "de"}):
+        assert ann.put(f"/api/v2/books/{bid}/settings", json=body).status_code == 200
+        assert book_settings.load(data_dir, bid).everyone_else == "en-kalynda", body
+
+
 @pytest.mark.parametrize("bad", ["two", True, None])
 def test_settings_refuse_bad_voices(tmp_path, bad):
     app, _ = make(tmp_path)

@@ -159,17 +159,13 @@ def test_a_part_of_an_s2_book_is_made_again_only_after_the_licence_is_accepted(s
 
 def test_a_part_of_a_cast_book_is_made_again_only_with_a_cast_that_can_read_it(studio):  # noqa: F811
     """Review m3: Make this part again checks the cast as the Make did, before any take is forgotten."""
-    from test_ui_v2_jobs import write_cast
-
     ann, _ = studio.guest()
     eid, (ka, kb) = rendered(studio, ann)
     entry = studio.ui.queue.get(eid)
-    entry.payload["options"]["use_markup"] = True  # made by its cast
-    write_cast(studio, entry.book_id, [(0, 1, "Anna", "a-voice-that-is-gone")])
+    entry.payload["options"]["use_markup"] = True  # made by its cast, whose markup is gone since
     r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [kb]})
     assert r.status_code == 422, r.text
-    assert [(x["code"], x["message"]) for x in r.json()["problems"]] == [
-        ("cast_voice", "Anna's voice isn't available. Pick another.")]
+    assert [(x["code"], x["message"]) for x in r.json()["problems"]] == [("no_cast", preflight.NO_CAST)]
     j = Journal(entry.payload["work_dir"])
     try:
         assert j.take(kb) is not None and j.audio_path(kb).exists()  # nothing forgotten

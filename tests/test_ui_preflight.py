@@ -640,12 +640,13 @@ def test_after_the_switch_a_reader_without_it_blocks(owners):
 # ---- several voices: the cast's checks (Characters phase 1, Rulings 5-10) -----------------------------------------
 
 CAST_CODES = {"no_cast", "cast_reader", "cast_voice", "cast_running", "cast_unvoiced", "cast_stale", "cast_doubts",
-              "cast_unmarked"}
+              "cast_unmarked", "cast_everyone_else"}
 
 
-def cast_of(*speakers, stale=0, doubts=0, unmarked=0):
+def cast_of(*speakers, stale=0, doubts=0, unmarked=0, everyone_else=""):
     return lambda book_id, depth, chapters: Cast(
-        [CastSpeaker(i, name, voice) for i, (name, voice) in enumerate(speakers, 1)], stale, doubts, unmarked)
+        [CastSpeaker(i, name, voice) for i, (name, voice) in enumerate(speakers, 1)], stale, doubts, unmarked,
+        everyone_else)
 
 
 def cast_found(p: Plan, env: Env) -> list[tuple[str, str, bool, str | None]]:
@@ -702,22 +703,42 @@ def test_a_reader_without_several_voices_blocks(owners):
     assert cast_found(plan(engine="fish", voice="v1", voices="cast", confirm_cost=True), fish) == []
 
 
+INSTEAD = " The narrator reads Anna instead."
+
+
 @pytest.mark.parametrize(("engine", "voice", "message"), [
-    ("fish", "fish-clone:mine", "Anna's voice is made online, which this studio doesn't do. Pick another voice."),
-    ("fish", "fish-clone:bundled", "Anna's voice is made online, which this studio doesn't do. Pick another voice."),
-    ("fish", "fish-design:a warm old man", "Anna's voice is made online, which this studio doesn't do. "
-                                           "Pick another voice."),
-    ("cosyvoice3", "fish:abc", "Anna's voice is a Fish Audio voice, which this reader can't use."),
-    ("fish", "mine", "Anna's voice can't be read by Fish Audio online. Pick one of its voices."),
-    ("cosyvoice3", "gone", "Anna's voice isn't available. Pick another."),
-    ("cosyvoice3", "/v/somewhere.wav", "Anna's voice isn't available. Pick another."),
-    ("fish-s2", "bundled", f"Anna: {cap.BUNDLED_ON_FISH}"),
-    ("voxcpm2", "famous", f"Anna: {cap.PUBLIC_OFF_COSYVOICE}"),
+    ("fish", "fish-clone:mine", "Anna's voice is made online, which this studio doesn't do." + INSTEAD),
+    ("fish", "fish-clone:bundled", "Anna's voice is made online, which this studio doesn't do." + INSTEAD),
+    ("fish", "fish-design:a warm old man", "Anna's voice is made online, which this studio doesn't do." + INSTEAD),
+    ("cosyvoice3", "fish:abc", "Anna's voice is a Fish Audio voice, which this reader can't use." + INSTEAD),
+    ("fish", "mine", "Anna's voice can't be read by Fish Audio online." + INSTEAD),
+    ("cosyvoice3", "gone", "Anna's voice isn't available." + INSTEAD),
+    ("cosyvoice3", "/v/somewhere.wav", "Anna's voice isn't available." + INSTEAD),
+    ("fish-s2", "bundled", f"Anna: {cap.BUNDLED_ON_FISH}" + INSTEAD),
+    ("voxcpm2", "famous", f"Anna: {cap.PUBLIC_OFF_COSYVOICE}" + INSTEAD),
 ])
-def test_each_speaker_voice_is_checked(owners, engine, voice, message):
+def test_a_speaker_voice_the_reader_cant_use_warns_and_falls_to_everyone_else(owners, engine, voice, message):
+    """Owner decision 6: a voice limit warns, naming what happens; the Make goes on, never blocked by it."""
     env = fake_env(owners, cast=cast_of(("Anna", voice)))
     p = plan(engine=engine, voice="v1" if engine == "fish" else "mine", voices="cast", confirm_cost=True)
-    assert cast_found(p, env) == [("cast_voice", message, True, OPEN_CAST)]
+    assert cast_found(p, env) == [("cast_voice", message, False, OPEN_CAST)]
+
+
+def test_everyone_else_reads_the_characters_without_a_voice_it_can_use(owners):
+    """Owner decision 7: Everyone else's voice reads the characters without a voice of their own, and those whose
+    voice this reader can't use."""
+    env = fake_env(owners, cast=cast_of(("Anna", "gone"), ("Bob", ""), everyone_else="mine"))
+    assert cast_found(plan(voices="cast"), env) == [
+        ("cast_voice", "Anna's voice isn't available. Everyone else's voice reads Anna instead.", False, OPEN_CAST),
+        ("cast_unvoiced", "1 character has no voice of its own: Everyone else's voice reads it.", False, OPEN_CAST)]
+
+
+def test_an_everyone_else_the_reader_cant_use_falls_to_the_narrator(owners):
+    env = fake_env(owners, cast=cast_of(("Anna", "mine"), ("Bob", ""), everyone_else="fish:abc"))
+    assert cast_found(plan(voices="cast"), env) == [
+        ("cast_everyone_else", "Everyone else's voice is a Fish Audio voice, which this reader can't use. The "
+                               "narrator reads everyone without a voice of their own instead.", False, OPEN_CAST),
+        ("cast_unvoiced", "1 character has no voice of its own: the narrator reads it.", False, OPEN_CAST)]
 
 
 @pytest.mark.parametrize(("engine", "voice"), [("cosyvoice3", "fish:abc"), ("fish", "mine")])
@@ -725,21 +746,20 @@ def test_a_guest_reads_reader_not_the_services_name(owners, engine, voice):
     """Review m2: a guest's line names no service; the owner's says which kind of voice it is."""
     env = fake_env(owners, cast=cast_of(("Anna", voice)))
     p = plan(who=GUEST, engine=engine, voice="v1" if engine == "fish" else "mine", voices="cast", confirm_cost=True)
-    assert cast_found(p, env) == [("cast_voice", "Anna's voice is one this reader can't use. Pick another.", True,
+    assert cast_found(p, env) == [("cast_voice", "Anna's voice is one this reader can't use." + INSTEAD, False,
                                    OPEN_CAST)]
 
 
 def test_a_guest_reads_the_guest_words_for_a_speakers_voice(owners):
     env = fake_env(owners, cast=cast_of(("Anna", "bundled")))
     assert cast_found(plan(who=GUEST, engine="fish-s2", voices="cast"), env) == [
-        ("cast_voice", f"Anna: {cap.GUEST_REASONS[cap.BUNDLED_ON_FISH]}", True, OPEN_CAST)]
+        ("cast_voice", f"Anna: {cap.GUEST_REASONS[cap.BUNDLED_ON_FISH]}" + INSTEAD, False, OPEN_CAST)]
 
 
-def test_a_guest_cant_cast_the_owners_saved_fish_voice(owners):
+def test_a_guest_casts_the_owners_saved_fish_voice(owners):
+    """Owner decision 5: the voices shared with guests are theirs to cast, Fish saved voices included."""
     env = fake_env(owners, cast=cast_of(("Anna", "fish:kept")), saved_voice=lambda engine, voice: voice == "kept")
-    assert cast_found(plan(who=GUEST, engine="fish", voice="v1", voices="cast", confirm_cost=True), env) == [
-        ("cast_voice", "Anna's voice is kept for the studio's owner. Pick another.", True, OPEN_CAST)]
-    assert cast_found(plan(engine="fish", voice="v1", voices="cast", confirm_cost=True), env) == []
+    assert cast_found(plan(who=GUEST, engine="fish", voice="v1", voices="cast", confirm_cost=True), env) == []
 
 
 def test_good_speaker_voices_pass(owners):

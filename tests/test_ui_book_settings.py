@@ -45,6 +45,15 @@ def test_voices_round_trip_and_default(tmp_path):
         assert book_settings.load(tmp_path, "abc").voices == "one"
 
 
+def test_everyone_else_round_trip_and_default(tmp_path):
+    """Owner decision 7: Everyone else's voice is saved per book; nothing saved is the narrator's voice ("")."""
+    assert book_settings.load(tmp_path, "abc").everyone_else == ""
+    book_settings.save(tmp_path, "abc", BookSettings(everyone_else="en-kalynda"))
+    assert book_settings.load(tmp_path, "abc").everyone_else == "en-kalynda"
+    book_settings.settings_file(tmp_path, "abc").write_text(json.dumps({"everyone_else": 5}))
+    assert book_settings.load(tmp_path, "abc").everyone_else == ""
+
+
 def test_saved_settings_round_trip(tmp_path):
     book_settings.save(tmp_path, "abc", BookSettings(3, "de"))
     assert book_settings.load(tmp_path, "abc") == BookSettings(3, "de")

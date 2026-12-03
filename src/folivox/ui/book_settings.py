@@ -21,6 +21,7 @@ class BookSettings:
     depth: int = 2
     lang: str | None = None  # None: the book's own language
     voices: str = "one"
+    everyone_else: str = ""  # the voice reading every character without one of their own; "": the narrator's
 
 
 def settings_file(data_dir: Path, book_id: str) -> Path:
@@ -37,9 +38,11 @@ def load(data_dir: Path, book_id: str) -> BookSettings:
     depth = raw.get("depth")
     lang = raw.get("lang")
     voices = raw.get("voices")
+    everyone_else = raw.get("everyone_else")
     return BookSettings(depth if type(depth) is int and depth in DEPTHS else 2,
                         lang if isinstance(lang, str) and lang else None,
-                        voices if voices in VOICES else "one")
+                        voices if voices in VOICES else "one",
+                        everyone_else if isinstance(everyone_else, str) else "")
 
 
 def save(data_dir: Path, book_id: str, settings: BookSettings) -> None:

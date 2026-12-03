@@ -172,6 +172,9 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 "options": options, "acknowledged": p["confirm_cost"], "kept_voices": person.role == "owner"}
         book_entry = state.book(entry.book_id)
         opts = state.core.build_options(body, book_entry, entry.kind)
+        if preflight.voices_of(p) == "cast" and opts.markup is not None:  # the cast as this render can read it now
+            opts.markup = preflight.cast_markup(state, person, entry.book_id, p,
+                                                state.data_dir / "markup-cast" / f"{entry.id}.json")
         opts.outbox = delivered
         if person.role != "owner":
             if delivered:

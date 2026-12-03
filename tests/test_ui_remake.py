@@ -268,19 +268,16 @@ def test_a_respelling_re_makes_an_s2_book_only_after_the_licence_is_accepted(stu
 def test_a_respelling_re_makes_a_cast_book_only_with_a_cast_that_can_read_it(studio, clock):  # noqa: F811
     """Review m3: the automatic re-make of a book made by its cast checks the cast first; refused, it queues nothing
     and says why."""
-    from test_ui_v2_jobs import write_cast
-
     ann, _ = studio.guest()
     eid, _ = made(studio, ann)
     entry = studio.ui.queue.get(eid)
-    entry.payload["options"]["use_markup"] = True  # made by its cast
-    write_cast(studio, entry.book_id, [(0, 1, "Anna", "a-voice-that-is-gone")])
+    entry.payload["options"]["use_markup"] = True  # made by its cast, whose markup is gone since
     pending = respell(ann, entry.book_id, "tel-em-uh-kus")
     clock.now += remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     assert remakes_of(studio, eid) == []
     got = strip(ann, pending["id"])
-    assert (got["state"], got["why"]) == ("error", "Anna's voice isn't available. Pick another.")
+    assert (got["state"], got["why"]) == ("error", preflight.NO_CAST)
 
 
 def test_done_replaces_the_download(studio, clock):  # noqa: F811

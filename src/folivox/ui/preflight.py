@@ -10,6 +10,7 @@ import functools
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from folivox.providers import ProviderError
@@ -62,12 +63,14 @@ NO_CAST_SPEECH = "Only the narrator speaks in the chapters you chose. Make them 
 NO_CAST_STALE = "The chapters you chose changed since their cast was found, so only the narrator would read them."
 CAST_READER = "This reader can't read several voices. Try another reader."
 CAST_READER_OWNER = "Several voices need CosyVoice 3, VoxCPM2 or a Fish reader."
-CAST_MADE_ONLINE = "{name}'s voice is made online, which this studio doesn't do. Pick another voice."
+# why a character's voice can't read for this plan: a warning, never a block (owner decision 6); the character is read
+# by Everyone else's voice instead (owner decision 7), or by the narrator's
+CAST_MADE_ONLINE = "{name}'s voice is made online, which this studio doesn't do."
 CAST_FISH_ON_LOCAL = "{name}'s voice is a Fish Audio voice, which this reader can't use."
-CAST_CATALOG_ON_FISH = "{name}'s voice can't be read by Fish Audio online. Pick one of its voices."
-CAST_NOT_FOR_READER = "{name}'s voice is one this reader can't use. Pick another."  # a guest's words for the two above
-CAST_OWNERS_FISH = "{name}'s voice is kept for the studio's owner. Pick another."
-CAST_GONE = "{name}'s voice isn't available. Pick another."
+CAST_CATALOG_ON_FISH = "{name}'s voice can't be read by Fish Audio online."
+CAST_NOT_FOR_READER = "{name}'s voice is one this reader can't use."  # a guest's words for the two above
+CAST_GONE = "{name}'s voice isn't available."
+EVERYONE_ELSE = "Everyone else"  # the cast's entry for every character without a voice of their own
 
 _ENV_CLAUSE = re.compile(r",?\s*(?:or\s+)?set\s+[A-Z][A-Z0-9_]*=\S*[^.]*")  # "…, or set FOO=1 to start anyway"
 
@@ -116,6 +119,7 @@ class Cast:
     stale: int
     doubts: int
     unmarked: int
+    everyone_else: str = ""  # the voice reading every character without one of their own; "": the narrator's
 
 
 @dataclass(frozen=True)
@@ -298,8 +302,9 @@ def _count(n: int, one: str, many: str) -> str:
 
 def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Problem]:
     """What stops the book's cast reading it (several voices), and what it should know first. Only the local readers
-    and Fish Audio online read several voices; each speaker's voice must be one this reader and this person may use,
-    and a voice made online (designed or cloned in the provider's account) is not made from the new studio."""
+    and Fish Audio online read several voices. A character's voice this reader or this person can't use, or one made
+    online (designed or cloned in the provider's account, not made from the new studio), is a warning: Everyone else's
+    voice reads that character, or the narrator's (owner decisions 6 and 7; :func:`cast_markup` does it)."""
     from folivox.ui.v2.common import MARKUP_RUNNING
 
     owner = plan.person.role == "owner"
@@ -316,15 +321,24 @@ def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Pr
     if not (caps.local or fish_online):
         return [Problem("cast_reader", CAST_READER_OWNER if owner else CAST_READER, True, "pick_engine")]
     out: list[Problem] = []
+    everyone_else = cast.everyone_else.strip()
+    if everyone_else and (why := _speaker_voice(plan, CastSpeaker(0, EVERYONE_ELSE, everyone_else), fish_online,
+                                                owner, env)):
+        out.append(Problem("cast_everyone_else", f"{why} The narrator reads everyone without a voice of their own "
+                                                 "instead.", False, OPEN_CAST))
+        everyone_else = ""
+    who = "Everyone else's voice" if everyone_else else "the narrator"
     for sp in cast.speakers:
         why = _speaker_voice(plan, sp, fish_online, owner, env)
         if why:
-            out.append(Problem("cast_voice", why, True, OPEN_CAST))
+            name = sp.name or f"Character {sp.id}"
+            out.append(Problem("cast_voice", f"{why} {who[0].upper()}{who[1:]} reads {name} instead.", False,
+                               OPEN_CAST))
     unvoiced = sum(1 for sp in cast.speakers if not sp.voice.strip())
     if unvoiced:
         out.append(Problem("cast_unvoiced", _count(
-            unvoiced, "1 character has no voice of its own: the narrator reads it.",
-            "{n} characters have no voice of their own: the narrator reads them."), False, OPEN_CAST))
+            unvoiced, f"1 character has no voice of its own: {who} reads it.",
+            f"{{n}} characters have no voice of their own: {who} reads them."), False, OPEN_CAST))
     if cast.unmarked:
         out.append(Problem("cast_unmarked", _count(
             cast.unmarked, "1 of the chosen chapters isn't marked yet: the narrator reads it.",
@@ -340,18 +354,15 @@ def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Pr
 
 
 def _speaker_voice(plan: Plan, sp: CastSpeaker, fish_online: bool, owner: bool, env: Env) -> str | None:
-    """Why this speaker's voice can't read for this plan (None: it can, or it has none and the narrator reads)."""
+    """Why this speaker's voice can't read for this plan, as a sentence (None: it can, or it has none). The voices
+    shared with this person are theirs to cast, Fish saved voices included (owner decision 5)."""
     ref, name = sp.voice.strip(), sp.name or f"Character {sp.id}"
     if not ref:
         return None
     if ref.startswith(("fish-design:", "fish-clone:")):
         return CAST_MADE_ONLINE.format(name=name)
     if ref.startswith("fish:"):
-        if not fish_online:
-            return (CAST_FISH_ON_LOCAL if owner else CAST_NOT_FOR_READER).format(name=name)
-        if not owner and env.saved_voice(plan.engine, ref.removeprefix("fish:")):
-            return CAST_OWNERS_FISH.format(name=name)
-        return None
+        return None if fish_online else (CAST_FISH_ON_LOCAL if owner else CAST_NOT_FOR_READER).format(name=name)
     if fish_online:
         return (CAST_CATALOG_ON_FISH if owner else CAST_NOT_FOR_READER).format(name=name)
     entry = env.voice(plan.person, ref)
@@ -422,6 +433,36 @@ def licence_gate(person: Person | None, engine: str, env: Env | None = None) -> 
     if due:
         return Problem("terms_needed", TERMS_NEEDED, True, "read_terms")
     return None
+
+
+def cast_markup(state, person: Person, book_id: str, payload: dict, out: Path) -> Path | None:
+    """The markup a cast render reads, written to ``out``: the book's, with every character this render can't read in
+    their own voice (none set, or one this reader or this person can't use now) given Everyone else's voice, or the
+    narrator's ("") when there is none this render can use. Read as the render starts, so a voice unshared since the
+    click is never read (Review Focus 3). None: no markup to read."""
+    from folivox import markup as mk
+    from folivox.ui.markup_routes import book_files
+
+    try:
+        markup = mk.Markup.load(book_files(state, book_id)[1])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    options = dict(payload.get("options") or {})
+    plan = Plan(person=person, book_id=book_id, chapters=list(payload["chapters"]), engine=payload["engine"],
+                voice=payload.get("voice") or "", kind="render", options=options, confirm_cost=False, voices="cast")
+    env, fish_online, owner = studio_env(state), payload["engine"] == "fish", person.role == "owner"
+    from folivox.ui import book_settings
+
+    everyone_else = book_settings.load(state.data_dir, book_id).everyone_else.strip()
+    if everyone_else and _speaker_voice(plan, CastSpeaker(0, EVERYONE_ELSE, everyone_else), fish_online, owner, env):
+        everyone_else = ""
+    for sp in markup.speakers:
+        if sp.id and (not sp.voice.strip() or _speaker_voice(plan, CastSpeaker(sp.id, sp.name, sp.voice), fish_online,
+                                                             owner, env)):
+            sp.voice = everyone_else
+    out.parent.mkdir(parents=True, exist_ok=True)
+    markup.save(out)
+    return out
 
 
 class CastRefused(LicenceRefused):
@@ -636,7 +677,8 @@ def studio_env(state) -> Env:
         speakers = [CastSpeaker(sid, sp.name if sp else "", sp.voice if sp else "")
                     for sid in sorted(used) for sp in [bound.speaker(sid)]]
         unmarked = [i for i in wanted - stale if not (i in mine and (mine[i].done or mine[i].spans))]
-        return Cast(speakers, len(stale), sum(len(cm.review) for cm in mine.values()), len(unmarked))
+        return Cast(speakers, len(stale), sum(len(cm.review) for cm in mine.values()), len(unmarked),
+                    book_settings.load(state.data_dir, book_id).everyone_else)
 
     def markup_running(book_id: str) -> bool:
         task = getattr(state, "markup_tasks", {}).get(book_id)
