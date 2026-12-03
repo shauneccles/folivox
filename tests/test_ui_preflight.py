@@ -716,6 +716,15 @@ def test_each_speaker_voice_is_checked(owners, engine, voice, message):
     assert cast_found(p, env) == [("cast_voice", message, True, OPEN_CAST)]
 
 
+@pytest.mark.parametrize(("engine", "voice"), [("cosyvoice3", "fish:abc"), ("fish", "mine")])
+def test_a_guest_reads_reader_not_the_services_name(owners, engine, voice):
+    """Review m2: a guest's line names no service; the owner's says which kind of voice it is."""
+    env = fake_env(owners, cast=cast_of(("Anna", voice)))
+    p = plan(who=GUEST, engine=engine, voice="v1" if engine == "fish" else "mine", voices="cast", confirm_cost=True)
+    assert cast_found(p, env) == [("cast_voice", "Anna's voice is one this reader can't use. Pick another.", True,
+                                   OPEN_CAST)]
+
+
 def test_a_guest_reads_the_guest_words_for_a_speakers_voice(owners):
     env = fake_env(owners, cast=cast_of(("Anna", "bundled")))
     assert cast_found(plan(who=GUEST, engine="fish-s2", voices="cast"), env) == [

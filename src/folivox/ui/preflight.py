@@ -65,6 +65,7 @@ CAST_READER_OWNER = "Several voices need CosyVoice 3, VoxCPM2 or a Fish reader."
 CAST_MADE_ONLINE = "{name}'s voice is made online, which this studio doesn't do. Pick another voice."
 CAST_FISH_ON_LOCAL = "{name}'s voice is a Fish Audio voice, which this reader can't use."
 CAST_CATALOG_ON_FISH = "{name}'s voice can't be read by Fish Audio online. Pick one of its voices."
+CAST_NOT_FOR_READER = "{name}'s voice is one this reader can't use. Pick another."  # a guest's words for the two above
 CAST_OWNERS_FISH = "{name}'s voice is kept for the studio's owner. Pick another."
 CAST_GONE = "{name}'s voice isn't available. Pick another."
 
@@ -346,12 +347,12 @@ def _speaker_voice(plan: Plan, sp: CastSpeaker, fish_online: bool, owner: bool, 
         return CAST_MADE_ONLINE.format(name=name)
     if ref.startswith("fish:"):
         if not fish_online:
-            return CAST_FISH_ON_LOCAL.format(name=name)
+            return (CAST_FISH_ON_LOCAL if owner else CAST_NOT_FOR_READER).format(name=name)
         if not owner and env.saved_voice(plan.engine, ref.removeprefix("fish:")):
             return CAST_OWNERS_FISH.format(name=name)
         return None
     if fish_online:
-        return CAST_CATALOG_ON_FISH.format(name=name)
+        return (CAST_CATALOG_ON_FISH if owner else CAST_NOT_FOR_READER).format(name=name)
     entry = env.voice(plan.person, ref)
     if entry is None:  # gone, not theirs to use, or a recording path: the new studio casts catalog voices only
         return CAST_GONE.format(name=name)
