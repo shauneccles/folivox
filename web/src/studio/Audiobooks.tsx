@@ -111,7 +111,9 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, builtWith 
   const [chapter, setChapter] = useState<number | null>(null);
   const [started, setStarted] = useState(false);
   const row = useRef<HTMLLIElement>(null);
-  const { removing, remove: removeLater, undo, undoButton } = useUndoRemove(entry.id, { undoMs, onRemoved, onFailed: setError, row });
+  const { removing, remove: removeLater, undo, undoButton } = useUndoRemove(entry.id, {
+    undoMs, send: () => api.removeJob(entry.id), onRemoved, onFailed: setError, row,
+  });
   const running = entry.state === "running";
   const live = LIVE.has(entry.state);
   const gone = entry.state === "done" && !!entry.missing;

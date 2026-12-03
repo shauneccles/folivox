@@ -167,6 +167,18 @@ describe("the steps unfold in turn", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("a removed book isn't opened again on the next visit, and Undo remembers it again", async () => {
+    localStorage.setItem(`folivox.book.${READER.id}`, "b1");
+    open(studio({ deleteBook: async () => {} } as Partial<Api>));
+    fireEvent.click(await screen.findByRole("button", { name: "Your book: Moby · 2 chapters · English. Change" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: copy.book.menu }).closest("[inert]")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: copy.book.menu }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.book.removeItem, hidden: true }));
+    await waitFor(() => expect(localStorage.getItem(`folivox.book.${READER.id}`)).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: copy.book.undoFor("Moby") }));
+    await waitFor(() => expect(localStorage.getItem(`folivox.book.${READER.id}`)).toBe("b1"));
+  });
+
   it("a voice picked by hand keeps Voice open with the voices in view; Make it's header says Next and opens it", async () => {
     await openBook();
     await screen.findByRole("button", { name: MAKE_FOLDED }); // the page picked Bella

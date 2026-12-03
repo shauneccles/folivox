@@ -117,8 +117,9 @@ function QueueRow({ entry: e, reader, mine, paid, act, undoMs, onCancel, onRemov
   onFailed: (words: string) => void;
   onAgain: (made: Entry) => void;
 }) {
+  const api = useApi();
   const row = useRef<HTMLLIElement>(null);
-  const { removing, remove, undo, undoButton } = useUndoRemove(e.id, { undoMs, onRemoved, onFailed, row });
+  const { removing, remove, undo, undoButton } = useUndoRemove(e.id, { undoMs, send: () => api.removeJob(e.id), onRemoved, onFailed, row });
   const live = e.state === "waiting" || e.state === "running";
   const named = `${e.person.name}: ${e.label}`;
   const gone = e.state === "done" && !!e.missing;

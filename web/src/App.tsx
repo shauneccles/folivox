@@ -94,6 +94,12 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     return () => { live = false; };
   }, [api, me.id]);
 
+  /** The open book was removed: nothing is open, and it isn't opened again on the next visit (Undo opens it). */
+  function closeBook() {
+    setBook(null);
+    lastBook.forget(me.id);
+  }
+
   function open(next: Book) {
     if (next.book_id !== bookId) openedByPerson.current = true;
     setBook(next);
@@ -133,7 +139,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   const card = (step: StepId): StepView => ({ state: step === openStep ? "open" : "folded", onOpen: () => show(step), headingRef: headings[step] });
   return (
     <div className="mx-auto grid max-w-[712px] grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-10">
-      <BookStep ref={bookStep} book={book} onBook={open} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
+      <BookStep ref={bookStep} book={book} onBook={open} onClose={closeBook} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
       <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={voicePicked} onVoiceName={setVoiceName}
         pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded} compareVoice={compareVoice}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")} />

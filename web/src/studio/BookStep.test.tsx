@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiProvider, type Api } from "../api/client";
+import { ApiFailure, ApiProvider, type Api } from "../api/client";
 import type { Book, Chapter } from "../api/types";
 import { copy } from "../copy";
 import { BookStep, pastedTitle } from "./BookStep";
@@ -273,7 +274,7 @@ describe("BookStep", () => {
     expect(within(list).getByRole("button", { name: "Moby" })).toBeTruthy();
   });
 
-  it("with a book open, one Book menu holds Change book… and Edit details…", async () => {
+  it("with a book open, one Book menu holds Change book…, Edit details… and Remove this book", async () => {
     open(fake(), BOOK);
     await waitFor(() => expect(boxes()).toHaveLength(5));
     expect(screen.queryByRole("button", { name: copy.book.change })).toBeNull();
@@ -282,7 +283,7 @@ describe("BookStep", () => {
     expect(menu.parentElement!.textContent).toContain(BOOK.title);
     fireEvent.click(menu);
     const items = (await screen.findAllByRole("menuitem", { hidden: true })).map((i) => i.textContent);
-    expect(items).toEqual([copy.book.changeItem, copy.book.detailsItem]);
+    expect(items).toEqual([copy.book.changeItem, copy.book.detailsItem, copy.book.removeItem]);
   });
 
   it("with a book open, upload and paste wait behind Change book…", async () => {
@@ -302,5 +303,76 @@ describe("BookStep", () => {
     await waitFor(() => expect(pasteText).toHaveBeenCalledWith("Once.", undefined));
     await waitFor(() => expect(onBook).toHaveBeenCalledWith(BOOK));
     await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull()); // a new book closes it
+  });
+});
+
+
+const EMMA: Book = { ...BOOK, book_id: "b2", title: "Emma", author: "Austen" };
+
+/** A BookStep whose parent closes and opens books as the Studio does. */
+function removable(extra: Partial<Api> = {}, undoMs = 60_000) {
+  const onBook = vi.fn();
+  const onClose = vi.fn();
+  const deleteBook = vi.fn(async (_id: string) => {});
+  const api = fake({ deleteBook, books: async () => [BOOK, EMMA], ...extra });
+  function Studio() {
+    const [book, setBook] = useState<Book | null>(BOOK);
+    return <BookStep book={book} onBook={(b) => { onBook(b); setBook(b); }} onClose={() => { onClose(); setBook(null); }} undoMs={undoMs} />;
+  }
+  render(<ApiProvider api={api}><Studio /></ApiProvider>);
+  return { onBook, onClose, deleteBook: (extra.deleteBook as typeof deleteBook | undefined) ?? deleteBook };
+}
+
+async function removeIt() {
+  await waitFor(() => expect(boxes()).toHaveLength(5));
+  await fromBookMenu(copy.book.removeItem);
+}
+
+describe("Remove this book", () => {
+  it("closes the book, offers Undo, and sends the removal when the time is up", async () => {
+    const { onClose, deleteBook } = removable({}, 300);
+    await removeIt();
+    expect(onClose).toHaveBeenCalled();
+    expect(await screen.findByText(copy.book.removed("Moby"))).toBeTruthy();
+    expect(copy.book.removed("Moby")).toBe("Removed “Moby”. Audiobooks made from it stay.");
+    expect(deleteBook).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: copy.book.undoFor("Moby") }));
+    await waitFor(() => expect(deleteBook).toHaveBeenCalledWith("b1"), { timeout: 2000 });
+    await waitFor(() => expect(screen.queryByText(copy.book.removed("Moby"))).toBeNull());
+  });
+
+  it("Undo brings the book back and sends nothing", async () => {
+    const { onBook, deleteBook } = removable();
+    await removeIt();
+    fireEvent.click(await screen.findByRole("button", { name: copy.book.undoFor("Moby") }));
+    expect(onBook).toHaveBeenLastCalledWith(BOOK);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: copy.book.menu })));
+    expect(deleteBook).not.toHaveBeenCalled();
+  });
+
+  it("a refused removal brings the book back with the server's words", async () => {
+    const words = "This book is being made into an audiobook. Stop it first.";
+    const deleteBook = vi.fn(async () => { throw new ApiFailure(words, 409); });
+    const { onBook } = removable({ deleteBook } as Partial<Api>, 50);
+    await removeIt();
+    await waitFor(() => expect(onBook).toHaveBeenLastCalledWith(BOOK));
+    expect((await screen.findByRole("alert")).textContent).toBe(words);
+  });
+
+  it("the book being removed isn't among Your books", async () => {
+    removable();
+    await removeIt();
+    const list = await screen.findByRole("region", { name: copy.book.yours });
+    await waitFor(() => expect(within(list).getByRole("button", { name: "Emma" })).toBeTruthy());
+    expect(within(list).queryByRole("button", { name: "Moby" })).toBeNull();
+  });
+
+  it("opening another book during Undo still removes the first", async () => {
+    const { deleteBook, onBook } = removable();
+    await removeIt();
+    const list = await screen.findByRole("region", { name: copy.book.yours });
+    fireEvent.click(await within(list).findByRole("button", { name: "Emma" }));
+    expect(onBook).toHaveBeenLastCalledWith(EMMA);
+    await waitFor(() => expect(deleteBook).toHaveBeenCalledWith("b1"));
   });
 });

@@ -82,18 +82,20 @@ export function JobCard({ entry, made: shown, cardRef, title, lead, lines = [], 
 }
 
 /**
- * Remove with Undo, for one row: the removal is sent when the Undo time passes, or at once if the row goes while it
- * waits; Undo cancels it and puts the focus back on the row (it was on Undo, so it would drop to the page).
+ * Remove with Undo, for one row: the removal (`send`) goes when the Undo time passes, at once if the row goes while it
+ * waits, or when `now()` is called; Undo cancels it and puts the focus back on the row (it was on Undo, so it would drop
+ * to the page).
  */
-export function useUndoRemove(entryId: string, { undoMs, onRemoved, onFailed, row }: {
+export function useUndoRemove(entryId: string, { undoMs, send: removal, onRemoved, onFailed, row }: {
   undoMs: number;
+  /** What removing it is: a job's entry, a book. */
+  send: () => Promise<unknown>;
   onRemoved: (entryId: string) => void;
   /** The removal was refused: what went wrong, in words for the person. */
   onFailed: (words: string) => void;
   /** The row, focusable (tabIndex -1). */
   row: RefObject<HTMLElement | null>;
 }) {
-  const api = useApi();
   const [removing, setRemoving] = useState(false);
   const undone = useRef(false);
   const undoButton = useRef<HTMLButtonElement>(null);
@@ -105,7 +107,7 @@ export function useUndoRemove(entryId: string, { undoMs, onRemoved, onFailed, ro
     const send = () => {
       if (sent) return;
       sent = true;
-      api.removeJob(entryId).then(() => onRemoved(entryId), (e) => { onFailed(words(e, copy.somethingWentWrong)); setRemoving(false); });
+      removal().then(() => onRemoved(entryId), (e) => { onFailed(words(e, copy.somethingWentWrong)); setRemoving(false); });
     };
     const timer = setTimeout(send, undoMs);
     return () => {
@@ -125,6 +127,8 @@ export function useUndoRemove(entryId: string, { undoMs, onRemoved, onFailed, ro
     undoButton,
     remove: () => { undone.current = false; setRemoving(true); },
     undo: () => { undone.current = true; setRemoving(false); },
+    /** Sends the removal now instead of when the Undo time passes. */
+    now: () => { undone.current = false; setRemoving(false); },
   };
 }
 

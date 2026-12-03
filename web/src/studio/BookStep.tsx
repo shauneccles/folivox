@@ -13,6 +13,7 @@ import type { Book, BookChapters, Chapter } from "../api/types";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
 import { button } from "../shell/buttons";
+import { UNDO_MS, useUndoRemove } from "../shell/jobs";
 import { input, stack, textarea } from "../shell/fields";
 import { BookDetails } from "./BookDetails";
 import { BookPicker } from "./BookPicker";
@@ -35,6 +36,10 @@ interface Props {
   onChapters?: (selected: number[]) => void;
   /** The owner's book list names each book's person. */
   owner?: boolean;
+  /** The open book was removed (its removal waits out the Undo time): the page has no book open now. */
+  onClose?: () => void;
+  /** How long Remove offers Undo (ms). */
+  undoMs?: number;
   card?: StepView;
 }
 
@@ -47,7 +52,7 @@ export function pastedTitle(text: string): string {
   return cut.replace(/[\\/:*?"<>|]/g, " ").replaceAll(" - ", " – ").replace(/^[ .]+|[ .]+$/g, "") || "Pasted text";
 }
 
-export function BookStep({ ref, book, onBook, onChapters, owner = false, card = OPEN_STEP }: Props) {
+export function BookStep({ ref, book, onBook, onChapters, owner = false, onClose, undoMs = UNDO_MS, card = OPEN_STEP }: Props) {
   const api = useApi();
   const [chapters, setChapters] = useState<Chapter[]>([]);
   /** The open book's chapters as the server sent them, with its split and language. */
@@ -63,12 +68,53 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
   const [changeDialog] = useState(() => createDialogController());
   const [detailsDialog] = useState(() => createDialogController());
   const bookId = book?.book_id ?? null;
+  /** The book removed and waiting out its Undo time. */
+  const [pending, setPending] = useState<Book | null>(null);
+  const pendingRef = useRef<Book | null>(null);
+  /** Why a removal was refused, kept for the book it reopens. */
+  const refused = useRef<string | null>(null);
+  pendingRef.current = pending;
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const removal = useUndoRemove(pending?.book_id ?? "", {
+    undoMs,
+    send: () => api.deleteBook(pendingRef.current!.book_id),
+    onRemoved: () => setPending(null),
+    onFailed: (words) => { // the book comes back, with why it couldn't go
+      const back = pendingRef.current;
+      setPending(null);
+      refused.current = words; // said once the book is open again (opening clears the step's words)
+      if (back) onBook(back);
+      else setError(words);
+    },
+    row: menuButton,
+  });
+
+  // another book opened while one waits to be removed: it goes now
+  useEffect(() => {
+    if (pending && bookId && bookId !== pending.book_id) removal.now();
+  }, [bookId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function removeBook() {
+    if (!book) return;
+    setError(null);
+    setPending(book);
+    removal.remove();
+    onClose?.();
+  }
+
+  function undoRemove() {
+    const back = pending;
+    removal.undo();
+    setPending(null);
+    if (back) onBook(back);
+  }
 
   useEffect(() => {
     setInfo(null);
     setChapters([]);
     setSelected([]);
-    setError(null);
+    setError(refused.current);
+    refused.current = null;
     setAnnouncement("");
     onChapters?.([]);
     if (bookId === null) return;
@@ -175,9 +221,17 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
   if (!book) {
     return step(
       <>
+        {pending && removal.removing ? (
+          <div className="mb-3 flex flex-wrap items-center gap-2.5">
+            <p className="m-0 min-w-0 flex-1">{copy.book.removed(pending.title)}</p>
+            <button ref={removal.undoButton} type="button" aria-label={copy.book.undoFor(pending.title)} className={button.secondarySmall} onClick={undoRemove}>
+              {copy.make.undo}
+            </button>
+          </div>
+        ) : null}
         {bringing}
         {notes}
-        <BookPicker current={null} onPick={onBook} showPerson={owner} />
+        <BookPicker current={pending?.book_id ?? null} onPick={onBook} showPerson={owner} />
       </>,
     );
   }
@@ -189,10 +243,11 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
           {book.author ? ` ${copy.book.by} ${book.author}` : ""}
         </p>
         <Menu>
-          <MenuTrigger className={button.quiet}>{copy.book.menu}</MenuTrigger>
+          <MenuTrigger ref={menuButton} className={button.quiet}>{copy.book.menu}</MenuTrigger>
           <MenuContent>
             <MenuItem value="change" onSelect={() => { void changeDialog.open(); }}>{copy.book.changeItem}</MenuItem>
             <MenuItem value="details" onSelect={() => { void detailsDialog.open(); }}>{copy.book.detailsItem}</MenuItem>
+            <MenuItem value="remove" onSelect={removeBook}>{copy.book.removeItem}</MenuItem>
           </MenuContent>
         </Menu>
       </div>
