@@ -6,6 +6,13 @@ Measured on audio.cpp v0.9.4 (2026-12-01): Fish S2 acts on any bracketed directi
 Drama 3 acts strongly on its own ``[laughs]`` and ``[sighs]`` and on the short documented tags; CosyVoice 3 reads aloud
 every tag that is not one of its tokens. So a tag is written in the engine's own spelling, or not at all: nothing that
 would be read aloud reaches an engine. Owner decision: CosyVoice 3 gets only laughter, sigh, breath and emphasis.
+
+Drama 3 gets its own list and nothing else: the tags its upstream documents (``[laughs]``, ``[sighs]``; audio.cpp
+docs/models/fish_drama3.md) and the two measured to work on it (``[whisper]``, ``[pause]``; design 5.2), each from its
+synonyms (``[whispering]`` is given as ``[whisper]``). Fish S2's other tags are left out on Drama 3 (2026-12-04: it
+used to pass every tag of the database, Fish S2's 95 included).
+
+The same rule covers a direction typed into the book's own text (folivox.text.brackets).
 """
 from __future__ import annotations
 
@@ -18,6 +25,10 @@ LAUGH = frozenset({"laugh", "laughs", "laughing", "laughter", "chuckle", "chuckl
 SIGH = frozenset({"sigh", "sighs", "sighing"})
 BREATH = frozenset({"breath", "breathe", "breathing", "inhale", "inhales", "exhale", "exhales", "deep breath"})
 EMPHASIS = frozenset({"emphasis", "emphasise", "emphasize", "stress", "stressed"})
+WHISPER = frozenset({"whisper", "whispers", "whispering", "whispered", "in a whisper", "whispering softly",
+                     "soft whisper"})
+PAUSE = frozenset({"pause", "pauses", "pausing", "paused", "a pause", "short pause", "long pause", "break",
+                   "long-break", "long break", "beat", "a beat"})
 
 FISH_FREE = ("fish-s2", "fish")  # Fish S2 and Fish Audio online: any direction, free-form included
 
@@ -34,12 +45,13 @@ def _cosyvoice3(tag: str) -> str:
     return ""
 
 
+_SAID_AS = {"whisper": WHISPER, "pause": PAUSE, "sighs": SIGH, "laughs": LAUGH}  # a reader's tag: the words it means
+
+
 def _drama3(tag: str) -> str:
-    if tag in LAUGH:
-        return "[laughs]"
-    if tag in SIGH:
-        return "[sighs]"
-    return f"[{tag}]" if tag in known_tags() else ""  # the documented short tags; free-form ones are dropped
+    """Drama 3's own tag for ``tag`` (its list in :data:`_VOCABULARY`), or "" (left out)."""
+    own = (t for _, group in _VOCABULARY["fish-drama3"] for t in group)
+    return next((f"[{t}]" for t in own if tag == t or tag in _SAID_AS.get(t, ())), "")
 
 
 def render(engine: str, tag: str) -> str:
@@ -86,3 +98,9 @@ def takes(engine: str, tag: str) -> bool:
 def dropped(engine: str, used: set[str]) -> set[str]:
     """The tags of ``used`` that ``engine`` does not take."""
     return {t for t in used if not render(engine, t)}
+
+
+def known(tag: str) -> bool:
+    """Whether some reader has a tag for ``tag`` (a normalised tag): the tag database or a reader's own words."""
+    tag = norm_tag(tag)
+    return tag in known_tags() or any(tag in words for words in (LAUGH, SIGH, BREATH, EMPHASIS, WHISPER, PAUSE))

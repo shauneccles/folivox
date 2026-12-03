@@ -294,7 +294,8 @@ def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOp
                          auto_respell=not cloud and bool(engine_trait(opts.tts, engine, "auto_respell", False)),
                          mixed=opts.chunk.mixed,
                          join_paragraphs=(cloud and max_chars > 300) or (not cloud and opts.join_paragraphs),
-                         speaks=engine_languages(opts.tts, engine))
+                         speaks=engine_languages(opts.tts, engine), engine=opts.tts,
+                         expression_tags=opts.expression_tags)
     if opts.pronounce:
         copts.lexicon = Lexicon.load(opts.pronounce)
     return copts
@@ -344,11 +345,18 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
             else:
                 events.warning(f"Pronunciations: «{w}» is given as phonemes only, which {opts.tts} cannot use for it, "
                                "so it reads it as written")
-    if markup is not None and opts.expression_tags:
-        from folivox.tts import tags as tag_table
+    from folivox.text.brackets import directions
+    from folivox.tts import tags as tag_table
 
-        used = {m.tag for c in markup.chapters.values() for m in c.marks}
-        used |= {t for c in markup.chapters.values() for s in c.spans for t in s.tags}
+    typed = {d.tag for i in selected for b in chapters[i].blocks for d in directions(b.text)}
+    if typed and not opts.expression_tags:
+        events.warning(f"Expression tags are off, so the directions written in the book are left out, not read: "
+                       f"{', '.join(sorted(typed))}")
+    if opts.expression_tags and (markup is not None or typed):
+        used = set(typed)
+        if markup is not None:
+            used |= {m.tag for c in markup.chapters.values() for m in c.marks}
+            used |= {t for c in markup.chapters.values() for s in c.spans for t in s.tags}
         left_out = tag_table.dropped(opts.tts, used)
         if left_out and not tag_table.takes_any(opts.tts):
             events.warning("Expression tags are not used with this engine; it reads the text without them")
