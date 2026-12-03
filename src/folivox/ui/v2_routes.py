@@ -46,12 +46,12 @@ def routes(ApiError, state) -> list[Route]:
         return {"id": pid, "name": p.name if p else pid}
 
     def summary_of(book_id: str, base: dict) -> dict:
-        """A book as v2 answers it: ``base`` (its library entry or summary) with whose it is, its saved split and
-        language, and the title and author a person gave it over the book's own."""
+        """A book as v2 answers it: ``base`` (its library entry or summary) with whose it is, its saved split,
+        language and voices, and the title and author a person gave it over the book's own."""
         saved = book_settings.load(state.data_dir, book_id)
         details = state.core.saved_details(book_id)
         out = {"book_id": book_id, **{k: v for k, v in base.items() if k != "output"}, "depth": saved.depth,
-               "person": named(state.owners.owner_of("book", book_id))}
+               "voices": saved.voices, "person": named(state.owners.owner_of("book", book_id))}
         if saved.lang:
             out["lang"] = saved.lang
         for k in ("title", "author"):

@@ -1,6 +1,7 @@
-"""A book's saved split (chapter depth) and language, kept per book beside its details.
+"""A book's saved split (chapter depth), language and voices, kept per book beside its details.
 
-The file is ``<data_dir>/book-settings/<book_id>.json``: ``{"depth": 1-6, "lang": code or null}``. It is apart from the
+The file is ``<data_dir>/book-settings/<book_id>.json``: ``{"depth": 1-6, "lang": code or null, "voices": "one" or
+"cast"}`` (voices: read by one voice, or by its cast, several voices). It is apart from the
 details file (``meta/<id>.json``) so resetting a book's details leaves its split and language alone. Whatever cannot be
 read as a setting reads as the book's own: depth 2 and the language the book was read with.
 """
@@ -12,12 +13,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 DEPTHS = range(1, 7)  # the classic page's split depths
+VOICES = ("one", "cast")  # one voice reads the book, or its cast does (several voices)
 
 
 @dataclass(frozen=True)
 class BookSettings:
     depth: int = 2
     lang: str | None = None  # None: the book's own language
+    voices: str = "one"
 
 
 def settings_file(data_dir: Path, book_id: str) -> Path:
@@ -33,8 +36,10 @@ def load(data_dir: Path, book_id: str) -> BookSettings:
         return BookSettings()
     depth = raw.get("depth")
     lang = raw.get("lang")
+    voices = raw.get("voices")
     return BookSettings(depth if type(depth) is int and depth in DEPTHS else 2,
-                        lang if isinstance(lang, str) and lang else None)
+                        lang if isinstance(lang, str) and lang else None,
+                        voices if voices in VOICES else "one")
 
 
 def save(data_dir: Path, book_id: str, settings: BookSettings) -> None:

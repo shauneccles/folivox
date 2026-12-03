@@ -307,6 +307,26 @@ def test_a_language_the_detector_could_be_mistaking_is_not_named(tmp_path):
     assert ann.get(f"/api/v2/books/{bid}/chapters").json()["detected"] is None
 
 
+def test_settings_save_several_voices(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    got = ann.put(f"/api/v2/books/{bid}/settings", json={"voices": "cast"}).json()
+    assert (got["voices"], got["depth"]) == ("cast", 2)
+    assert ann.get(f"/api/v2/books/{bid}").json()["voices"] == "cast"
+    assert {b["book_id"]: b for b in ann.get("/api/v2/books").json()["books"]}[bid]["voices"] == "cast"
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).json()["voices"] == "cast"  # kept
+
+
+@pytest.mark.parametrize("bad", ["two", True, None])
+def test_settings_refuse_bad_voices(tmp_path, bad):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/settings", json={"voices": bad})
+    assert r.status_code == 400 and r.json() == {"error": "voices must be one or cast"}
+
+
 def test_a_split_change_carries_the_chosen_chapters_and_says_when_they_grow(tmp_path):
     """Review N1: the chapters chosen at the old split come back at the new one, with whether they now hold more text
     than was chosen (the Make step says so before anything is made)."""

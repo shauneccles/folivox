@@ -35,6 +35,16 @@ def test_nothing_saved_reads_as_the_books_own(tmp_path):
     assert book_settings.load(tmp_path, "abc") == BookSettings(2, None)
 
 
+def test_voices_round_trip_and_default(tmp_path):
+    """Several voices are saved per book; nothing saved, or anything but "one" or "cast", reads as one voice."""
+    assert book_settings.load(tmp_path, "abc").voices == "one"
+    book_settings.save(tmp_path, "abc", BookSettings(2, None, "cast"))
+    assert book_settings.load(tmp_path, "abc") == BookSettings(2, None, "cast")
+    for bad in ("two", 1, None):
+        book_settings.settings_file(tmp_path, "abc").write_text(json.dumps({"voices": bad}))
+        assert book_settings.load(tmp_path, "abc").voices == "one"
+
+
 def test_saved_settings_round_trip(tmp_path):
     book_settings.save(tmp_path, "abc", BookSettings(3, "de"))
     assert book_settings.load(tmp_path, "abc") == BookSettings(3, "de")

@@ -17,7 +17,7 @@ from folivox.ui.capabilities import (
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import OWNER_ID, Person
 from folivox.ui.sessions import person_of
-from folivox.ui.v2.common import BOOK_BUSY, CHOSEN_BAD, DEPTH_BAD, LANGUAGE_UNKNOWN, MARKUP_RUNNING
+from folivox.ui.v2.common import BOOK_BUSY, CHOSEN_BAD, DEPTH_BAD, LANGUAGE_UNKNOWN, MARKUP_RUNNING, VOICES_BAD
 
 
 def build(v2: SimpleNamespace) -> SimpleNamespace:
@@ -107,7 +107,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         return JSONResponse(await asyncio.to_thread(chapters_at, bid, depth))
 
     async def put_settings(request: Request):
-        """The book's split and language, saved for it: the preflight and the render read them from here on."""
+        """The book's split, language and voices, saved for it: the preflight and the render read them from here on."""
         from folivox import lang as languages
 
         bid = request.path_params["book_id"]
@@ -123,6 +123,9 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 lang = None
             if lang is None:
                 raise ApiError(LANGUAGE_UNKNOWN)
+        voices = body.get("voices", now.voices)  # one voice, or the book's cast
+        if voices not in book_settings.VOICES:
+            raise ApiError(VOICES_BAD)
         chosen = body.get("chosen")  # the chapters chosen at the old split, carried to the new one
         if chosen is not None and (not isinstance(chosen, list) or any(type(n) is not int for n in chosen)):
             raise ApiError(CHOSEN_BAD)
@@ -136,7 +139,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             book = state.book(bid)["book"]
             if depth != now.depth:
                 tags_routes.follow_split(state, bid, depth)
-            book_settings.save(state.data_dir, bid, book_settings.BookSettings(depth, lang))
+            book_settings.save(state.data_dir, bid, book_settings.BookSettings(depth, lang, voices))
             if lang:
                 book.lang = lang
             out = chapters_at(bid, depth)

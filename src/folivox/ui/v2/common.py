@@ -34,6 +34,7 @@ BOOK_BUSY = "This book is being made into an audiobook. Stop it first."
 MARKUP_RUNNING = "This book's cast and tags are being made. Try again when they're done."
 LANGUAGE_UNKNOWN = "Unknown language"
 CHOSEN_BAD = "chosen must be a list of chapter numbers"
+VOICES_BAD = "voices must be one or cast"
 
 
 def owner_only_grant(engine: str) -> str:
