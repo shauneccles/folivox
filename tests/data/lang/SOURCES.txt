@@ -1,0 +1,4 @@
+nl.txt: Multatuli, Max Havelaar (1860), first chapter, nl.wikisource.org (public domain)
+pt.txt: Machado de Assis, Dom Casmurro (1899), chapters I-II, pt.wikisource.org (public domain)
+sv.txt: August Strindberg, Röda rummet (1879), chapter 6, sv.wikisource.org (public domain)
+uk.txt: Ivan Nechuy-Levytsky, Кайдашева сім'я (1879), chapter I, uk.wikisource.org (public domain)

@@ -72,6 +72,7 @@ def fake_env(owners, **over) -> Env:
         reads=lambda engine, lang: True,
         speaks=lambda engine, lang: True,
         detected=lambda book_id, depth: ("en", 100_000),
+        language_chosen=lambda book_id: False,
         language_name=lambda code: {"en": "English", "ru": "Russian", "nl": "Dutch"}[code],
         memory=lambda engine: None,
         estimate=lambda book_id, engine, chapters, kind, options: Estimate(3600.0, 0.0 if engine_caps(engine).local
@@ -315,13 +316,14 @@ def test_a_book_the_reader_cannot_read_blocks(owners):
 
 
 def test_a_language_from_the_files_details_that_the_text_does_not_confirm_is_a_note(owners):
-    """An EPUB's dc:language or a DOCX's language property can be wrong: when the text is sure of another, the note
-    offers that language (set_language), not another reader."""
+    """An EPUB's dc:language or a DOCX's language property can be wrong, but the text can't say so for Dutch: the
+    detector names no Dutch, and real Dutch reads as English or Spanish to it. The reader's note stays, never a block,
+    and no other language is offered."""
     env = fake_env(owners, book_languages=lambda b, d: ("nl", []), speaks=lambda engine, lang: lang != "nl",
                    detected=lambda b, d: ("en", 50_000))
     got = problems(plan(), env)
     assert [x for x in got if x.code in ("language_unsupported", "set_language")] == [
-        Problem("set_language", "This looks like English, not Dutch.", False, "set_language", "en")]
+        Problem("language_unsupported", "This reader can't read Dutch. Pick another reader.", False, "pick_engine")]
     assert not any(x.blocking for x in got)
 
 
@@ -547,6 +549,36 @@ def test_a_book_sure_to_be_another_language_offers_it(owners):
 @pytest.mark.parametrize("seen", [("de", preflight.LANGUAGE_SURE_LETTERS - 1), ("en", 5000), (None, 0), ("xx", 5000)])
 def test_unsure_detection_offers_nothing(owners, seen):
     env = fake_env(owners, book_languages=lambda b, d: ("en", []), detected=lambda b, d: seen, language_name=NAMES.get)
+    assert not [x for x in problems(plan(), env) if x.code == "set_language"]
+
+
+LANG_SAMPLES = Path(__file__).parent / "data" / "lang"  # public-domain prose: SOURCES.txt
+
+
+def read_as(text: str) -> tuple[str | None, int]:
+    """What the studio's detector makes of a text: its largest share and the letters read (as language_use counts)."""
+    from folivox.lang import detect
+
+    shares = detect.shares(text)
+    return max(shares, key=shares.get, default=None), len(re.findall(r"[^\W\d_]", text))
+
+
+@pytest.mark.parametrize("lang", ["nl", "pt", "sv", "uk"])
+def test_a_rightly_labelled_book_the_detector_cannot_name_is_offered_nothing(owners, lang):
+    """Review H1: real Dutch reads as Spanish or English to the detector, Portuguese as Spanish, Swedish as German and
+    Ukrainian as Russian, each sure. A book rightly labelled in such a language is never offered another."""
+    seen, letters = read_as((LANG_SAMPLES / f"{lang}.txt").read_text(encoding="utf-8"))
+    assert seen is not None and seen != lang and letters >= preflight.LANGUAGE_SURE_LETTERS  # the trap is real
+    env = fake_env(owners, book_languages=lambda b, d: (lang, []), detected=lambda b, d: (seen, letters),
+                   language_name=lambda code: code)
+    assert not [x for x in problems(plan(), env) if x.code == "set_language"]
+    assert preflight.other_language(lang, seen, letters) is None
+
+
+def test_a_language_the_person_chose_is_never_second_guessed(owners):
+    """Review H1: once the person saved the book's language (Chapters look wrong? or Use German), it stays theirs."""
+    env = fake_env(owners, book_languages=lambda b, d: ("en", []), detected=lambda b, d: ("de", 5000),
+                   language_name=NAMES.get, language_chosen=lambda b: True)
     assert not [x for x in problems(plan(), env) if x.code == "set_language"]
 
 

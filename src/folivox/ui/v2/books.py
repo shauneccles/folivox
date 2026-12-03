@@ -93,8 +93,10 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         book = state.book(bid)["book"]
         summary = _book_summary(bid, book, depth, state.core.cover_kind(bid))
         seen, letters = preflight.text_language(state.core.language_use(bid, depth))
-        return {**summary_of(bid, summary), "depth": depth,
-                "detected": preflight.other_language(book.lang, seen, letters), "marked_stale": marked_stale(bid, book)}
+        chosen = book_settings.load(state.data_dir, bid).lang is not None  # the person's own choice stands
+        detected = None if chosen else preflight.other_language(book.lang, seen, letters)
+        return {**summary_of(bid, summary), "depth": depth, "detected": detected,
+                "marked_stale": marked_stale(bid, book)}
 
     def marked_stale(bid: str, book) -> dict[str, int]:
         """For each split the Book step offers, how many marked chapters it would leave without their markup."""

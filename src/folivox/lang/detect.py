@@ -43,6 +43,11 @@ _OTHER_SCRIPTS = (
 )
 
 
+# Every language shares() can name: the Latin-script ones by function words, the rest by script. Any other language
+# reads as one of these (Dutch as English or Spanish, Portuguese as Spanish, Swedish as German, Ukrainian as Russian).
+NAMED = frozenset({*STOPWORDS, "ru", "ko", "ja", "zh", *(code for _, _, code in _OTHER_SCRIPTS)})
+
+
 def _script_counts(text: str) -> Counter:
     counts: Counter = Counter()
     for ch in text:

@@ -288,7 +288,10 @@ def test_chapters_name_the_language_the_text_reads_as(tmp_path):
     r = ann.post("/api/v2/books", files={"file": GERMAN})
     assert r.status_code == 200, r.text
     bid = r.json()["book_id"]
-    assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "en"}).json()["detected"] == "de"
+    app.state.ui.book(bid)["book"].lang = "en"  # as a file's wrong language property leaves it
+    assert ann.get(f"/api/v2/books/{bid}/chapters").json()["detected"] == "de"
+    # a language the person chose is theirs: never second-guessed, even when it's the one the text doesn't read as
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "en"}).json()["detected"] is None
     assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "de"}).json()["detected"] is None
 
 

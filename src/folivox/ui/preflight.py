@@ -95,6 +95,7 @@ class Env:
     reads: Callable[[str, str], bool]  # (engine, language): the engine reads it here
     speaks: Callable[[str, str], bool]  # (engine, language): the engine reads a book written in it
     detected: Callable[[str, int], tuple[str | None, int]]  # (book_id, depth) -> (the text's language, letters read)
+    language_chosen: Callable[[str], bool]  # book_id: the person saved its language (book_settings)
     language_name: Callable[[str], str]
     memory: Callable[[str], str | None]  # the memory gate's reason not to start a local engine
     estimate: Callable[[str, str, list[int], str, dict], Estimate]  # (book_id, engine, chapters, kind, options)
@@ -215,7 +216,7 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     depth = int(options.get("depth", 2))
     book_lang, others = env.book_languages(plan.book_id, depth)
     seen, letters = env.detected(plan.book_id, depth)
-    other = other_language(book_lang, seen, letters)
+    other = None if env.language_chosen(plan.book_id) else other_language(book_lang, seen, letters)
     if other is not None:  # the book's language is the wrong one: offer the text's, not another reader
         out.append(Problem(SET_LANGUAGE, f"This looks like {env.language_name(other)}, not "
                                          f"{env.language_name(book_lang)}.", False, SET_LANGUAGE, other))
@@ -240,10 +241,12 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
 
 def other_language(book_lang: str, seen: str | None, letters: int) -> str | None:
     """The language the text is sure to be in when it isn't the book's: the largest share by letters, over at least
-    LANGUAGE_SURE_LETTERS letters, a language the studio knows. None: no other language to offer."""
+    LANGUAGE_SURE_LETTERS letters, a language the studio knows. None: no other language to offer, and always None
+    for a book in a language the detector can't name (detect.NAMED), which it reads as a neighbour (review H1)."""
     from folivox import lang as languages
+    from folivox.lang import detect
 
-    if not seen or seen == book_lang or letters < LANGUAGE_SURE_LETTERS:
+    if not seen or seen == book_lang or letters < LANGUAGE_SURE_LETTERS or book_lang not in detect.NAMED:
         return None
     try:
         return languages.get(seen).code
@@ -356,6 +359,7 @@ def studio_env(state) -> Env:
     from folivox.tts import builds, cost, licences
     from folivox.tts import runtime as tts_runtime
     from folivox.tts.cloud import CHARS_PER_SECOND, generator_class
+    from folivox.ui import book_settings
     from folivox.ui.capabilities import terms_due, voice_reason, voice_visible
     from folivox.ui.media import PREVIEW_CHARS, key_state
 
@@ -430,6 +434,9 @@ def studio_env(state) -> Env:
         that were read."""
         return text_language(state.core.language_use(book_id, depth))
 
+    def language_chosen(book_id: str) -> bool:
+        return book_settings.load(state.data_dir, book_id).lang is not None
+
     def estimate(book_id: str, engine: str, chapters: list[int], kind: str, options: dict) -> Estimate:
         if not chapters:
             return Estimate(0.0, 0.0)
@@ -448,7 +455,7 @@ def studio_env(state) -> Env:
     return Env(caps=engine_caps, voice=voice, voice_reason=lambda e, engine: voice_reason(e, engine, state.owners),
                installed=installed, weights_ready=weights_ready, licence_accepted=licence_accepted,
                key_present=key_present, saved_voice=saved_voice, book_languages=book_languages, reads=engine_reads,
-               speaks=engine_speaks, detected=detected,
+               speaks=engine_speaks, detected=detected, language_chosen=language_chosen,
                language_name=language_name, memory=memory, estimate=estimate, left=state.ledger.left,
                price_known=price_known, guest_class=builds.guest_class,
                terms_due=lambda person, engine: terms_due(person, engine) is not None)
