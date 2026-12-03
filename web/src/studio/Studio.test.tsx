@@ -240,6 +240,16 @@ describe("Studio", () => {
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(most as number);
   });
 
+  it("a guest with Book open has at most 10 controls, Chapters look wrong? counted once", async () => {
+    await guestStudio();
+    fireEvent.click(screen.getAllByRole("button").find((b) => b.textContent?.startsWith(copy.book.heading))!);
+    await waitFor(() => expect(screen.getByRole("button", { name: copy.book.chaptersWrong }).closest("[inert]")).toBeNull());
+    const names = reachable();
+    expect(names.filter((n) => n === `button "${copy.book.chaptersWrong}"`), names.join("\n")).toHaveLength(1);
+    expect(names.some((n) => n.startsWith("radio")), names.join("\n")).toBe(false);
+    expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
+  });
+
   it("a guest with a voice proposal waiting has at most 10 controls", async () => {
     const api = studio(GUEST);
     const sam: Voice = { ...voice("g1-sam", "Sam"), kind: "recorded", mine: true, check: { state: "done", lights: null, open: 2 } };

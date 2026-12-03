@@ -244,11 +244,14 @@ describe("BookStep", () => {
     expect((within(dialog).getByLabelText(copy.book.pasteText) as HTMLTextAreaElement).value).toBe("");
   });
 
-  it("guest sees no split depth or language controls", async () => {
+  it("a guest finds the split and the language only behind Chapters look wrong?", async () => {
     open(fake());
     await waitFor(() => expect(boxes()).toHaveLength(5));
-    expect(screen.queryByLabelText(/depth|split|language/i)).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: copy.book.chaptersWrong }));
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(screen.getAllByRole("combobox", { name: copy.voice.language })).toHaveLength(1);
   });
 
   it("lists the other books, with each person for the owner", async () => {

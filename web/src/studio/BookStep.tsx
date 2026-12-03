@@ -9,13 +9,14 @@ import { Input } from "@ui-sdk/react/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { useApi, words } from "../api/client";
-import type { Book, Chapter } from "../api/types";
+import type { Book, BookChapters, Chapter } from "../api/types";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
 import { button } from "../shell/buttons";
 import { input, stack, textarea } from "../shell/fields";
 import { BookDetails } from "./BookDetails";
 import { BookPicker } from "./BookPicker";
+import { ChapterFix } from "./ChapterFix";
 import { ChapterList } from "./ChapterList";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
 import { languageName } from "./VoiceList";
@@ -49,6 +50,8 @@ export function pastedTitle(text: string): string {
 export function BookStep({ ref, book, onBook, onChapters, owner = false, card = OPEN_STEP }: Props) {
   const api = useApi();
   const [chapters, setChapters] = useState<Chapter[]>([]);
+  /** The open book's chapters as the server sent them, with its split and language. */
+  const [info, setInfo] = useState<BookChapters | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,6 +65,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
   const bookId = book?.book_id ?? null;
 
   useEffect(() => {
+    setInfo(null);
     setChapters([]);
     setSelected([]);
     setError(null);
@@ -72,11 +76,8 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
     api.chapters(bookId).then(
       (c) => {
         if (!live) return;
-        const all = c.chapters.map((ch) => ch.n);
-        setChapters(c.chapters);
-        setSelected(all);
-        setAnnouncement(copy.book.isIn(book?.title ?? "", all.length));
-        onChapters?.(all);
+        setInfo(c);
+        arrived(c.chapters);
       },
       () => { if (live) setError(copy.somethingWentWrong); },
     );
@@ -84,6 +85,22 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
     // onChapters is the parent's callback and is read once per book on purpose
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, bookId]);
+
+  /** A book's chapters arrived (opened, or split anew): all of them are chosen. */
+  function arrived(list: Chapter[]) {
+    const all = list.map((ch) => ch.n);
+    setChapters(list);
+    setSelected(all);
+    setAnnouncement(copy.book.isIn(book?.title ?? "", all.length));
+    onChapters?.(all);
+  }
+
+  /** The split or the language changed: the book's chapters as they now are, and the book as it now reads. */
+  function resplit(next: BookChapters) {
+    setInfo(next);
+    arrived(next.chapters);
+    if (book) onBook({ ...book, depth: next.depth, lang: next.lang });
+  }
 
   async function bring(work: () => Promise<Book>): Promise<boolean> {
     setError(null);
@@ -193,6 +210,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
       {changing ? null : notes}
       <p role="status" className="sr-only">{announcement}</p>
       <ChapterList chapters={chapters} selected={selected} onChange={change} allRef={all} />
+      {info ? <ChapterFix bookId={book.book_id} info={info} onChanged={resplit} /> : null}
     </>,
   );
 }

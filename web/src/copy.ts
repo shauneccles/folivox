@@ -70,6 +70,18 @@ export const copy = {
     genre: "Genre",
     description: "Description",
     reset: "Reset to the book's own details",
+    chaptersWrong: "Chapters look wrong?",
+    split: "Split",
+    /** The split choices by chapter depth (book_settings): 1, 2, 3. */
+    splits: { 1: "Fewer, longer", 2: "Usual", 3: "More, shorter" } as Record<number, string>,
+    staleAsk: (n: number) => `${n === 1 ? "1 marked chapter" : `${n} marked chapters`} will be read without their cast and tags.`,
+    staleYes: "Change the split",
+    staleNo: "Keep it",
+    /** What reading the file noticed, by code (src/folivox/readers); an unknown code isn't shown. */
+    warnings: {
+      lang_uk: "The book looks Ukrainian, which is not supported; it will be read with Russian rules.",
+      lang_be: "The book looks Belarusian, which is not supported; it will be read with Russian rules.",
+    } as Record<string, string | undefined>,
     /** The owner's line under More details on a guest's book. */
     belongsTo: (name: string) => `${name}'s book`,
     title: "Title",
