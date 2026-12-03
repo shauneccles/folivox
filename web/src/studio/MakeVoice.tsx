@@ -14,7 +14,7 @@ import { Needs } from "../Needs";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
 import { input, selectTrigger, stack, textarea } from "../shell/fields";
-import { usePoll } from "../shell/usePoll";
+import { JOBS_POLL_MS, useJobs } from "../shell/useJobs";
 import { DraftCheck, type Choice } from "./ClipCheck";
 import { useLevel } from "./useLevel";
 import { ManageVoices, Sample } from "./VoiceList";
@@ -585,10 +585,10 @@ function Describe({ me, design, onDesign, onKept }: {
 
 /** Asks the queue how the voice is coming along until it runs or ends; the entry's events answer 409 while it waits. */
 function Watch({ entryId, onEntry }: { entryId: string; onEntry: (entry: Entry) => void }) {
-  const api = useApi();
-  usePoll(async () => {
-    const found = (await api.jobs()).find((e) => e.id === entryId);
+  const feed = useJobs(JOBS_POLL_MS); // the studio page's one /jobs poll (review M17)
+  useEffect(() => {
+    const found = feed?.entries.find((e) => e.id === entryId);
     if (found) onEntry(found);
-  }, 2000);
+  }, [feed]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }

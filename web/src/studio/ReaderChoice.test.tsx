@@ -244,6 +244,14 @@ describe("ReaderChoice", () => {
     await waitFor(() => expect(screen.getByText(copy.readers.allReady)).toBeTruthy());
   });
 
+  it("a sample waiting behind a book says why, as a word's clip does (review I4)", async () => {
+    const waiting = { clip_id: "voxcpm2", state: "waiting", wait: { reason: "other_reader", seconds: 2400 } } as ClipState;
+    show({ clip: vi.fn(async () => waiting), clipState: vi.fn(async () => waiting) });
+    tryAnother();
+    const line = await screen.findByText(`${copy.readers.making(1, 2)} ${copy.words.waitOther(40)}`);
+    expect(line.textContent).toBe("Making 1 of 2… Ready after the current book, about 40 min.");
+  });
+
   it("closing the panel cancels the clip being made and asks for no more", async () => {
     const { api } = show({ clipState: vi.fn(async (id: string) => ({ clip_id: id, state: "making" }) as ClipState) });
     tryAnother();

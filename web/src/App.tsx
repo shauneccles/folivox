@@ -13,6 +13,7 @@ import { VoiceCheck } from "./owner/VoiceCheck";
 import { PEOPLE, QUEUE, VOICE_CHECK } from "./routes";
 import { Ended } from "./shell/Ended";
 import { Header } from "./shell/Header";
+import { JOBS_POLL_MS, JobsProvider } from "./shell/useJobs";
 import { MeContext, useMe } from "./shell/useMe";
 
 function useHash(): string {
@@ -223,7 +224,7 @@ export function App() {
       <main>
         {OwnerPage === null ? (
           <>
-            <Studio me={me} onJobEnded={refresh} />
+            <JobsProvider pollMs={JOBS_POLL_MS}><Studio me={me} onJobEnded={refresh} /></JobsProvider>
           </>
         ) : me.role === "owner" ? (
           <OwnerPage />

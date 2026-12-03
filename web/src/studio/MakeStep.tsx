@@ -4,7 +4,7 @@ import type { Entry, Estimate, Me, PlanBody, Problem } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
-import { usePoll } from "../shell/usePoll";
+import { JOBS_POLL_MS, mark, useJobs } from "../shell/useJobs";
 import { readerName } from "../shell/readers";
 import { Audiobooks, UNDO_MS, type RowFocus } from "./Audiobooks";
 import { otherChoices } from "./EngineChange";
@@ -20,7 +20,7 @@ type Refused = { render: Problem[] | null; preview: Problem[] | null };
 const NONE_REFUSED: Refused = { render: null, preview: null };
 
 /** How often "Your audiobooks" asks the queue how things stand. */
-export const POLL_MS = 2000;
+export const POLL_MS = JOBS_POLL_MS;
 
 interface Props {
   me: Me;
@@ -125,21 +125,22 @@ export function MakeStep({
 
   // An entry this page added (a submit, a cancel) is kept until a list asked for after it has had its chance to name
   // it: a list that was on its way before the submit doesn't know it yet.
-  const changes = useRef(0);
   const changedAt = useRef(new Map<string, number>());
   /** Entries removed here: a list that was on its way before the removal still names them. */
   const removed = useRef(new Set<string>());
   /** Each entry's state when the queue last listed it, to tell when one ends. */
   const lastState = useRef(new Map<string, string>());
-  usePoll(async () => {
-    const asked = changes.current;
-    const mine = (await api.jobs()).filter((e) => e.pid === me.id && !removed.current.has(e.id));
+  const feed = useJobs(pollMs);
+  useEffect(() => {
+    if (!feed) return;
+    const asked = feed.askedAt;
+    const mine = feed.entries.filter((e) => e.pid === me.id && !removed.current.has(e.id));
     const ended = mine.some((e) => LIVE.has(lastState.current.get(e.id) ?? "") && !LIVE.has(e.state));
     lastState.current = new Map(mine.map((e) => [e.id, e.state]));
     if (ended) onJobEnded?.();
     const listed = new Set(mine.map((e) => e.id));
     setEntries((all) => [...mine, ...all.filter((e) => !listed.has(e.id) && (changedAt.current.get(e.id) ?? -1) > asked)]);
-  }, pollMs);
+  }, [feed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const renderProblems = refused.render ?? renderCheck.problems;
   const previewProblems = refused.preview ?? previewCheck.problems;
@@ -178,7 +179,7 @@ export function MakeStep({
   }
 
   function update(entry: Entry) {
-    changedAt.current.set(entry.id, ++changes.current);
+    changedAt.current.set(entry.id, mark());
     setEntries((all) => [...all.filter((e) => e.id !== entry.id), entry]);
   }
 

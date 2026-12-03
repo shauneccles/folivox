@@ -6,6 +6,7 @@ import type { Me, TagVocabulary, ToneList, ToneModel, ToneTag } from "../api/typ
 import { copy, price } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
+import { usePoll } from "../shell/usePoll";
 import { readerInSentence } from "../shell/readers";
 import { AddTag } from "./AddTag";
 import { ClipAudio, ClipButton } from "./WordRow";
@@ -157,24 +158,18 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
     );
     return () => { live = false; };
   }, [api, bookId, chapter, own, modelReload]);
-  useEffect(() => {
+  // the model's run is asked about while it runs, through usePoll: it stops with the session (review I4)
+  usePoll(async () => {
     if (!asking) return;
-    let live = true;
-    const timer = window.setInterval(() => {
-      api.tonesModelState(bookId).then((s) => {
-        if (!live || s.state === "running") return;
-        live = false;
-        clearInterval(timer);
-        setAsking(false);
-        if (s.state === "done") announce(copy.tones.suggested(s.stats?.suggested ?? 0));
-        else if (s.state === "cancelled" && s.reason !== "cost_cap") announce(copy.tones.stopped);
-        else setModelNote(s.state === "cancelled" ? copy.tones.capReached : copy.tones.failed); // never the raw error
-        setReload((n) => n + 1);
-        setModelReload((n) => n + 1);
-      }, () => { /* asked again at the next tick */ });
-    }, pollMs);
-    return () => { live = false; clearInterval(timer); };
-  }, [api, bookId, asking, pollMs, announce]);
+    const s = await api.tonesModelState(bookId);
+    if (s.state === "running") return;
+    setAsking(false);
+    if (s.state === "done") announce(copy.tones.suggested(s.stats?.suggested ?? 0));
+    else if (s.state === "cancelled" && s.reason !== "cost_cap") announce(copy.tones.stopped);
+    else setModelNote(s.state === "cancelled" ? copy.tones.capReached : copy.tones.failed); // never the raw error
+    setReload((n) => n + 1);
+    setModelReload((n) => n + 1);
+  }, pollMs, asking);
 
   async function askModel() {
     setModelNote(null);

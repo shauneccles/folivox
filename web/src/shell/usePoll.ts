@@ -1,13 +1,14 @@
 import { useEffect, useRef } from "react";
 import { useEnded } from "../api/client";
 
-/** Runs `fn` now and every `ms` after, until the component goes or the session ends. A slow run is never overlapped. */
-export function usePoll(fn: () => unknown, ms: number): void {
+/** Runs `fn` now and every `ms` after, while `on`, until the component goes or the session ends. A slow run is never
+ *  overlapped. Every page poll goes through here, so none outlives the session (review I4). */
+export function usePoll(fn: () => unknown, ms: number, on = true): void {
   const ended = useEnded();
   const latest = useRef(fn);
   latest.current = fn;
   useEffect(() => {
-    if (ended) return;
+    if (ended || !on) return;
     let stopped = false;
     let running = false;
     const tick = async () => {
@@ -27,5 +28,5 @@ export function usePoll(fn: () => unknown, ms: number): void {
       stopped = true;
       clearInterval(timer);
     };
-  }, [ended, ms]);
+  }, [ended, ms, on]);
 }
