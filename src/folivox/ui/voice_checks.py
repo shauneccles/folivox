@@ -550,7 +550,7 @@ def routes(ApiError, state, *, submit, voice_item):
         import uuid
 
         from folivox import lang as languages
-        from folivox.ui.app import MAX_UPLOAD
+        from folivox.ui.media import MAX_UPLOAD
 
         person = person_of(request)
         form = await request.form()

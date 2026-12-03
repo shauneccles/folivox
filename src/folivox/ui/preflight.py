@@ -46,6 +46,7 @@ DEVICE_OPTIONS = frozenset({"device"})
 QUALITY_OPTIONS = frozenset({"qa", "qa_level", "takes"})
 PAID_OPTIONS = frozenset({"tts_model", "max_cost"})
 READINESS_UNKNOWN = "This reader can't be checked right now."  # a readiness lookup failed (see readiness)
+ALLOWANCE_SPENT = "Nothing is left of your allowance, so an online reader can't read for you now."
 PRICE_UNKNOWN = "The price of this service isn't known, so it can't be used from here. Ask the studio's owner."
 COST_UNKNOWN_UNCONFIRMED = "The cost of this isn't known. Tick to confirm."
 
@@ -327,8 +328,8 @@ def studio_env(state) -> Env:
     from folivox.tts import builds, cost, licences
     from folivox.tts import runtime as tts_runtime
     from folivox.tts.cloud import CHARS_PER_SECOND, generator_class
-    from folivox.ui.app import PREVIEW_CHARS, key_state
     from folivox.ui.capabilities import terms_due, voice_reason, voice_visible
+    from folivox.ui.media import PREVIEW_CHARS, key_state
 
     hardware = functools.cache(builds.detect_hardware)
 

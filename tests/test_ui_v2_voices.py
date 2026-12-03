@@ -302,6 +302,16 @@ def test_a_taken_name_is_refused(studio):
     assert [v.id for v in catalog.user()] == [first["id"]]
 
 
+def test_a_renamed_voice_is_judged_by_a_reader_that_reads_catalog_voices(studio):
+    """Review M15: own voices were judged against a hard-coded CosyVoice 3 in one place and the start reader in
+    another, so a guest who starts on an online reader saw their renamed voice called unusable."""
+    ann, ann_p = studio.guest(engines=["gemini", "cosyvoice3"])
+    studio.ui.people.get(ann_p.id).default_engine = "gemini"  # a start reader that reads no catalog voice
+    v = recorded(ann)
+    r = ann.patch(f"/api/v2/voices/{v['id']}", json={"name": "Morning voice"})
+    assert r.status_code == 200 and r.json()["usable"] is True and r.json()["reason"] is None
+
+
 def test_rename_delete_own_only(studio):
     ann, ann_p = studio.guest()
     bob, _ = studio.guest("Bob")

@@ -18,7 +18,6 @@ import threading
 import time
 import urllib.parse
 import uuid
-import zipfile
 from collections import OrderedDict
 from pathlib import Path
 
@@ -54,6 +53,16 @@ from folivox.ui.allowance import Ledger
 from folivox.ui.cliplane import ClipLane
 from folivox.ui.core import StudioCore
 from folivox.ui.jobs import JobManager, chapter_files
+from folivox.ui.media import (  # noqa: F401 — PREVIEW_CHARS, _zip_stream and mask are named from here too
+    MAX_UPLOAD,
+    PREVIEW_CHARS,
+    _zip_stream,
+    audio_download,
+    key_state,
+    mask,
+    pasted_title,
+    upload_refusal,
+)
 from folivox.ui.ownership import Owners
 from folivox.ui.people import People, Person
 from folivox.ui.queue import JobQueue
@@ -64,8 +73,6 @@ APP_STATIC = Path(__file__).parent / "app_static"  # the new page's build (web/)
 # Bumped when the page starts using a route that servers started before the update do not have: the page asks
 # /api/ping and, if the server is older, tells the user to restart it.
 API_LEVEL = 6
-MAX_UPLOAD = 200 * 1024 * 1024
-PREVIEW_CHARS = 600
 # The classic engine list's line under VoxCPM2 (the new studio's is web/src/copy.ts, readers.about).
 VOXCPM2_BLURB = "Sounds the most like the voice you pick. Names it gets wrong are fixed with a respelling."
 NO_SPEECH = "We couldn't hear any speech in this recording. Try again somewhere quieter, or type what you said."
@@ -125,65 +132,6 @@ def _open_in_file_manager(target: Path) -> None:
     subprocess.Popen(cmd)  # noqa: S603 — fixed argv, the path is a job's or a book's own recorded output
 
 
-class _ZipSink:
-    """A write-only stream zipfile can write to (it adds data descriptors when it cannot seek); what is written is
-    handed out in pieces."""
-
-    def __init__(self):
-        self.parts: list[bytes] = []
-        self.pos = 0
-
-    def write(self, b) -> int:
-        self.parts.append(bytes(b))
-        self.pos += len(b)
-        return len(b)
-
-    def tell(self) -> int:
-        return self.pos
-
-    def flush(self) -> None:
-        pass
-
-    def take(self) -> bytes:
-        out, self.parts = b"".join(self.parts), []
-        return out
-
-
-def _zip_stream(files: list[Path], chunk: int = 1 << 20):
-    """A zip of ``files`` (stored: mp3 does not compress), produced as it is sent. Every file is opened before the
-    first byte goes, so a re-make that swaps the folder meanwhile leaves this zip all the old version (re-review R5):
-    an open file is read to its end after its name is gone."""
-    sink = _ZipSink()
-    opened = []
-    try:
-        for f in files:
-            src = open(f, "rb")  # noqa: SIM115 — closed below, once sent
-            opened.append((src, zipfile.ZipInfo.from_file(f, f.name)))
-        with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED) as zf:
-            for src, info in opened:
-                with zf.open(info, "w", force_zip64=True) as dst:
-                    while data := src.read(chunk):
-                        dst.write(data)
-                        yield sink.take()
-        yield sink.take()
-    finally:
-        for src, _ in opened:
-            src.close()
-
-
-def audio_download(rec: dict, found: Path):
-    """A finished render as a download: the m4b, or the mp3 folder as a zip (stored, not recompressed), under the name
-    it was written with, whatever a mover renamed it to. ``rec``: its :func:`outputs.record`; ``found``: where it is."""
-    name = outputs.summary(rec, found)["name"]
-    if not found.is_dir():
-        media = "audio/mp4" if found.suffix.lower() in (".m4b", ".m4a") else "application/octet-stream"
-        return FileResponse(found, media_type=media, filename=name, content_disposition_type="attachment")
-    quoted = urllib.parse.quote(name)
-    return StreamingResponse(_zip_stream(sorted(p for p in found.glob("*.mp3") if p.is_file())),
-                             media_type="application/zip",
-                             headers={"Content-Disposition": f"attachment; filename*=utf-8''{quoted}"})
-
-
 def _book_summary(book_id: str, book, depth: int = 2, cover: str = "") -> dict:
     from folivox import lang as languages
 
@@ -233,18 +181,6 @@ def _registries():
     from folivox.voicegen import GENERATORS
 
     return {r.kind: r for r in (ENGINES, ASR_PROVIDERS, GENERATORS, LLMS)}
-
-
-def mask(value: str) -> str:
-    return "•" * 8 + value[-4:] if len(value) > 8 else "•" * 8
-
-
-def key_state(cls) -> dict:
-    """Where a cloud engine's key would come from and whether it is there; never the key itself."""
-    env = config.section(f"voicegen.{cls.name}").get("api_key_env", cls.key_env)
-    stored = config.keychain_get(env)
-    return {"key_env": env, "key_in_env": config.env_key_set(env), "key_saved": bool(stored),
-            "key_masked": mask(stored) if stored else ""}
 
 
 def look_ahead(state) -> str:
@@ -703,8 +639,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         if f is None or not hasattr(f, "read"):
             raise ApiError("No file in the request")
         data = await f.read()
-        if len(data) > MAX_UPLOAD:
-            raise ApiError("File is too large", 413)
+        if why := upload_refusal(len(data), "File"):
+            raise ApiError(why, 413)
         return JSONResponse(await asyncio.to_thread(store_book, data, f.filename or "", ""))
 
     def store_text(title: str, text: str, salt: str) -> dict:
@@ -738,14 +674,9 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         text = str(body.get("text") or "").strip() if isinstance(body, dict) else ""
         if not text:
             raise ApiError("The text is empty")
-        if len(text.encode("utf-8")) > MAX_UPLOAD:
-            raise ApiError("Text is too large", 413)
-        title = " ".join(str(body.get("title") or "").split())
-        if not title:
-            first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-            title = first[:60].rstrip()
-        # the file name carries the title; " - " would be read as "author - title", and path characters are unsafe
-        title = re.sub(r'[\\/:*?"<>|]', " ", title).replace(" - ", " – ").strip(" .") or "Pasted text"
+        if why := upload_refusal(len(text.encode("utf-8")), "Text"):
+            raise ApiError(why, 413)
+        title = pasted_title(text, str(body.get("title") or ""))
         return JSONResponse(await asyncio.to_thread(store_text, title, text, ""))
 
     # ---- book details shown in the player (title, author, narrator, series…) -------------------------
