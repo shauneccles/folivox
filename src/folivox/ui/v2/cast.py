@@ -457,7 +457,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 "secs": secs,
                 "calls": est["modes"], "cap_prefill": prefill, "left": left,
                 "spent": spent_on(bid, ask_of(mode, chapters, depth)), "stale": len(est["stale_chapters"]),
-                "label": label if person.id == OWNER_ID else None}
+                "label": label if person.id == OWNER_ID else None,
+                "cast_spent": state.ledger.spent_on(person, CAST_SPEND)}
 
     async def get_run(request: Request):
         bid, person = paying(request)

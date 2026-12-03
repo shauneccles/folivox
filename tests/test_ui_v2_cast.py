@@ -536,6 +536,17 @@ def test_the_estimate_says_how_long_each_way_takes(rstudio):
     assert ("best_batch" in got["secs"]) == got["batch"]
 
 
+def test_the_estimate_says_what_characters_cost_the_guest_so_far(rstudio):
+    """The guest's spend line (Ruling 16): "Characters: $0.40 so far · $4.60 of your allowance left"."""
+    ann, p = rstudio.guest(allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    assert ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()["cast_spent"] == 0
+    rstudio.ui.ledger.charge(p, 0.4, v2_cast.CAST_SPEND + bid)
+    rstudio.ui.ledger.charge(p, 0.3, "render:x")  # not Characters
+    got = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()
+    assert got["cast_spent"] == pytest.approx(0.4) and got["left"] == pytest.approx(4.3)
+
+
 def test_two_starts_at_the_same_moment_make_one_run(rstudio):
     """Both pass the first look at once; the second is told the run is going, never that the cap is past what's left
     (the first holds all of it)."""
