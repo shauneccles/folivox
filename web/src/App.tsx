@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiFailure, useApi } from "./api/client";
-import type { Book, Me, ReaderPick } from "./api/types";
+import type { Book, Me } from "./api/types";
 import { copy } from "./copy";
 import { BookStep, type BookStepHandle } from "./studio/BookStep";
 import { MakeStep } from "./studio/MakeStep";
 import type { Fix } from "./studio/Problems";
 import type { StepId, StepView } from "./studio/StepCard";
+import { useReaderPick } from "./studio/useReaderPick";
 import { VoiceStep, type VoiceArea, type VoiceStepHandle } from "./studio/VoiceStep";
 import { People } from "./owner/People";
 import { Queue } from "./owner/Queue";
@@ -48,17 +49,6 @@ const lastBook = {
   },
 };
 
-/** The reader a guest chose for a book (a card of Try another reader), kept in this browser per person and book. */
-const readerKept = {
-  key: (personId: string, bookId: string) => `folivox.reader.${personId}.${bookId}`,
-  get(personId: string, bookId: string): string | null {
-    try { return localStorage.getItem(this.key(personId, bookId)); } catch { return null; }
-  },
-  set(personId: string, bookId: string, engine: string) {
-    try { localStorage.setItem(this.key(personId, bookId), engine); } catch { /* not kept: the studio picks next time */ }
-  },
-};
-
 /** The steps a fix carries out in, opened first; the others are done in Make it. */
 const FIX_STEP: Partial<Record<Fix, StepId>> = { pick_all_chapters: "book", pick_engine: "voice", pick_voice: "voice" };
 
@@ -70,15 +60,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   const [book, setBook] = useState<Book | null>(null);
   const [chapters, setChapters] = useState<number[]>([]);
   const [engine, setEngine] = useState(me.default_engine);
-  /** A guest's: the studio's pick of reader for the open book in the chosen voice, and the readers to compare. */
-  const [pick, setPick] = useState<ReaderPick | null>(null);
-  /** The reader in use is the studio's pick, not one the guest chose: a new voice picks again. */
-  const [studioPicked, setStudioPicked] = useState(true);
   const [voice, setVoice] = useState(""); // none before a book is open: the voice step picks one for its language
-  /** The last catalog voice: a guest's readers are compared in it, also while an online reader reads in its own. */
-  const [localVoice, setLocalVoice] = useState("");
-  /** A guest's pick is being asked for: Make waits for the reader it will use. */
-  const [picking, setPicking] = useState(false);
   const [voiceName, setVoiceName] = useState("");
   const [noVoices, setNoVoices] = useState(false);
   const [voiceArea, setVoiceArea] = useState<VoiceArea>({ messages: [], failed: false });
@@ -119,56 +101,8 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     lastBook.setLang(me.id, next.lang);
   }
 
-  // A guest's reader is picked for the book once its voice is known (reader choice, owner decision 2026-12-03), unless
-  // they chose one for this book. The owner picks by name, as before. An older server without the pick: the old line.
   const guest = me.role !== "owner";
-  const local = me.engines.find((e) => e.name === engine)?.local !== false;
-  useEffect(() => { if (local && voice) setLocalVoice(voice); }, [local, voice]);
-  const compareVoice = local ? voice : localVoice;
-  // a guest who starts on an online reader has no studio voice yet: their readers are compared in their start voice
-  // when it is a studio one, else the first studio voice that can be used for the book's language
-  const lang = book?.lang;
-  useEffect(() => {
-    if (!guest || !bookId || local || localVoice) return;
-    const studioReader = me.engines.find((e) => e.local !== false && e.ready);
-    if (!studioReader) return;
-    let live = true;
-    api.voices(studioReader.name).then((list) => {
-      if (!live) return;
-      const usable = list.filter((v) => v.usable);
-      const first = usable.find((v) => v.id === me.default_voice) ?? usable.find((v) => v.lang === lang) ?? usable[0];
-      if (first) setLocalVoice(first.id);
-    }, () => {});
-    return () => { live = false; };
-  }, [api, guest, bookId, local, localVoice, lang, me.engines, me.default_voice]);
-  useEffect(() => {
-    if (!guest || !bookId || !compareVoice) { setPick(null); setPicking(false); return; }
-    let live = true;
-    setPicking(true);
-    Promise.resolve().then(() => api.readers(bookId, compareVoice)).then(
-      (p) => {
-        if (!live) return;
-        setPicking(false);
-        setPick(p);
-        const kept = readerKept.get(me.id, bookId);
-        if (kept && p.readers.some((r) => r.engine === kept)) {
-          setEngine(kept);
-          setStudioPicked(false);
-        } else if (p.pick) {
-          setEngine(p.pick.engine);
-          setStudioPicked(true);
-        } else setStudioPicked(true); // nothing chosen for this book: the next pick is the studio's
-      },
-      () => { if (live) { setPick(null); setPicking(false); } },
-    );
-    return () => { live = false; };
-  }, [api, guest, bookId, compareVoice, me.id]);
-
-  function chosen(next: string) {
-    setEngine(next);
-    setStudioPicked(false);
-    if (bookId) readerKept.set(me.id, bookId, next);
-  }
+  const { pick, studioPicked, picking, compareVoice, chosen } = useReaderPick({ me, bookId, lang: book?.lang, engine, voice, setEngine });
 
   // The chapters arrive once per book opened: the first time a book has some chosen, Book folds and Voice opens.
   function chaptersChosen(next: number[]) {
