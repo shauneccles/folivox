@@ -20,6 +20,7 @@ from folivox.ui.ownership import require
 from folivox.ui.people import OWNER_ID, Person
 from folivox.ui.sessions import person_of
 from folivox.ui.v2 import books as v2_books
+from folivox.ui.v2 import cast as v2_cast
 from folivox.ui.v2 import jobs as v2_jobs
 from folivox.ui.v2 import people as v2_people
 from folivox.ui.v2 import voices as v2_voices
@@ -113,9 +114,10 @@ def routes(ApiError, state) -> list[Route]:
     jobs = v2_jobs.build(v2)  # first: the queue's hooks, and what the others use of a job
     vars(v2).update({k: v for k, v in vars(jobs).items() if k != "routes"})
     people, books, voices = v2_people.build(v2), v2_books.build(v2), v2_voices.build(v2)
+    cast = v2_cast.build(v2)
     # voice_checks' routes go before /voices/{voice_id}
     out = [*voice_checks.routes(ApiError, state, submit=jobs.submit, voice_item=voices.voice_item),
-           *people.routes, *books.routes, *jobs.routes, *voices.routes]
+           *people.routes, *books.routes, *jobs.routes, *voices.routes, *cast.routes]
     for suffix, method, name in BOOK_HANDLERS:
         out.append(Route(f"/api/v2/books/{{book_id}}{suffix}", delegate(name), methods=[method]))
     return out

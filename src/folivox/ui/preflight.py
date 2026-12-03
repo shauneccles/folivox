@@ -360,6 +360,28 @@ def kept_from(person: Person, engine: str, voice: str, env: Env) -> bool:
     return person.role != "owner" and env.saved_voice(engine, voice) and not env.saved_shared(engine, voice)
 
 
+def speaker_voice_why(person: Person, engine: str, name: str, voice: str, env: Env) -> str | None:
+    """Why ``engine`` can't read this character (``name``) in ``voice`` for ``person``, as the preflight would warn
+    (None: it can, or the voice is "", Everyone else's). The Characters panel says it beside the voice."""
+    plan = Plan(person=person, book_id="", chapters=[], engine=engine, voice="", kind="render", options={},
+                confirm_cost=False, voices="cast")
+    return _speaker_voice(plan, CastSpeaker(0, name, voice), engine == "fish", person.role == "owner", env)
+
+
+def castable(person: Person, voice: str, env: Env) -> bool:
+    """A voice this person may give a character (or Everyone else): "" (Everyone else's, or the narrator's), a
+    catalog voice they can see, or a Fish Audio voice (a preset, or one the owner kept and shared with them). Voices
+    made online (designed or cloned in the account) are not made from the new studio."""
+    voice = voice.strip()
+    if not voice:
+        return True
+    if voice.startswith(("fish-design:", "fish-clone:")):
+        return False
+    if voice.startswith("fish:"):
+        return bool(voice.removeprefix("fish:")) and not kept_from(person, "fish", voice.removeprefix("fish:"), env)
+    return env.voice(person, voice) is not None
+
+
 def _speaker_voice(plan: Plan, sp: CastSpeaker, fish_online: bool, owner: bool, env: Env) -> str | None:
     """Why this speaker's voice can't read for this plan, as a sentence (None: it can, or it has none). The voices
     shared with this person are theirs to cast, Fish saved voices included (owner decision 5)."""

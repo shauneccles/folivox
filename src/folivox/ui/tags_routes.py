@@ -71,6 +71,18 @@ def follow_split(state, book_id: str, depth: int) -> None:
                 m.save(f)
 
 
+def change_markup(state, book_id: str, fn) -> object:
+    """``fn(markup)`` on the book's markup as it is now, saved after, one change at a time: what any other change made
+    meanwhile stays. Returns what ``fn`` returned."""
+    f = markup_file(state, book_id)
+    with _lock:
+        markup = _load(state, book_id)
+        out = fn(markup)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        markup.save(f)
+    return out
+
+
 def _load(state, book_id: str) -> mk.Markup:
     f = markup_file(state, book_id)
     if f.is_file():
