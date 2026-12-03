@@ -31,7 +31,7 @@ MATRICES = [("/api/v2/books/x", books.ROUTES),
             ("/api/v2/people/x", [(m, s) for m, s, _ in people.PEOPLE_ROUTES]),
             ("/api/v2/remakes/x", remakes.REMAKE_ROUTES),
             ("/api/v2/terms/x", terms.TERMS_ROUTES),
-            ("/api/v2/books/x", [(m, s) for m, s, _ in cast.CAST_ROUTES]),
+            ("/api/v2/books/x", [(m, s) for m, s, _ in cast.CAST_ROUTES + cast.RUN_ROUTES]),
             ("/api/v2/kept-voices/fish/x", cast.KEPT_ROUTES)]
 
 

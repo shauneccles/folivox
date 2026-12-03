@@ -3,7 +3,11 @@ the owner kept in a provider account and shares, and the run that finds who spea
 from __future__ import annotations
 
 import asyncio
+import json
+import math
+import os
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 from starlette.requests import Request
@@ -14,6 +18,7 @@ from folivox import markup as mk
 from folivox import markup_llm as ml
 from folivox import voices as catalog
 from folivox.ui import book_settings, markup_routes, preflight, tags_routes
+from folivox.ui.allowance import OverAllowance, money
 from folivox.ui.capabilities import saved_voice_key
 from folivox.ui.ownership import require
 from folivox.ui.people import OWNER_ID, Person
@@ -25,6 +30,36 @@ VOICE_NOT_YOURS = "Pick one of your voices, a shared one or a built-in one."
 MINOR_LINES = 3  # fewer lines than this: a minor character, read by Everyone else unless given a voice
 GENDERS = ("f", "m", "n", "")
 RUN_TASKS = ("preview", "best")  # the markup task's runs that find who speaks (the cast run)
+CAST_SPEND = "cast:"  # a ledger entry's ``what`` for a cast run's spend (the People page's Characters line)
+CAP_NEEDED = "Set a spending cap"
+OVER_LEFT = "A cap of {cap} is more than the {left} left of your allowance."
+CAP_REACHED = "This run has spent its cap. Raise the cap to go on."
+NO_ALLOWANCE = "Finding who speaks is paid from an allowance, and you have none. Ask the studio's owner."
+NO_PRICE = "The price of the book's model isn't known, so it can't be paid for from here."
+NO_MODEL = "The book's model can't be asked right now."
+BUSY = tags_routes.BUSY
+
+
+def run_file(data_dir: Path, book_id: str) -> Path:
+    """What the book's cast run has cost so far against its cap: ``{"ask": [mode, chapters, split], "cap", "spent"}``.
+    The cap a person sets is the run's whole (Ruling 11): going on after a stop reserves only what is left of it."""
+    return Path(data_dir) / "cast-run" / f"{Path(book_id).name}.json"
+
+
+def load_run(data_dir: Path, book_id: str) -> dict:
+    try:
+        raw = json.loads(run_file(data_dir, book_id).read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_run(data_dir: Path, book_id: str, record: dict) -> None:
+    f = run_file(data_dir, book_id)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    part = f.with_suffix(".json.part")
+    part.write_text(json.dumps(record), encoding="utf-8")
+    os.replace(part, f)
 
 
 def build(v2: SimpleNamespace) -> SimpleNamespace:
@@ -211,7 +246,162 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         state.owners.set_meta("voice", saved_voice_key(engine, vid), shared=body["shared"])
         return JSONResponse({"id": vid, "shared": body["shared"]})
 
-    routes = [Route("/api/v2/books/{book_id}/cast", get_cast),
+    def paying(request: Request) -> tuple[str, Person]:
+        """The book's owner, with an allowance to pay from when a guest (the owner pays the studio's own bills)."""
+        bid, person = own(request)
+        if person.id != OWNER_ID and person.allowance_usd <= 0:
+            raise ApiError(NO_ALLOWANCE, 403)
+        return bid, person
+
+    def model_of():
+        """(llm, model, label, price) of the book's markup model, as the classic markup and the tags model ask it."""
+        from folivox import config
+        from folivox import markup_cost as mc
+        from folivox.llm import LLMS
+
+        provider = config.provider("llm") or LLMS.default
+        model = mc.default_model(provider)
+        services = getattr(state, "services", {}) or {}
+        if "llm" in services:
+            llm = services["llm"](None)
+        else:
+            llm, model = ml.make_llm(None, model or None)
+        return llm, model, mc.model_label(model) or provider, mc.price_of(provider, model)
+
+    def chapters_in(raw) -> list[int]:
+        if raw in (None, ""):
+            return []
+        items = raw.split(",") if isinstance(raw, str) else raw
+        if not isinstance(items, list):
+            raise ApiError("chapters must be a list of chapter numbers")
+        try:
+            out = sorted({int(n) for n in items if str(n).strip()})
+        except (TypeError, ValueError):
+            raise ApiError("chapters must be a list of chapter numbers") from None
+        if any(isinstance(n, bool) for n in items) or any(n < 1 for n in out):
+            raise ApiError("chapters must be a list of chapter numbers")
+        return out
+
+    def ask_of(mode: str, chapters: list[int], depth: int) -> list:
+        return [mode, chapters, depth]
+
+    def spent_on(bid: str, ask: list) -> float:
+        rec = load_run(state.data_dir, bid)
+        return float(rec.get("spent") or 0.0) if rec.get("ask") == ask else 0.0
+
+    def estimate_of(bid: str, person: Person, mode: str, chapters: list[int]) -> dict:
+        depth = book_settings.load(state.data_dir, bid).depth
+        try:
+            _, model, label, _ = model_of()
+        except Exception:  # noqa: BLE001 — a missing key, an unknown provider: said in plain words
+            raise ApiError(NO_MODEL, 409) from None
+        try:
+            est = markup_routes.estimate_run(state, bid, depth, None, {n - 1 for n in chapters}, None, model)
+        except ml.LLMError:
+            est = markup_routes.estimate_run(state, bid, depth, None, set(), None, model)
+        modes = est["cost"].get("modes") or {}
+        usd = {k: v.get("usd") for k, v in modes.items()}
+        upper = {k: v.get("usd_max", v.get("usd")) for k, v in modes.items()}
+        batch = "best_batch" in modes
+        key = "preview" if mode == "preview" else ("best_batch" if batch else "best")
+        left = state.ledger.left(person)
+        top = upper.get(key)
+        prefill = None if top is None else float(max(1, math.ceil(top)))
+        if prefill is not None and left is not None:
+            prefill = min(prefill, left)
+        return {"usd": usd, "usd_max": upper, "batch": batch, "batch_secs": est["modes"]["best"]["batch"]["secs"],
+                "calls": est["modes"], "cap_prefill": prefill, "left": left,
+                "spent": spent_on(bid, ask_of(mode, chapters, depth)), "stale": len(est["stale_chapters"]),
+                "label": label if person.id == OWNER_ID else None}
+
+    async def get_run(request: Request):
+        bid, person = paying(request)
+        mode = request.query_params.get("mode") or "best"
+        if mode not in RUN_TASKS:
+            raise ApiError("mode must be preview or best")
+        chapters = chapters_in(request.query_params.get("chapters"))
+        return JSONResponse(await asyncio.to_thread(estimate_of, bid, person, mode, chapters))
+
+    def cap_in(body: dict) -> float:
+        cap = body.get("max_cost")
+        if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not math.isfinite(cap) or cap <= 0:
+            raise ApiError(CAP_NEEDED)
+        return float(cap)
+
+    async def start_run(request: Request):
+        from folivox import markup_cost as mc
+
+        bid, person = paying(request)
+        body = await json_object(request)
+        mode = body.get("mode", "best")
+        if mode not in RUN_TASKS:
+            raise ApiError("mode must be preview or best")
+        chapters = chapters_in(body.get("chapters"))
+        cap = cap_in(body)
+        if running(bid):
+            raise ApiError(BUSY, 409)
+        try:
+            llm, model, _, price = await asyncio.to_thread(model_of)
+        except Exception:  # noqa: BLE001 — a missing key, an unknown provider, a bad price in config.toml
+            raise ApiError(NO_MODEL, 409) from None
+        if price is None:  # a cap needs a price: nobody's run goes uncapped
+            raise ApiError(NO_PRICE, 409)
+        depth = book_settings.load(state.data_dir, bid).depth
+        ask = ask_of(mode, chapters, depth)
+        spent = spent_on(bid, ask)
+        remaining = round(cap - spent, 6)
+        if remaining <= 0:
+            return JSONResponse({"problems": [{"code": "cap_reached", "message": CAP_REACHED}]}, status_code=422)
+        left = state.ledger.left(person)
+        if left is not None and remaining > left + 1e-9:
+            return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_LEFT.format(
+                cap=money(remaining), left=money(left, up=False))}]}, status_code=422)
+        try:  # the owner's run is held and settled too: recorded as their spend, never limited by it
+            rid = state.ledger.reserve(person, remaining, f"{CAST_SPEND}{bid}")
+        except OverAllowance as e:
+            return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_LEFT.format(
+                cap=money(remaining), left=money(e.left, up=False))}]}, status_code=422)
+        save_run(state.data_dir, bid, {"ask": ask, "cap": cap, "spent": spent})
+        budget = mc.Budget(price, remaining, hint="raise the cap to go on")
+        batch = bool(body.get("batch", True)) and mode == "best" and bool(getattr(llm, "batches", False))
+
+        def on_end(task) -> None:
+            used = min(budget.usd or 0.0, remaining)
+            if used > 0:
+                state.ledger.settle(rid, used)
+            else:
+                state.ledger.release(rid)
+            save_run(state.data_dir, bid, {"ask": ask, "cap": cap, "spent": round(spent + used, 6)})
+
+        try:
+            markup_routes.run_cast(state, bid, mode, {n - 1 for n in chapters} or None, llm, model, budget,
+                                   depth=depth, batch=batch, on_end=on_end)
+        except markup_routes.Busy:
+            state.ledger.release(rid)
+            raise ApiError(BUSY, 409) from None
+        except BaseException:  # it never started: nothing is held for it
+            state.ledger.release(rid)
+            raise
+        return JSONResponse({"state": "running"}, status_code=202)
+
+    async def run_state(request: Request):
+        bid, person = seen(request)
+        snap = run_snapshot(bid, person)
+        rec = load_run(state.data_dir, bid)
+        return JSONResponse({**snap, "cap": rec.get("cap"), "spent_total": rec.get("spent", 0.0)})
+
+    async def cancel_run(request: Request):
+        bid, _ = own(request)
+        t = getattr(state, "markup_tasks", {}).get(bid)
+        if t is not None and t.task in RUN_TASKS:
+            t.cancel.set()
+        return JSONResponse({"ok": True})
+
+    routes = [Route("/api/v2/books/{book_id}/cast/run", get_run),
+              Route("/api/v2/books/{book_id}/cast/run", start_run, methods=["POST"]),
+              Route("/api/v2/books/{book_id}/cast/run/state", run_state),
+              Route("/api/v2/books/{book_id}/cast/run/cancel", cancel_run, methods=["POST"]),
+              Route("/api/v2/books/{book_id}/cast", get_cast),
               Route("/api/v2/books/{book_id}/cast/everyone-else", patch_everyone_else, methods=["PATCH"]),
               Route("/api/v2/books/{book_id}/cast/{speaker:int}", patch_speaker, methods=["PATCH"]),
               Route("/api/v2/kept-voices", kept_voices),

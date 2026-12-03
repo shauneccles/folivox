@@ -240,6 +240,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     state.installs = [fish_install, native_install]
     presence = lifecycle.Presence()
     services = services or {}
+    state.services = services  # the v2 cast run asks the book's markup model through them (tests: a fake one)
     # what the cookie holds: derived from the token, so it survives restarts but the token itself never sits in it
     session = (hmac.new(token.encode(), b"folivox-ui-cookie", "sha256").hexdigest() if token
                else secrets.token_urlsafe(24))
@@ -572,7 +573,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         for sub, pattern in (("markup", f"{bid}.json"), ("characters", f"{bid}.json"), ("meta", f"{bid}.json"),
                              ("pronounce", f"{bid}.txt"), ("pronounce", f"{bid}.words.json"),
                              ("llm-cache", f"{bid}.sqlite*"), ("covers", f"{bid}.*"),
-                             ("book-settings", f"{bid}.json"), ("markup-cast", f"{bid}.*.json")):
+                             ("book-settings", f"{bid}.json"), ("markup-cast", f"{bid}.*.json"),
+                             ("cast-run", f"{bid}.json")):
             d = state.data_dir / sub
             for f in (d.glob(pattern) if d.is_dir() else []):
                 f.unlink(missing_ok=True)

@@ -2,10 +2,15 @@
 them, paid from a guest's allowance."""
 from __future__ import annotations
 
+import functools
+import time
+
 import pytest
 
 pytest.importorskip("starlette")
 pytest.importorskip("multipart")
+import test_ui_v2_jobs as v2jobs  # noqa: E402
+from test_markup_llm import P1, P2, P3, P4, P5, FakeLLM  # noqa: E402
 from test_ui_v2_jobs import EN_VOICE, OTHER_VOICE, OWNER, studio, until  # noqa: E402, F401
 
 from folivox import markup as mk  # noqa: E402
@@ -13,6 +18,7 @@ from folivox import markup_llm as ml  # noqa: E402
 from folivox import voices as catalog  # noqa: E402
 from folivox.tts import saved  # noqa: E402
 from folivox.ui import book_settings, capabilities  # noqa: E402
+from folivox.ui.app import create_app  # noqa: E402
 from folivox.ui.v2 import cast as v2_cast  # noqa: E402
 
 TALE = ("Chapter 1\n\n\"Come here,\" said Anna.\n\n\"Not yet,\" said Anna.\n\n\"Now,\" said Anna.\n\n"
@@ -171,3 +177,225 @@ def test_the_owner_shares_a_kept_voice_and_only_then_a_guest_sees_it(studio):  #
     bid = cast_tale(studio, ann)
     assert ann.patch(f"/api/v2/books/{bid}/cast/2", json={"voice": "fish:fv-1"}).status_code == 200
     assert ann.patch(f"/api/v2/books/{bid}/cast/2", json={"voice": "fish:fv-2"}).status_code == 400
+
+
+# ---- the run that finds who speaks: estimate, cap, allowance (Task 8) ------------------------------------------------
+
+RU_BOOK = "Глава 1\n\n" + "\n\n".join((P1, P2, P3, P4)) + "\n\nГлава 2\n\n" + P5 + "\n"
+
+
+PART = 0.7  # a cap of this share of a whole run's cost stops it about half way (3 of its 6 calls)
+
+
+class Counted(FakeLLM):
+    """The fake markup model, counting the calls it answers (a reply from the book's cache is no call)."""
+
+
+@pytest.fixture
+def rstudio(tmp_path, monkeypatch, request):
+    """The v2 studio with the fake markup model, priced as Claude Sonnet 5.5."""
+    (tmp_path / "config.toml").write_text(
+        '[providers]\nllm = "anthropic"\n[llm.anthropic]\nmodel = "claude-sonnet-5-5"\n')
+    holder = {"llm": Counted()}
+    monkeypatch.setattr(v2jobs, "create_app", functools.partial(create_app, services={"llm": lambda n: holder["llm"]}))
+    s = request.getfixturevalue("studio")
+    s.holder = holder
+    return s
+
+
+def run_state(c, bid, headers=None):
+    for _ in range(400):
+        st = c.get(f"/api/v2/books/{bid}/cast/run/state", headers=headers or {}).json()
+        if st["state"] != "running":
+            return st
+        time.sleep(0.02)
+    raise AssertionError("the run did not end")
+
+
+def start(c, bid, cap, headers=None, mode="best", chapters=None):
+    return c.post(f"/api/v2/books/{bid}/cast/run", json={"mode": mode, "chapters": chapters or [], "batch": False,
+                                                         "max_cost": cap}, headers=headers or {})
+
+
+def whole_run(rstudio, allowance=5.0):
+    """A guest's book marked in one run with room to spare: (calls asked, what it cost)."""
+    ann, p = rstudio.guest(allowance_usd=allowance)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    assert start(ann, bid, allowance).status_code == 202
+    st = run_state(ann, bid)
+    assert st["state"] == "done", st
+    return len(rstudio.holder["llm"].calls), rstudio.ui.ledger.spent(p), p
+
+
+def test_the_estimate_prefills_a_cap_a_guest_can_pay(rstudio):
+    ann, _ = rstudio.guest(allowance_usd=0.004)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    got = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()
+    assert got["usd"]["best"] > 0 and got["label"] is None and "Claude" not in str(got)
+    assert got["left"] == pytest.approx(0.004)
+    assert got["cap_prefill"] == pytest.approx(0.004)  # the estimate rounded up to the dollar, no more than is left
+    owner_bid = rstudio.book(rstudio.owner, OWNER, RU_BOOK)
+    mine = rstudio.owner.get(f"/api/v2/books/{owner_bid}/cast/run?mode=best", headers=OWNER).json()
+    assert mine["label"] == "Claude Sonnet 5.5" and mine["left"] is None and mine["cap_prefill"] >= 1
+
+
+@pytest.mark.parametrize("cap", [None, "", 0, -1, "lots", True])
+def test_the_cap_is_required(rstudio, cap):
+    ann, p = rstudio.guest(allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    r = start(ann, bid, cap)
+    assert r.status_code == 400 and r.json()["error"] == v2_cast.CAP_NEEDED, r.text
+    assert rstudio.holder["llm"].calls == [] and rstudio.ui.ledger.open_reservations() == []
+
+
+def test_the_cap_cannot_pass_what_is_left(rstudio):
+    ann, p = rstudio.guest(allowance_usd=1.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    r = start(ann, bid, 1.5)
+    assert r.status_code == 422, r.text
+    [problem] = r.json()["problems"]
+    assert problem["code"] == "over_cap" and problem["message"] == v2_cast.OVER_LEFT.format(cap="$1.50",
+                                                                                              left="$1.00")
+    assert rstudio.holder["llm"].calls == [] and rstudio.ui.ledger.open_reservations() == []
+    assert start(ann, bid, 1.0).status_code == 202
+    run_state(ann, bid)
+
+
+def test_a_guests_run_is_charged_to_their_allowance(rstudio):
+    calls, spent, p = whole_run(rstudio)
+    assert calls > 0 and spent > 0
+    assert rstudio.ui.ledger.open_reservations() == []
+    assert rstudio.ui.ledger.month_spend(p, v2_cast.CAST_SPEND) == pytest.approx(spent)
+
+
+def test_a_run_stops_at_the_cap_keeping_what_is_done(rstudio):
+    calls, spent, _ = whole_run(rstudio)
+    rstudio.holder["llm"] = Counted()
+    ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    assert start(ann, bid, spent * PART).status_code == 202
+    st = run_state(ann, bid)
+    assert (st["state"], st["reason"]) == ("cancelled", "cost_cap"), st
+    assert 0 < len(rstudio.holder["llm"].calls) < calls
+    assert 0 < rstudio.ui.ledger.spent(p) <= spent * PART + 1e-9  # never past the cap
+    assert (rstudio.ui.data_dir / "characters" / f"{bid}.json").is_file()  # what it found is kept
+    assert rstudio.ui.ledger.open_reservations() == []
+
+
+@pytest.mark.parametrize("part", [PART, 0.9, 0.97])  # stopped in the second looks, or while marking
+def test_raising_the_cap_goes_on_and_charges_nothing_twice(rstudio, part):
+    calls, spent, _ = whole_run(rstudio)
+    rstudio.holder["llm"] = Counted()
+    ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    start(ann, bid, spent * part)
+    assert run_state(ann, bid)["reason"] == "cost_cap"
+    first = rstudio.ui.ledger.spent(p)
+    r = start(ann, bid, spent * 2)  # Raise the cap and go on: the cap is the run's whole
+    assert r.status_code == 202, r.text
+    assert run_state(ann, bid)["state"] == "done"
+    assert len(rstudio.holder["llm"].calls) == calls  # every window asked once, across both runs
+    assert rstudio.ui.ledger.spent(p) == pytest.approx(spent, rel=0.05)  # what one run costs, not more
+    assert rstudio.ui.ledger.spent(p) > first
+
+
+def test_a_resume_reserves_only_what_the_cap_has_left(rstudio):
+    calls, spent, _ = whole_run(rstudio)
+    rstudio.holder["llm"] = Counted()
+    ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    start(ann, bid, spent * PART)
+    run_state(ann, bid)
+    first = rstudio.ui.ledger.spent(p)
+    held = []
+    real = rstudio.ui.ledger.reserve
+    rstudio.ui.ledger.reserve = lambda person, usd, what: held.append(usd) or real(person, usd, what)
+    assert start(ann, bid, 1.0).status_code == 202
+    run_state(ann, bid)
+    assert held == [pytest.approx(1.0 - first)]
+
+
+def test_a_resume_after_a_restart_pays_nothing_for_windows_already_answered(rstudio):
+    calls, spent, _ = whole_run(rstudio)
+    rstudio.holder["llm"] = Counted()
+    ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    start(ann, bid, spent * PART)
+    run_state(ann, bid)
+    rstudio.app, rstudio.owner = rstudio.make()  # the studio restarts
+    ann = v2jobs.TestClient(rstudio.app, base_url=v2jobs.BASE, cookies=ann.cookies, follow_redirects=False)
+    assert start(ann, bid, spent * 2).status_code == 202
+    assert run_state(ann, bid)["state"] == "done"
+    assert len(rstudio.holder["llm"].calls) == calls
+    assert rstudio.ui.ledger.spent(p) == pytest.approx(spent, rel=0.05)
+
+
+def test_two_starts_at_once_make_one_run(rstudio):
+    ann, p = rstudio.guest(allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    gate = __import__("threading").Event()
+    slow = rstudio.holder["llm"]
+    real = slow.complete_json
+    slow.complete_json = lambda *a, **k: gate.wait(5) and real(*a, **k)
+    assert start(ann, bid, 1.0).status_code == 202
+    r = start(ann, bid, 1.0)
+    assert r.status_code == 409 and r.json()["error"] == v2_cast.BUSY, r.text
+    assert len(rstudio.ui.ledger.open_reservations()) == 1
+    r = ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1})  # no split change while it reads the book
+    assert r.status_code == 409, r.text
+    assert ann.patch(f"/api/v2/books/{bid}/cast/everyone-else", json={"voice": ""}).status_code == 200
+    gate.set()
+    run_state(ann, bid)
+    assert rstudio.ui.ledger.open_reservations() == []
+
+
+def test_stop_ends_the_run_and_charges_what_was_spent(rstudio):
+    ann, p = rstudio.guest(allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    gate = __import__("threading").Event()
+    llm = rstudio.holder["llm"]
+    real = llm.complete_json
+    llm.complete_json = lambda *a, **k: (gate.wait(5), real(*a, **k))[1]
+    start(ann, bid, 1.0)
+    assert ann.post(f"/api/v2/books/{bid}/cast/run/cancel").status_code == 200
+    gate.set()
+    assert run_state(ann, bid)["state"] == "cancelled"
+    assert rstudio.ui.ledger.open_reservations() == []
+
+
+def test_a_guest_with_no_allowance_has_no_run(rstudio):
+    ann, _ = rstudio.guest(allowance_usd=0.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    r = start(ann, bid, 1.0)
+    assert r.status_code == 403 and r.json()["error"] == v2_cast.NO_ALLOWANCE, r.text
+    assert ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").status_code == 403
+
+
+def test_the_owner_runs_nothing_on_a_guests_book_and_pays_no_allowance_on_their_own(rstudio):
+    ann, _ = rstudio.guest()
+    bid = rstudio.book(ann, text=RU_BOOK)
+    for r in (start(rstudio.owner, bid, 1.0, OWNER),
+              rstudio.owner.get(f"/api/v2/books/{bid}/cast/run?mode=best", headers=OWNER),
+              rstudio.owner.post(f"/api/v2/books/{bid}/cast/run/cancel", headers=OWNER)):
+        assert r.status_code == 403 and r.json()["error"] == v2_cast.ONLY_BOOK_OWNER, r.text
+    mine = rstudio.book(rstudio.owner, OWNER, RU_BOOK)
+    assert start(rstudio.owner, mine, 2.0, OWNER).status_code == 202
+    assert run_state(rstudio.owner, mine, OWNER)["state"] == "done"
+    owner = rstudio.ui.people.get("owner")
+    assert rstudio.ui.ledger.month_spend(owner, v2_cast.CAST_SPEND) > 0  # recorded, as a render's spend is
+
+
+RUN_ROUTES = [("GET", "/cast/run", None), ("POST", "/cast/run", {"mode": "best", "max_cost": 1.0}),
+              ("GET", "/cast/run/state", None), ("POST", "/cast/run/cancel", None)]
+
+
+@pytest.mark.parametrize(("method", "suffix", "body"), RUN_ROUTES)
+def test_route_matrix_cast_run(rstudio, method, suffix, body):
+    ann, _ = rstudio.guest()
+    bob, _ = rstudio.guest("Bob")
+    bid = rstudio.book(ann, text=RU_BOOK)
+    r = bob.request(method, f"/api/v2/books/{bid}{suffix}", json=body)
+    assert r.status_code == 404, r.text
+    assert rstudio.holder["llm"].calls == []
+
+
