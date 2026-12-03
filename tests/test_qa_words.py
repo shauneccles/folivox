@@ -536,3 +536,18 @@ def test_best_take_keeps_a_first_take_whose_names_were_heard_as_respelled(tmp_pa
                          qa_phonemes="off")
     sc, _, _, attempts = _best_take(Engine(), Whisper(), opts, "k", NAMES, NAMES)
     assert len(attempts) == 1 and sc <= STANDARD
+
+
+def test_a_schwa_is_one_vowel_so_a_shorter_word_is_not_the_respelling():
+    """Review 2026-12-03: "uh" matched no vowel at all, so "uh-thee-nuh" heard as "thin" passed at every level."""
+    from folivox.text.pronounce import Lexicon
+
+    ref = "Then uh-thee-nuh came into the great hall of the palace that night."
+    must = W.listed(ref, "en", Lexicon().with_entry("Athena", "uh-THEE-nuh"))
+    for hyp in ("then thin came into the great hall of the palace that night",
+                "then a thin one came into the great hall of the palace that night"):
+        assert score(ref, hyp, 4.0, "en", "standard", must) > threshold_for(ref, STANDARD, "en"), hyp
+    assert not W.said_as("Koo-huh-lin", "Kulin")  # a syllable dropped
+    assert W.said_as("Koo-huh-lin", "Kuhalin") and W.said_as("Ah-rih-muhn", "arimun")
+    # the respelling is read by its syllables: "Bah-hoo" is ah then oo, never a digraph across the hyphen
+    assert W.said_as("Bah-hoo", "bahu")
