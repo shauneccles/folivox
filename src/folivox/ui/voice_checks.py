@@ -437,10 +437,11 @@ def routes(ApiError, state, *, submit, voice_item):
         for book_id in [b for b in latest if b in wanted]:
             old = state.queue.get(latest[book_id])
             p = old.payload
-            # the job as it was made, its own split and chapters with it, in the new voice
+            # the job as it was made, its own split, chapters and cast with it, in the new voice: the narrator's, as
+            # the offer lists the renders this voice narrated (a cast keeps its characters' voices, review H1)
             plan = preflight.Plan(person=person, book_id=book_id, chapters=list(p["chapters"]), engine=p["engine"],
                                   voice=entry.id, kind="render", options=dict(p["options"]),
-                                  confirm_cost=body.get("confirm_cost") is True)
+                                  confirm_cost=body.get("confirm_cost") is True, voices=preflight.voices_of(p))
             resp = await submit(request, plan)
             got = json.loads(resp.body)
             if resp.status_code != 202:

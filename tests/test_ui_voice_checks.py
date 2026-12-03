@@ -239,6 +239,23 @@ def test_a_rerender_reproduces_the_job_as_it_was_made(checks):
     assert (payload["chapters"], payload["options"]["depth"]) == ([1], 1)
 
 
+def test_a_rerender_keeps_the_cast_and_swaps_only_the_narrator(checks):
+    """Review H1: a book made by its cast and narrated in this voice is made again by its cast, in the new voice."""
+    ann, _ = checks.guest()
+    v = record(ann)
+    checked(checks, ann, v["id"])
+    checks.renders.go.set()
+    book = jobs.cast_book(checks, ann)  # Anna speaks in a built-in voice; the narrator is Ann's own
+    e = checks.queued(ann, book=book, voice=v["id"], voices="cast")
+    until(lambda: checks.state_of(ann, e["id"]) == "done")
+    r = ann.post(f"/api/v2/voices/{v['id']}/rerender", json={"book_ids": [book], "confirm_cost": False})
+    assert r.status_code == 202, r.text
+    [job] = r.json()["jobs"]
+    assert job["plan"]["voices"] == "cast"
+    payload = checks.ui.queue.get(job["id"]).payload
+    assert (payload["voice"], payload["options"]["use_markup"]) == (v["id"], True)
+
+
 def test_the_rerender_offer_lists_the_readers_books_with_time(checks):
     ann, _ = checks.guest()
     v = record(ann)

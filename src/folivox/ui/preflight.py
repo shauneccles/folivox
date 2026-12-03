@@ -157,6 +157,12 @@ def _applicable(caps: EngineCaps, options: dict, voices: str = "one") -> dict:
     return {**{k: v for k, v in options.items() if k in keys}, "use_markup": voices == "cast"}
 
 
+def voices_of(payload: dict) -> str:
+    """A queued job's voices, from its stored options: the cast when it read the markup's speakers. Whatever makes a
+    job again as it was made (Try again, a voice's re-render) carries it."""
+    return "cast" if (payload.get("options") or {}).get("use_markup") else "one"
+
+
 def applicable_options(engine: str, options: dict, voices: str = "one") -> dict:
     """The options the engine uses, to build RenderOptions from; the rest are dropped instead of warned about after
     the click."""

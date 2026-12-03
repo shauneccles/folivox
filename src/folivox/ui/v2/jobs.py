@@ -314,10 +314,6 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
 
     state.queue.ended.append(forget_revoked)
 
-    def voices_of(payload: dict) -> str:
-        """A queued job's voices, from its stored options: the cast when it read the markup's speakers."""
-        return "cast" if (payload.get("options") or {}).get("use_markup") else "one"
-
     def plan_asked(entry: Entry) -> dict | None:
         """A render's or preview's plan as it was asked (a page checks it before it tries again), without the render
         settings the studio added to it; None for another kind."""
@@ -326,7 +322,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             return None
         options = {k: v for k, v in (p.get("options") or {}).items() if k not in ADDED_OPTIONS}
         return {"chapters": p["chapters"], "engine": p["engine"], "voice": p["voice"], "options": options,
-                "voices": voices_of(p)}
+                "voices": preflight.voices_of(p)}
 
     def job_item(entry: Entry, for_guest: bool) -> dict:
         """A queue entry with its job; for a guest, with no paths and its errors in plain words."""
@@ -441,7 +437,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         plan = preflight.Plan(person=person_of(request), book_id=entry.book_id, chapters=list(p["chapters"]),
                               engine=p["engine"], voice=p["voice"], kind=entry.kind, options=dict(p["options"]),
                               confirm_cost=isinstance(body, dict) and body.get("confirm_cost") is True,
-                              voices=voices_of(p))
+                              voices=preflight.voices_of(p))
         require(request, "book", plan.book_id)
         return await submit(request, plan)
 
