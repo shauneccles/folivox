@@ -10,6 +10,7 @@ import { useMe } from "../shell/useMe";
 import { Invite, LinkShown, failure } from "./Invite";
 import { OwnVoices } from "./OwnVoices";
 import { PersonEditor } from "./PersonEditor";
+import { ReaderOrder } from "./ReaderOrder";
 
 /** How long "Removed <name>." stays, unless the next action clears it first. */
 export const REMOVED_MS = 5000;
@@ -177,6 +178,7 @@ export function People() {
           <PersonEditor engines={engines} personId={null} value={template} onSave={async (s) => { setTemplate(await api.putTemplate(s)); }} />
         ) : null}
       </section>
+      <ReaderOrder engines={engines} />
 
       <Dialog open={editing !== null} onOpenChange={(open) => { if (!open) setEditing(null); }}>
         <DialogBackdrop />
