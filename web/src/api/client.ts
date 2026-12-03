@@ -360,6 +360,14 @@ export function useApi(): Api {
   return api;
 }
 
+/** What went wrong, in words for the person (review M4: the one helper): a blocked request's every reason, the
+ *  server's own words when it said some, else `fallback`. */
+export function words(e: unknown, fallback: string): string {
+  if (e instanceof Blocked) return e.problems.map((p) => p.message).join(" ") || fallback;
+  if (e instanceof ApiFailure && e.said) return e.message;
+  return fallback;
+}
+
 export function useEnded(): boolean {
   return useContext(EndedContext);
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { ApiFailure, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { CheckReport, Light, Proposal, Rerender, Voice } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
@@ -15,7 +15,7 @@ const EAR = (
   </svg>
 );
 
-const failure = (e: unknown) => (e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+const failure = (e: unknown) => words(e, copy.somethingWentWrong);
 
 /** What the studio found, in the note's words. */
 function found(report: CheckReport): string[] {

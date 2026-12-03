@@ -14,6 +14,7 @@ from typing import Literal
 
 from folivox.providers import ProviderError
 from folivox.tts.builds import OWNER_ONLY
+from folivox.ui.allowance import money
 from folivox.ui.capabilities import GUEST_REASONS, EngineCaps, engine_caps
 from folivox.ui.people import Person
 from folivox.voices import VoiceEntry
@@ -100,8 +101,8 @@ class Env:
     terms_due: Callable[[Person, str], bool]  # (person, engine): a licence this guest has yet to accept
 
 
-def _usd(x: float) -> str:
-    return f"${x:.2f}"
+def _usd(x: float, up: bool = True) -> str:
+    return money(x, up)
 
 
 def _without_env(message: str) -> str:
@@ -134,7 +135,8 @@ def spending_cap(options: dict) -> float | None:
 
 
 def over_allowance(usd: float, left: float) -> Problem:
-    return Problem("over_allowance", f"This would cost about {_usd(usd)}, and you have {_usd(left)} left.", True)
+    said = f"This would cost about {_usd(usd)}, and you have {_usd(left, up=False)} left."
+    return Problem("over_allowance", said, True)
 
 
 def spend_problems(person: Person, usd: float | None, confirmed: bool, left: float | None) -> list[Problem]:

@@ -164,7 +164,7 @@ describe("ListenSheet", () => {
     const { dialog } = await sheet(api);
     fireEvent.click(q(dialog).button(copy.listen.again));
     // the server sends the engine's id, and a guest's sentence names no model (review I1)
-    expect(await within(dialog).findByText("Making this part again costs about 1¢ with this reader, from your allowance.")).toBeTruthy();
+    expect(await within(dialog).findByText("Making this part again costs about $0.01 with this reader, from your allowance.")).toBeTruthy();
     expect(dialog.textContent).not.toMatch(/ElevenLabs|elevenlabs|— paid/);
     fireEvent.click(q(dialog).button(copy.listen.againConfirm(0.004)));
     await waitFor(() => expect(api.retake).toHaveBeenLastCalledWith("e1", [WORD.key], true));

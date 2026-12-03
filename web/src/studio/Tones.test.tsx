@@ -138,7 +138,7 @@ describe("Tones", () => {
     it("the book's owner sees Suggest with the model and its price", async () => {
       await open(fake([]), 0);
       expect(await screen.findByRole("button", { name: "Suggest with Claude Sonnet 5.5" })).toBeTruthy();
-      expect(screen.getByText(/About 1¢ for this chapter, from your allowance \(\$0\.42 left\)\./)).toBeTruthy();
+      expect(screen.getByText(/About \$0\.01 for this chapter, from your allowance \(\$0\.42 left\)\./)).toBeTruthy();
     });
 
     it("someone else's book has no model button", async () => {
@@ -167,7 +167,7 @@ describe("Tones", () => {
     });
 
     it("over the cap shows the plain words and keeps the rules button", async () => {
-      const OVER = "This chapter would cost about 3¢, and the markup spending cap has 1¢ left. Suggest tags still works, free, on this computer.";
+      const OVER = "This chapter would cost about $0.03, and the markup spending cap has $0.01 left. Suggest tags still works, free, on this computer.";
       const api = fake([]);
       api.startTonesModel.mockRejectedValue(new Blocked([{ code: "over_cap", message: OVER, blocking: true, fix: null }]));
       await open(api, 0);

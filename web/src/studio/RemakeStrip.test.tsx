@@ -86,8 +86,8 @@ describe("RemakeStrip", () => {
     strips(api);
     // a guest's sentence names no model (review I1): "this reader", as the server sends only the engine's id
     expect(screen.getByRole("status").textContent).toBe(copy.remake.paid("Telemachus", 14, 0.04));
-    expect(screen.getByRole("status").textContent).toContain("Re-making the 14 parts with Telemachus costs about 4¢ from your allowance.");
-    fireEvent.click(screen.getByRole("button", { name: "Re-make for 4¢" }));
+    expect(screen.getByRole("status").textContent).toContain("Re-making the 14 parts with Telemachus costs about $0.04 from your allowance.");
+    fireEvent.click(screen.getByRole("button", { name: "Re-make for $0.04" }));
     await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "confirm"));
     fireEvent.click(screen.getByRole("button", { name: copy.remake.notNow }));
     await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "cancel"));
@@ -172,7 +172,7 @@ describe("RemakeStrip", () => {
     for (const role of ["owner", "guest"] as const) {
       const { unmount } = render(<MeContext.Provider value={person(role)}><ApiProvider api={fake([[ask]])}><RemakeStrip item={ask} /></ApiProvider></MeContext.Provider>);
       const text = screen.getByRole("status").textContent ?? "";
-      expect(text).toBe("Re-making the 14 parts with Telemachus costs about 4¢ from your allowance.");
+      expect(text).toBe("Re-making the 14 parts with Telemachus costs about $0.04 from your allowance.");
       unmount();
     }
   });
@@ -188,8 +188,8 @@ describe("RemakeStrip", () => {
   });
 
   it("a price under a cent reads in cents, never $0.00", () => {
-    expect(copy.remake.paid("Telemachus", 14, 0.004)).toContain("about 1¢ from");
-    expect(copy.remake.confirm(0.004)).toBe("Re-make for 1¢");
+    expect(copy.remake.paid("Telemachus", 14, 0.004)).toContain("about $0.01 from");
+    expect(copy.remake.confirm(0.004)).toBe("Re-make for $0.01");
   });
 
   it("the settle runs on the seconds left as read, and Undo goes when it ends", async () => {

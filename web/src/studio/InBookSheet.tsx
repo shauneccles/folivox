@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { ApiFailure, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { SayChips, SayChoice, WordItem, WordSaved, WordUse, WordUses } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
@@ -19,7 +19,7 @@ interface Way {
   loud?: string;
 }
 
-const said = (e: unknown) => (e instanceof ApiFailure && e.said ? e.message : copy.somethingWentWrong);
+const said = (e: unknown) => words(e, copy.somethingWentWrong);
 
 /** ▶ with the line that says what it is waiting for or why it failed; the line is spoken through `announce`. */
 function Hear({ clip, label, stopLabel, onStart, announce }: {

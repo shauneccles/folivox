@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ApiFailure, Blocked, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { ClipState, EngineCaps, Me, ReaderPick } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
@@ -44,11 +44,7 @@ type Card =
   | { state: "terms" }
   | { state: "paid" };
 
-function refusal(e: unknown): string {
-  if (e instanceof Blocked) return e.problems[0]?.message ?? copy.readers.failed;
-  if (e instanceof ApiFailure && e.said) return e.message;
-  return copy.readers.failed;
-}
+const refusal = (e: unknown) => words(e, copy.readers.failed);
 
 /**
  * A guest's reader (reader choice, owner decision 2026-12-03): what it is good at, why the studio picked it, and Try

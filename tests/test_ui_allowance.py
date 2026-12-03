@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from folivox.ui.allowance import Ledger, OverAllowance
+from folivox.ui.allowance import Ledger, OverAllowance, money
 from folivox.ui.people import People
 
 
@@ -166,3 +166,19 @@ def test_month_spend_counts_this_months_entries_with_the_prefix_and_what_is_held
     assert led.month_spend(g, "Clip: ") == 0  # last month's are not
     led.settle(led.reserve(g, 0.2, "Clip: Golgotha"), 0.2)
     assert led.month_spend(g, "Clip: ") == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize(("usd", "up", "said"), [
+    (0.03, True, "$0.03"),  # once "3¢" here and "$0.03" in the next sentence (review I7)
+    (0.0004, True, "$0.01"),  # a price that costs is never "$0.00"
+    (0.0, True, "$0.00"),
+    (0.07, True, "$0.07"),  # no float dust rounding 7 cents up to 8
+    (1.2, True, "$1.20"),
+    (0.019, False, "$0.01"),  # what is left rounds down: never more than there is
+])
+def test_every_price_is_dollars_to_the_cent(usd, up, said):
+    assert money(usd, up) == said
+
+
+def test_over_allowance_says_what_is_left_in_the_same_format():
+    assert str(OverAllowance(0.426)) == "only $0.42 left"

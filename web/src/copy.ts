@@ -27,9 +27,19 @@ export function modelName(label: string): string {
   return /^[A-Z][A-Za-z]+$/.test(first) ? first : "The book's model";
 }
 
-/** A price: cents under a dollar ("1¢", never "0¢" for something that costs), else dollars ("$1.20"). */
+/** Whole cents, from dollars that carry float dust (0.07 * 100 is 7.000000000000001). */
+const cents = (usd: number) => Math.round(usd * 1e6) / 1e4;
+
+/** A price, the one format (review I7): dollars to the cent, rounded up, so something that costs is never "$0.00". The
+ *  server's messages say prices the same way (allowance.money). */
 export function price(usd: number): string {
-  return usd < 1 ? `${Math.max(1, Math.ceil(Math.round(usd * 1e6) / 1e4))}¢` : `$${usd.toFixed(2)}`;
+  const c = Math.ceil(cents(usd));
+  return `$${((usd > 0 ? Math.max(1, c) : c) / 100).toFixed(2)}`;
+}
+
+/** An amount held (left, spent, an allowance): dollars to the cent, rounded down, never more than there is. */
+export function amount(usd: number): string {
+  return `$${(Math.floor(cents(usd)) / 100).toFixed(2)}`;
 }
 
 /** A sentence that starts with a reader's name: "this reader" becomes "This reader". */
@@ -182,7 +192,7 @@ export const copy = {
     add: "Add this voice",
     cancel: "Cancel",
     adding: "Adding your voice...",
-    overAllowance: (left: number) => `This would go over what you have left ($${left.toFixed(2)}).`,
+    overAllowance: (left: number) => `This would go over what you have left (${amount(left)}).`,
     heldBy: (name: string) => `${name}'s voice`,
     languages: {
       en: "English", de: "German", es: "Spanish", fr: "French", it: "Italian", ja: "Japanese", ko: "Korean",
@@ -190,9 +200,9 @@ export const copy = {
     } as Record<string, string>,
     description: "Describe the voice",
     checkPrice: "Check the price",
-    price: (usd: number) => `About $${usd.toFixed(2)}`,
+    price: (usd: number) => `About ${price(usd)}`,
     priceUnknown: "The price can't be known in advance.",
-    left: (usd: number) => `$${usd.toFixed(2)} left`,
+    left: (usd: number) => `${amount(usd)} left`,
     confirmCost: "I agree to pay this",
     makeVoices: "Make the voices",
     waiting: "Waiting for your turn...",
@@ -371,9 +381,9 @@ export const copy = {
     remakeFree: (n: number, time: string) =>
       `${audiobooks(n)} · about ${time} on the studio's graphics card · free. They wait behind other work in the queue; the ones you have stay until the new ones are ready.`,
     remakePaid: (n: number, usd: number, left: number | null) =>
-      `${audiobooks(n)} ${n === 1 ? "costs" : "cost"} about $${usd.toFixed(2)} from your allowance${left === null ? "" : ` ($${left.toFixed(2)} left)`}. They wait behind other work in the queue; the ones you have stay until the new ones are ready.`,
+      `${audiobooks(n)} ${n === 1 ? "costs" : "cost"} about ${price(usd)} from your allowance${left === null ? "" : ` (${amount(left)} left)`}. They wait behind other work in the queue; the ones you have stay until the new ones are ready.`,
     remakeUnknown: (n: number) => `${audiobooks(n)}. The price can't be known in advance.`,
-    agree: (usd: number) => `I agree to pay about $${usd.toFixed(2)}`,
+    agree: (usd: number) => `I agree to pay about ${price(usd)}`,
     agreeUnknown: "I agree to pay what it costs",
     makeAgain: "Make them again",
     notNow: "Not now",
@@ -438,8 +448,8 @@ export const copy = {
     failed: "Couldn't say this word. Try again.",
     tooMany: "That's a lot of clips. Try again in a few minutes.",
     paidNote: (reader: string, usd: number) => (usd < 0.01
-      ? `Each clip with ${reader} costs under 1¢ from your allowance.`
-      : `Each clip with ${reader} costs about $${usd.toFixed(2)} from your allowance.`),
+      ? `Each clip with ${reader} costs under $0.01 from your allowance.`
+      : `Each clip with ${reader} costs about ${price(usd)} from your allowance.`),
     none: "No unusual names found. Add any word the reader should say differently.",
     add: "Add a word",
     addButton: "Add",
@@ -662,7 +672,7 @@ export const copy = {
     },
     free: "free",
     readBy: (voice: string) => `read by ${voice}`,
-    cost: (usd: number) => `about $${usd.toFixed(2)}`,
+    cost: (usd: number) => `about ${price(usd)}`,
     priceUnknown: "price unknown",
     checking: "Checking...",
     checkFailed: "The checks couldn't run. Please try again.",
@@ -675,10 +685,10 @@ export const copy = {
     tabTitle: (percent: number | null, label: string) => (percent === null ? `Making ${label} · Folivox` : `${percent}% · ${label} · Folivox`),
     /** The tick's words name what each paid action costs; undefined: not known yet, null: no price published. */
     confirmCost: (preview: number | null | undefined, render: number | null | undefined) => {
-      const price = (usd: number | null) => (usd === null ? "an unknown amount" : `about $${usd.toFixed(2)}`);
+      const about = (usd: number | null) => (usd === null ? "an unknown amount" : `about ${price(usd)}`);
       const parts = [
-        ...(preview !== undefined && preview !== 0 ? [`${price(preview)} to preview`] : []), // a free preview isn't paid
-        ...(render !== undefined ? [`${price(render)} for the audiobook`] : []),
+        ...(preview !== undefined && preview !== 0 ? [`${about(preview)} to preview`] : []), // a free preview isn't paid
+        ...(render !== undefined ? [`${about(render)} for the audiobook`] : []),
       ];
       return parts.length ? `I agree to pay ${parts.join(" · ")}` : "I agree to pay what this costs";
     },
@@ -732,7 +742,7 @@ export const copy = {
     againText: "Try again",
     /** A paid audiobook asks before it is made again; null: no price published. */
     againAsk: (usd: number | null) =>
-      usd === null ? "The cost of this isn't known. Make it again?" : `This costs about $${usd.toFixed(2)}. Make it again?`,
+      usd === null ? "The cost of this isn't known. Make it again?" : `This costs about ${price(usd)}. Make it again?`,
     againYes: "Make it again",
     againNo: "Cancel",
     remove: (label: string) => `Remove ${label}`,
@@ -788,7 +798,7 @@ export const copy = {
     noLimit: "No limit",
     owner: "owner",
     allowanceLine: (usd: number, period: "once" | "month", spent: number) =>
-      `$${usd.toFixed(2)} ${period === "month" ? "a month" : "in all"}, $${spent.toFixed(2)} spent`,
+      `${amount(usd)} ${period === "month" ? "a month" : "in all"}, ${amount(spent)} spent`,
     list: "People who can use this studio",
     edit: "Edit",
     editFor: (name: string) => `Edit ${name}`,
@@ -895,9 +905,6 @@ export const copy = {
   queue: {
     heading: "Everyone's jobs",
     empty: "Nothing is waiting or running.",
-    job: "Job",
-    state: "State",
-    actions: "Actions",
     cancel: (label: string) => `Cancel ${label}`,
     cancelText: "Cancel",
     remove: (label: string) => `Remove ${label}`,

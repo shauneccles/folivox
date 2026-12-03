@@ -6,7 +6,8 @@ import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
 import { JOBS_POLL_MS, mark, useJobs } from "../shell/useJobs";
 import { readerName } from "../shell/readers";
-import { Audiobooks, UNDO_MS, type RowFocus } from "./Audiobooks";
+import { UNDO_MS } from "../shell/jobs";
+import { Audiobooks, type RowFocus } from "./Audiobooks";
 import { otherChoices } from "./EngineChange";
 import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
 import { Player, type PreviewMade } from "./Player";
@@ -212,8 +213,8 @@ export function MakeStep({
   const latest = entries.filter((e) => e.kind === "render" && e.book_id === bookId).reduce<Entry | null>(
     (best, e) => (best === null || e.created >= best.created ? e : best), null);
   const asked = latest?.plan;
-  const made = latest?.state === "done" && !!asked && asked.engine === engine && asked.voice === voice
-    && JSON.stringify([...asked.chapters].sort((a, b) => a - b)) === JSON.stringify([...chapters].sort((a, b) => a - b));
+  // the options count too: after a speed change, Make makes a new audiobook, so it is no "Done" (review M12)
+  const made = latest?.state === "done" && samePlan(asked, { chapters, engine, voice, options });
 
   /** Make while this same plan is already waiting or running goes to its row instead of queuing it again. */
   function make() {
@@ -241,7 +242,6 @@ export function MakeStep({
         <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} guest={!owner} />
         {error ? <p role="alert" className="text-destructive">{error}</p> : null}
         {made ? <p role="status">{copy.make.done}</p> : null}
-        {made && caps?.attribution ? <p className="text-sm text-muted-foreground">{caps.attribution}</p> : null}
         <div className="mt-3.5 flex flex-wrap gap-2.5">
           <button type="button" className={`${button.secondary} flex-1 basis-48`} disabled={previewOff} onClick={() => start("preview")}>
             <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>

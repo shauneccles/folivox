@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copy } from "./copy";
+import { amount, copy, price } from "./copy";
 
 /** Words a guest never reads (Wave 2, "two words used carefully"): the studio says "part", never the code's words. */
 const JARGON = /\b(fragments?|takes?|CER|phonemes?|scores?|thresholds?)\b/i;
@@ -41,6 +41,18 @@ function strings(group: unknown, path: string, out: [string, string][] = []): [s
 }
 
 describe("copy", () => {
+  it("writes every price one way, dollars to the cent (review I7)", () => {
+    expect(price(0.03)).toBe("$0.03");
+    expect(price(0.0004)).toBe("$0.01"); // something that costs is never $0.00
+    expect(price(0.07)).toBe("$0.07");
+    expect(amount(0.019)).toBe("$0.01"); // what is left rounds down
+    // a retake's sheet and the Make step say the same price the same way
+    expect(copy.listen.againConfirm(0.03)).toBe("Make it again for $0.03");
+    expect(copy.make.cost(0.03)).toBe("about $0.03");
+    expect(copy.remake.confirm(0.004)).toBe("Re-make for $0.01");
+    expect(copy.make.confirmCost(0.004, 1.2)).toBe("I agree to pay about $0.01 to preview · about $1.20 for the audiobook");
+  });
+
   it("no guest string says fragment, take, CER, phoneme, score or threshold", () => {
     const said = (["listen", "remake", "tones", "words", "make", "terms"] as const).flatMap((g) => strings(copy[g], g));
     expect(said.length).toBeGreaterThan(80);

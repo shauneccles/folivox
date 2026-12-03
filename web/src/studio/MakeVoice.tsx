@@ -7,7 +7,7 @@ import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { ApiFailure, Blocked, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { DesignEstimate, Entry, Me, Voice } from "../api/types";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
@@ -31,10 +31,7 @@ type Tab = "record" | "upload" | "describe" | "yours";
 const DESIGN_LANGUAGES = ["en", "ru", "de", "fr", "es", "it", "zh", "ja", "ko"];
 
 /** The server's own words: one sentence for a refusal, every reason for a blocked request. */
-const failure = (e: unknown) =>
-  e instanceof Blocked ? e.problems.map((p) => p.message).join(" ")
-  : e instanceof ApiFailure ? e.message
-  : copy.somethingWentWrong;
+const failure = (e: unknown) => words(e, copy.somethingWentWrong);
 
 function canRecord(): boolean {
   return typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;

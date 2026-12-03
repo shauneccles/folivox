@@ -617,6 +617,15 @@ describe("links are not kept", () => {
 });
 
 describe("Queue", () => {
+  // each job is a card (shell/jobs.tsx JobCard), found by what it says
+  const cards = (name: RegExp) => screen.queryAllByRole("listitem").filter((li) => name.test(li.textContent ?? ""));
+  const card = (name: RegExp) => {
+    const [found] = cards(name);
+    if (!found) throw new Error(`no card for ${name}`);
+    return found;
+  };
+  const findCard = (name: RegExp) => waitFor(() => card(name));
+
   it("the owner's queue shows the kept-ready line and frees it", async () => {
     let kept = [{ engine: "fish_audio", label: "Fish S2 Pro", frees_in_s: 470 }];
     const freeWarm = vi.fn(async () => { kept = []; return 1; });
@@ -631,36 +640,34 @@ describe("Queue", () => {
 
   it("a prestarted queue entry says Starting soon", async () => {
     page(fake({ queue: async () => [entry({ prestarted: true })], warm: async () => [] }), <Queue pollMs={20} />);
-    const row = await screen.findByRole("row", { name: /Gina/ });
+    const row = await findCard(/Gina/);
     expect(within(row).getByText(copy.make.startingSoon)).toBeTruthy();
   });
 
-  it("each queue entry shows the person's initials in its row header, hidden from screen readers", async () => {
+  it("each queue entry shows the person's initials, hidden from screen readers", async () => {
     page(fake({ queue: async () => [entry({ person: { id: "g1", name: "Gina Rossi" } })] }), <Queue pollMs={20} />);
-    const row = await screen.findByRole("row", { name: /Gina Rossi/ });
-    const initials = within(within(row).getByRole("rowheader")).getByText("GR");
+    const row = await findCard(/Gina Rossi/);
+    const initials = within(row).getByText("GR");
     expect(initials.getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("has one column header for each cell of every row", async () => {
+  it("every job is one card, as Your audiobooks shows it (the shared JobCard)", async () => {
     page(fake({ queue: async () => [
       entry({ id: "a", state: "waiting" }),
       entry({ id: "b", state: "running", person: { id: "g2", name: "Hal" } }),
       entry({ id: "c", state: "error", error: "Out of memory.", person: { id: "o", name: "Olly" } }),
     ] }), <Queue pollMs={20} />);
-    await screen.findByRole("row", { name: /Hal/ });
-    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
-    expect(headers).toEqual([copy.queue.job, copy.queue.state, copy.queue.actions]);
+    await findCard(/Hal/);
+    expect(screen.getAllByRole("list")).toHaveLength(1);
     for (const name of [/Gina/, /Hal/, /Olly/]) {
-      const row = screen.getByRole("row", { name });
-      expect([...within(row).getAllByRole("rowheader"), ...within(row).getAllByRole("cell")]).toHaveLength(headers.length);
+      expect(card(name).hasAttribute("data-job") && card(name).querySelector("[data-title]")?.textContent).toBe("Moby");
     }
   });
 
   it("a running queue entry has a progress bar, determinate when the job's counts are known", async () => {
     const job = { done_chars: 50, total_chars: 200 } as Entry["job"];
     page(fake({ queue: async () => [entry({ state: "running", job })] }), <Queue pollMs={20} />);
-    const row = await screen.findByRole("row", { name: /Gina/ });
+    const row = await findCard(/Gina/);
     expect(within(row).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
   });
 
@@ -679,11 +686,11 @@ describe("Queue", () => {
     ];
     const cancelJob = vi.fn(async (id: string) => entry({ id, label: "Emma", state: "cancelled", person: { id: "g2", name: "Hal" } }));
     page(fake({ queue: async () => entries, cancelJob }), <Queue pollMs={20} />);
-    const hal = await screen.findByRole("row", { name: /Hal/ });
+    const hal = await findCard(/Hal/);
     expect(within(hal).getByText("Emma")).toBeTruthy();
     expect(within(hal).getByText(copy.make.waiting)).toBeTruthy();
-    expect(within(screen.getByRole("row", { name: /Gina/ })).getByText(copy.make.making(null))).toBeTruthy();
-    const olly = screen.getByRole("row", { name: /Olly/ }); // done: nothing to cancel, only to remove
+    expect(within(card(/Gina/)).getByText(copy.make.making(null))).toBeTruthy();
+    const olly = card(/Olly/); // done: nothing to cancel, only to remove
     expect(within(olly).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([copy.queue.remove("Olly: Dracula")]);
     fireEvent.click(screen.getByRole("button", { name: copy.queue.cancel("Hal: Emma") }));
     await waitFor(() => expect(cancelJob).toHaveBeenCalledWith("e2"));
@@ -693,7 +700,7 @@ describe("Queue", () => {
     page(fake({ queue: async () => [entry({
       created: Date.now() / 1000, position: 2, status: "2nd in line", plan: { chapters: [1], engine: "cosyvoice3", voice: "bella", options: {} },
     })] }), <Queue pollMs={20} />, { ...OWNER_ME, engines: [COSY, FISH] });
-    const row = await screen.findByRole("row", { name: /Gina/ });
+    const row = await findCard(/Gina/);
     expect(within(row).getByText(/^Gina · CosyVoice 3 · today \d\d:\d\d · 2nd in line$/, { selector: "small" })).toBeTruthy();
   });
 
@@ -706,7 +713,7 @@ describe("Queue", () => {
       entry({ id: "f", label: "Next", position: 1 }),
     ] }), <Queue pollMs={20} />);
     await screen.findByText("Now");
-    const labels = screen.getAllByRole("row").slice(1).map((r) => r.querySelector("th span.font-serif")?.textContent);
+    const labels = screen.getAllByRole("listitem").map((r) => r.querySelector("[data-title]")?.textContent);
     expect(labels).toEqual(["Now", "Next", "Second", "New", "Old"]);
   });
 
@@ -718,7 +725,7 @@ describe("Queue", () => {
     const done = entry({ id: "e3", label: "Dracula", state: "done", person: { id: "o", name: "Olly" } });
     const removeJob = vi.fn(async () => { gone = true; });
     page(fake({ queue: async () => (gone ? [failed] : [failed, done]), removeJob }), <Queue pollMs={20} undoMs={50} />);
-    const hal = await screen.findByRole("row", { name: /Hal/ });
+    const hal = await findCard(/Hal/);
     const why = within(hal).getByText(copy.failure.causes.failed!);
     expect(why.className).not.toContain("text-destructive");
     expect(within(hal).queryByText("Boom.")).toBeNull();
@@ -727,7 +734,7 @@ describe("Queue", () => {
     expect(within(hal).getByText(/today 09:05$/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: copy.queue.remove("Olly: Dracula") }));
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));
-    await waitFor(() => expect(screen.queryByRole("row", { name: /Olly/ })).toBeNull());
+    await waitFor(() => expect((cards(/Olly/)[0] ?? null)).toBeNull());
   });
 
   it("removing a design nobody kept asks first, as its takes go with it", async () => {
@@ -751,13 +758,13 @@ describe("Queue", () => {
     const againJob = vi.fn(async (_id: string, _ok?: boolean) => { listed = [...listed, made]; return made; });
     const removeJob = vi.fn(async (id: string) => { listed = listed.filter((e) => e.id !== id); });
     page(fake({ queue: async () => listed, againJob, removeJob }), <Queue pollMs={20} />);
-    const hal = await screen.findByRole("row", { name: /Hal/ });
+    const hal = await findCard(/Hal/);
     expect(within(hal).queryByRole("button", { name: /Try again/ })).toBeNull(); // only the owner's own
     fireEvent.click(screen.getByRole("button", { name: copy.make.again("Olly: Dracula") }));
     await waitFor(() => expect(againJob).toHaveBeenCalledWith("e3", false));
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));
-    await waitFor(() => expect(screen.getAllByRole("row", { name: /Olly/ })).toHaveLength(1));
-    expect(within(screen.getByRole("row", { name: /Olly/ })).getByText(copy.make.waiting)).toBeTruthy();
+    await waitFor(() => expect(cards(/Olly/)).toHaveLength(1));
+    expect(within(card(/Olly/)).getByText(copy.make.waiting)).toBeTruthy();
   });
 
   it("Remove waits with Undo, as Your audiobooks does, and Undo keeps the entry", async () => {
@@ -793,13 +800,13 @@ describe("Queue", () => {
 
   it("one word for one state on every page: a done entry is Ready, a stopped one Stopped (review I6)", async () => {
     page(fake({ queue: async () => [entry({ id: "e1", state: "done" }), entry({ id: "e2", label: "Emma", state: "cancelled", person: { id: "g2", name: "Hal" } })] }), <Queue pollMs={20} />);
-    expect(within(await screen.findByRole("row", { name: /Gina/ })).getByText("Ready")).toBeTruthy();
-    expect(within(screen.getByRole("row", { name: /Hal/ })).getByText("Stopped")).toBeTruthy();
+    expect(within(await findCard(/Gina/)).getByText("Ready")).toBeTruthy();
+    expect(within(card(/Hal/)).getByText("Stopped")).toBeTruthy();
   });
 
   it("a finished entry whose file is gone says so, as Your audiobooks does", async () => {
     page(fake({ queue: async () => [entry({ state: "done", missing: true })] }), <Queue pollMs={20} />);
-    const row = await screen.findByRole("row", { name: /Gina/ });
+    const row = await findCard(/Gina/);
     expect(within(row).getByText(copy.make.fileGone)).toBeTruthy();
     expect(within(row).queryByText(copy.make.ready)).toBeNull();
   });
