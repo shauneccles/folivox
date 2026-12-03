@@ -43,6 +43,16 @@ class VoiceEntry:
         return d
 
 
+_SPEAKER_LEAD = re.compile(r"^[^·]*\b(?:female|male) · ")  # "English female · " in a built-in voice's name
+_LIBRIVOX = re.compile(r"\s*\(LibriVox\)$", re.IGNORECASE)
+
+
+def speaker_name(v: VoiceEntry) -> str:
+    """The voice's own name, as a narrator is credited: "English female · Kalynda (LibriVox)" -> "Kalynda". The web
+    studio shows built-in voices by the same rule (web/src/studio/VoiceList.tsx, speaker)."""
+    return _LIBRIVOX.sub("", _SPEAKER_LEAD.sub("", v.name)).strip() or v.name
+
+
 def user_voices_dir() -> Path:
     return Path(user_data_dir("folivox", appauthor=False)) / "voices"
 

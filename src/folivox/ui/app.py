@@ -1359,7 +1359,10 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                       expression_tags=bool(o.get("expression_tags", True)),
                       cover=custom_cover(str(body.get("book_id", ""))),
                       no_cover=cover_kind(str(body.get("book_id", "")), book) == "none",
-                      meta=book_meta(str(body.get("book_id", "")), book))
+                      meta=book_meta(str(body.get("book_id", "")), book),
+                      # a blank narrator is credited to the catalog voice reading (owner decision 2026-12-03); an
+                      # online reader's voice is the provider's id, no narrator's name
+                      narrator=catalog.speaker_name(v) if v is not None and not cloud else "")
         if kind == "preview":
             first = [int(chapters[0])] if chapters else [1]
             work = state.data_dir / "previews" / uuid.uuid4().hex[:8]

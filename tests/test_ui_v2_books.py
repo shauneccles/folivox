@@ -304,3 +304,38 @@ def test_language_use_keeps_several_books(tmp_path, monkeypatch):
     for bid in (a, b, a, b):
         app.state.ui.core.language_use(bid, 2)
     assert len(calls) == 2
+
+
+def narrator_tag(tmp_path, app, bid) -> str:
+    """The Narrator tag (composer) of an m4b written with the details a render of this book would use."""
+    import json
+    import subprocess
+
+    import numpy as np
+    import soundfile as sf
+
+    from folivox import pipeline
+    from folivox.audio.assemble import ChapterAudio, write_m4b
+
+    ui = app.state.ui
+    opts = ui.core.build_options({"book_id": bid, "voice": "en-kalynda", "options": {}}, ui.book(bid), "render")
+    wav = tmp_path / "c.flac"
+    sf.write(str(wav), (0.1 * np.sin(np.arange(24000) / 20)).astype("float32"), 24000)
+    out = tmp_path / "b.m4b"
+    write_m4b([ChapterAudio("One", wav, 1.0)], out, pipeline.book_meta(ui.book(bid)["book"], opts))
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_format", "-of", "json", str(out)], capture_output=True,
+                           text=True, check=True)
+    return {k.lower(): v for k, v in json.loads(probe.stdout)["format"]["tags"].items()}.get("composer", "")
+
+
+def test_a_blank_narrator_is_the_voices_name_in_the_m4b(tmp_path):
+    app, owner = make(tmp_path)
+    bid = upload(owner, OWNER)["book_id"]
+    assert narrator_tag(tmp_path, app, bid) == "Kalynda"
+
+
+def test_an_entered_narrator_wins(tmp_path):
+    app, owner = make(tmp_path)
+    bid = upload(owner, OWNER)["book_id"]
+    assert owner.put(f"/api/v2/books/{bid}/meta", json={"narrator": "Anna"}, headers=OWNER).status_code == 200
+    assert narrator_tag(tmp_path, app, bid) == "Anna"

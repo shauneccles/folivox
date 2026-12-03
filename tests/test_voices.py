@@ -37,3 +37,14 @@ def test_add_find_remove_user_voice(user_dir):
         voices.add("Bad Name", src, "x")
     voices.remove("my-voice")
     assert voices.find("my-voice") is None
+
+
+@pytest.mark.parametrize("name,said", [
+    ("English female · Kalynda (LibriVox)", "Kalynda"),
+    ("German male · Karlsson (LibriVox)", "Karlsson"),
+    ("Kalynda (LibriVox)", "Kalynda"),
+    ("Gwen at home", "Gwen at home"),
+])
+def test_speaker_name(name, said):
+    v = voices.VoiceEntry(id="x", name=name, gender="f", lang="en", transcript="")
+    assert voices.speaker_name(v) == said
