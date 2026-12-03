@@ -115,7 +115,7 @@ describe("MakeStep and a reader's licence", () => {
     expect(within(row).getByText("Built with Fish Audio")).toBeTruthy();
     expect(within(screen.getByText("Alice").closest("li")!).queryByText("Built with Fish Audio")).toBeNull();
     expect(await screen.findByText(copy.make.done)).toBeTruthy();
-    expect(screen.getAllByText("Built with Fish Audio")).toHaveLength(2); // the row and the done line
+    expect(screen.getAllByText("Built with Fish Audio")).toHaveLength(1); // on the row only, never twice (review M18)
   });
 });
 
@@ -1440,6 +1440,7 @@ describe("MakeStep, once the render is done", () => {
     for (const other of [
       rendered({ state: "waiting", job_id: null }), rendered({ state: "running" }), rendered({ kind: "preview" }),
       rendered({ book_id: "b2" }), rendered({ plan: { ...plan, voice: "adam" } }),
+      rendered({ plan: { ...plan, options: { speed: 1.2 } } }), // made at another speed: Make makes a new one (review M12)
     ]) {
       const view = make(fake({ jobs: async () => [other] }));
       await enabled();

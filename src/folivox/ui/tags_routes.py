@@ -18,6 +18,7 @@ from starlette.routing import Route
 
 from folivox import markup as mk
 from folivox import tag_suggest as ts
+from folivox.ui.allowance import money
 from folivox.ui.ownership import require
 from folivox.ui.sessions import person_of
 
@@ -40,10 +41,6 @@ def ceil_cent(usd: float) -> float:
     return math.ceil(round(usd * 100, 6)) / 100
 
 
-def money(usd: float, up: bool = True) -> str:
-    """Cents under a dollar ("3¢"), else dollars ("$1.20"); rounded up for a price, down for what is left."""
-    cents = math.ceil(round(usd * 100, 6)) if up else math.floor(round(usd * 100, 6))
-    return f"{cents}¢" if cents < 100 else f"${cents / 100:.2f}"
 _lock = threading.RLock()  # one change to a book's markup file at a time
 
 

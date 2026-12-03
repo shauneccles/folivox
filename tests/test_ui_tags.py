@@ -256,7 +256,7 @@ def test_model_tags_over_the_cap_spend_nothing(mstudio):
     assert r.status_code == 422, r.text
     [p] = r.json()["problems"]
     assert p["code"] == "over_cap"
-    assert p["message"] == tags_routes.OVER_CAP.format(usd=tags_routes.money(shown["usd"]), left="0¢")
+    assert p["message"] == tags_routes.OVER_CAP.format(usd=tags_routes.money(shown["usd"]), left="$0.00")
     assert "Suggest tags still works, free, on this computer." in p["message"]
     assert mstudio.holder["llm"].prompts == []  # no model call
     assert (mstudio.ui.ledger.open_reservations(), mstudio.ui.ledger.spent(ann_p)) == before

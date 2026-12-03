@@ -476,7 +476,7 @@ describe("WordsToCheck", () => {
     const paid = { engine: "openai" };
     const view = render(ui(fake({ words: async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0.002 }) }), paid));
     // a guest's note names no model (review I1)
-    expect(await screen.findByText("Each clip with this reader costs under 1¢ from your allowance.")).toBeTruthy();
+    expect(await screen.findByText("Each clip with this reader costs under $0.01 from your allowance.")).toBeTruthy();
     expect(view.container.textContent).not.toContain("OpenAI");
     view.unmount();
     render(ui(fake({ words: async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0.02 }) }), paid));

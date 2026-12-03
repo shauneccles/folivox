@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
-import { ApiFailure, Blocked, useApi } from "../api/client";
+import { Blocked, useApi, words } from "../api/client";
 import type { Me, TagVocabulary, ToneList, ToneModel, ToneTag } from "../api/types";
-import { copy, price } from "../copy";
+import { amount, copy, price } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
 import { usePoll } from "../shell/usePoll";
@@ -42,7 +42,7 @@ function modelLine(m: ToneModel): string {
   if (m.why) return m.why;
   if (m.usd === null) return copy.tones.modelLineUnpriced(m.label);
   if (m.usd === 0) return copy.tones.modelLineFree(m.label);
-  return copy.tones.modelLine(m.label, price(m.usd), m.left === null ? null : `$${m.left.toFixed(2)}`);
+  return copy.tones.modelLine(m.label, price(m.usd), m.left === null ? null : amount(m.left));
 }
 
 /**
@@ -139,7 +139,7 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
     return () => { live = false; };
   }, [api, bookId, chapter, engine, reload]);
 
-  const reason = (e: unknown) => (e instanceof ApiFailure && e.said ? e.message : copy.tones.failed);
+  const reason = (e: unknown) => words(e, copy.tones.failed);
 
   const own = ownBook ?? (list?.person ? list.person.id === me.id : list !== null);
   const [model, setModel] = useState<ToneModel | null>(null);

@@ -7,6 +7,7 @@ concurrent jobs cannot together pass the allowance.
 from __future__ import annotations
 
 import json
+import math
 import os
 import secrets
 import threading
@@ -17,9 +18,19 @@ from pathlib import Path
 from .people import Person
 
 
+def money(usd: float, up: bool = True) -> str:
+    """Dollars to the cent, the one price format (review I7): a price rounds up, so one that costs is never "$0.00";
+    an amount held (`up=False`: left, spent) rounds down. The page writes prices the same way (copy.ts price)."""
+    cents = round(usd * 100, 6)
+    whole = math.ceil(cents) if up else math.floor(cents)
+    if up and usd > 0:
+        whole = max(1, whole)
+    return f"${whole / 100:.2f}"
+
+
 class OverAllowance(Exception):
     def __init__(self, left: float):
-        super().__init__(f"only ${left:.2f} left")
+        super().__init__(f"only {money(left, up=False)} left")
         self.left = left
 
 

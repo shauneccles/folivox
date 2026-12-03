@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiFailure, Blocked, useApi } from "../api/client";
+import { ApiFailure, useApi, words } from "../api/client";
 import type { ClipBody, ClipState } from "../api/types";
 import { copy } from "../copy";
 import { followClip, waitWords } from "./followClip";
@@ -7,14 +7,8 @@ import { nowPlaying, usePlaying } from "./nowPlaying";
 
 export type ClipPhase = "idle" | "making" | "waiting" | "playing" | "failed";
 
-function refusal(e: unknown): string {
-  if (e instanceof ApiFailure) {
-    if (e.status === 429) return e.said ? e.message : copy.words.tooMany; // the studio's words carry the real wait
-    return e.said ? e.message : copy.words.failed;
-  }
-  if (e instanceof Blocked) return e.problems[0]?.message ?? copy.words.failed;
-  return copy.words.failed;
-}
+// a 429 without the studio's words is "a lot of clips"; the studio's own words carry the real wait
+const refusal = (e: unknown) => words(e, e instanceof ApiFailure && e.status === 429 ? copy.words.tooMany : copy.words.failed);
 
 /**
  * One sound of a word: asked for once per press, polled while it waits or is made, played through nowPlaying when its

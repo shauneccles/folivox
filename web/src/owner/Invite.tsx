@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
-import { ApiFailure, useApi } from "../api/client";
+import { ApiFailure, useApi, words } from "../api/client";
 import type { Person } from "../api/types";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
@@ -17,7 +17,7 @@ export function failure(e: unknown): string {
   if (m.startsWith("allowance_usd")) return copy.people.refuseAllowance;
   if (m.startsWith("allowance_period")) return copy.people.refusePeriod;
   if (/^[a-z]+(_[a-z]+)*( must|:)|^Can't change:/.test(m)) return copy.somethingWentWrong;
-  return m;
+  return words(e, copy.somethingWentWrong);
 }
 
 /** A fresh sign-in link, shown the one time the server sends it; it is never kept past this component's life. */
