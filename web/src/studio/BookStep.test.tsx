@@ -6,7 +6,7 @@ import { copy } from "../copy";
 import { BookStep, pastedTitle } from "./BookStep";
 
 const BOOK: Book = {
-  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 1000, name: "moby.epub", used: 0, warnings: [],
+  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 1000, name: "moby.epub", used: 0, warnings: [], depth: 2,
   person: { id: "g1", name: "Gina" },
 };
 
@@ -171,7 +171,7 @@ describe("BookStep", () => {
   });
 
   it("Rename… in the Book menu saves title and author and shows them", async () => {
-    const putBookMeta = vi.fn(async () => ({ meta: { title: "Moby-Dick", author: "H. Melville" } }));
+    const putBookMeta = vi.fn(async () => ({ meta: { title: "Moby-Dick", author: "H. Melville" } })) as unknown as Api["putBookMeta"];
     const onBook = vi.fn();
     open(fake({ putBookMeta }), BOOK, onBook);
     await fromBookMenu(copy.book.renameItem);

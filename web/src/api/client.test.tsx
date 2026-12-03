@@ -112,6 +112,36 @@ describe("httpApi requests", () => {
     expect(seen[0]!.init?.body).toBe(JSON.stringify({ title: "T", author: "A" }));
   });
 
+  it("reads a book's details and saves any of them, or resets them", async () => {
+    const { api, seen } = answering(200, { meta: {}, defaults: {} });
+    await api.bookDetails("b 1");
+    await api.putBookMeta("b1", { narrator: "Anna", series: "Saga" });
+    await api.putBookMeta("b1", { reset: true });
+    expect(seen.map((s) => [s.url, s.init?.method, s.init?.body])).toEqual([
+      ["/api/v2/books/b%201/meta", undefined, undefined],
+      ["/api/v2/books/b1/meta", "PUT", JSON.stringify({ narrator: "Anna", series: "Saga" })],
+      ["/api/v2/books/b1/meta", "PUT", JSON.stringify({ reset: true })]]);
+  });
+
+  it("sends a cover image as a form, a cover mode as JSON, and names the cover's address", async () => {
+    const { api, seen } = answering(200, { cover: "custom" });
+    const image = new File(["x"], "c.png", { type: "image/png" });
+    expect(await api.putCover("b1", image)).toEqual({ cover: "custom" });
+    await api.putCover("b1", "none");
+    expect(seen[0]!.url).toBe("/api/v2/books/b1/cover");
+    expect(seen[0]!.init?.method).toBe("PUT");
+    expect((seen[0]!.init?.body as FormData).get("file")).toBe(image);
+    expect([seen[1]!.init?.method, seen[1]!.init?.body]).toEqual(["PUT", JSON.stringify({ mode: "none" })]);
+    expect(api.coverUrl("b 1", 42)).toBe("/api/v2/books/b%201/cover?v=42");
+  });
+
+  it("saves a book's split and language to its settings", async () => {
+    const { api, seen } = answering(200, { depth: 3, chapters: [] });
+    expect((await api.putBookSettings("b1", { depth: 3 })).depth).toBe(3);
+    expect([seen[0]!.url, seen[0]!.init?.method, seen[0]!.init?.body]).toEqual(
+      ["/api/v2/books/b1/settings", "PUT", JSON.stringify({ depth: 3 })]);
+  });
+
   it("sends the plan as JSON to the preflight route", async () => {
     const { api, seen } = answering(200, { problems: [], estimate: { seconds: 1, usd: null } });
     const out = await api.preflight(PLAN);

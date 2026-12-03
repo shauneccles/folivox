@@ -62,6 +62,9 @@ export interface PersonRef {
   name: string;
 }
 
+/** A book's cover: one the person chose, none, the book's own, or "" (the book has none). */
+export type CoverKind = "custom" | "none" | "book" | "";
+
 export interface Book {
   book_id: string;
   title: string;
@@ -72,6 +75,23 @@ export interface Book {
   used: number;
   warnings: string[];
   person: PersonRef;
+  /** The book's saved split: 1 fewer, longer chapters; 2 usual; 3 or more, more and shorter. */
+  depth: number;
+  /** Only in answers that read the book (one book, an upload, a paste), not in the list. */
+  cover?: CoverKind;
+  has_cover?: boolean;
+}
+
+/** The details written into the audiobook; "" keeps the book's own (narrator: the voice's name). */
+export interface BookMeta {
+  title: string;
+  author: string;
+  narrator: string;
+  series: string;
+  series_part: string;
+  year: string;
+  genre: string;
+  description: string;
 }
 
 /** One chapter of a book, as the classic chapter list sends it; `n` counts from 1. */
@@ -91,8 +111,15 @@ export interface BookChapters {
   chars: number;
   estimated_seconds: number;
   chapters: Chapter[];
+  /** Codes of what reading the file noticed ("lang_uk"). */
   warnings: string[];
-  [key: string]: unknown;
+  depth: number;
+  cover: CoverKind;
+  has_cover: boolean;
+  /** The language the text is sure to be in when it isn't the book's; null otherwise. */
+  detected: string | null;
+  /** For each split ("1", "2", "3"), the marked chapters it would leave without their cast and tags; {} with none. */
+  marked_stale: Record<string, number>;
 }
 
 export interface Voice {
@@ -220,8 +247,10 @@ export interface Problem {
   message: string;
   blocking: boolean;
   /** A page action ("pick_voice", "pick_engine", "pick_all_chapters", "raise_cap", "confirm_cost", "open_classic_keys",
-   *  "open_classic"). */
+   *  "open_classic", "set_language"). */
   fix: string | null;
+  /** set_language's language: the one the text reads as. */
+  lang?: string | null;
 }
 
 /** `usd` is null when the provider publishes no price. */

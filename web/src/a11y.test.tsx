@@ -22,7 +22,7 @@ const TEMPLATE: Template = {
   allowance_period: "month", deliver_abs: false,
 };
 const BOOK: Book = {
-  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 900, name: "moby.epub", used: 0, warnings: [],
+  book_id: "b1", title: "Moby", author: "Melville", lang: "en", chars: 900, name: "moby.epub", used: 0, warnings: [], depth: 2,
   person: { id: "o", name: "Olly" },
 };
 const BELLA: Voice = {

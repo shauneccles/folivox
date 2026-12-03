@@ -1,6 +1,6 @@
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
-  Audit, Book, BookChapters, CheckReport, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
+  Audit, Book, BookChapters, BookMeta, CheckReport, CoverKind, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
   Invited, JobEvent, KeptReader, Me, Person, ReaderPick, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
   SayChips, SayChoice, Terms, Voice, WordList, WordSaved, WordUses,
 } from "./types";
@@ -66,8 +66,16 @@ export interface Api {
   uploadBook(file: File): Promise<Book>;
   pasteText(text: string, title?: string): Promise<Book>;
   deleteBook(bookId: string): Promise<void>;
-  /** Saves the book's title and author; answers the book's details as they now stand. */
-  putBookMeta(bookId: string, changes: { title?: string; author?: string }): Promise<{ meta: { title: string; author: string } }>;
+  /** The book's details as saved, and the book's own. */
+  bookDetails(bookId: string): Promise<{ meta: BookMeta; defaults: BookMeta }>;
+  /** Saves some of the book's details, or puts back the book's own; answers them as they now stand. */
+  putBookMeta(bookId: string, changes: Partial<BookMeta> | { reset: true }): Promise<{ meta: BookMeta; defaults: BookMeta }>;
+  /** Sets the audiobook's cover: an image, the book's own, or none. Takes effect at once. */
+  putCover(bookId: string, image: File | "book" | "none"): Promise<{ cover: CoverKind }>;
+  /** The cover's address; `stamp` makes a changed cover load again. */
+  coverUrl(bookId: string, stamp: number): string;
+  /** Saves the book's split and language; answers its chapters at the saved split. */
+  putBookSettings(bookId: string, changes: { depth?: number; lang?: string }): Promise<BookChapters>;
   getPronounce(bookId: string): Promise<Pronounce>;
   putPronounce(bookId: string, text: string): Promise<Pronounce>;
   /** The names the book needs the reader to get right; `all` lifts the cap on how many come. */
@@ -241,7 +249,16 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     deleteBook: async (bid) => {
       await call(`/books/${id(bid)}`, send("DELETE"));
     },
+    bookDetails: (bid) => call(`/books/${id(bid)}/meta`),
     putBookMeta: (bid, changes) => call(`/books/${id(bid)}/meta`, send("PUT", changes)),
+    putCover: (bid, image) => {
+      if (typeof image === "string") return call(`/books/${id(bid)}/cover`, send("PUT", { mode: image }));
+      const form = new FormData();
+      form.append("file", image);
+      return call(`/books/${id(bid)}/cover`, { method: "PUT", body: form });
+    },
+    coverUrl: (bid, stamp) => `${V2}/books/${id(bid)}/cover?v=${stamp}`,
+    putBookSettings: (bid, changes) => call(`/books/${id(bid)}/settings`, send("PUT", changes)),
     getPronounce: (bid) => call(`/books/${id(bid)}/pronounce`),
     putPronounce: (bid, text) => call(`/books/${id(bid)}/pronounce`, send("PUT", { text })),
     words: (bid, engine, all) => call(`/books/${id(bid)}/words?engine=${id(engine)}${all ? "&all=1" : ""}`),
