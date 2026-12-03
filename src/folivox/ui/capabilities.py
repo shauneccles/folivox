@@ -30,6 +30,13 @@ BUNDLED_ON_FISH = ("These built-in voices are recordings of real readers, so Fis
                    "Pick your own voice or a made one, or switch to CosyVoice 3.")
 PUBLIC_OFF_COSYVOICE = "This voice is of a public figure, so it only works with CosyVoice 3."
 LOCAL_ON_CLOUD = "Online engines use their own voices."
+# A guest names readers by what they are good at, never a model's name (reader choice, review 2026-12-03): the reasons
+# above that name one, in a guest's words. The owner's keep the names.
+GUEST_REASONS = {
+    BUNDLED_ON_FISH: ("These built-in voices are recordings of real readers, so some of the studio's readers can't use "
+                      "them. Pick your own voice or a made one, or try another reader."),
+    PUBLIC_OFF_COSYVOICE: "This voice is of a public figure, so only one of the studio's readers can use it.",
+}
 
 # A short plain line under a reader in the picker, where its label alone does not say what it is good at.
 ABOUT = {

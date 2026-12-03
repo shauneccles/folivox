@@ -64,7 +64,9 @@ function Bold({ text, q }: { text: string; q: string }) {
  * chips are the reader's own list; free words only for Fish S2 and Fish online (owner decision Q5). A bottom sheet on a
  * phone.
  */
-export function AddTag({ bookId, chapter, engine, voice, onAdded, disabled, pollMs = 1000 }: {
+export function AddTag({ bookId, chapter, engine, voice, onAdded, disabled, pollMs = 1000, guest = false }: {
+  /** A guest reads no model's name. */
+  guest?: boolean;
   bookId: string; chapter: number; engine: string; voice: string; onAdded: (tag: string, word: string) => void;
   disabled?: boolean; pollMs?: number;
 }) {
@@ -171,7 +173,7 @@ export function AddTag({ bookId, chapter, engine, voice, onAdded, disabled, poll
           ) : null}
           <section className="mt-4">
             <h3 className="m-0 text-sm font-medium">{copy.tones.howSound}</h3>
-            {vocab && vocab.groups.length === 0 && !vocab.free ? <p className="my-2 text-sm text-muted-foreground">{copy.tones.noTagsHere}</p> : null}
+            {vocab && vocab.groups.length === 0 && !vocab.free ? <p className="my-2 text-sm text-muted-foreground">{guest ? copy.tones.noTagsHereGuest : copy.tones.noTagsHere}</p> : null}
             {vocab?.groups.map((g) => (
               <div key={g.name} role="group" aria-label={copy.tones.groups[g.name] ?? g.name} className="mt-2">
                 <p className="m-0 mb-1.5 text-sm text-muted-foreground">{copy.tones.groups[g.name] ?? g.name}</p>
@@ -186,7 +188,7 @@ export function AddTag({ bookId, chapter, engine, voice, onAdded, disabled, poll
             {vocab?.free ? (
               <div className="mt-3">
                 <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                  <span>{copy.tones.ownWords} <span className="ml-1 rounded-full border border-border px-2 text-xs">{copy.tones.fishOnly}</span></span>
+                  <span>{copy.tones.ownWords} <span className="ml-1 rounded-full border border-border px-2 text-xs">{guest ? copy.tones.fishOnlyGuest : copy.tones.fishOnly}</span></span>
                   <span className="flex items-center gap-2">
                     <input className={`${input} grow`} value={own} maxLength={MAX_TAG_CHARS} placeholder={copy.tones.ownPlaceholder}
                       aria-describedby={countId} onChange={(e) => { setOwn(e.currentTarget.value); setChip(null); }} />

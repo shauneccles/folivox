@@ -14,7 +14,7 @@ from typing import Literal
 
 from folivox.providers import ProviderError
 from folivox.tts.builds import OWNER_ONLY
-from folivox.ui.capabilities import EngineCaps, engine_caps
+from folivox.ui.capabilities import GUEST_REASONS, EngineCaps, engine_caps
 from folivox.ui.people import Person
 from folivox.voices import VoiceEntry
 
@@ -190,6 +190,8 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     reason = None
     if entry is not None:
         reason = env.voice_reason(entry, plan.engine)
+        if reason and not owner:
+            reason = GUEST_REASONS.get(reason, reason)
         if reason:
             problem("voice_unusable", reason, "pick_voice")
     elif not plan.voice or caps.local:  # an online engine's own voices are not in the catalog

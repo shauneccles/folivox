@@ -31,7 +31,15 @@ from folivox.tts import ENGINES, builds, licences
 from folivox.tts.consent import is_public
 from folivox.ui import listen, outputs, plain, preflight, voice_checks, warm
 from folivox.ui.allowance import OverAllowance
-from folivox.ui.capabilities import engine_caps, terms_due, voice_kind, voice_reason, voice_shared, voice_visible
+from folivox.ui.capabilities import (
+    GUEST_REASONS,
+    engine_caps,
+    terms_due,
+    voice_kind,
+    voice_reason,
+    voice_shared,
+    voice_visible,
+)
 from folivox.ui.jobs import Job, new_job_id
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import DEFAULT_TEMPLATE, OWNER_ID, Person
@@ -1233,6 +1241,8 @@ def routes(ApiError, state) -> list[Route]:
         from folivox.ui.app import _wave
 
         reason = voice_reason(v, engine, state.owners)
+        if reason and pid != OWNER_ID:
+            reason = GUEST_REASONS.get(reason, reason)
         holder = None if v.bundled else state.owners.owner_of("voice", v.id)
         if pid != OWNER_ID and holder == OWNER_ID:
             holder = None  # the studio's voice, whoever recorded it: a guest is never told it is the owner's

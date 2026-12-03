@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import time
 
 import numpy as np
@@ -20,7 +21,7 @@ from folivox.qa.asr import ASRUnavailable  # noqa: E402
 from folivox.tts.cloud import generator_class  # noqa: E402
 from folivox.ui import preflight, v2_routes  # noqa: E402
 from folivox.ui.app import NO_SPEECH, create_app  # noqa: E402
-from folivox.ui.capabilities import BUNDLED_ON_FISH  # noqa: E402
+from folivox.ui.capabilities import BUNDLED_ON_FISH, GUEST_REASONS  # noqa: E402
 from folivox.ui.plain import ASR_OFF, BUSY, DESCRIBE, FAILED  # noqa: E402
 from folivox.voicegen.cloud import CloudError, cloud_providers  # noqa: E402
 from folivox.voicegen.cloud_apis import ElevenLabs, Gemini  # noqa: E402
@@ -161,10 +162,20 @@ def test_fish_list_marks_bundled_unusable_with_reason(studio):
     some = next(iter(BUILT_IN))
     assert BUILT_IN <= set(fish)
     assert fish[some]["kind"] == "bundled" and fish[some]["mine"] is False
-    assert fish[some]["usable"] is False and fish[some]["reason"] == BUNDLED_ON_FISH
+    assert fish[some]["usable"] is False and fish[some]["reason"] == GUEST_REASONS[BUNDLED_ON_FISH]  # a guest's words
     assert set(fish[some]) >= {"id", "name", "gender", "lang", "kind", "mine", "usable", "reason", "peaks", "seconds"}
     cosy = listed(ann, "cosyvoice3")
     assert all(cosy[v]["usable"] and cosy[v]["reason"] is None for v in BUILT_IN)
+
+
+def test_a_guest_reads_no_model_name_in_a_voice_reason(studio):
+    """Reader choice (review 2026-12-03): a guest reads no model's name in a voice's reason."""
+    ann, _ = studio.guest(engines=["cosyvoice3", "fish-s2"])
+    reason = listed(ann, "fish-s2")[next(iter(BUILT_IN))]["reason"]
+    assert reason == GUEST_REASONS[BUNDLED_ON_FISH]
+    assert not re.search(r"CosyVoice|VoxCPM|Fish|Drama", reason)
+    # the owner's keep the names
+    assert listed(studio.owner, "fish-s2")[next(iter(BUILT_IN))]["reason"] == BUNDLED_ON_FISH
 
 
 def test_list_refuses_an_engine_not_offered(studio):

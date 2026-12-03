@@ -3,7 +3,7 @@ import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { ClipState, EngineCaps, Me, ReaderPick } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
-import { shortReader } from "../shell/readers";
+import { readerName, shortReader } from "../shell/readers";
 import { usePart } from "./useClip";
 import { ClipButton } from "./WordRow";
 import { TermsSheet } from "./TermsSheet";
@@ -16,14 +16,16 @@ export interface ReaderChoiceHandle {
 interface Props {
   ref?: Ref<ReaderChoiceHandle>;
   me: Me;
-  bookId: string;
+  /** The open book; null while none is (nothing to compare yet). */
+  bookId: string | null;
   voice: string;
   /** The reader in use. */
   engine: string;
-  pick: ReaderPick;
+  /** The studio's pick for the book in this voice; null while it loads, without a book, or from an older server. */
+  pick: ReaderPick | null;
   /** The reader in use is the studio's pick (not one the guest chose): its line says why. */
   studioPicked: boolean;
-  /** The guest chose a reader (a card, or one whose terms they just accepted). */
+  /** The guest chose a reader (a card's Use this reader). */
   onEngine: (engine: string) => void;
   /** The guest accepted a reader's terms: what the studio knows of them is out of date. */
   onTermsAccepted?: () => void;
@@ -35,11 +37,6 @@ type Card =
   | { state: "done"; url: string }
   | { state: "failed"; message: string }
   | { state: "terms" };
-
-/** A reader's name for a guest: what it is good at; a reader without one is named by the server's label. */
-export function traitOf(engine: string, caps: EngineCaps | undefined): string {
-  return copy.readers.trait[engine] ?? shortReader(caps?.label ?? engine);
-}
 
 function refusal(e: unknown): string {
   if (e instanceof Blocked) return e.problems[0]?.message ?? copy.readers.failed;
@@ -57,30 +54,42 @@ function refusal(e: unknown): string {
 export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicked, onEngine, onTermsAccepted, pollMs = 1500 }: Props) {
   const api = useApi();
   const [open, setOpen] = useState(false);
-  const [cards, setCards] = useState<Record<string, Card>>({});
+  /** The made cards by book, voice and line: a new voice shows its own, and its old ones come back with it. */
+  const [made, setMade] = useState<Record<string, Record<string, Card>>>({});
+  const scope = `${bookId ?? ""}|${voice}|${pick?.line ?? ""}`;
+  const cards = made[scope] ?? {};
+  const madeNow = useRef(made);
+  madeNow.current = made;
   const [accepted, setAccepted] = useState<string[]>([]);
   const [terms, setTerms] = useState<string | null>(null);
   const [round, setRound] = useState(0);
+  const retry = useRef(new Set<string>());
   const panel = useRef<HTMLElement>(null);
   const caps = (name: string) => me.engines.find((e) => e.name === name);
   const due = (r: ReaderPick["readers"][number]) => r.terms === "due" && !accepted.includes(r.engine) && !caps(r.engine)?.terms?.accepted;
-  const readers = pick.readers;
-  const trait = traitOf(engine, caps(engine));
+  const readers = pick?.readers ?? [];
+  /** What the readers to compare are, as a dependency: a new pick object for the same readers is the same. */
+  const readersKey = readers.map((r) => `${r.engine}:${r.terms}`).join(",");
+  const trait = readerName(engine, caps(engine), false);
 
   useImperativeHandle(ref, () => ({ open: () => { setOpen(true); requestAnimationFrame(() => panel.current?.focus()); } }));
 
   // the samples, one after another: each asked when the one before it is made (or failed), polled while it is made
   useEffect(() => {
-    if (!open) return;
+    if (!open || !bookId) return;
     let live = true;
     let current: string | null = null;
     let timer: number | undefined;
-    const set = (name: string, card: Card) => { if (live) setCards((all) => ({ ...all, [name]: card })); };
+    const here = scope;
+    const book = bookId;
+    const set = (name: string, card: Card) => {
+      if (live) setMade((all) => ({ ...all, [here]: { ...all[here], [name]: card } }));
+    };
     const wait = (ms: number) => new Promise<void>((r) => { timer = window.setTimeout(r, ms); });
     async function make(name: string): Promise<void> {
       set(name, { state: "making" });
       try {
-        let clip: ClipState = await api.clip({ book_id: bookId, word: "", say: null, engine: name, voice, sample: true });
+        let clip: ClipState = await api.clip({ book_id: book, word: "", say: null, engine: name, voice, sample: true });
         while (live && (clip.state === "waiting" || clip.state === "making")) {
           current = clip.clip_id;
           await wait(pollMs);
@@ -98,10 +107,11 @@ export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicke
     void (async () => {
       for (const r of readers) {
         if (!live) return;
-        const had = cards[r.engine];
+        const had = madeNow.current[here]?.[r.engine];
         if (had?.state === "done") continue;
         if (due(r)) { set(r.engine, { state: "terms" }); continue; }
-        if (had?.state === "failed" && round === 0) continue;
+        if (had?.state === "failed" && !retry.current.has(r.engine)) continue;
+        retry.current.delete(r.engine);
         await make(r.engine);
       }
     })();
@@ -110,25 +120,29 @@ export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicke
       clearTimeout(timer);
       if (current) api.cancelClip(current).catch(() => {});
     };
-  }, [open, round, api, bookId, voice, readers, accepted]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, round, api, scope, readersKey, accepted]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // a new book, voice or set of readers: the cards made for the old ones are not these
-  useEffect(() => { setCards({}); }, [bookId, voice, pick]);
+  /** Keeps only this scope's made cards (a closed panel asks again for what wasn't made). */
+  function keep(only: (name: string, card: Card) => boolean) {
+    setMade((all) => ({ ...all, [scope]: Object.fromEntries(Object.entries(all[scope] ?? {}).filter(([n, c]) => only(n, c))) }));
+  }
 
   function close() {
     setOpen(false);
-    setCards((all) => Object.fromEntries(Object.entries(all).filter(([, c]) => c.state === "done")));
+    keep((_, c) => c.state === "done");
   }
 
+  /** Try again on one card: only that one is asked again. */
   function again(name: string) {
-    setCards((all) => { const { [name]: _gone, ...rest } = all; return rest; }); // eslint-disable-line @typescript-eslint/no-unused-vars
+    retry.current.add(name);
     setRound((n) => n + 1);
   }
 
-  const made = readers.filter((r) => cards[r.engine] && cards[r.engine]!.state !== "making" && cards[r.engine]!.state !== "waiting").length;
+  const finished = readers.filter((r) => cards[r.engine] && cards[r.engine]!.state !== "making" && cards[r.engine]!.state !== "waiting").length;
   const makingAt = readers.findIndex((r) => cards[r.engine]?.state === "making");
-  const progress = makingAt >= 0 ? copy.readers.making(makingAt + 1, readers.length) : made === readers.length && readers.length > 0 ? copy.readers.allReady : "";
-  const why = pick.pick?.engine === engine ? (pick.pick.why === "dialogue" ? copy.readers.dialogue : copy.readers.why[engine]) : undefined;
+  const progress = makingAt >= 0 ? copy.readers.making(makingAt + 1, readers.length) : finished === readers.length && readers.length > 0 ? copy.readers.allReady : "";
+  const why = pick?.pick?.engine === engine ? (pick.pick.why === "dialogue" ? copy.readers.dialogue : copy.readers.why[engine]) : undefined;
+  const listed = readers.length ? readers.map((r) => r.engine) : [engine];
   const now = caps(engine);
   const termsCaps = terms ? caps(terms) : undefined;
 
@@ -146,20 +160,20 @@ export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicke
       <details className="mt-2 text-sm">
         <summary className="cursor-pointer text-muted-foreground">{copy.readers.details}</summary>
         <ul className="m-0 mt-1 grid list-none gap-0.5 p-0 text-muted-foreground">
-          {readers.map((r) => <li key={r.engine}>{copy.readers.model(traitOf(r.engine, caps(r.engine)), shortReader(caps(r.engine)?.label ?? r.engine))}</li>)}
+          {listed.map((n) => <li key={n}>{copy.readers.model(readerName(n, caps(n), false), shortReader(caps(n)?.label ?? n))}</li>)}
         </ul>
       </details>
       {open ? (
         <section ref={panel} tabIndex={-1} aria-label={copy.readers.panel} className="mt-3 rounded-xl border border-border bg-card p-3 outline-none">
           <p className="m-0 text-sm text-muted-foreground">{copy.readers.panelIntro}</p>
-          <blockquote className="m-0 mt-1 border-l-[3px] border-input pl-3 font-serif">{pick.line}</blockquote>
+          <blockquote className="m-0 mt-1 border-l-[3px] border-input pl-3 font-serif">{pick?.line}</blockquote>
           <p role="status" aria-live="polite" className="m-0 mt-2 min-h-5 text-sm text-muted-foreground">{progress}</p>
           <ul className="m-0 mt-2 grid list-none gap-2 p-0">
             {readers.map((r) => {
               const card = cards[r.engine];
               if (!card || card.state === "waiting") return null; // a card shows when its turn comes
               return (
-                <ReaderCard key={r.engine} engine={r.engine} trait={traitOf(r.engine, caps(r.engine))} card={card} inUse={r.engine === engine}
+                <ReaderCard key={r.engine} engine={r.engine} trait={readerName(r.engine, caps(r.engine), false)} card={card} inUse={r.engine === engine}
                   onUse={() => onEngine(r.engine)} onTerms={() => setTerms(r.engine)} onAgain={() => again(r.engine)} />
               );
             })}
@@ -168,14 +182,13 @@ export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicke
         </section>
       ) : null}
       {termsCaps?.terms ? (
-        <TermsSheet licenceId={termsCaps.terms.id} reader={traitOf(termsCaps.name, termsCaps)} attribution={termsCaps.attribution ?? null}
+        <TermsSheet licenceId={termsCaps.terms.id} reader={readerName(termsCaps.name, termsCaps, false)} attribution={termsCaps.attribution ?? null}
           open={terms !== null} onOpenChange={(o) => { if (!o) setTerms(null); }}
           onAccepted={() => {
             const name = termsCaps.name;
             setTerms(null);
-            setAccepted((a) => [...a, name]);
-            setCards((all) => { const { [name]: _gone, ...rest } = all; return rest; }); // eslint-disable-line @typescript-eslint/no-unused-vars
-            onEngine(name);
+            setAccepted((a) => [...a, name]); // its sample can be made now; choosing it stays Use this reader
+            keep((n) => n !== name);
             onTermsAccepted?.();
           }} />
       ) : null}
