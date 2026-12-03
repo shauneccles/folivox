@@ -216,6 +216,13 @@ describe("the cast list (Task 15)", () => {
     expect(anna.options[0]!.textContent).toBe(copy.cast.everyoneElseVoice);
   });
 
+  it("names each voice as the voice list does", async () => {
+    show(castApi({ voices: vi.fn(async () => [voice("en-kalynda", "English female · Kalynda (LibriVox)")]) }));
+    const dialog = await openPanel();
+    const anna = await within(dialog).findByRole("combobox", { hidden: true, name: copy.cast.voiceFor("Anna") }) as HTMLSelectElement;
+    await waitFor(() => expect([...anna.options].map((o) => o.textContent)).toContain("Kalynda"));
+  });
+
   it("marks built-in voices not for Fish readers while a Fish reader is chosen", async () => {
     show(castApi(), { engine: "fish-s2", me: { ...GUEST, engines: [COSY, FISH] } });
     const dialog = await openPanel();

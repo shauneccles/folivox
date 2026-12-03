@@ -13,6 +13,7 @@ import { share } from "../shell/status";
 import { usePoll } from "../shell/usePoll";
 import { Tick } from "../Tick";
 import { useClip } from "./useClip";
+import { voiceLabels } from "./VoiceList";
 import { ClipButton } from "./WordRow";
 
 // Characters (phase 3 of the port): who speaks in the book, found by a paid model run, and the voice each reads in.
@@ -305,7 +306,8 @@ interface Choice { id: string; name: string; builtIn: boolean }
 
 /** The voices to pick from: your own, then shared (the owner's kept Fish voices too), then built-in. */
 function choices(voices: Voice[], kept: KeptVoice[]): { label: string; items: Choice[] }[] {
-  const item = (v: Voice): Choice => ({ id: v.id, name: v.name, builtIn: v.kind === "bundled" });
+  const names = voiceLabels(voices, undefined, "");
+  const item = (v: Voice): Choice => ({ id: v.id, name: names.get(v.id) ?? v.name, builtIn: v.kind === "bundled" });
   return [
     { label: copy.cast.yours, items: voices.filter((v) => v.mine).map(item) },
     { label: copy.cast.shared, items: [...voices.filter((v) => !v.mine && v.kind !== "bundled").map(item),
