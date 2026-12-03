@@ -15,7 +15,22 @@ from folivox.ui import preflight
 from folivox.ui.capabilities import engine_caps, voice_reason
 from folivox.ui.ownership import Owners
 from folivox.ui.people import Person
-from folivox.ui.preflight import Env, Estimate, Plan, Problem, applicable_options, check, engine_reads
+from folivox.ui.preflight import (
+    CAST_READER,
+    CAST_READER_OWNER,
+    NO_CAST,
+    OPEN_CAST,
+    Cast,
+    CastSpeaker,
+    Env,
+    Estimate,
+    Plan,
+    Problem,
+    applicable_options,
+    check,
+    engine_reads,
+)
+from folivox.ui.v2.common import MARKUP_RUNNING
 from folivox.voices import PACKAGE_DIR, VoiceEntry
 
 USD = 1.25  # what the fake estimate says a paid engine costs
@@ -80,7 +95,9 @@ def fake_env(owners, **over) -> Env:
         left=lambda who: None if who.role == "owner" else who.allowance_usd,
         price_known=lambda engine: True,
         guest_class=builds.guest_class,
-        terms_due=lambda who, engine: False)
+        terms_due=lambda who, engine: False,
+        cast=lambda book_id, depth: Cast([CastSpeaker(1, "Anna", "mine")], 0, 0),
+        markup_running=lambda book_id: False)
     env = {**base, **over}
     if "detected" not in over:  # the text reads as the book's own language unless a test says otherwise
         env["detected"] = lambda book_id, depth: (env["book_languages"](book_id, depth)[0], 100_000)
@@ -88,9 +105,9 @@ def fake_env(owners, **over) -> Env:
 
 
 def plan(who=OWNER, engine="cosyvoice3", voice="mine", chapters=(1,), kind="render", options=None,
-         confirm_cost=False) -> Plan:
+         confirm_cost=False, voices="one") -> Plan:
     return Plan(person=who, book_id="b1", chapters=list(chapters), engine=engine, voice=voice, kind=kind,
-                options=dict(options or {}), confirm_cost=confirm_cost)
+                options=dict(options or {}), confirm_cost=confirm_cost, voices=voices)
 
 
 def problems(p: Plan, env: Env) -> list[Problem]:
@@ -618,3 +635,115 @@ def test_after_the_switch_a_reader_without_it_blocks(owners):
     assert Problem("language_unsupported", "This reader can't read German. Pick another reader.", True,
                    "pick_engine") in got
     assert not [x for x in got if x.code == "set_language"]
+
+
+# ---- several voices: the cast's checks (Characters phase 1, Rulings 5-10) -----------------------------------------
+
+CAST_CODES = {"no_cast", "cast_reader", "cast_voice", "cast_running", "cast_unvoiced", "cast_stale", "cast_doubts"}
+
+
+def cast_of(*speakers, stale=0, doubts=0):
+    return lambda book_id, depth: Cast([CastSpeaker(i, name, voice) for i, (name, voice) in enumerate(speakers, 1)],
+                                       stale, doubts)
+
+
+def cast_found(p: Plan, env: Env) -> list[tuple[str, str, bool, str | None]]:
+    return [(x.code, x.message, x.blocking, x.fix) for x in problems(p, env) if x.code in CAST_CODES]
+
+
+def test_a_cast_plan_with_a_good_cast_has_no_problems(owners):
+    assert problems(plan(voices="cast"), fake_env(owners)) == []
+
+
+def test_a_one_voice_plan_has_no_cast_checks(owners):
+    env = fake_env(owners, cast=cast_of(("Anna", "fish-clone:mine"), ("Bob", ""), stale=2, doubts=3),
+                   markup_running=lambda book_id: True)
+    assert cast_found(plan(), env) == []
+    assert cast_found(plan(engine="openai", voice="alloy"), env) == []
+
+
+def test_no_cast_blocks(owners):
+    for cast in (lambda book_id, depth: None, cast_of()):
+        assert cast_found(plan(voices="cast"), fake_env(owners, cast=cast)) == [("no_cast", NO_CAST, True, OPEN_CAST)]
+
+
+def test_a_cast_lost_to_a_new_split_says_so(owners):
+    env = fake_env(owners, cast=cast_of(stale=2))
+    assert cast_found(plan(voices="cast"), env) == [("no_cast", preflight.NO_CAST_STALE, True, OPEN_CAST)]
+
+
+def test_a_reader_without_several_voices_blocks(owners):
+    env = fake_env(owners)
+    assert cast_found(plan(engine="openai", voice="alloy", voices="cast", confirm_cost=True), env) == [
+        ("cast_reader", CAST_READER_OWNER, True, "pick_engine")]
+    assert cast_found(plan(who=GUEST, engine="openai", voice="alloy", voices="cast", confirm_cost=True), env) == [
+        ("cast_reader", CAST_READER, True, "pick_engine")]
+    assert "engine" not in CAST_READER and "CosyVoice" not in CAST_READER  # a guest reads "reader", no model names
+    for engine in ("cosyvoice3", "fish-s2", "fish-drama3", "voxcpm2"):
+        assert cast_found(plan(engine=engine, voices="cast"), env) == [], engine
+    fish = fake_env(owners, cast=cast_of(("Anna", "fish:abc")))
+    assert cast_found(plan(engine="fish", voice="v1", voices="cast", confirm_cost=True), fish) == []
+
+
+@pytest.mark.parametrize(("engine", "voice", "message"), [
+    ("fish", "fish-clone:mine", "Anna's voice is made online, which this studio doesn't do. Pick another voice."),
+    ("fish", "fish-clone:bundled", "Anna's voice is made online, which this studio doesn't do. Pick another voice."),
+    ("fish", "fish-design:a warm old man", "Anna's voice is made online, which this studio doesn't do. "
+                                           "Pick another voice."),
+    ("cosyvoice3", "fish:abc", "Anna's voice is a Fish Audio voice, which this reader can't use."),
+    ("fish", "mine", "Anna's voice can't be read by Fish Audio online. Pick one of its voices."),
+    ("cosyvoice3", "gone", "Anna's voice isn't available. Pick another."),
+    ("cosyvoice3", "/v/somewhere.wav", "Anna's voice isn't available. Pick another."),
+    ("fish-s2", "bundled", f"Anna: {cap.BUNDLED_ON_FISH}"),
+    ("voxcpm2", "famous", f"Anna: {cap.PUBLIC_OFF_COSYVOICE}"),
+])
+def test_each_speaker_voice_is_checked(owners, engine, voice, message):
+    env = fake_env(owners, cast=cast_of(("Anna", voice)))
+    p = plan(engine=engine, voice="v1" if engine == "fish" else "mine", voices="cast", confirm_cost=True)
+    assert cast_found(p, env) == [("cast_voice", message, True, OPEN_CAST)]
+
+
+def test_a_guest_reads_the_guest_words_for_a_speakers_voice(owners):
+    env = fake_env(owners, cast=cast_of(("Anna", "bundled")))
+    assert cast_found(plan(who=GUEST, engine="fish-s2", voices="cast"), env) == [
+        ("cast_voice", f"Anna: {cap.GUEST_REASONS[cap.BUNDLED_ON_FISH]}", True, OPEN_CAST)]
+
+
+def test_a_guest_cant_cast_the_owners_saved_fish_voice(owners):
+    env = fake_env(owners, cast=cast_of(("Anna", "fish:kept")), saved_voice=lambda engine, voice: voice == "kept")
+    assert cast_found(plan(who=GUEST, engine="fish", voice="v1", voices="cast", confirm_cost=True), env) == [
+        ("cast_voice", "Anna's voice is kept for the studio's owner. Pick another.", True, OPEN_CAST)]
+    assert cast_found(plan(engine="fish", voice="v1", voices="cast", confirm_cost=True), env) == []
+
+
+def test_good_speaker_voices_pass(owners):
+    env = fake_env(owners, cast=cast_of(("Anna", "fish:abc")))
+    assert cast_found(plan(engine="fish", voice="v1", voices="cast", confirm_cost=True), env) == []
+    env = fake_env(owners, cast=cast_of(("Anna", "mine"), ("Bob", "famous")))
+    assert cast_found(plan(engine="cosyvoice3", voices="cast"), env) == []
+
+
+def test_cast_notes(owners):
+    env = fake_env(owners, cast=cast_of(("Anna", "mine"), ("Bob", ""), ("Cleo", ""), stale=3, doubts=2))
+    assert cast_found(plan(voices="cast"), env) == [
+        ("cast_unvoiced", "2 characters have no voice of their own: the narrator reads them.", False, OPEN_CAST),
+        ("cast_stale", "3 marked chapters no longer match the text: the narrator reads them.", False, None),
+        ("cast_doubts", "2 places are still to check.", False, OPEN_CAST)]
+    one = fake_env(owners, cast=cast_of(("Anna", "mine"), ("Bob", ""), stale=1, doubts=1))
+    assert [m for _, m, _, _ in cast_found(plan(voices="cast"), one)] == [
+        "1 character has no voice of its own: the narrator reads it.",
+        "1 marked chapter no longer matches the text: the narrator reads it.",
+        "1 place is still to check."]
+
+
+def test_a_running_markup_blocks_a_cast_make_only(owners):
+    env = fake_env(owners, markup_running=lambda book_id: True)
+    assert cast_found(plan(voices="cast"), env) == [("cast_running", MARKUP_RUNNING, True, None)]
+    assert cast_found(plan(), env) == []
+
+
+def test_the_cast_is_read_at_the_plans_split(owners):
+    seen = []
+    env = fake_env(owners, cast=lambda book_id, depth: seen.append((book_id, depth)) or None)
+    problems(plan(voices="cast", options={"depth": 3}), env)
+    assert seen == [("b1", 3)]

@@ -1023,11 +1023,12 @@ PARTS_TEXT = ("PART ONE\n\nCHAPTER 1\n\nOnce there was a fox who lived by the ri
               "PART TWO\n\nCHAPTER 3\n\nAt the end the fox came home again and slept.\n")
 
 
-def cast_book(studio, c, voice=EN_VOICE, headers=None):
-    """A book whose markup gives speaker 1, Anna, a voice and a line in its first chapter, as a markup run leaves it."""
+def cast_book(studio, c, voice=EN_VOICE, headers=None, text=None):
+    """A book whose markup gives speaker 1, Anna, a voice and a line in its first chapter, as a markup run leaves it
+    (marked at split 2)."""
     from folivox import markup as mk
 
-    bid = studio.book(c, headers)
+    bid = studio.book(c, headers, text)
     book = studio.ui.book(bid)["book"]
     m = mk.Markup(depth=2)
     m.ensure_speaker(1, "Anna")
@@ -1075,6 +1076,53 @@ def test_try_again_keeps_several_voices(studio):
     assert r.status_code == 202, r.text
     assert r.json()["plan"]["voices"] == "cast"
     assert studio.ui.queue.get(r.json()["id"]).payload["options"]["use_markup"] is True
+
+
+def test_a_cast_make_needs_a_cast(studio):
+    studio.busy()
+    ann, _ = studio.guest()
+    r = studio.submit(ann, voices="cast")
+    assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["no_cast"], r.text
+    assert r.json()["problems"][0]["fix"] == "open_cast"
+
+
+def test_a_cast_make_is_checked_before_the_click(studio, monkeypatch, tmp_path):
+    """Review Focus 3: a speaker's voice the guest can't use (the owner's, unshared) blocks before anything is queued,
+    and names the character."""
+    import numpy as np
+    import soundfile as sf
+
+    monkeypatch.setattr("folivox.voices.user_voices_dir", lambda: tmp_path / "voices")
+    wav = tmp_path / "v.wav"
+    sf.write(str(wav), (0.3 * np.sin(np.arange(24000 * 5) / 9)).astype("float32"), 24000)
+    v = catalog.add("narrator", wav, "Once there was a fox.", name="Narrator", gender="f", lang="en")
+    studio.ui.owners.set("voice", v.id, "owner", origin="recorded")
+    studio.busy()
+    ann, _ = studio.guest()
+    bid = cast_book(studio, ann, voice=v.id)
+    r = studio.submit(ann, book=bid, voices="cast")
+    assert r.status_code == 422, r.text
+    assert [(p["code"], p["message"]) for p in r.json()["problems"]] == [
+        ("cast_voice", "Anna's voice isn't available. Pick another.")]
+    assert studio.owner.patch(f"/api/v2/voices/{v.id}", json={"shared": True}, headers=OWNER).status_code == 200
+    assert studio.submit(ann, book=bid, voices="cast").status_code == 202
+
+
+def test_the_cast_is_read_at_the_saved_split(studio):
+    from folivox.ui import book_settings
+
+    ann, _ = studio.guest()
+    bid = cast_book(studio, ann, text=PARTS_TEXT)
+
+    def notes():
+        r = ann.post("/api/v2/preflight", json={"book_id": bid, "chapters": [1], "engine": "cosyvoice3",
+                                                "voice": EN_VOICE, "kind": "render", "options": {}, "voices": "cast"})
+        assert r.status_code == 200, r.text
+        return [(p["code"], p["message"]) for p in r.json()["problems"]]
+
+    assert notes() == []
+    book_settings.save(studio.ui.data_dir, bid, book_settings.BookSettings(depth=1))  # Part One holds chapter 1 now
+    assert notes() == [("no_cast", preflight.NO_CAST_STALE)]  # its marking was made on chapter 1 alone
 
 
 def test_try_again_reproduces_the_job_as_it_was_made(studio):

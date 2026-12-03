@@ -52,6 +52,18 @@ READINESS_UNKNOWN = "This reader can't be checked right now."  # a readiness loo
 ALLOWANCE_SPENT = "Nothing is left of your allowance, so an online reader can't read for you now."
 PRICE_UNKNOWN = "The price of this service isn't known, so it can't be used from here. Ask the studio's owner."
 COST_UNKNOWN_UNCONFIRMED = "The cost of this isn't known. Tick to confirm."
+# several voices (the book's cast): its checks and their fix, which opens the Characters panel
+OPEN_CAST = "open_cast"
+NO_CAST = "This book has no cast yet. Find who speaks under Characters."
+NO_CAST_STALE = ("This book's chapters changed since its cast was found, so only the narrator would read. Mark them "
+                 "again under Characters.")
+CAST_READER = "This reader can't read several voices. Try another reader."
+CAST_READER_OWNER = "Several voices need CosyVoice 3, VoxCPM2 or a Fish reader."
+CAST_MADE_ONLINE = "{name}'s voice is made online, which this studio doesn't do. Pick another voice."
+CAST_FISH_ON_LOCAL = "{name}'s voice is a Fish Audio voice, which this reader can't use."
+CAST_CATALOG_ON_FISH = "{name}'s voice can't be read by Fish Audio online. Pick one of its voices."
+CAST_OWNERS_FISH = "{name}'s voice is kept for the studio's owner. Pick another."
+CAST_GONE = "{name}'s voice isn't available. Pick another."
 
 _ENV_CLAUSE = re.compile(r",?\s*(?:or\s+)?set\s+[A-Z][A-Z0-9_]*=\S*[^.]*")  # "…, or set FOO=1 to start anyway"
 
@@ -85,6 +97,22 @@ class Estimate:
 
 
 @dataclass(frozen=True)
+class CastSpeaker:
+    id: int
+    name: str
+    voice: str  # a catalog voice id, "fish:<id>", "fish-design:…", "fish-clone:…"; "": the narrator's voice
+
+
+@dataclass(frozen=True)
+class Cast:
+    """A book's cast at one split: the speakers who read something there other than the narrator, the marked chapters
+    whose text no longer matches (the narrator reads them), and the places still to check."""
+    speakers: list[CastSpeaker]
+    stale: int
+    doubts: int
+
+
+@dataclass(frozen=True)
 class Env:
     caps: Callable[[str], EngineCaps]  # raises for an unknown engine
     voice: Callable[[Person, str], VoiceEntry | None]  # a catalog voice this person may use, by id
@@ -106,6 +134,8 @@ class Env:
     price_known: Callable[[str], bool]  # an online engine publishes a price (a guest's allowance can hold it)
     guest_class: Callable[[str], str]  # guest-usable | guest-with-terms | owner-only (folivox.tts.builds)
     terms_due: Callable[[Person, str], bool]  # (person, engine): a licence this guest has yet to accept
+    cast: Callable[[str, int], Cast | None]  # (book_id, depth): the book's cast there; None: no markup to read
+    markup_running: Callable[[str], bool]  # book_id: a markup run is changing its cast and tags now
 
 
 def _usd(x: float, up: bool = True) -> str:
@@ -240,11 +270,76 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
             problem("language", f"This reader can't read {env.language_name(lang)}; those parts will be read in "
                                 f"{env.language_name(book_lang)}.", "pick_engine", blocking=False)
 
+    if plan.voices == "cast":
+        out.extend(cast_problems(plan, caps, depth, env))
     if caps.local and installed:
         why = env.memory(plan.engine)
         if why:
             problem("memory", _without_env(why) if owner else MEMORY_BUSY)
     return out, est
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return (one if n == 1 else many).format(n=n)
+
+
+def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Problem]:
+    """What stops the book's cast reading it (several voices), and what it should know first. Only the local readers
+    and Fish Audio online read several voices; each speaker's voice must be one this reader and this person may use,
+    and a voice made online (designed or cloned in the provider's account) is not made from the new studio."""
+    from folivox.ui.v2.common import MARKUP_RUNNING
+
+    owner = plan.person.role == "owner"
+    if env.markup_running(plan.book_id):
+        return [Problem("cast_running", MARKUP_RUNNING, True)]
+    cast = env.cast(plan.book_id, depth)
+    if cast is None or not cast.speakers:  # nothing marked, or all of it marked on chapters of another split
+        return [Problem("no_cast", NO_CAST_STALE if cast is not None and cast.stale else NO_CAST, True, OPEN_CAST)]
+    fish_online = plan.engine == "fish"
+    if not (caps.local or fish_online):
+        return [Problem("cast_reader", CAST_READER_OWNER if owner else CAST_READER, True, "pick_engine")]
+    out: list[Problem] = []
+    for sp in cast.speakers:
+        why = _speaker_voice(plan, sp, fish_online, owner, env)
+        if why:
+            out.append(Problem("cast_voice", why, True, OPEN_CAST))
+    unvoiced = sum(1 for sp in cast.speakers if not sp.voice.strip())
+    if unvoiced:
+        out.append(Problem("cast_unvoiced", _count(
+            unvoiced, "1 character has no voice of its own: the narrator reads it.",
+            "{n} characters have no voice of their own: the narrator reads them."), False, OPEN_CAST))
+    if cast.stale:
+        out.append(Problem("cast_stale", _count(
+            cast.stale, "1 marked chapter no longer matches the text: the narrator reads it.",
+            "{n} marked chapters no longer match the text: the narrator reads them."), False))
+    if cast.doubts:
+        out.append(Problem("cast_doubts", _count(cast.doubts, "1 place is still to check.",
+                                                 "{n} places are still to check."), False, OPEN_CAST))
+    return out
+
+
+def _speaker_voice(plan: Plan, sp: CastSpeaker, fish_online: bool, owner: bool, env: Env) -> str | None:
+    """Why this speaker's voice can't read for this plan (None: it can, or it has none and the narrator reads)."""
+    ref, name = sp.voice.strip(), sp.name or f"Character {sp.id}"
+    if not ref:
+        return None
+    if ref.startswith(("fish-design:", "fish-clone:")):
+        return CAST_MADE_ONLINE.format(name=name)
+    if ref.startswith("fish:"):
+        if not fish_online:
+            return CAST_FISH_ON_LOCAL.format(name=name)
+        if not owner and env.saved_voice(plan.engine, ref.removeprefix("fish:")):
+            return CAST_OWNERS_FISH.format(name=name)
+        return None
+    if fish_online:
+        return CAST_CATALOG_ON_FISH.format(name=name)
+    entry = env.voice(plan.person, ref)
+    if entry is None:  # gone, not theirs to use, or a recording path: the new studio casts catalog voices only
+        return CAST_GONE.format(name=name)
+    reason = env.voice_reason(entry, plan.engine)
+    if reason:
+        return f"{name}: {reason if owner else GUEST_REASONS.get(reason, reason)}"
+    return None
 
 
 def other_language(book_lang: str, seen: str | None, letters: int) -> str | None:
@@ -468,10 +563,34 @@ def studio_env(state) -> Env:
     def price_known(engine: str) -> bool:
         return cost.estimate_with(engine, 1000, {}, "")["usd"] is not None  # list prices: no call to the provider
 
+    def cast(book_id: str, depth: int) -> Cast | None:
+        """The book's markup bound to its chapters at this split, as the render binds it."""
+        from folivox import markup as mk
+        from folivox.ui.markup_routes import book_files
+
+        f = book_files(state, book_id)[1]
+        if not f.is_file():
+            return None
+        try:
+            markup = mk.Markup.load(f)
+        except (OSError, ValueError, KeyError, TypeError):  # MarkupError is a ValueError
+            return None
+        chapters = state.book(book_id)["book"].chapters(depth)
+        bound, _ = mk.bind(markup, chapters)
+        speakers = [CastSpeaker(sid, sp.name if sp else "", sp.voice if sp else "")
+                    for sid in sorted(bound.used_speakers() - {0}) for sp in [bound.speaker(sid)]]
+        return Cast(speakers, len(mk.stale_chapters(markup, chapters)),
+                    sum(len(cm.review) for cm in bound.chapters.values()))
+
+    def markup_running(book_id: str) -> bool:
+        task = getattr(state, "markup_tasks", {}).get(book_id)
+        return task is not None and task.state == "running"
+
     return Env(caps=engine_caps, voice=voice, voice_reason=lambda e, engine: voice_reason(e, engine, state.owners),
                installed=installed, weights_ready=weights_ready, licence_accepted=licence_accepted,
                key_present=key_present, saved_voice=saved_voice, book_languages=book_languages, reads=engine_reads,
                speaks=engine_speaks, detected=detected, language_chosen=language_chosen,
                language_name=language_name, memory=memory, estimate=estimate, left=state.ledger.left,
                price_known=price_known, guest_class=builds.guest_class,
-               terms_due=lambda person, engine: terms_due(person, engine) is not None)
+               terms_due=lambda person, engine: terms_due(person, engine) is not None, cast=cast,
+               markup_running=markup_running)
