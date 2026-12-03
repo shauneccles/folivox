@@ -354,11 +354,12 @@ def test_a_guest_sets_their_own_books_cover(tmp_path):
     bid = upload(ann)["book_id"]
     r = ann.put(f"/api/v2/books/{bid}/cover", files={"file": ("c.png", PNG, "image/png")})
     assert r.status_code == 200 and r.json() == {"cover": "custom"}, r.text
-    got = ann.get(f"/api/v2/books/{bid}/cover")
-    assert got.status_code == 200 and got.headers["content-type"] == "image/png"
+    got = ann.get(f"/api/v2/books/{bid}/cover")  # read on upload and kept as a JPEG, as the render will use it
+    assert got.status_code == 200 and got.headers["content-type"] == "image/jpeg"
+    assert jpeg_size(got.content) == (1, 1)
     ui = app.state.ui
     opts = ui.core.build_options({"book_id": bid, "voice": "en-kalynda", "options": {}}, ui.book(bid), "render")
-    assert opts.cover is not None and opts.cover.read_bytes() == PNG
+    assert opts.cover is not None and opts.cover.read_bytes() == got.content
     assert ann.put(f"/api/v2/books/{bid}/cover", json={"mode": "none"}).json() == {"cover": "none"}
     assert ann.get(f"/api/v2/books/{bid}/cover").status_code == 404
     assert ann.put(f"/api/v2/books/{bid}/cover", json={"mode": "book"}).json() == {"cover": ""}
@@ -370,6 +371,60 @@ def test_a_cover_must_be_an_image(tmp_path):
     bid = upload(ann)["book_id"]
     r = ann.put(f"/api/v2/books/{bid}/cover", files={"file": ("c.png", b"not an image", "image/png")})
     assert r.status_code == 415 and r.json() == {"error": "Use a JPEG, PNG, WebP or GIF image"}
+
+
+def png(width: int, height: int, rows: int | None = None) -> bytes:
+    """A grey RGB PNG of this size; `rows`: only that many rows of pixel data (a file that ends early)."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    raw = (b"\x00" + b"\x80" * (width * 3)) * (height if rows is None else rows)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def jpeg_size(data: bytes) -> tuple[int, int]:
+    """(width, height) from a JPEG's frame header."""
+    assert data[:3] == b"\xff\xd8\xff", data[:8]
+    i = 2
+    while i < len(data):
+        marker, length = data[i + 1], int.from_bytes(data[i + 2:i + 4], "big")
+        if marker in (0xC0, 0xC1, 0xC2):
+            return int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+        i += 2 + length
+    raise AssertionError("no frame header")
+
+
+def test_a_cover_that_only_starts_like_a_jpeg_is_refused(tmp_path):
+    """Review M1: the first bytes of a JPEG and then none, refused on upload, not at the end of a render."""
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    fake = b"\xff\xd8\xff\xe0" + b"not really a picture, " * 40
+    r = ann.put(f"/api/v2/books/{bid}/cover", files={"file": ("c.jpg", fake, "image/jpeg")})
+    assert r.status_code == 415 and r.json() == {"error": "Use a JPEG, PNG, WebP or GIF image"}
+    assert ann.get(f"/api/v2/books/{bid}/cover").status_code == 404  # nothing kept
+
+
+def test_a_cover_of_too_many_pixels_is_refused_before_it_is_read(tmp_path):
+    """Review M1: 20000 x 20000 is 1.2 GB once decoded; its header says so, and that's as far as it's read."""
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/cover", files={"file": ("c.png", png(20_000, 20_000, rows=4), "image/png")})
+    assert r.status_code == 413 and r.json() == {"error": "The image is too large: at most 40 megapixels"}
+
+
+def test_a_big_cover_is_kept_at_1600_px(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    assert ann.put(f"/api/v2/books/{bid}/cover", files={"file": ("c.png", png(2400, 1200), "image/png")}).status_code \
+        == 200
+    assert jpeg_size(ann.get(f"/api/v2/books/{bid}/cover").content) == (1600, 800)
 
 
 def test_a_cover_body_must_be_an_object(tmp_path):

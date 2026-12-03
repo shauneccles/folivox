@@ -57,8 +57,10 @@ from folivox.ui.jobs import JobManager, chapter_files
 from folivox.ui.media import (  # noqa: F401 — PREVIEW_CHARS, _zip_stream and mask are named from here too
     MAX_UPLOAD,
     PREVIEW_CHARS,
+    CoverRefused,
     _zip_stream,
     audio_download,
+    cover_jpeg,
     key_state,
     mask,
     pasted_title,
@@ -908,15 +910,6 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         return JSONResponse({"text": text, "missing": missing})
 
     # ---- cover: the book's own, an image you upload, or none ----------------------------------------
-    IMAGE_TYPES = ((b"\xff\xd8\xff", "jpg", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "png", "image/png"),
-                   (b"GIF8", "gif", "image/gif"))
-
-    def sniff_image(data: bytes) -> tuple[str, str] | None:
-        for magic, ext, mime in IMAGE_TYPES:
-            if data.startswith(magic):
-                return ext, mime
-        return ("webp", "image/webp") if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
-
     def custom_cover(book_id: str) -> Path | None:
         d = state.data_dir / "covers"
         found = [p for p in d.glob(f"{Path(book_id).name}.*") if p.suffix != ".none"] if d.is_dir() else []
@@ -953,12 +946,13 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             data = await f.read()
             if len(data) > 15 * 1024 * 1024:
                 raise ApiError("The image is larger than 15 MB", 413)
-            kind = sniff_image(data)
-            if kind is None:
-                raise ApiError("Use a JPEG, PNG, WebP or GIF image", 415)
+            try:  # read now, not when the render's last step finds it isn't an image (review M1)
+                jpeg = await asyncio.to_thread(cover_jpeg, data)
+            except CoverRefused as e:
+                raise ApiError(str(e), e.status) from None
             for old in folder.glob(f"{key}.*"):
                 old.unlink()
-            (folder / f"{key}.{kind[0]}").write_bytes(data)
+            (folder / f"{key}.jpg").write_bytes(jpeg)
         else:  # {"mode": "book"} back to the book's own cover, {"mode": "none"} no cover
             body = await request.json()
             mode = body.get("mode") if isinstance(body, dict) else None
