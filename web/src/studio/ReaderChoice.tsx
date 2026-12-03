@@ -1,0 +1,216 @@
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { ApiFailure, Blocked, useApi } from "../api/client";
+import type { ClipState, EngineCaps, Me, ReaderPick } from "../api/types";
+import { copy } from "../copy";
+import { button } from "../shell/buttons";
+import { shortReader } from "../shell/readers";
+import { usePart } from "./useClip";
+import { ClipButton } from "./WordRow";
+import { TermsSheet } from "./TermsSheet";
+
+export interface ReaderChoiceHandle {
+  /** Opens Try another reader. */
+  open(): void;
+}
+
+interface Props {
+  ref?: Ref<ReaderChoiceHandle>;
+  me: Me;
+  bookId: string;
+  voice: string;
+  /** The reader in use. */
+  engine: string;
+  pick: ReaderPick;
+  /** The reader in use is the studio's pick (not one the guest chose): its line says why. */
+  studioPicked: boolean;
+  /** The guest chose a reader (a card, or one whose terms they just accepted). */
+  onEngine: (engine: string) => void;
+  /** The guest accepted a reader's terms: what the studio knows of them is out of date. */
+  onTermsAccepted?: () => void;
+  pollMs?: number;
+}
+
+type Card =
+  | { state: "waiting" | "making" }
+  | { state: "done"; url: string }
+  | { state: "failed"; message: string }
+  | { state: "terms" };
+
+/** A reader's name for a guest: what it is good at; a reader without one is named by the server's label. */
+export function traitOf(engine: string, caps: EngineCaps | undefined): string {
+  return copy.readers.trait[engine] ?? shortReader(caps?.label ?? engine);
+}
+
+function refusal(e: unknown): string {
+  if (e instanceof Blocked) return e.problems[0]?.message ?? copy.readers.failed;
+  if (e instanceof ApiFailure && e.said) return e.message;
+  return copy.readers.failed;
+}
+
+/**
+ * A guest's reader (reader choice, owner decision 2026-12-03): what it is good at, why the studio picked it, and Try
+ * another reader, where each reader the guest may use reads the same line of their book in their voice. The samples are
+ * made one after another through the clip lane, each card shown as its turn comes, and played only when pressed. A
+ * reader whose terms are due can't be heard before they are accepted: its card offers the terms, and accepting picks
+ * it. Model names are only under Details.
+ */
+export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicked, onEngine, onTermsAccepted, pollMs = 1500 }: Props) {
+  const api = useApi();
+  const [open, setOpen] = useState(false);
+  const [cards, setCards] = useState<Record<string, Card>>({});
+  const [accepted, setAccepted] = useState<string[]>([]);
+  const [terms, setTerms] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  const panel = useRef<HTMLElement>(null);
+  const caps = (name: string) => me.engines.find((e) => e.name === name);
+  const due = (r: ReaderPick["readers"][number]) => r.terms === "due" && !accepted.includes(r.engine) && !caps(r.engine)?.terms?.accepted;
+  const readers = pick.readers;
+  const trait = traitOf(engine, caps(engine));
+
+  useImperativeHandle(ref, () => ({ open: () => { setOpen(true); requestAnimationFrame(() => panel.current?.focus()); } }));
+
+  // the samples, one after another: each asked when the one before it is made (or failed), polled while it is made
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    let current: string | null = null;
+    let timer: number | undefined;
+    const set = (name: string, card: Card) => { if (live) setCards((all) => ({ ...all, [name]: card })); };
+    const wait = (ms: number) => new Promise<void>((r) => { timer = window.setTimeout(r, ms); });
+    async function make(name: string): Promise<void> {
+      set(name, { state: "making" });
+      try {
+        let clip: ClipState = await api.clip({ book_id: bookId, word: "", say: null, engine: name, voice, sample: true });
+        while (live && (clip.state === "waiting" || clip.state === "making")) {
+          current = clip.clip_id;
+          await wait(pollMs);
+          if (!live) return;
+          clip = await api.clipState(clip.clip_id);
+        }
+        current = null;
+        if (clip.state === "done" && clip.url) set(name, { state: "done", url: clip.url });
+        else set(name, { state: "failed", message: clip.state === "error" && clip.error ? clip.error : copy.readers.failed });
+      } catch (e) {
+        current = null;
+        set(name, { state: "failed", message: refusal(e) });
+      }
+    }
+    void (async () => {
+      for (const r of readers) {
+        if (!live) return;
+        const had = cards[r.engine];
+        if (had?.state === "done") continue;
+        if (due(r)) { set(r.engine, { state: "terms" }); continue; }
+        if (had?.state === "failed" && round === 0) continue;
+        await make(r.engine);
+      }
+    })();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      if (current) api.cancelClip(current).catch(() => {});
+    };
+  }, [open, round, api, bookId, voice, readers, accepted]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a new book, voice or set of readers: the cards made for the old ones are not these
+  useEffect(() => { setCards({}); }, [bookId, voice, pick]);
+
+  function close() {
+    setOpen(false);
+    setCards((all) => Object.fromEntries(Object.entries(all).filter(([, c]) => c.state === "done")));
+  }
+
+  function again(name: string) {
+    setCards((all) => { const { [name]: _gone, ...rest } = all; return rest; }); // eslint-disable-line @typescript-eslint/no-unused-vars
+    setRound((n) => n + 1);
+  }
+
+  const made = readers.filter((r) => cards[r.engine] && cards[r.engine]!.state !== "making" && cards[r.engine]!.state !== "waiting").length;
+  const makingAt = readers.findIndex((r) => cards[r.engine]?.state === "making");
+  const progress = makingAt >= 0 ? copy.readers.making(makingAt + 1, readers.length) : made === readers.length && readers.length > 0 ? copy.readers.allReady : "";
+  const why = pick.pick?.engine === engine ? (pick.pick.why === "dialogue" ? copy.readers.dialogue : copy.readers.why[engine]) : undefined;
+  const now = caps(engine);
+  const termsCaps = terms ? caps(terms) : undefined;
+
+  return (
+    <div className="my-2">
+      <p className="m-0 text-sm">{copy.readers.reader(trait)}</p>
+      {studioPicked && why ? <p className="m-0 mt-1 text-sm text-muted-foreground">{copy.readers.picked(why)}</p> : null}
+      {now?.attribution ? <p className="m-0 mt-1 text-sm text-muted-foreground">{now.attribution}</p> : null}
+      {now?.terms ? <p className="m-0 mt-1 text-sm text-muted-foreground">{copy.voice.personalUse(now.terms.id)}</p> : null}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {readers.length > 1 && !open ? (
+          <button type="button" className={button.secondarySmall} aria-expanded={false} onClick={() => setOpen(true)}>{copy.readers.tryAnother}</button>
+        ) : null}
+      </div>
+      <details className="mt-2 text-sm">
+        <summary className="cursor-pointer text-muted-foreground">{copy.readers.details}</summary>
+        <ul className="m-0 mt-1 grid list-none gap-0.5 p-0 text-muted-foreground">
+          {readers.map((r) => <li key={r.engine}>{copy.readers.model(traitOf(r.engine, caps(r.engine)), shortReader(caps(r.engine)?.label ?? r.engine))}</li>)}
+        </ul>
+      </details>
+      {open ? (
+        <section ref={panel} tabIndex={-1} aria-label={copy.readers.panel} className="mt-3 rounded-xl border border-border bg-card p-3 outline-none">
+          <p className="m-0 text-sm text-muted-foreground">{copy.readers.panelIntro}</p>
+          <blockquote className="m-0 mt-1 border-l-[3px] border-input pl-3 font-serif">{pick.line}</blockquote>
+          <p role="status" aria-live="polite" className="m-0 mt-2 min-h-5 text-sm text-muted-foreground">{progress}</p>
+          <ul className="m-0 mt-2 grid list-none gap-2 p-0">
+            {readers.map((r) => {
+              const card = cards[r.engine];
+              if (!card || card.state === "waiting") return null; // a card shows when its turn comes
+              return (
+                <ReaderCard key={r.engine} engine={r.engine} trait={traitOf(r.engine, caps(r.engine))} card={card} inUse={r.engine === engine}
+                  onUse={() => onEngine(r.engine)} onTerms={() => setTerms(r.engine)} onAgain={() => again(r.engine)} />
+              );
+            })}
+          </ul>
+          <button type="button" className={`${button.quiet} mt-2`} onClick={close}>{copy.readers.close}</button>
+        </section>
+      ) : null}
+      {termsCaps?.terms ? (
+        <TermsSheet licenceId={termsCaps.terms.id} reader={traitOf(termsCaps.name, termsCaps)} attribution={termsCaps.attribution ?? null}
+          open={terms !== null} onOpenChange={(o) => { if (!o) setTerms(null); }}
+          onAccepted={() => {
+            const name = termsCaps.name;
+            setTerms(null);
+            setAccepted((a) => [...a, name]);
+            setCards((all) => { const { [name]: _gone, ...rest } = all; return rest; }); // eslint-disable-line @typescript-eslint/no-unused-vars
+            onEngine(name);
+            onTermsAccepted?.();
+          }} />
+      ) : null}
+    </div>
+  );
+}
+
+function ReaderCard({ engine, trait, card, inUse, onUse, onTerms, onAgain }: {
+  engine: string; trait: string; card: Card; inUse: boolean; onUse: () => void; onTerms: () => void; onAgain: () => void;
+}) {
+  const url = card.state === "done" ? card.url : "";
+  const clip = usePart(`reader:${engine}`, url);
+  const shown = card.state === "making" ? { ...clip, phase: "making" as const } : clip;
+  return (
+    <li className="flex flex-wrap items-center gap-3 rounded-lg bg-card-elevated p-3 shadow-elevated">
+      {card.state === "done" || card.state === "making" ? (
+        <ClipButton clip={shown} label={copy.readers.play(trait)} stopLabel={copy.readers.stop(trait)} onStart={() => clip.start(null)}
+          disabled={card.state !== "done"} reason={card.state === "making" ? copy.readers.makingOne : undefined} />
+      ) : null}
+      <div className="min-w-0 flex-1 basis-48">
+        <h3 className="m-0 text-base font-medium">{trait}</h3>
+        {copy.readers.about[engine] ? <p className="m-0 text-sm text-muted-foreground">{copy.readers.about[engine]}</p> : null}
+        {card.state === "terms" ? <p className="m-0 text-sm">{copy.readers.termsFirst}</p> : null}
+        {card.state === "failed" ? <p role="alert" className="m-0 text-sm text-destructive">{card.message}</p> : null}
+      </div>
+      {card.state === "terms" ? (
+        <button type="button" className={button.secondarySmall} onClick={onTerms}>{copy.readers.readTerms}</button>
+      ) : card.state === "failed" ? (
+        <button type="button" className={button.secondarySmall} onClick={onAgain}>{copy.readers.tryAgain}</button>
+      ) : null}
+      {card.state === "terms" ? null : inUse ? (
+        <span className="text-sm text-muted-foreground">{copy.readers.inUse}</span>
+      ) : (
+        <button type="button" className={button.secondarySmall} onClick={onUse}>{copy.readers.use}</button>
+      )}
+    </li>
+  );
+}

@@ -528,6 +528,18 @@ export interface ClipBody {
   voice: string;
   /** A sentence with an expression tag (`with`) or without it, instead of a word. */
   tone?: TonePlace & { with: boolean };
+  /** The reader's sample of the book's own line (Try another reader), instead of a word: `word` is "". */
+  sample?: boolean;
+}
+
+/** The studio's pick of reader for a book in a voice, and the readers to compare (GET /books/{id}/readers). */
+export interface ReaderPick {
+  /** The reader the studio picks and why: first in the owner's order, or Drama 3 for a book with lots of dialogue. */
+  pick: { engine: string; why: "order" | "dialogue" } | null;
+  /** The readers to compare, in the owner's order; one whose terms are "due" can't be heard before they're accepted. */
+  readers: { engine: string; terms: "none" | "accepted" | "due" }[];
+  /** The line of the book they read. */
+  line: string;
 }
 
 /** Where an expression tag is: a chapter, a paragraph, the place of the word it comes before, the tag. */
