@@ -367,6 +367,18 @@ describe("Remove this book", () => {
     expect(within(list).queryByRole("button", { name: "Moby" })).toBeNull();
   });
 
+  it("a second removal in the same visit is sent too, and its Undo line goes (review H2)", async () => {
+    const { deleteBook } = removable({}, 100);
+    await removeIt();
+    await waitFor(() => expect(deleteBook).toHaveBeenCalledWith("b1"));
+    await waitFor(() => expect(screen.queryByText(copy.book.removed("Moby"))).toBeNull());
+    const list = await screen.findByRole("region", { name: copy.book.yours });
+    fireEvent.click(await within(list).findByRole("button", { name: "Emma" }));
+    await removeIt();
+    await waitFor(() => expect(deleteBook).toHaveBeenCalledWith("b2"), { timeout: 2000 });
+    await waitFor(() => expect(screen.queryByText(copy.book.removed("Emma"))).toBeNull());
+  });
+
   it("opening another book during Undo still removes the first", async () => {
     const { deleteBook, onBook } = removable();
     await removeIt();

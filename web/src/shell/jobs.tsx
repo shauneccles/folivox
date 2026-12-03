@@ -107,7 +107,8 @@ export function useUndoRemove(entryId: string, { undoMs, send: removal, onRemove
     const send = () => {
       if (sent) return;
       sent = true;
-      removal().then(() => onRemoved(entryId), (e) => { onFailed(words(e, copy.somethingWentWrong)); setRemoving(false); });
+      // removed or refused, the hook is ready again: a row that stays mounted (Book's) can remove the next one
+      removal().then(() => { onRemoved(entryId); setRemoving(false); }, (e) => { onFailed(words(e, copy.somethingWentWrong)); setRemoving(false); });
     };
     const timer = setTimeout(send, undoMs);
     return () => {
