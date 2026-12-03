@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { ApiFailure, useApi } from "../api/client";
+import { ApiFailure, useApi, words } from "../api/client";
 import type { Terms } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
@@ -38,7 +38,7 @@ export function TermsSheet({ licenceId, attribution, open, onOpenChange, onAccep
     setError(null);
     api.terms(licenceId).then(
       (t) => { if (live) setTerms(t); },
-      (e: unknown) => { if (live) setFailed(e instanceof ApiFailure && e.said ? e.message : copy.terms.failed); },
+      (e: unknown) => { if (live) setFailed(words(e, copy.terms.failed)); },
     );
     return () => { live = false; };
   }, [api, licenceId, open, reload]);
@@ -51,7 +51,7 @@ export function TermsSheet({ licenceId, attribution, open, onOpenChange, onAccep
       await api.acceptTerms(terms.id, terms.sha256);
       onAccepted();
     } catch (e) {
-      setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      setError(words(e, copy.somethingWentWrong));
       if (e instanceof ApiFailure && e.status === 409) setReload((n) => n + 1); // a newer text: shown again
     } finally {
       setBusy(false);

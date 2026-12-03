@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
-import { ApiFailure, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { Remake, WordItem, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { input } from "../shell/fields";
@@ -119,7 +119,7 @@ export function SayBox({ bookId, word, say, from, engine, voice, pollMs, onSaved
         announce(words[0]!);
         return true;
       } catch (e) {
-        const message = e instanceof ApiFailure ? e.message : copy.somethingWentWrong;
+        const message = words(e, copy.somethingWentWrong);
         setError(message);
         announce(message);
         return false;

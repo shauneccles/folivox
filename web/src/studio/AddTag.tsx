@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/react/dialog";
-import { ApiFailure, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { TagLine, TagVocabulary } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
@@ -97,13 +97,13 @@ export function AddTag({ bookId, chapter, engine, voice, onAdded, disabled, poll
 
   useEffect(() => {
     if (!open) return;
-    const words = q.trim();
-    if (words.length < 2) { setLines(null); return; }
+    const typed = q.trim();
+    if (typed.length < 2) { setLines(null); return; }
     let live = true;
     const timer = window.setTimeout(() => {
-      api.tagLines(bookId, chapter, words).then(
+      api.tagLines(bookId, chapter, typed).then(
         (r) => { if (live) setLines(r.lines); },
-        (e: unknown) => { if (live) setError(e instanceof ApiFailure && e.said ? e.message : copy.tones.failed); },
+        (e: unknown) => { if (live) setError(words(e, copy.tones.failed)); },
       );
     }, SEARCH_MS);
     return () => { live = false; clearTimeout(timer); };
@@ -126,7 +126,7 @@ export function AddTag({ bookId, chapter, engine, voice, onAdded, disabled, poll
       onAdded(place.tag, word);
       reset();
     } catch (e) {
-      setError(e instanceof ApiFailure && e.said ? e.message : copy.tones.failed);
+      setError(words(e, copy.tones.failed));
     } finally {
       setBusy(false);
     }

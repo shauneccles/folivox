@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiFailure, Blocked, useApi } from "../api/client";
+import { Blocked, useApi, words } from "../api/client";
 import type { Entry, Estimate, Me, PlanBody, Problem } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
@@ -203,7 +203,7 @@ export function MakeStep({
       if (caps?.paid) setConfirm(false); // the tick paid for this one; the next paid job asks again
     } catch (e) {
       if (e instanceof Blocked) setRefused((r) => ({ ...r, [kind]: (e as Blocked).problems }));
-      else setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      else setError(words(e, copy.somethingWentWrong));
     } finally {
       setBusy(false);
     }

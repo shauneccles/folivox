@@ -4,7 +4,7 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
-import { ApiFailure, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
@@ -267,7 +267,7 @@ function Manage({ voice, onChanged }: { voice: Voice; onChanged: (gone: boolean)
       await work();
       onChanged(gone);
     } catch (e) {
-      setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      setError(words(e, copy.somethingWentWrong));
     }
   }
   return (

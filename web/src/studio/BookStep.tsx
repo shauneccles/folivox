@@ -8,7 +8,7 @@ import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/fi
 import { Input } from "@ui-sdk/react/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { ApiFailure, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { Book, Chapter } from "../api/types";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
@@ -90,7 +90,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
       onBook(await work());
       return true;
     } catch (e) {
-      setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      setError(words(e, copy.somethingWentWrong));
       return false;
     } finally {
       setBusy(false);
