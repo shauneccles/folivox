@@ -35,17 +35,22 @@ def main():
         print("the live studio is rendering: no turn", flush=True)
         sys.exit(3)
     args = sys.argv[1:]
+    SCRIPT = "d3_cpu_sweep.py"
+    if "--script" in args:
+        i = args.index("--script")
+        SCRIPT = args[i + 1]
+        del args[i:i + 2]
     out = args[args.index("--out") + 1].replace("/sb/", str(BIG / "perf-sandbox") + "/", 1)
     cmd = ["docker", "run", "--rm", "--name", f"w3-{os.getpid()}", "--memory", "24g", "--ulimit", "core=0",
            "--cgroup-parent=studio.slice", "--cpu-shares", "8192", "--gpus", "all", "--network", "none",
-           "--user", "1000:1000", "-v", f"{BIG / 'perf-sandbox'}:/sb", "-v", f"{PERF}:/perf:ro", "-v", f"{BIG / 'audiocpp-src' / 'w3-bin'}:/w3bin:ro",
+           "--user", "1000:1000", "-v", f"{BIG / 'perf-sandbox'}:/sb", "-v", f"{PERF}:/perf:ro", "-v", f"{MW}:/mw:ro", "-v", f"{BIG / 'audiocpp-src' / 'w3-bin'}:/w3bin:ro",
            "-v", f"{MW / 'fish-drama3'}:/data/share/folivox/engines/drama3-native-q3/weights:ro",
            "-v", f"{MW / 'whisper-large-v3-turbo'}:/data/cache/huggingface/hub/"
                  "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo/snapshots/local:ro",
            "-e", "FOLIVOX_NATIVE_THREADS=12", "-e", "HF_HUB_OFFLINE=1", "-e", "TMPDIR=/sb/tmp",
            "-e", "HOME=/sb/tmp", "-e", "XDG_CACHE_HOME=/sb/cache", "-e", "XDG_CONFIG_HOME=/sb/config",
            "-e", "NVIDIA_DRIVER_CAPABILITIES=compute,utility", "--entrypoint", "timeout", "homelab/folivox:fork",
-           "-k", "10", "540", "/opt/folivox/bin/python", "-u", "/perf/drama3-cpu/d3_cpu_sweep.py", *args]
+           "-k", "10", "540", "/opt/folivox/bin/python", "-u", f"/perf/drama3-cpu/{SCRIPT}", *args]
     commit = []
     stop_commit = threading.Event()
 
