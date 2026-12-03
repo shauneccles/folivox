@@ -436,3 +436,28 @@ def test_the_studio_does_not_sweep_without_a_provider_that_has_batches(tmp_path,
     config.load.cache_clear()
     app = create_app(token="t", port=8765, data_dir=tmp_path / "ui", services={"llm": lambda name: FakeLLM()})
     assert app.state.batch_sweeper.sweep_once() is None
+
+
+def test_whoever_collects_a_batch_is_told_what_it_cost(tmp_path):
+    """A batch sent by a run that was stopped is paid for by whoever started it (Characters phase 2 H1): the run is
+    told of each batch it sends, and the sweep that collects one later is told what its replies cost."""
+    clock = Clock()
+    c, llm = account(clock, polls=3)
+    batches = c.messages.batches
+    cache = ml.Cache(tmp_path / "c.sqlite")
+    items = analysis_items()
+    first = runner(llm, cache, clock, cancelled=lambda: bool(batches.created))
+    first.budget = mc.Budget(mc.price_of("anthropic", llm.model), 5.0)
+    told = []
+    first.on_sent = lambda bid, est: told.append(("sent", bid, est))
+    assert first.ask_batch(items) is None  # stopped while the batch runs: nothing collected, nothing counted
+    [(_, bid, est)] = told
+    assert est > 0 and first.budget.usd == 0
+    cache.close()
+    for _ in range(4):
+        batches.retrieve(bid)  # the batch ends meanwhile
+    got = []
+    out = ml.collect_batches(tmp_path / "c.sqlite", llm, lambda *a: None, clock=clock.time,
+                             on_collected=lambda b, usage: got.append((b, usage)))
+    assert out.collected == 1 and [b for b, _ in got] == [bid]
+    assert got[0][1].calls == len(items) and got[0][1].output > 0

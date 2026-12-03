@@ -749,6 +749,8 @@ class Runner:
         drops them, so a send whose answer is lost is found again (:meth:`_settle`) rather than sent twice. Right
         before sending, the cache is read again: a reply stored since ``seen`` (what the caller read) is used, not
         asked for again."""
+        from folivox import markup_cost as mc
+
         seen = seen or {}
         sent = {key: len(system) + len(prompt) for key, system, prompt, _ in reqs}
         replies: dict = {}
@@ -765,8 +767,11 @@ class Runner:
                     pending.setdefault(bid, []).append(key)
                 else:
                     new.append((key, system, prompt, schema))
+            est = None
             if new and self.budget is not None:
                 self.budget.check(sum(sent[k] for k, *_ in new), calls=len(new), batch=True)
+                guess = getattr(self.budget, "estimate", None)
+                est = guess(sum(sent[k] for k, *_ in new), calls=len(new), batch=True) if guess else None
             for req in list(new):  # stored meanwhile (by a sweep, say): never sent again
                 hit = self.cache.get(req[0])
                 if hit is not None and hit != seen.get(req[0]):
@@ -786,6 +791,8 @@ class Runner:
                 self.cache.sent(grp, bid, self.clock())
                 self.calls += len(new)
                 pending[bid] = keys
+                if self.on_sent is not None:
+                    self.on_sent(bid, est)
             again = False  # a batch adopted on trial proved to be another's: its keys are settled again
             for bid in pending:
                 try:
@@ -816,15 +823,20 @@ class Runner:
                 if not prove(self.cache, bid, results):
                     again = True
                     continue
+                used = mc.Budget(None)  # what this batch's replies cost, for whoever started it
                 for key, (reply, usage) in results.items():
-                    if self.budget is not None and (usage or isinstance(reply, str)):
-                        self.budget.record(usage, sent.get(key, 0), len(reply) if isinstance(reply, str) else 0,
-                                           batch=True)
+                    if usage or isinstance(reply, str):
+                        paid = (usage, sent.get(key, 0), len(reply) if isinstance(reply, str) else 0)
+                        used.record(*paid, batch=True)
+                        if self.budget is not None:  # a batch collected is counted on this run's cap, whoever sent it
+                            self.budget.record(*paid, batch=True)
                     if key in sent:
                         replies[key] = reply
                     elif isinstance(reply, str):  # asked by an earlier run in another state: kept for a later window
                         self.cache.put(key, reply)
                 self.cache.collected(bid)
+                if self.on_collected is not None:
+                    self.on_collected(bid, used.spent)
             if not again:
                 return replies
 
@@ -972,7 +984,8 @@ class Sweep:
 
 
 def collect_batches(path: Path, llm, log: Callable[[int, str], None] = _log, *, book: str | None = None, price=None,
-                    clock: Callable[[], float] = time.time) -> Sweep:
+                    clock: Callable[[], float] = time.time,
+                    on_collected: Callable[[str, object], None] | None = None) -> Sweep:
     """Collect the Message Batches of one cache file without a run (the caller holds the book's lock, as
     :func:`sweep` does): settle its cut-off sends (:func:`reconcile`), then for every batch not collected yet, keep
     each text reply of an ended one under its key and only then cross it off (a crash in between downloads it again).
@@ -980,7 +993,8 @@ def collect_batches(path: Path, llm, log: Callable[[int, str], None] = _log, *, 
     A batch the provider no longer has is crossed off and logged at ERROR; one still uncollected
     :data:`BATCH_WARN_DAYS` after it was sent is logged at WARNING every time. ``book``: the name the log lines give
     (default: from the file name); ``price`` (:class:`folivox.markup_cost.Price`) estimates what the kept replies
-    cost, at the batch price."""
+    cost, at the batch price. ``on_collected(batch id, usage)``: told what each batch collected cost (at the full
+    price), so whoever started it pays for it."""
     from folivox import markup_cost as mc
 
     name = book or Path(path).name.removesuffix(".llm-cache.sqlite")
@@ -1023,14 +1037,19 @@ def collect_batches(path: Path, llm, log: Callable[[int, str], None] = _log, *, 
                 if not prove(cache, bid, results):  # another's: its replies are kept, the send looked for again
                     again = True
                     continue
+                used = mc.Budget(None)
                 for key, (reply, usage) in results.items():
                     if isinstance(reply, str):
                         cache.put(key, reply)
                         out.replies += 1
                     if usage:
                         spent.add(usage)
+                    if usage or isinstance(reply, str):
+                        used.record(usage, 0, len(reply) if isinstance(reply, str) else 0, batch=True)
                 cache.collected(bid)
                 out.collected += 1
+                if on_collected is not None:
+                    on_collected(bid, used.spent)
             if not again:
                 break
         out.waiting += open_groups
@@ -1058,7 +1077,8 @@ def has_uncollected(path: Path) -> bool:
 
 
 def sweep(books: Iterable[tuple[Path, str]], llm, log: Callable[[int, str], None] = _log, *, price=None,
-          clock: Callable[[], float] = time.time, wait: float = 0.0) -> Sweep:
+          clock: Callable[[], float] = time.time, wait: float = 0.0,
+          on_collected: Callable[[Path, str, object], None] | None = None) -> Sweep:
     """:func:`collect_batches` over ``(cache file, book name)`` pairs, each under the book's lock (:class:`BookLock`):
     a book a run holds for longer than ``wait`` seconds is skipped (that run collects its own batches) and logged.
     Then one INFO line with the counts (and one with what the kept replies cost, which no run's spending cap counts)."""
@@ -1070,7 +1090,8 @@ def sweep(books: Iterable[tuple[Path, str]], llm, log: Callable[[int, str], None
             total.skipped += 1
             continue
         try:
-            total.add(collect_batches(path, llm, log, book=name, price=price, clock=clock))
+            told = (lambda b, u, path=path: on_collected(path, b, u)) if on_collected is not None else None
+            total.add(collect_batches(path, llm, log, book=name, price=price, clock=clock, on_collected=told))
         except Exception as e:  # noqa: BLE001 — one unreadable file must not stop the others
             log(logging.ERROR, f"markup batches of {name} could not be swept: {e}")
         finally:
@@ -1078,7 +1099,8 @@ def sweep(books: Iterable[tuple[Path, str]], llm, log: Callable[[int, str], None
     log(logging.INFO, f"markup batches swept: {total.collected} collected, {total.waiting} waiting, {total.lost} lost")
     if total.replies:
         cost = f"≈ ${total.usd:.4f} at the batch price" if total.usd is not None else "price not known"
-        log(logging.INFO, f"markup batch replies kept: {total.replies}, {cost}, outside any run's spending cap")
+        whose = "charged to whoever started each run" if on_collected else "outside any run's spending cap"
+        log(logging.INFO, f"markup batch replies kept: {total.replies}, {cost}, {whose}")
     return total
 
 

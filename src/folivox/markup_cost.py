@@ -213,13 +213,20 @@ class Budget:
         out = self.longest if self.spent.calls else math.ceil(prompt * FIRST_OUTPUT_SHARE)
         return Usage(1, prompt, out)
 
+    def estimate(self, chars: int, calls: int = 1, batch: bool = False) -> float | None:
+        """What sending ``chars`` characters in ``calls`` calls (at the batch price when ``batch``) is guessed to
+        cost; None without a price."""
+        if self.price is None:
+            return None
+        nxt = self._next(math.ceil(chars / max(calls, 1)))
+        return self.price.usd(nxt) * calls * (BATCH_PRICE if batch else 1)
+
     def check(self, chars: int, calls: int = 1, batch: bool = False) -> None:
         """Raise :class:`~folivox.markup_llm.CostCapReached` when sending ``chars`` characters (in ``calls`` calls,
         at the batch price when ``batch``) would pass the cap."""
         if self.max_cost is None or self.price is None:
             return
-        nxt = self._next(math.ceil(chars / max(calls, 1)))
-        after = (self.usd or 0) + self.price.usd(nxt) * calls * (BATCH_PRICE if batch else 1)
+        after = (self.usd or 0) + (self.estimate(chars, calls, batch) or 0)
         if after > self.max_cost:
             from folivox.markup_llm import CostCapReached
 
