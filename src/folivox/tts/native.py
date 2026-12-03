@@ -162,7 +162,6 @@ class Server:
         self.lock = threading.Lock()  # one request at a time: the server serialises them anyway
         self.borrowed: Registered | None = None  # another process's server (see borrow): requests only
         self.idle_until: float | None = None  # time.monotonic() at which its idle timer stops it, while one runs
-        self.last_cut = False  # the last request's generation stopped at its budget (the server's log said so)
 
     def adopt(self, entry: Registered) -> None:
         """Send this object's requests to a server another process started and stops (see :func:`borrow`)."""
@@ -371,15 +370,22 @@ class Server:
 
     # -- requests
     def speech(self, text: str, ref_wav: Path, ref_text: str, seed: int, timeout: float) -> tuple[np.ndarray, int]:
+        audio, sr, _cut = self.speech_take(text, ref_wav, ref_text, seed, timeout)
+        return audio, sr
+
+    def speech_take(self, text: str, ref_wav: Path, ref_text: str, seed: int,
+                    timeout: float) -> tuple[np.ndarray, int, bool]:
+        """:meth:`speech`, and whether this request's generation stopped at its budget (the server's log said so,
+        read inside the lock: a flag kept on the server would be the next request's by the time a look-ahead render
+        checks this take)."""
         with self.lock:
             if not self._up():
                 raise ServerGone("the native engine is not running")
             mark = self._log_size()
             try:
-                audio = speech_request(self.port, self.spec.family, text, ref_wav, ref_text, seed, timeout,
-                                       is_windowed(self.spec))
-                self.last_cut = BUDGET_REACHED in self._log_since(mark)
-                return audio
+                audio, sr = speech_request(self.port, self.spec.family, text, ref_wav, ref_text, seed, timeout,
+                                           is_windowed(self.spec))
+                return audio, sr, BUDGET_REACHED in self._log_since(mark)
             except TimeoutError:
                 self._stop_stuck()  # a stuck generation: the next call starts a fresh server
                 raise SynthTimeout(f"The native engine did not answer in {timeout:.0f} s and was stopped. Progress "

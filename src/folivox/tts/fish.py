@@ -210,6 +210,7 @@ class FishEngine(TTSEngine):
         self.peak_gb = 0.0
         self.load_seconds = 0.0
         self._calls = 0
+        self._finished: _Made | None = None  # the take stage 2 last handed out, with its own cut flag
 
     # -- life cycle
     def start(self, voice: Voice) -> None:
@@ -284,11 +285,11 @@ class FishEngine(TTSEngine):
         if not (self.native and self.ahead):
             return super().prepare(text, voice, seed, lang)
         self.start(voice)
-        audio, seconds = self._synth_native(text, voice, seed)
-        return _Made(audio), seconds
+        return self._synth_native(text, voice, seed)
 
     def finish(self, prepared: Any, voice: Voice, speed: float = 1.0) -> tuple[np.ndarray, float]:
         if isinstance(prepared, _Made):
+            self._finished = prepared
             return prepared.audio, 0.0
         return super().finish(prepared, voice, speed)
 
@@ -296,7 +297,9 @@ class FishEngine(TTSEngine):
         # Reading speed is not a parameter of these models; the pipeline warns once.
         self.start(voice)
         if self.native:
-            return self._synth_native(text, voice, seed)
+            made, seconds = self._synth_native(text, voice, seed)
+            self._finished = made
+            return made.audio, seconds
         assert self._worker is not None
         self._calls += 1
         out = Path(self._tmp.name) / f"out-{self._calls}.npy"
@@ -313,14 +316,17 @@ class FishEngine(TTSEngine):
         """Whether a native take stopped at the server's generation budget (its end may be missing): the render
         fails such a take whatever the recogniser hears (folivox.pipeline._best_take). A take exactly FISH_BUDGET_FRAMES
         long, or one the server logged as stopped at its budget (Drama 3 says so; its budget may be lower than asked,
-        to fit its context)."""
+        to fit its context). The log's flag is the take's own, carried with its audio from the request (stage 2 hands
+        both out together, on the render thread): with the look-ahead the server has meanwhile answered the next
+        fragment's request (review H1, 2026-12-04)."""
         from folivox.tts import native
 
         if not self.native:
             return False
-        return native.at_budget(len(audio), sr) or bool(getattr(self._server, "last_cut", False))
+        made = self._finished
+        return native.at_budget(len(audio), sr) or (made is not None and made.audio is audio and made.cut)
 
-    def _synth_native(self, text: str, voice: Voice, seed: int) -> tuple[np.ndarray, float]:
+    def _synth_native(self, text: str, voice: Voice, seed: int) -> tuple[_Made, float]:
         from folivox.tts import native
         from folivox.tts.native_setup import NativeError
 
@@ -329,7 +335,8 @@ class FishEngine(TTSEngine):
         t0 = time.time()
         for attempt in (0, 1):
             try:
-                audio, sr = self._server.speech(text, ref, voice.transcript, seed, synth_timeout(len(text)))
+                audio, sr, cut = self._server.speech_take(text, ref, voice.transcript, seed,
+                                                          synth_timeout(len(text)))
                 break
             except native.ServerGone:
                 if attempt:
@@ -340,21 +347,21 @@ class FishEngine(TTSEngine):
                         self._server.start()
             except NativeError as e:
                 raise FishError(str(e)) from e
-        self.sample_rate = sr
-        return audio, time.time() - t0
+        self.sample_rate = sr  # the model's fixed rate (44.1 kHz), the same for every request
+        return _Made(audio, cut), time.time() - t0
 
 
 @dataclass
 class _Made:
-    """A native Fish take synthesised in stage 1."""
+    """A native Fish take from the server: its audio and whether its generation stopped at the budget."""
 
     audio: np.ndarray
+    cut: bool = False
 
 
 class FishS2Engine(FishEngine):
     name = "fish-s2"
-    ahead = True  # 0.3-0.7 s of Whisper per 13 s fragment hidden. Drama 3 is not: its fragments take 80-235 s, so a
-    # request ahead would gain nothing and hold a Stop, or a retake, for a whole fragment
+    ahead = True  # 0.3-0.7 s of Whisper per 13 s fragment hidden (Drama 3 runs ahead too, see FishDrama3Engine)
     # S2 follows Fish's phoneme tag (the 2026-12-01 spike, the 2026-12-02 check); Drama 3 gets the respelling until a
     # check shows it follows the tag
     pronunciation = "phoneme_tags"
