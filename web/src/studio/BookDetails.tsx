@@ -35,13 +35,15 @@ export function BookDetails({ book, onBook, controller, owner }: Props) {
   const [stamp, setStamp] = useState(() => Date.now());
   const [broken, setBroken] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  /** The saved details arrived: until then Save would write blanks over them (review m1). */
+  const [loaded, setLoaded] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const needs = useId();
   const ids = useId();
 
   function load() {
     setFailed(null);
-    api.bookDetails(book.book_id).then((d) => setMeta(d.meta), () => setFailed(copy.somethingWentWrong));
+    api.bookDetails(book.book_id).then((d) => { setMeta(d.meta); setLoaded(true); }, () => setFailed(copy.somethingWentWrong));
     api.book(book.book_id).then((b) => { setCover(b.cover ?? ""); setHasCover(b.has_cover ?? false); }, () => {});
   }
 
@@ -144,7 +146,7 @@ export function BookDetails({ book, onBook, controller, owner }: Props) {
           </details>
         </div>
         {failed ? <p role="alert" className="text-destructive">{failed}</p> : null}
-        <DialogClose className={`${button.primary} w-full`} action={save} disabled={!meta.title.trim()} aria-describedby={meta.title.trim() ? undefined : needs}>{copy.book.save}</DialogClose>
+        <DialogClose className={`${button.primary} w-full`} action={save} disabled={!loaded || !meta.title.trim()} aria-describedby={meta.title.trim() ? undefined : needs}>{copy.book.save}</DialogClose>
         <Needs id={needs} text={meta.title.trim() ? null : copy.needs([copy.book.needTitle])} />
         <DialogClose className={`${button.quiet} mt-3 w-full`} action={() => setFailed(null)}>{copy.book.cancel}</DialogClose>
       </DialogContent>

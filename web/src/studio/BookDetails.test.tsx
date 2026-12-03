@@ -50,6 +50,20 @@ const field = (dialog: HTMLElement, label: string) => within(dialog).getByLabelT
 const button = (dialog: HTMLElement, name: string) => within(dialog).queryByRole("button", { name, hidden: true });
 
 describe("Edit details", () => {
+  it("Save waits for the saved details: one that never came can't blank them (review m1)", async () => {
+    const putBookMeta = vi.fn(async () => ({ meta: SAVED, defaults: OWN }));
+    open(fake({ putBookMeta, bookDetails: async () => { throw new ApiFailure("Not now", 503); } } as Partial<Api>));
+    fireEvent.click(screen.getByRole("button", { name: copy.book.menu }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: copy.book.detailsItem, hidden: true }));
+    const alert = await screen.findByRole("alert", { hidden: true });
+    expect(alert.textContent).toBe(copy.somethingWentWrong);
+    const dialog = alert.closest("[role=dialog]") as HTMLElement;
+    const save = button(dialog, copy.book.save) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(save);
+    expect(putBookMeta).not.toHaveBeenCalled();
+  });
+
   it("opens with the saved details and saves every field", async () => {
     const putBookMeta = vi.fn(async () => ({ meta: { ...SAVED, title: "Moby-Dick II", author: "H. M." }, defaults: OWN }));
     const onBook = vi.fn();
