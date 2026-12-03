@@ -280,19 +280,31 @@ def test_the_split_waits_for_a_running_markup_task(tmp_path):
 
 GERMAN = ("Fuchs.txt", ("Der Fuchs lebte am Fluss und sah jeden Morgen den Booten zu, die langsam vorbeizogen. "
                         "Im Winter war das Wasser kalt, und die Kinder liefen über das Eis zur Schule. ").encode() * 12)
+GREEK = ("Alepou.txt", ("Η αλεπού ζούσε δίπλα στο ποτάμι και κοίταζε κάθε πρωί τις βάρκες που περνούσαν αργά. "
+                        "Τον χειμώνα το νερό ήταν κρύο και τα παιδιά περπατούσαν στον πάγο ως το σχολείο. "
+                        ).encode() * 12)
 
 
 def test_chapters_name_the_language_the_text_reads_as(tmp_path):
     app, _ = make(tmp_path)
     ann, _ = guest_client(app, "Ann")
-    r = ann.post("/api/v2/books", files={"file": GERMAN})
+    r = ann.post("/api/v2/books", files={"file": GREEK})
     assert r.status_code == 200, r.text
     bid = r.json()["book_id"]
     app.state.ui.book(bid)["book"].lang = "en"  # as a file's wrong language property leaves it
-    assert ann.get(f"/api/v2/books/{bid}/chapters").json()["detected"] == "de"
+    assert ann.get(f"/api/v2/books/{bid}/chapters").json()["detected"] == "el"
     # a language the person chose is theirs: never second-guessed, even when it's the one the text doesn't read as
     assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "en"}).json()["detected"] is None
-    assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "de"}).json()["detected"] is None
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "el"}).json()["detected"] is None
+
+
+def test_a_language_the_detector_could_be_mistaking_is_not_named(tmp_path):
+    """Review N2: German text could be Swedish or Danish to the detector, so the Book step lists no language first."""
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = ann.post("/api/v2/books", files={"file": GERMAN}).json()["book_id"]
+    app.state.ui.book(bid)["book"].lang = "en"
+    assert ann.get(f"/api/v2/books/{bid}/chapters").json()["detected"] is None
 
 
 def test_a_split_change_carries_the_chosen_chapters_and_says_when_they_grow(tmp_path):

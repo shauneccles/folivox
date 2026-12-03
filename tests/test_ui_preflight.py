@@ -536,14 +536,29 @@ def test_guest_cannot_use_another_persons_voice(studio, tmp_path, monkeypatch):
     assert env.voice(bob_p, catalog.bundled()[0].id) is not None  # the built-in voices are everyone's
 
 
-NAMES = {"en": "English", "de": "German", "nl": "Dutch", "ru": "Russian"}
+NAMES = {"en": "English", "de": "German", "nl": "Dutch", "ru": "Russian", "el": "Greek", "ko": "Korean"}
 
 
 def test_a_book_sure_to_be_another_language_offers_it(owners):
-    env = fake_env(owners, book_languages=lambda b, d: ("en", []), detected=lambda b, d: ("de", 5000),
+    """Greek is written in its own script: nothing the detector can't name reads as Greek."""
+    env = fake_env(owners, book_languages=lambda b, d: ("en", []), detected=lambda b, d: ("el", 5000),
                    language_name=NAMES.get)
-    assert Problem("set_language", "This looks like German, not English.", False, "set_language", "de") in \
+    assert Problem("set_language", "This looks like Greek, not English.", False, "set_language", "el") in \
         problems(plan(), env)
+
+
+@pytest.mark.parametrize(("lang", "seen"), [("sv", "de"), ("pt", "es")])
+def test_a_text_the_detector_could_be_mistaking_names_no_language(owners, lang, seen):
+    """Review N2: real Swedish reads as German and Portuguese as Spanish. In a book labelled English the text is
+    plainly not English, but which language it is the detector can't say: the line names none, and its fix opens the
+    language choice."""
+    got_seen, letters = read_as((LANG_SAMPLES / f"{lang}.txt").read_text(encoding="utf-8"))
+    assert got_seen == seen
+    env = fake_env(owners, book_languages=lambda b, d: ("en", []), detected=lambda b, d: (got_seen, letters),
+                   language_name=NAMES.get)
+    got = [x for x in problems(plan(), env) if x.code in ("set_language", "language_doubt")]
+    assert got == [Problem("language_doubt", "This doesn't look like English.", False, "pick_language")]
+    assert preflight.other_language("en", got_seen, letters) is None
 
 
 @pytest.mark.parametrize("seen", [("de", preflight.LANGUAGE_SURE_LETTERS - 1), ("en", 5000), (None, 0), ("xx", 5000)])
@@ -571,20 +586,21 @@ def test_a_rightly_labelled_book_the_detector_cannot_name_is_offered_nothing(own
     assert seen is not None and seen != lang and letters >= preflight.LANGUAGE_SURE_LETTERS  # the trap is real
     env = fake_env(owners, book_languages=lambda b, d: (lang, []), detected=lambda b, d: (seen, letters),
                    language_name=lambda code: code)
-    assert not [x for x in problems(plan(), env) if x.code == "set_language"]
+    assert not [x for x in problems(plan(), env) if x.code in ("set_language", "language_doubt")]
     assert preflight.other_language(lang, seen, letters) is None
 
 
-def test_a_language_the_person_chose_is_never_second_guessed(owners):
+@pytest.mark.parametrize("seen", ["de", "el"])
+def test_a_language_the_person_chose_is_never_second_guessed(owners, seen):
     """Review H1: once the person saved the book's language (Chapters look wrong? or Use German), it stays theirs."""
-    env = fake_env(owners, book_languages=lambda b, d: ("en", []), detected=lambda b, d: ("de", 5000),
+    env = fake_env(owners, book_languages=lambda b, d: ("en", []), detected=lambda b, d: (seen, 5000),
                    language_name=NAMES.get, language_chosen=lambda b: True)
-    assert not [x for x in problems(plan(), env) if x.code == "set_language"]
+    assert not [x for x in problems(plan(), env) if x.code in ("set_language", "language_doubt")]
 
 
 def test_set_language_replaces_the_dead_end(owners):
     env = fake_env(owners, book_languages=lambda b, d: ("en", []), speaks=lambda engine, lang: lang != "en",
-                   detected=lambda b, d: ("de", 5000), language_name=NAMES.get)
+                   detected=lambda b, d: ("el", 5000), language_name=NAMES.get)
     codes = [x.code for x in problems(plan(), env)]
     assert "set_language" in codes and "language_unsupported" not in codes
 

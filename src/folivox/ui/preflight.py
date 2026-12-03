@@ -31,7 +31,9 @@ TERMS_NEEDED = "Before your first book with this reader, read its terms and acce
 # agrees with the book's language; a short text ("Ann's own tale." reads as Czech) or a language from the file's
 # details (an EPUB's dc:language, a DOCX's language property) that the text does not confirm is told as a note
 LANGUAGE_SURE_LETTERS = 1000
-SET_LANGUAGE = "set_language"  # the code and the fix of "This looks like German, not English." (Problem.lang)
+SET_LANGUAGE = "set_language"  # the code and the fix of "This looks like Greek, not English." (Problem.lang)
+LANGUAGE_DOUBT = "language_doubt"  # "This doesn't look like English.": the text's language can't be named
+PICK_LANGUAGE = "pick_language"  # its fix: the Book step's language choice
 MEMORY_BUSY = "The studio is busy right now. Try again in a few minutes."  # a guest's memory gate (the owner's: detail)
 NO_KEY = "The online service isn't connected yet. Ask the studio's owner."
 NO_KEY_OWNER = "Add the key in the classic studio, under Advanced settings, API keys."
@@ -216,10 +218,14 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     depth = int(options.get("depth", 2))
     book_lang, others = env.book_languages(plan.book_id, depth)
     seen, letters = env.detected(plan.book_id, depth)
-    other = None if env.language_chosen(plan.book_id) else other_language(book_lang, seen, letters)
+    chosen = env.language_chosen(plan.book_id)
+    other = None if chosen else other_language(book_lang, seen, letters)
     if other is not None:  # the book's language is the wrong one: offer the text's, not another reader
         out.append(Problem(SET_LANGUAGE, f"This looks like {env.language_name(other)}, not "
                                          f"{env.language_name(book_lang)}.", False, SET_LANGUAGE, other))
+    elif not chosen and language_doubted(book_lang, seen, letters):  # wrong too, but which it is can't be said
+        out.append(Problem(LANGUAGE_DOUBT, f"This doesn't look like {env.language_name(book_lang)}.", False,
+                           PICK_LANGUAGE))
     elif not env.speaks(plan.engine, book_lang):
         sure = seen == book_lang and letters >= LANGUAGE_SURE_LETTERS
         problem("language_unsupported", f"This reader can't read {env.language_name(book_lang)}. Pick another reader.",
@@ -246,12 +252,20 @@ def other_language(book_lang: str, seen: str | None, letters: int) -> str | None
     from folivox import lang as languages
     from folivox.lang import detect
 
-    if not seen or seen == book_lang or letters < LANGUAGE_SURE_LETTERS or book_lang not in detect.NAMED:
+    if not language_doubted(book_lang, seen, letters) or seen not in detect.UNMISTAKEN:  # review N2
         return None
     try:
         return languages.get(seen).code
     except ValueError:
         return None
+
+
+def language_doubted(book_lang: str, seen: str | None, letters: int) -> bool:
+    """The text is sure not to be in the book's language: over LANGUAGE_SURE_LETTERS letters read as another, and the
+    book's language one the detector can name (detect.NAMED; any other it reads as a neighbour, review H1)."""
+    from folivox.lang import detect
+
+    return bool(seen) and seen != book_lang and letters >= LANGUAGE_SURE_LETTERS and book_lang in detect.NAMED
 
 
 def text_language(use: dict) -> tuple[str | None, int]:
