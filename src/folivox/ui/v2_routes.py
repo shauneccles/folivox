@@ -74,7 +74,7 @@ OWNER_ACCEPTS_CLASSIC = "The owner accepts licences in the classic studio."
 def owner_only_grant(engine: str) -> str:
     from folivox.ui.capabilities import LABELS
 
-    name = LABELS.get(engine, engine).split(" — ")[0]
+    name = LABELS.get(engine, engine)
     return f"{name} can't be given to guests: its licence keeps it for the studio's owner."
 
 
@@ -198,8 +198,7 @@ def routes(ApiError, state) -> list[Route]:
                 if barred:
                     raise ApiError(owner_only_grant(barred[0]))
             elif k == "default_engine":
-                if not isinstance(v, str) or v not in known:
-                    raise ApiError("default_engine must be an engine this studio has")
+                continue  # derived from the reader order (review I3); an older page still sends it
             elif k in ("name", "default_voice"):
                 if not isinstance(v, str) or (k == "name" and not v.strip()):
                     raise ApiError(f"{k} must be text" + (", and not empty" if k == "name" else ""))
@@ -214,9 +213,6 @@ def routes(ApiError, state) -> list[Route]:
             elif k == "allowance_period" and v not in ("once", "month"):
                 raise ApiError("allowance_period must be once or month")
             out[k] = v
-        merged = {**current, **out}
-        if merged["default_engine"] not in merged["engines"]:
-            raise ApiError("default_engine must be one of engines")
         return out
 
     async def list_people(request: Request):
@@ -304,10 +300,9 @@ def routes(ApiError, state) -> list[Route]:
             diag.event("licence text could not be fetched", level=30, licence=lic.id, error=str(e))
             raise ApiError(TERMS_UNAVAILABLE, 503) from None
         rec = accepted_record(p, lic)
-        readers = [engine_caps(e).label.split(" — ")[0] for e in ENGINES.names()
-                   if (t := builds.guest_terms(e)) is not None and t.id == lic.id]
+        # no list of the readers it covers: their model names are for Details only (review M6)
         return JSONResponse({"id": lic.id, "name": lic.name, "version": lic.version, "sha256": lic.text_sha256,
-                             "readers": readers, "text": text, "notice": licences.NOTICE.get(lic.id),
+                             "text": text, "notice": licences.NOTICE.get(lic.id),
                              "attribution": licences.ATTRIBUTION, "page": lic.page, "accepted": rec is not None,
                              "accepted_at": rec["accepted_at"] if rec else None})
 
@@ -1245,15 +1240,13 @@ def routes(ApiError, state) -> list[Route]:
         return engine
 
     def voice_item(v: VoiceEntry, engine: str, pid: str) -> dict:
-        from folivox.ui.app import _wave
-
         reason = voice_reason(v, engine, state.owners)
         if reason and pid != OWNER_ID:
             reason = GUEST_REASONS.get(reason, reason)
         holder = None if v.bundled else state.owners.owner_of("voice", v.id)
         if pid != OWNER_ID and holder == OWNER_ID:
             holder = None  # the studio's voice, whoever recorded it: a guest is never told it is the owner's
-        return {**_wave(v.path), "id": v.id, "name": v.name, "gender": v.gender, "lang": v.lang,
+        return {"id": v.id, "name": v.name, "gender": v.gender, "lang": v.lang,
                 "kind": voice_kind(v, state.owners), "mine": holder == pid, "shared": voice_shared(v, state.owners),
                 "usable": reason is None,
                 "reason": reason, "person": named(holder) if holder else None, "person_id": holder,
@@ -1288,7 +1281,7 @@ def routes(ApiError, state) -> list[Route]:
                 rows = [{k: v for k, v in r.items() if not (k == "preview_url" and str(v).startswith("/"))}
                         for r in rows if not r.get("own")]  # nor a sample played through the classic page
             return JSONResponse({"voices": [
-                {"peaks": [], "seconds": 0, **{k: v for k, v in r.items() if k != "own"}, "kind": "preset",
+                {**{k: v for k, v in r.items() if k != "own"}, "kind": "preset",
                  "mine": bool(r.get("own")), "usable": True, "reason": None, "person": None,
                  "person_id": None} for r in rows]})
 

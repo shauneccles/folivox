@@ -8,7 +8,7 @@ import type { ImportResult, Me, Remake, WordItem, WordList, WordSaved } from "..
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
-import { shortReader } from "../shell/readers";
+import { readerInSentence } from "../shell/readers";
 import { PronunciationText } from "./Pronunciations";
 import { InBookSheet } from "./InBookSheet";
 import { ListenSheet } from "./ListenSheet";
@@ -127,7 +127,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   }
 
   const caps = me.engines.find((e) => e.name === engine);
-  const cost = caps?.paid && list?.clip_usd != null ? copy.words.paidNote(shortReader(caps.label), list.clip_usd) : null;
+  const cost = caps?.paid && list?.clip_usd != null ? copy.words.paidNote(readerInSentence(engine, caps, me.role === "owner"), list.clip_usd) : null;
   return (
     <Collapsible className="mt-4">
       <CollapsibleTrigger className="flex min-h-11 cursor-pointer items-center border-0 bg-transparent px-0 font-sans text-sm font-medium text-foreground">

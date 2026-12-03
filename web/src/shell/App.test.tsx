@@ -34,7 +34,7 @@ const BOOK: Book = {
   person: { id: "g1", name: "Gina" },
 };
 const voice = (id: string, name: string): Voice => ({
-  id, name, gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null, peaks: [], seconds: 3,
+  id, name, gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null,
 });
 
 /** A guest's studio with one book of two chapters and two voices; with no chapters chosen the check says so. */

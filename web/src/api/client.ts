@@ -178,12 +178,10 @@ export interface Api {
   tryState(token: string, clipId: string): Promise<TryLine>;
   tryAudio(token: string, clipId: string): string;
   voiceCheck(voiceId: string): Promise<CheckState>;
-  checkVoice(voiceId: string): Promise<{ state: string }>;
   checkAudio(voiceId: string, name: string): string;
   /** `proposalId` "all": every open one. Answers the changed voice and the books that could be made again. */
   acceptProposal(voiceId: string, proposalId: string): Promise<{ voice: Voice; rerender: Rerender }>;
   dismissProposal(voiceId: string, proposalId: string): Promise<{ report: CheckReport }>;
-  rerenderOffer(voiceId: string): Promise<Rerender>;
   /** Queues the books again with the voice; a paid reader needs `confirmCost`. */
   rerender(voiceId: string, bookIds: string[], confirmCost: boolean): Promise<{ jobs: Partial<Entry>[]; problems: Record<string, Problem[]> }>;
   /** The owner's: every recorded voice's check. */
@@ -341,11 +339,9 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     tryState: (token, cid) => call(`/voices/checks/${id(token)}/try/${id(cid)}`),
     tryAudio: (token, cid) => `${V2}/voices/checks/${id(token)}/try/${id(cid)}/audio`,
     voiceCheck: (vid) => call(`/voices/${id(vid)}/check`),
-    checkVoice: (vid) => call(`/voices/${id(vid)}/check`, send("POST")),
     checkAudio: (vid, name) => `${V2}/voices/${id(vid)}/check/audio/${id(name)}`,
     acceptProposal: (vid, pid) => call(`/voices/${id(vid)}/proposals/${id(pid)}/accept`, send("POST")),
     dismissProposal: (vid, pid) => call(`/voices/${id(vid)}/proposals/${id(pid)}/dismiss`, send("POST")),
-    rerenderOffer: (vid) => call(`/voices/${id(vid)}/rerender`),
     rerender: (vid, bookIds, confirmCost) =>
       call(`/voices/${id(vid)}/rerender`, send("POST", confirmCost ? { book_ids: bookIds, confirm_cost: true } : { book_ids: bookIds })),
     audit: () => call("/voices/audit"),

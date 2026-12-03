@@ -110,8 +110,9 @@ def test_patch_changes_a_guest(studio, owner):
                                                   "default_voice": "v", "name": "Annie"})
     assert r.status_code == 200
     p = studio.state.ui.people.get(pid)
+    # the start reader is not the owner's to pick (review I3): the first of hers in the reader order
     assert (p.engines, p.default_engine, p.may_design, p.allowance_usd, p.allowance_period, p.deliver_abs,
-            p.default_voice, p.name) == (["cosyvoice3", "gemini"], "gemini", True, 7.5, "once", True, "v", "Annie")
+            p.default_voice, p.name) == (["cosyvoice3", "gemini"], "cosyvoice3", True, 7.5, "once", True, "v", "Annie")
     assert r.json()["name"] == "Annie"
 
 
@@ -120,9 +121,24 @@ def test_patch_rejects_unknown_engine(studio, owner):
     before = studio.state.ui.people.get(pid).engines
     assert owner.patch(f"/api/v2/people/{pid}", json={"engines": ["cosyvoice3", "nope"]}).status_code == 400
     assert owner.patch(f"/api/v2/people/{pid}", json={"engines": "gemini"}).status_code == 400
-    assert owner.patch(f"/api/v2/people/{pid}", json={"default_engine": "nope"}).status_code == 400
-    assert owner.patch(f"/api/v2/people/{pid}", json={"engines": ["gemini"]}).status_code == 400  # default left out
     assert studio.state.ui.people.get(pid).engines == before
+
+
+def test_the_start_reader_is_the_first_of_theirs_in_the_reader_order(studio, owner):
+    """Review I3: the owner set Gwen to start on Fish S2, and the studio's pick gave her VoxCPM2 on her first book. The
+    start reader now follows the owner's reader order, and a start reader sent by an older page is ignored."""
+    pid, guest = invite(studio, owner, "Gwen", engines=["cosyvoice3", "fish-s2"])
+    assert guest.get("/api/v2/me").json()["default_engine"] == "cosyvoice3"  # before Fish S2 in the default order
+    assert owner.put("/api/v2/readers/order", json={"order": ["fish-s2", "cosyvoice3"]}).status_code == 200
+    assert guest.get("/api/v2/me").json()["default_engine"] == "fish-s2"
+    r = owner.patch(f"/api/v2/people/{pid}", json={"default_engine": "cosyvoice3"})
+    assert r.status_code == 200 and r.json()["default_engine"] == "fish-s2"
+    assert owner.patch(f"/api/v2/people/{pid}", json={"engines": ["gemini"]}).json()["default_engine"] == "gemini"
+    template = owner.put("/api/v2/people/template", json={"engines": ["cosyvoice3", "fish-s2"],
+                                                          "default_engine": "cosyvoice3"})
+    assert template.status_code == 200 and template.json()["default_engine"] == "fish-s2"
+    made = owner.post("/api/v2/people", json={"name": "Hal"}).json()["person"]
+    assert made["default_engine"] == "fish-s2"
 
 
 @pytest.mark.parametrize("body", [{"role": "owner"}, {"id": "x"}, {"revoked": True}, {"created": 1}, {"bogus": 1},
@@ -162,8 +178,7 @@ def test_template_applies_to_new_guests(studio, owner):
     assert owner.get("/api/v2/people/template").json()["engines"] == ["cosyvoice3", "openai"]
     made = owner.post("/api/v2/people", json={"name": "Bob"}).json()["person"]
     assert made["engines"] == ["cosyvoice3", "openai"] and made["allowance_usd"] == 2.0
-    for bad in ({"engines": ["nope"]}, {"bogus": 1}, {"name": "x"}, {"allowance_usd": -2},
-                {"default_engine": "gemini"}):
+    for bad in ({"engines": ["nope"]}, {"bogus": 1}, {"name": "x"}, {"allowance_usd": -2}):
         assert owner.put("/api/v2/people/template", json=bad).status_code == 400, bad
     assert owner.get("/api/v2/people/template").json()["allowance_usd"] == 2.0
 
@@ -224,8 +239,11 @@ def test_me_filters_engines(studio, owner):
                       default_voice="warm", allowance_usd=5.0, allowance_period="once", may_design=True)
     me = guest.get("/api/v2/me").json()
     assert [e["name"] for e in me["engines"]] == ["cosyvoice3", "gemini"]
+    # the short name alone: where it runs and what it costs are fields of their own (review M2)
+    assert [e["label"] for e in me["engines"]] == ["CosyVoice 3", "Gemini online"]
+    assert [(e["local"], e["paid"]) for e in me["engines"]] == [(True, False), (False, True)]
     assert (me["role"], me["default_engine"], me["default_voice"], me["may_design"], me["deliver_abs"]) == (
-        "guest", "gemini", "warm", True, False)
+        "guest", "cosyvoice3", "warm", True, False)
     assert me["allowance"] == {"usd": 5.0, "period": "once", "left": 5.0}
 
 

@@ -6,13 +6,10 @@ import type { Me, TagVocabulary, ToneList, ToneModel, ToneTag } from "../api/typ
 import { copy, price } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
-import { readerName, shortReader } from "../shell/readers";
+import { readerInSentence } from "../shell/readers";
 import { AddTag } from "./AddTag";
 import { ClipAudio, ClipButton } from "./WordRow";
 import { useClip } from "./useClip";
-
-/** The readers that take any words as a tag (tts/tags.py FISH_FREE): no note about what they act on. */
-const FISH = ["fish-s2", "fish"];
 
 const EAR = (
   <svg aria-hidden="true" viewBox="0 0 24 24" className="mt-0.5 size-5 flex-none text-primary" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -223,7 +220,8 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
 
   const caps = me.engines.find((e) => e.name === engine);
   const owner = me.role === "owner";
-  const reader = owner ? (caps ? shortReader(caps.label) : engine) : readerName(engine, caps, false);
+  // a sentence names the reader: the owner's by name, a guest's "this reader", never its trait (review I2)
+  const reader = readerInSentence(engine, caps, owner);
   const items = list?.items ?? [];
   return (
     <Collapsible className="mt-4">
@@ -272,11 +270,12 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
               reader={reader} pollMs={pollMs} modelLabel={model?.label ?? null} onAction={(i, a) => void act(i, a)} announce={announce} />
           ))}
         </ul>
-        {!FISH.includes(engine) && items.some((t) => !t.used_here) ? (
+        {/* a reader that takes any words as a tag (vocab.free, tts/tags.py) gets no note about what it acts on */}
+        {vocab && !vocab.free && items.some((t) => !t.used_here) ? (
           <div role="note" className="mt-3 flex items-start gap-2.5 rounded-xl bg-accent-soft px-3 py-2.5 text-sm text-foreground">
             {EAR}
-            <p className="m-0">{!owner ? copy.tones.readerNoteGuest(reader, vocab?.groups.flatMap((g) => g.tags) ?? [])
-              : engine === "cosyvoice3" ? copy.tones.readerNoteCosy : copy.tones.readerNote(reader, vocab?.groups.flatMap((g) => g.tags) ?? [])}</p>
+            <p className="m-0">{!owner ? copy.tones.readerNoteGuest(vocab.groups.flatMap((g) => g.tags))
+              : engine === "cosyvoice3" ? copy.tones.readerNoteCosy : copy.tones.readerNote(reader, vocab.groups.flatMap((g) => g.tags))}</p>
           </div>
         ) : null}
         <p aria-live="polite" className="sr-only">{announced}</p>

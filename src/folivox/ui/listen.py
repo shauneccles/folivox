@@ -175,7 +175,8 @@ def details(p: dict, threshold) -> str:
 
 
 ONLY_BOOK_OWNER = "Only the book's owner can make its parts again."
-PAID_RETAKE = "Making this part again costs about {usd} with {reader}, from your allowance."
+# no reader's name and no price: the page words the ask from `usd` and `engine` (review I1, I7)
+PAID_RETAKE = "Making this part again is paid from your allowance. Agree to its price first."
 
 def routes(ApiError, state) -> list[Route]:
     def entry_of(request: Request):
@@ -257,10 +258,8 @@ def routes(ApiError, state) -> list[Route]:
         if caps.paid:  # every part made again on a paid reader shows its price and asks first (review I1)
             usd = await asyncio.to_thread(remake.paid, state, entry.id, keys)
             if body.get("confirm_cost") is not True:
-                message = PAID_RETAKE.format(usd=f"${usd:.2f}" if usd else "an amount that can't be known in advance",
-                                             reader=caps.label)
-                return JSONResponse({"problems": [{"code": "confirm_cost", "message": message, "blocking": True,
-                                                   "fix": None}], "usd": usd, "reader": caps.label}, status_code=422)
+                return JSONResponse({"problems": [{"code": "confirm_cost", "message": PAID_RETAKE, "blocking": True,
+                                                   "fix": None}], "usd": usd, "engine": caps.name}, status_code=422)
 
         def forget() -> int:
             j = journal_of(work_dir_of(state, entry))

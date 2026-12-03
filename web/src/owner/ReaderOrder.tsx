@@ -3,7 +3,6 @@ import { useApi } from "../api/client";
 import type { EngineCaps } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
-import { shortReader } from "../shell/readers";
 
 /**
  * The order the studio picks a guest's reader in (reader choice, owner decision 2026-12-03), by the readers' names:
@@ -25,7 +24,7 @@ export function ReaderOrder({ engines }: { engines: EngineCaps[] }) {
 
   if (order === null || local.length < 2) return null;
   const shown = [...order.filter((n) => local.includes(n)), ...local.filter((n) => !order.includes(n))];
-  const label = (name: string) => shortReader(engines.find((e) => e.name === name)?.label ?? name);
+  const label = (name: string) => engines.find((e) => e.name === name)?.label ?? name;
 
   async function move(at: number, by: -1 | 1) {
     const next = [...shown];

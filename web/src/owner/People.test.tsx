@@ -30,7 +30,7 @@ const GINA = person({});
 
 const voice = (over: Partial<Voice>): Voice => ({
   id: "x", name: "X", gender: "f", lang: "en", kind: "bundled", mine: false, shared: false, usable: true, reason: null, person: null,
-  peaks: [], seconds: 3, ...over,
+  ...over,
 });
 const BELLA = voice({ id: "bella", name: "Bella" });
 const ADAM = voice({ id: "adam", name: "Adam", gender: "m" });
@@ -122,12 +122,6 @@ describe("People", () => {
     expect(header.textContent).toContain(`Hal ${copy.people.isNew}`);
     expect(within(header).getByText(copy.people.isNew).className).toContain("sr-only");
     expect(within(screen.getByRole("row", { name: /Gina/ })).getByRole("rowheader").textContent).not.toContain(copy.people.isNew);
-  });
-
-  it("Readers are named short", async () => {
-    const long = { ...COSY, label: "CosyVoice 3 — free, on the studio's computer" };
-    page(fake({ people: async () => [OWNER_ROW, GINA] }), <People />, { ...OWNER_ME, engines: [long, FISH] });
-    expect(within(await screen.findByRole("row", { name: /Gina/ })).getByText("CosyVoice 3")).toBeTruthy();
   });
 
   it("Copy turns into Copied with a tick, and Send… shares the link where the device can", async () => {
@@ -251,20 +245,21 @@ describe("People", () => {
     expect(relink).toHaveBeenCalledWith("g1");
   });
 
-  it("editor only offers default voices usable with the default engine", async () => {
+  it("editor only offers start voices usable with the start reader, the first ticked in the reader order (review I3)", async () => {
     const voices = vi.fn(async (engine?: string) =>
       engine === "fish-s2"
         ? [voice({ id: "bella", name: "Bella", usable: false, reason: "Needs a recorded voice." }), voice({ id: "mine", name: "Mine", kind: "recorded" })]
         : [BELLA, ADAM]);
     const updatePerson = vi.fn(async (_id: string, c: Partial<Template>) => ({ ...GINA, ...c }));
-    page(fake({ voices, updatePerson }));
+    page(fake({ voices, updatePerson, readerOrder: vi.fn(async () => ["fish-s2", "cosyvoice3"]) } as Partial<Api>));
     fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
     const dialog = await titled(copy.people.editHeading("Gina"));
     await waitFor(() => expect(voices).toHaveBeenCalledWith("cosyvoice3"));
-    // allow fish, then make it the default reader
+    // no choice of start reader: allowing Fish S2 makes it the start reader, as it comes first in the order
+    expect(within(dialog).queryAllByRole("combobox", { hidden: true }).map((c) => c.getAttribute("aria-label") ?? c.textContent))
+      .not.toContain("Reader they start with");
+    expect(within(dialog).getByText(copy.people.editorVoiceNote)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Fish S2 Pro", hidden: true }));
-    fireEvent.click(within(dialog).getByRole("combobox", { name: copy.people.editorEngine, hidden: true }));
-    fireEvent.click(await screen.findByRole("option", { name: "Fish S2 Pro", hidden: true }));
     await waitFor(() => expect(voices).toHaveBeenCalledWith("fish-s2"));
     // the chosen Bella cannot be used by it: cleared, with why
     expect((await within(dialog).findByRole("status", { hidden: true })).textContent).toBe(copy.people.voiceCleared("Bella", "Needs a recorded voice."));
@@ -274,8 +269,9 @@ describe("People", () => {
     fireEvent.click(screen.getByRole("option", { name: "Mine", hidden: true }));
     fireEvent.click(within(dialog).getByRole("button", { name: copy.people.save, hidden: true }));
     await waitFor(() => expect(updatePerson).toHaveBeenCalledWith("g1", expect.objectContaining({
-      engines: ["cosyvoice3", "fish-s2"], default_engine: "fish-s2", default_voice: "mine", allowance_usd: 5, allowance_period: "month",
+      engines: ["cosyvoice3", "fish-s2"], default_voice: "mine", allowance_usd: 5, allowance_period: "month",
     })));
+    expect(updatePerson.mock.calls[0]![1]).not.toHaveProperty("default_engine"); // the server's to work out
   });
 
   it("the editor never offers an owner-only reader; one given before stays, named so, to be taken away", async () => {
@@ -297,14 +293,16 @@ describe("People", () => {
   });
 
   it("the editor shows the server's refusal", async () => {
-    const updatePerson = vi.fn(async () => { throw new ApiFailure("default_engine must be one of the person's engines", 400); });
+    const updatePerson = vi.fn(async () => { throw new ApiFailure("engines must be a list of engine names this studio has", 400); });
     page(fake({ updatePerson }));
     fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
     const dialog = await titled(copy.people.editHeading("Gina"));
-    fireEvent.click(within(dialog).getByRole("button", { name: copy.people.save, hidden: true }));
+    const save = within(dialog).getByRole("button", { name: copy.people.save, hidden: true }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
     const alert = await within(dialog).findByRole("alert", { hidden: true });
-    expect(alert.textContent).toBe(copy.people.refuseEngine);
-    expect(alert.textContent).not.toContain("default_engine");
+    expect(alert.textContent).toBe(copy.people.refuseEngines);
+    expect(alert.textContent).not.toContain("engines must");
   });
 
   it("revoke asks first, then calls revoke", async () => {
@@ -387,8 +385,9 @@ describe("People", () => {
     fireEvent.change(within(section).getByLabelText(copy.people.editorAllowance), { target: { value: "8" } });
     fireEvent.click(within(section).getByRole("button", { name: copy.people.save }));
     await waitFor(() => expect(putTemplate).toHaveBeenCalledWith(expect.objectContaining({
-      deliver_abs: true, allowance_usd: 8, engines: ["cosyvoice3"], default_engine: "cosyvoice3", default_voice: "bella",
+      deliver_abs: true, allowance_usd: 8, engines: ["cosyvoice3"], default_voice: "bella",
     })));
+    expect(putTemplate.mock.calls[0]![0]).not.toHaveProperty("default_engine"); // the reader order decides (review I3)
     expect((await within(section).findByRole("status")).textContent).toBe(copy.people.saved);
   });
 });
@@ -509,17 +508,19 @@ describe("editor safety", () => {
     expect(saveButton(dialog).disabled).toBe(false);
   });
 
-  it("unticking the start reader moves it to the first reader still ticked, in the list's order", async () => {
+  it("unticking the start reader moves the voices offered to the next reader in the order", async () => {
     const ONLINE: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [] };
     const me = { ...OWNER_ME, engines: [COSY, FISH, ONLINE] };
-    render(<ApiProvider api={fake()}><MeContext.Provider value={me}><People /></MeContext.Provider></ApiProvider>);
+    const voices = vi.fn(async () => [BELLA]);
+    const api = fake({ voices, readerOrder: vi.fn(async () => ["cosyvoice3", "fish-s2"]) } as Partial<Api>);
+    render(<ApiProvider api={api}><MeContext.Provider value={me}><People /></MeContext.Provider></ApiProvider>);
     fireEvent.click(await screen.findByRole("button", { name: copy.people.editFor("Gina") }));
     const dialog = await titled(copy.people.editHeading("Gina"));
     const tick = (name: string) => fireEvent.click(within(dialog).getByRole("checkbox", { name, hidden: true }));
     tick("OpenAI online");
     tick("Fish S2 Pro");
     tick("CosyVoice 3");
-    await waitFor(() => expect(within(dialog).getByRole("combobox", { name: copy.people.editorEngine, hidden: true }).textContent).toBe("Fish S2 Pro"));
+    await waitFor(() => expect(voices).toHaveBeenLastCalledWith("fish-s2"));
   });
 
   it("an error goes once any field changes", async () => {
@@ -689,10 +690,9 @@ describe("Queue", () => {
   });
 
   it("a queue row names the reader and its place in line", async () => {
-    const long = { ...COSY, label: "CosyVoice 3 — free, on the studio's computer" };
     page(fake({ queue: async () => [entry({
       created: Date.now() / 1000, position: 2, status: "2nd in line", plan: { chapters: [1], engine: "cosyvoice3", voice: "bella", options: {} },
-    })] }), <Queue pollMs={20} />, { ...OWNER_ME, engines: [long, FISH] });
+    })] }), <Queue pollMs={20} />, { ...OWNER_ME, engines: [COSY, FISH] });
     const row = await screen.findByRole("row", { name: /Gina/ });
     expect(within(row).getByText(/^Gina · CosyVoice 3 · today \d\d:\d\d · 2nd in line$/, { selector: "small" })).toBeTruthy();
   });
@@ -807,7 +807,7 @@ describe("Queue", () => {
 
 
 describe("People: the reader order (reader choice, 2026-12-03)", () => {
-  const VOX: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2 — free, on the studio's computer" };
+  const VOX: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2" };
   const ONLINE: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online", local: false, paid: true };
   const me: Me = { ...OWNER_ME, engines: [COSY, FISH, VOX, ONLINE] };
 

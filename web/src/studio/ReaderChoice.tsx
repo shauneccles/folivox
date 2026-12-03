@@ -3,7 +3,7 @@ import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { ClipState, EngineCaps, Me, ReaderPick } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
-import { readerName, shortReader } from "../shell/readers";
+import { readerName } from "../shell/readers";
 import { usePart } from "./useClip";
 import { ClipButton } from "./WordRow";
 import { TermsSheet } from "./TermsSheet";
@@ -199,7 +199,7 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
       <details className="mt-2 text-sm">
         <summary className="cursor-pointer text-muted-foreground">{copy.readers.details}</summary>
         <ul className="m-0 mt-1 grid list-none gap-0.5 p-0 text-muted-foreground">
-          {listed.map((n) => <li key={n}>{copy.readers.model(readerName(n, caps(n), false), shortReader(caps(n)?.label ?? n))}</li>)}
+          {listed.map((n) => <li key={n}>{copy.readers.model(readerName(n, caps(n), false), caps(n)?.label ?? n)}</li>)}
         </ul>
       </details>
       {open ? (
@@ -222,7 +222,7 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
         </section>
       ) : null}
       {termsCaps?.terms ? (
-        <TermsSheet licenceId={termsCaps.terms.id} reader={readerName(termsCaps.name, termsCaps, false)} attribution={termsCaps.attribution ?? null}
+        <TermsSheet licenceId={termsCaps.terms.id} attribution={termsCaps.attribution ?? null}
           open={terms !== null} onOpenChange={(o) => { if (!o) setTerms(null); }}
           onAccepted={() => {
             const name = termsCaps.name;

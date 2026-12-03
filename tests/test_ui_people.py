@@ -39,7 +39,8 @@ def test_invite_uses_template_and_gives_g_id(people):
 
 
 def test_an_older_people_file_loads_as_it_is(tmp_path, clock):
-    """A file from before licence terms: its guests keep their readers (an owner-only one too), nothing is rewritten."""
+    """A file from before licence terms: its guests keep their readers (an owner-only one too), nothing is rewritten.
+    The start reader the owner once picked gives way to the reader order (review I3)."""
     path = tmp_path / "people.json"
     path.write_text(json.dumps({"template": {}, "codes": {}, "guests": [{
         "id": "g-00000001", "name": "Ann", "role": "guest", "engines": ["cosyvoice3", "fish-drama3"],
@@ -47,7 +48,7 @@ def test_an_older_people_file_loads_as_it_is(tmp_path, clock):
         "allowance_period": "month", "deliver_abs": False, "created": 1.0}]}), encoding="utf-8")
     before = path.read_bytes()
     ann = People(path, clock).get("g-00000001")
-    assert ann.engines == ["cosyvoice3", "fish-drama3"] and ann.default_engine == "fish-drama3" and ann.terms == {}
+    assert ann.engines == ["cosyvoice3", "fish-drama3"] and ann.default_engine == "cosyvoice3" and ann.terms == {}
     assert path.read_bytes() == before
 
 

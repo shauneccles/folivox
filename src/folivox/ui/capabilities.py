@@ -14,16 +14,18 @@ from folivox.voices import VoiceEntry
 
 VoiceKind = Literal["bundled", "recorded", "designed", "public"]
 
+# A reader's name, as the owner reads it in a sentence. Where it runs and what it costs are `local` and `paid`
+# (review M2: a suffix in the name had to be cut off by every caller).
 LABELS = {
-    "cosyvoice3": "CosyVoice 3 — free, on the studio's computer",
-    "fish-s2": "Fish S2 Pro — free, on the studio's computer",
-    "fish-drama3": "Fish Drama 3 — free, on the studio's computer",
-    "voxcpm2": "VoxCPM2 — free, on the studio's computer",
-    "fish": "Fish Audio online — paid",
-    "gemini": "Gemini online — paid",
-    "openai": "OpenAI online — paid",
-    "elevenlabs": "ElevenLabs online — paid",
-    "cartesia": "Cartesia online — paid",
+    "cosyvoice3": "CosyVoice 3",
+    "fish-s2": "Fish S2 Pro",
+    "fish-drama3": "Fish Drama 3",
+    "voxcpm2": "VoxCPM2",
+    "fish": "Fish Audio online",
+    "gemini": "Gemini online",
+    "openai": "OpenAI online",
+    "elevenlabs": "ElevenLabs online",
+    "cartesia": "Cartesia online",
 }
 
 BUNDLED_ON_FISH = ("These built-in voices are recordings of real readers, so Fish engines can't use them. "
@@ -38,11 +40,6 @@ GUEST_REASONS = {
     PUBLIC_OFF_COSYVOICE: "This voice is of a public figure, so only one of the studio's readers can use it.",
 }
 
-# A short plain line under a reader in the picker, where its label alone does not say what it is good at.
-ABOUT = {
-    "voxcpm2": "Sounds the most like the voice you pick. Names it gets wrong are fixed with a respelling.",
-}
-
 
 @dataclass(frozen=True)
 class EngineCaps:
@@ -55,7 +52,6 @@ class EngineCaps:
     device: bool
     quality_check: bool
     attribution: str | None = None  # "Built with Fish Audio": shown wherever the reader is chosen or shown
-    about: str | None = None  # a short plain line under the reader in the picker (ABOUT)
 
 
 def engine_caps(name: str) -> EngineCaps:
@@ -75,7 +71,7 @@ def engine_caps(name: str) -> EngineCaps:
         name=name, label=LABELS.get(name, name), local=not cloud, paid=cloud, voice_kinds=frozenset(kinds),
         speed=not cloud and not fish,
         device=name == "cosyvoice3" and runtime.resolve(name) == "pytorch",
-        quality_check=not cloud, attribution=attribution(name) if not cloud else None, about=ABOUT.get(name))
+        quality_check=not cloud, attribution=attribution(name) if not cloud else None)
 
 
 def attribution(engine: str) -> str | None:

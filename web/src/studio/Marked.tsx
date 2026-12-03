@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { copy } from "../copy";
 
 /** Text whose **runs** are bold (copy.ts marks the words a sentence stresses that way). */
 export function Rich({ text }: { text: string }): ReactNode {
@@ -18,7 +19,7 @@ export function Marked({ before, word, after }: { before: string; word: string; 
         <mark aria-describedby={id} className="rounded-sm bg-accent-soft px-0.5 font-semibold text-foreground underline decoration-dotted decoration-2 underline-offset-4">{word}</mark>
         {after}
       </p>
-      <span id={id} className="sr-only">{`Marked word: ${word}`}</span>
+      <span id={id} className="sr-only">{copy.listen.marked(word)}</span>
     </>
   );
 }

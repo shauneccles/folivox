@@ -160,11 +160,12 @@ describe("ListenSheet", () => {
 
   it("a paid reader's part made again shows its price and asks first", async () => {
     const api = fake([WORD]);
-    api.retake.mockRejectedValueOnce(new Blocked([{ code: "confirm_cost", message: "x", blocking: true, fix: null }], { usd: 0.004, reader: "ElevenLabs" }));
+    api.retake.mockRejectedValueOnce(new Blocked([{ code: "confirm_cost", message: "x", blocking: true, fix: null }], { usd: 0.004, engine: "elevenlabs" }));
     const { dialog } = await sheet(api);
     fireEvent.click(q(dialog).button(copy.listen.again));
-    expect(await within(dialog).findByText(copy.listen.againPaid(0.004, "ElevenLabs"))).toBeTruthy();
-    expect(copy.listen.againPaid(0.004, "ElevenLabs")).toContain("1¢");
+    // the server sends the engine's id, and a guest's sentence names no model (review I1)
+    expect(await within(dialog).findByText("Making this part again costs about 1¢ with this reader, from your allowance.")).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/ElevenLabs|elevenlabs|— paid/);
     fireEvent.click(q(dialog).button(copy.listen.againConfirm(0.004)));
     await waitFor(() => expect(api.retake).toHaveBeenLastCalledWith("e1", [WORD.key], true));
     expect(await within(dialog).findByText(copy.listen.againQueued)).toBeTruthy();
@@ -172,13 +173,13 @@ describe("ListenSheet", () => {
 
   it("a paid reader whose price can't be known still asks", async () => {
     const api = fake([WORD]);
-    api.retake.mockRejectedValueOnce(new Blocked([{ code: "confirm_cost", message: "x", blocking: true, fix: null }], { usd: null, reader: "ElevenLabs" }));
+    api.retake.mockRejectedValueOnce(new Blocked([{ code: "confirm_cost", message: "x", blocking: true, fix: null }], { usd: null, engine: "elevenlabs" }));
     const { dialog } = await sheet(api);
     fireEvent.click(q(dialog).button(copy.listen.again));
-    expect(await within(dialog).findByText(copy.listen.againPaidUnknown("ElevenLabs"))).toBeTruthy();
+    expect(await within(dialog).findByText(copy.listen.againPaidUnknown("this reader"))).toBeTruthy();
     expect(q(dialog).button(copy.listen.againConfirm(null))).toBeTruthy();
     fireEvent.click(q(dialog).button(copy.listen.notNow));
-    expect(within(dialog).queryByText(copy.listen.againPaidUnknown("ElevenLabs"))).toBeNull();
+    expect(within(dialog).queryByText(copy.listen.againPaidUnknown("this reader"))).toBeNull();
   });
 
   it("a part made again while a re-make runs says it waits for it", async () => {

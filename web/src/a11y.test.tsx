@@ -26,7 +26,7 @@ const BOOK: Book = {
   person: { id: "o", name: "Olly" },
 };
 const BELLA: Voice = {
-  id: "bella", name: "Bella", gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null, peaks: [], seconds: 3,
+  id: "bella", name: "Bella", gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null,
 };
 const person = (over: Record<string, unknown>) => ({
   ...TEMPLATE, id: "g1", name: "Gina", role: "guest", created: 0, revoked: false, spent: 1, left: 4, ...over,

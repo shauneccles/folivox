@@ -4,6 +4,7 @@ import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { Entry, Place, Places, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
+import { useReaderInSentence } from "../shell/readers";
 import { ListenNote, Marked, Rich } from "./Marked";
 import { ClipButton, SayBox } from "./WordRow";
 import { usePart } from "./useClip";
@@ -39,7 +40,8 @@ function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, a
   const part = usePart(`listen:${entry.id}:${place.key}`, api.listenAudio(entry.id, place.key));
   const [again, setAgain] = useState<"idle" | "asking" | "queued" | "after">("idle");
   /** A paid reader's price (null: it can't be known), asked before the part is made again (review I1). */
-  const [ask, setAsk] = useState<{ usd: number | null; reader: string } | null>(null);
+  const [ask, setAsk] = useState<{ usd: number | null; engine: string } | null>(null);
+  const readerSaid = useReaderInSentence();
   const [error, setError] = useState<string | null>(null);
   async function retake(confirm = false) {
     setAgain("asking");
@@ -51,7 +53,7 @@ function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, a
     } catch (e) {
       setAgain("idle");
       if (e instanceof Blocked && e.problems.some((p) => p.code === "confirm_cost")) {
-        setAsk({ usd: typeof e.detail.usd === "number" ? e.detail.usd : null, reader: String(e.detail.reader ?? "") });
+        setAsk({ usd: typeof e.detail.usd === "number" ? e.detail.usd : null, engine: String(e.detail.engine ?? "") });
         return;
       }
       setError(e instanceof Blocked ? e.problems.map((p) => p.message).join(" ")
@@ -90,7 +92,7 @@ function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, a
       ) : null}
       {ask ? (
         <div className="grid gap-2 rounded-xl border border-border p-3 text-sm">
-          <p className="m-0">{ask.usd ? copy.listen.againPaid(ask.usd, ask.reader) : copy.listen.againPaidUnknown(ask.reader)}</p>
+          <p className="m-0">{ask.usd ? copy.listen.againPaid(ask.usd, readerSaid(ask.engine)) : copy.listen.againPaidUnknown(readerSaid(ask.engine))}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={button.primarySmall} disabled={again !== "idle"} onClick={() => void retake(true)}>{copy.listen.againConfirm(ask.usd)}</button>
             <button type="button" className={button.quiet} onClick={() => setAsk(null)}>{copy.listen.notNow}</button>

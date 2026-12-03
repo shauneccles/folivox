@@ -16,10 +16,12 @@ interface Props {
   /** Whether this page can carry out the fix here; one it can't leaves the problem as a plain note. */
   can: (fix: Fix) => boolean;
   onFix: (fix: Fix) => void;
+  /** A guest's fix for the reader says what their reader line says: Try another reader (review M11). */
+  guest?: boolean;
 }
 
 /** Every problem the check found, blocking ones first, each with its fix as a button where the page has one. */
-export function Problems({ problems, can, onFix }: Props) {
+export function Problems({ problems, can, onFix, guest = false }: Props) {
   const heading = useId();
   if (problems.length === 0) return null;
   const ordered = [...problems.filter((p) => p.blocking), ...problems.filter((p) => !p.blocking)];
@@ -41,7 +43,7 @@ export function Problems({ problems, can, onFix }: Props) {
                 {fix === "open_classic_keys" || fix === "open_classic" ? (
                   <a href={CLASSIC} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2 no-underline`}>{copy.make.fixes[fix]}</a>
                 ) : fix ? (
-                  <button type="button" onClick={() => onFix(fix)} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2`}>{copy.make.fixes[fix]}</button>
+                  <button type="button" onClick={() => onFix(fix)} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2`}>{guest && fix === "pick_engine" ? copy.readers.tryAnother : copy.make.fixes[fix]}</button>
                 ) : null}
               </div>
             </li>

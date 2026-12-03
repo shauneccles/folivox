@@ -26,7 +26,7 @@ const ME: Me = {
 
 const voice = (over: Partial<Voice>): Voice => ({
   id: "x", name: "X", gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null,
-  peaks: [], seconds: 3, ...over,
+  ...over,
 });
 
 const BELLA = voice({ id: "bella", name: "Bella" });
@@ -195,9 +195,9 @@ describe("VoiceStep", () => {
   it("a reader with no built-in voices and none of the person's own says so, by its short name, with Make your own voice below", async () => {
     const fishVoices = [voice({ id: "bella", name: "Bella", usable: false, reason: "No." })];
     const api = fake({ voices: async (engine?: string) => (engine === "fish-s2" ? fishVoices : [BELLA]) },
-      { ...ME, role: "owner", engines: [COSY, { ...FISH, label: "Fish S2 Pro — your own voices only" }] });
+      { ...ME, role: "owner", engines: [COSY, { ...FISH, label: "Fish S2 Pro" }] });
     render(<Harness api={api} lang="en" />);
-    await changeReader("Fish S2 Pro — your own voices only");
+    await changeReader("Fish S2 Pro");
     expect(await screen.findByText(copy.voice.noneOwnOnly("Fish S2 Pro", true))).toBeTruthy();
     expect(copy.voice.noneOwnOnly("Fish S2 Pro", true)).toBe("Fish S2 Pro can't use the built-in voices. Make your own voice below, or change the reader.");
     expect(screen.queryByText(copy.voice.none)).toBeNull();
@@ -207,10 +207,11 @@ describe("VoiceStep", () => {
 
   it("a guest with only the own-voices reader is not offered a change of reader", async () => {
     // one reader, so no change to offer; FISH renamed "cosyvoice" because the Harness starts on the engine named cosyvoice
-    const only: Me = { ...ME, engines: [{ ...FISH, name: "cosyvoice", label: "Fish S2 Pro — your own voices only" }] };
+    const only: Me = { ...ME, engines: [{ ...FISH, name: "cosyvoice", label: "Fish S2 Pro" }] };
     const api = fake({ voices: async () => [voice({ id: "bella", name: "Bella", usable: false, reason: "No." })] }, only);
     render(<Harness api={api} lang="en" />);
-    expect(await screen.findByText(copy.voice.noneOwnOnly(copy.readers.local, false))).toBeTruthy(); // a guest reads no name
+    // a guest reads no name, and no trait as one (review I2)
+    expect(await screen.findByText("This reader can't use the built-in voices. Make your own voice below.")).toBeTruthy();
     expect(copy.voice.noneOwnOnly("Fish S2 Pro", false)).toBe("Fish S2 Pro can't use the built-in voices. Make your own voice below.");
     expect(screen.queryByRole("button", { name: copy.make.fixes.pick_engine })).toBeNull();
     expect(screen.getByRole("button", { name: copy.voice.make })).toBeTruthy();

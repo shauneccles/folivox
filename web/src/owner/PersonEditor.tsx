@@ -7,7 +7,6 @@ import type { EngineCaps, Template, Voice } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
-import { shortReader } from "../shell/readers";
 import { input, selectTrigger, stack } from "../shell/fields";
 import { failure } from "./Invite";
 
@@ -39,9 +38,20 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
     setError(null);
   };
 
-  // Offered: built-in voices and this person's own that the chosen reader can use. A chosen voice that is not
+  // The reader they start with is the first of theirs in the studio's reader order (review I3): the server keeps it,
+  // and the voices offered are the ones it can use. Without the order (an older server, a failed load), the first
+  // ticked as listed.
+  const [order, setOrder] = useState<string[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve().then(() => api.readerOrder()).then((o) => { if (live) setOrder(o); }, () => { if (live) setOrder([]); });
+    return () => { live = false; };
+  }, [api]);
+  const ticked = engines.filter((e) => settings.engines.includes(e.name)).map((e) => e.name);
+  const engine = order === null ? "" : order.find((n) => ticked.includes(n)) ?? ticked[0] ?? "";
+
+  // Offered: built-in voices and this person's own that the start reader can use. A chosen voice that is not
   // among them is cleared, with why when the reader said.
-  const engine = settings.default_engine;
   useEffect(() => {
     setVoices(null);
     setFailedFor(null);
@@ -70,18 +80,13 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
     // the voice is judged against each new list only; picking a voice must not refetch
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, engine, personId]);
-  /** Save waits only while the start reader's voices load; a list that failed saves with no voice. */
+  /** Save waits only while the order and the start reader's voices load; a list that failed saves with no voice. */
   const failed = !!engine && failedFor === engine;
-  const voicesReady = !engine || loadedFor === engine || failed;
+  const voicesReady = order !== null && (!engine || loadedFor === engine || failed);
   const noVoices = !!engine && (failed || (loadedFor === engine && voices !== null && voices.length === 0));
 
   function toggle(name: string, on: boolean) {
-    const ticked = on ? [...settings.engines, name] : settings.engines.filter((e) => e !== name);
-    const first = engines.find((e) => ticked.includes(e.name))?.name ?? ""; // the first still ticked, as listed
-    change({
-      engines: ticked,
-      ...(on || settings.default_engine !== name ? {} : { default_engine: first, default_voice: "" }),
-    });
+    change({ engines: on ? [...settings.engines, name] : settings.engines.filter((e) => e !== name) });
   }
 
   async function save() {
@@ -92,8 +97,10 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
       return;
     }
     try {
-      // a voice nobody could check against the reader's list is not sent: they pick one when they start
-      await onSave({ ...settings, allowance_usd: usd, ...(failed ? { default_voice: "" } : {}) });
+      // a voice nobody could check against the reader's list is not sent: they pick one when they start. The start
+      // reader is the server's to work out, so it is not sent either.
+      const { default_engine: _derived, ...chosen } = settings;
+      await onSave({ ...chosen, allowance_usd: usd, ...(failed ? { default_voice: "" } : {}) } as Template);
       setSaved(true);
     } catch (e) {
       setError(failure(e));
@@ -115,20 +122,6 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
         ))}
       </fieldset>
       <Field>
-        <FieldLabel>{copy.people.editorEngine}</FieldLabel>
-        <Select
-          items={chosenEngines.map((e) => ({ value: e.name, label: shortReader(e.label) }))}
-          value={settings.default_engine || null}
-          placeholder={copy.people.editorEnginePlaceholder}
-          onValueChange={(next) => { if (next) change({ default_engine: next }); }}
-        >
-          <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
-          <SelectContent>
-            {chosenEngines.map((e) => <SelectItem key={e.name} value={e.name}>{shortReader(e.label)}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </Field>
-      <Field>
         <FieldLabel>{copy.people.editorVoice}</FieldLabel>
         <Select
           items={(voices ?? []).map((v) => ({ value: v.id, label: v.name }))}
@@ -141,6 +134,7 @@ export function PersonEditor({ engines, value, personId, onSave }: Props) {
             {(voices ?? []).map((v) => <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}
           </SelectContent>
         </Select>
+        <p className="m-0 text-sm text-muted-foreground">{copy.people.editorVoiceNote}</p>
       </Field>
       {cleared ? <p role="status">{cleared}</p> : null}
       {noVoices ? <p>{copy.people.pickLater}</p> : null}

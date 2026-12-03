@@ -18,10 +18,6 @@ const BOOK_ICON = (
   </svg>
 );
 
-/**
- * A round play button: ■ while its sound plays, a spinner while it is made or waits (a second press then cancels).
- * Disabled is aria-disabled, so the reason can be read and the button still found.
- */
 /** A clip's sound while it plays: no control of its own (a menu item or a ClipButton starts and stops it). */
 export function ClipAudio({ clip }: { clip: Clip }) {
   const on = clip.phase === "playing";
@@ -35,6 +31,10 @@ export function ClipAudio({ clip }: { clip: Clip }) {
   return on && clip.url ? <audio ref={audio} src={clip.url} onEnded={clip.stop} onError={clip.broke} /> : null;
 }
 
+/**
+ * A round play button: ■ while its sound plays, a spinner while it is made or waits (a second press then cancels).
+ * Disabled is aria-disabled, so the reason can be read and the button still found.
+ */
 export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }: {
   clip: Clip; label: string; stopLabel: string; onStart: () => void; disabled?: boolean; reason?: string;
 }) {

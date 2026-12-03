@@ -157,7 +157,7 @@ export function MakeStep({
   const previewOff = off(previewCheck, previewProblems);
 
   function can(fix: Fix): boolean {
-    if (fix === "pick_engine") return owner || toCompare === undefined ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : toCompare > 1;
+    if (fix === "pick_engine") return owner ? otherChoices(me.engines, engine).length > 0 : (toCompare ?? 0) > 1;
     if (fix === "confirm_cost") return !!caps?.paid && !ticked; // the tick, when shown, is the fix
     if (fix === "raise_cap") return owner && !!caps?.paid;
     if (fix === "open_classic_keys" || fix === "open_classic") return owner;
@@ -189,7 +189,7 @@ export function MakeStep({
 
   async function start(kind: "render" | "preview") {
     if (!plan) return;
-    const made = { voiceName: voiceName || voice, engineLabel: owner ? caps?.label ?? engine : readerName(engine, caps ?? undefined, false) };
+    const made = { voiceName: voiceName || voice, engineLabel: readerName(engine, caps ?? undefined, owner) };
     setBusy(true);
     setError(null);
     setRefused((r) => ({ ...r, [kind]: null }));
@@ -237,7 +237,7 @@ export function MakeStep({
             {!owner && me.allowance.left !== null ? <p>{copy.voice.left(me.allowance.left)}</p> : null}
           </>
         ) : null}
-        <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} />
+        <Problems problems={plan === null ? [] : shown} can={can} onFix={fix} guest={!owner} />
         {error ? <p role="alert" className="text-destructive">{error}</p> : null}
         {made ? <p role="status">{copy.make.done}</p> : null}
         {made && caps?.attribution ? <p className="text-sm text-muted-foreground">{caps.attribution}</p> : null}
@@ -253,7 +253,7 @@ export function MakeStep({
         ) : null}
         {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
         {caps?.terms ? (
-          <TermsSheet licenceId={caps.terms.id} reader={readerName(engine, caps ?? undefined, owner)} attribution={caps.attribution ?? null} open={termsOpen}
+          <TermsSheet licenceId={caps.terms.id} attribution={caps.attribution ?? null} open={termsOpen}
             onOpenChange={setTermsOpen}
             onAccepted={() => { setTermsOpen(false); renderCheck.recheck(); previewCheck.recheck(); onTermsAccepted?.(); }} />
         ) : null}

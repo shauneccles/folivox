@@ -9,8 +9,6 @@ import { LicenceText } from "./LicenceText";
 interface Props {
   /** The licence to accept (a reader's `terms.id`). */
   licenceId: string;
-  /** The reader's name, as the heading says it. */
-  reader: string;
   /** The line the licence asks to show ("Built with Fish Audio"). */
   attribution: string | null;
   open: boolean;
@@ -24,7 +22,7 @@ interface Props {
  * owner's notice, the short version, then the full text the studio serves (with its attribution notice), and I accept.
  * What is accepted is the text shown: the server records its hash and asks again when the licence changes.
  */
-export function TermsSheet({ licenceId, reader, attribution, open, onOpenChange, onAccepted }: Props) {
+export function TermsSheet({ licenceId, attribution, open, onOpenChange, onAccepted }: Props) {
   const api = useApi();
   const [terms, setTerms] = useState<Terms | null>(null);
   /** Why the text couldn't be shown (the server's words when it said), else null. */
@@ -66,8 +64,8 @@ export function TermsSheet({ licenceId, reader, attribution, open, onOpenChange,
       <DialogBackdrop />
       <DialogContent className="sm:max-w-[560px] max-sm:overflow-y-auto">
         <div aria-hidden="true" className="mx-auto -mt-3 mb-3 h-1 w-10 rounded-full bg-border sm:hidden" />
-        <DialogTitle>{copy.terms.heading(reader)}</DialogTitle>
-        <p className="m-0 mt-1 text-sm text-muted-foreground">{copy.terms.intro(reader)}</p>
+        <DialogTitle>{copy.terms.heading}</DialogTitle>
+        <p className="m-0 mt-1 text-sm text-muted-foreground">{copy.terms.intro}</p>
         <div className="mt-3 rounded-lg border-l-[3px] border-input bg-muted p-3">
           <p className="m-0 font-medium">{copy.voice.personalUse(licenceId)}</p>
           <p className="m-0 mt-1">{copy.terms.check}</p>

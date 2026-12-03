@@ -122,7 +122,7 @@ describe("WordsToCheck", () => {
   it("a re-make shows only on the rows of a book it touches", async () => {
     const other = { id: "r1", word: "Telemachus", say: "tel-em-uh-kus", before: "", state: "running" as const, book_id: "b2",
       scope: "book" as const, books: [{ title: "Book II", parts: 3, entry_id: "e9", book_id: "b2" }], due: 0, settle: 10,
-      usd: null, reader: "CosyVoice 3", done: 1, total: 3, position: null, again: false, set_aside: 0, entries: ["x"] };
+      usd: null, engine: "cosyvoice3", done: 1, total: 3, position: null, again: false, set_aside: 0, entries: ["x"] };
     remakeStore.set([other]);
     const flagged = [word({ word: "Telemachus", count: 14, say: "tel-em-uh-kus", from: "yours" })];
     await open(fake({ words: vi.fn(async () => ({ words: flagged, more: 0, lang: "en", clip_usd: 0 })),
@@ -475,11 +475,12 @@ describe("WordsToCheck", () => {
   it("a paid reader says what a clip costs, and says nothing when the cost is unknown", async () => {
     const paid = { engine: "openai" };
     const view = render(ui(fake({ words: async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0.002 }) }), paid));
-    expect(await screen.findByText(copy.words.paidNote("OpenAI online", 0.002))).toBeTruthy();
-    expect(copy.words.paidNote("OpenAI online", 0.002)).toBe("Each clip with OpenAI online costs under 1¢ from your allowance.");
+    // a guest's note names no model (review I1)
+    expect(await screen.findByText("Each clip with this reader costs under 1¢ from your allowance.")).toBeTruthy();
+    expect(view.container.textContent).not.toContain("OpenAI");
     view.unmount();
     render(ui(fake({ words: async () => ({ words: WORDS, more: 0, lang: "en", clip_usd: 0.02 }) }), paid));
-    expect(await screen.findByText("Each clip with OpenAI online costs about $0.02 from your allowance.")).toBeTruthy();
+    expect(await screen.findByText("Each clip with this reader costs about $0.02 from your allowance.")).toBeTruthy();
   });
 
   it("no cost line for a free reader, or when clip_usd is null", async () => {

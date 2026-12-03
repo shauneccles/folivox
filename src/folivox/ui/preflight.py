@@ -218,7 +218,7 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
                                   f"{env.language_name(book_lang)}.", "pick_voice", blocking=False)
     for lang in others:
         if not env.reads(plan.engine, lang):
-            problem("language", f"This engine can't read {env.language_name(lang)}; those parts will be read in "
+            problem("language", f"This reader can't read {env.language_name(lang)}; those parts will be read in "
                                 f"{env.language_name(book_lang)}.", "pick_engine", blocking=False)
 
     if caps.local and installed:

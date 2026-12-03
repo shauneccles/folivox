@@ -3,7 +3,6 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from 
 import { useApi } from "../api/client";
 import type { Entry, KeptReader } from "../api/types";
 import { copy } from "../copy";
-import { shortReader } from "../shell/readers";
 import { useMe } from "../shell/useMe";
 import { usePoll } from "../shell/usePoll";
 import { button } from "../shell/buttons";
@@ -59,8 +58,7 @@ export function Queue({ pollMs = 2000, undoMs = UNDO_MS }: { pollMs?: number; un
 
   const reader = (e: Entry) => {
     const name = e.plan?.engine;
-    const label = name ? me?.engines.find((x) => x.name === name)?.label : undefined;
-    return label ? shortReader(label) : null;
+    return (name ? me?.engines.find((x) => x.name === name)?.label : undefined) ?? null;
   };
 
   return (

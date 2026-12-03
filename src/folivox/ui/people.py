@@ -96,6 +96,7 @@ class People:
         self._template = template
         if isinstance(order, list) and all(isinstance(x, str) for x in order):
             self._reader_order = order
+        self._restart()  # a start reader the owner once picked by hand gives way to the order
         self._codes = {h: c for h, c in codes.items() if isinstance(c, dict) and c.get("pid") in self._guests}
 
     def _set_aside(self) -> None:
@@ -136,12 +137,24 @@ class People:
     def template(self) -> dict:
         return {**self._template, "engines": list(self._template["engines"])}
 
+    def start_engine(self, engines: list[str]) -> str:
+        """The reader a guest starts with, before a book is open: the first of theirs in the owner's order, else the
+        first they were given (review I3: the owner no longer picks it per guest, the order does)."""
+        return next((e for e in self.reader_order() if e in engines), engines[0] if engines else "")
+
+    def _restart(self) -> None:
+        """Every guest's and the template's start reader, as the order and their readers say now."""
+        self._template["default_engine"] = self.start_engine(self._template["engines"])
+        for g in self._guests.values():
+            g.default_engine = self.start_engine(g.engines)
+
     def set_template(self, **fields_: object) -> dict:
         bad = set(fields_) - set(DEFAULT_TEMPLATE)
         if bad:
             raise ValueError(f"not a template field: {', '.join(sorted(bad))}")
         with self._lock:
             self._template.update(fields_)
+            self._restart()
             self._save()
         return self.template()
 
@@ -155,6 +168,7 @@ class People:
         """Keep the owner's order (the route checks it names this studio's local readers, each once)."""
         with self._lock:
             self._reader_order = list(order)
+            self._restart()
             self._save()
         return self.reader_order()
 
@@ -171,8 +185,9 @@ class People:
 
         t = self.template()
         engines = [e for e in t["engines"] if builds.guest_class(e) != builds.OWNER_ONLY] or ["cosyvoice3"]
-        if t["default_engine"] not in engines:
-            t["default_engine"], t["default_voice"] = engines[0], ""
+        start = self.start_engine(engines)
+        if t["default_engine"] != start:
+            t["default_engine"], t["default_voice"] = start, ""
         return {**t, "engines": engines}
 
     def invite(self, name: str) -> tuple[Person, str]:
@@ -232,6 +247,7 @@ class People:
                 raise ValueError(f"unknown person: {pid}")
             for k, v in fields_.items():
                 setattr(p, k, v)
+            p.default_engine = self.start_engine(p.engines)
             self._save()
             return p
 

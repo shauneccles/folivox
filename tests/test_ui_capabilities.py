@@ -176,12 +176,11 @@ def test_voice_kind_bundled_by_path(owners):
     assert voice_kind(e, owners) == "bundled"
 
 
-def test_labels_are_the_guest_facing_names():
-    assert engine_caps("cosyvoice3").label == "CosyVoice 3 \u2014 free, on the studio's computer"
-    assert engine_caps("fish-s2").label == "Fish S2 Pro \u2014 free, on the studio's computer"
-    assert engine_caps("fish-drama3").label == "Fish Drama 3 \u2014 free, on the studio's computer"
-    assert engine_caps("fish").label == "Fish Audio online \u2014 paid"
-    assert engine_caps("gemini").label == "Gemini online \u2014 paid"
+def test_labels_are_names_alone():
+    """Review M2: where a reader runs and what it costs are `local` and `paid`, so no page cuts a suffix off."""
+    assert engine_caps("fish-s2").label == "Fish S2 Pro" and engine_caps("gemini").label == "Gemini online"
+    for n in ("cosyvoice3", *FISH, *CLOUD):
+        assert "\u2014" not in engine_caps(n).label and "paid" not in engine_caps(n).label
 
 
 def test_local_and_paid_flags():
@@ -205,7 +204,9 @@ def test_device_only_for_cosyvoice3_on_pytorch(monkeypatch):
 
 
 def test_unknown_engine_raises():
-    with pytest.raises(Exception):
+    from folivox.providers import ProviderError
+
+    with pytest.raises(ProviderError):
         engine_caps("nope")
 
 

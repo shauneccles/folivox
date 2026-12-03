@@ -6,7 +6,7 @@ import { copy } from "../copy";
 import { TermsSheet } from "./TermsSheet";
 
 const TERMS: Terms = {
-  id: "fish-research", name: "Fish Audio Research License", version: "2026-03-07", sha256: "aa7d92", readers: ["Fish S2 Pro"],
+  id: "fish-research", name: "Fish Audio Research License", version: "2026-03-07", sha256: "aa7d92",
   text: "# FISH AUDIO RESEARCH LICENSE AGREEMENT\n\nThis Agreement is intended to allow research and non-commercial uses.",
   notice: "This model is licensed under the Fish Audio Research License, Copyright © 39 AI, INC. All Rights Reserved.",
   attribution: "Built with Fish Audio", page: "https://huggingface.co/fishaudio/s2-pro/blob/main/LICENSE.md",
@@ -18,7 +18,7 @@ function sheet(api: Partial<Api>, licenceId = "fish-research") {
   const onOpenChange = vi.fn();
   render(
     <ApiProvider api={api as Api}>
-      <TermsSheet licenceId={licenceId} reader="Fish S2 Pro" attribution="Built with Fish Audio" open onOpenChange={onOpenChange} onAccepted={onAccepted} />
+      <TermsSheet licenceId={licenceId} attribution="Built with Fish Audio" open onOpenChange={onOpenChange} onAccepted={onAccepted} />
     </ApiProvider>,
   );
   return { onAccepted, onOpenChange };
@@ -30,7 +30,7 @@ describe("TermsSheet", () => {
   it("says once what books are for, then the short version, the full text with its notice, and Built with Fish Audio", async () => {
     sheet({ terms: async () => TERMS });
     expect(await screen.findByText(/This Agreement is intended to allow/)).toBeTruthy();
-    expect(screen.getByText(copy.terms.heading("Fish S2 Pro"))).toBeTruthy();
+    expect(screen.getByText(copy.terms.heading)).toBeTruthy();
     expect(screen.getByText(copy.terms.check)).toBeTruthy();
     // S2's licence is non-commercial: the studio says so, once
     expect(screen.getAllByText("Books made with this reader are for personal, non-commercial use.")).toHaveLength(1);
@@ -41,7 +41,7 @@ describe("TermsSheet", () => {
   });
 
   it("Drama 3 shows its own licence's short version, and never calls that licence non-commercial", async () => {
-    sheet({ terms: async () => ({ ...TERMS, id: "fish-community", readers: ["Fish Drama 3"], text: "# FISH AUDIO COMMUNITY LICENSE AGREEMENT",
+    sheet({ terms: async () => ({ ...TERMS, id: "fish-community", text: "# FISH AUDIO COMMUNITY LICENSE AGREEMENT",
       notice: "These Fish Audio Materials are licensed under the Fish Audio Community License, Version 1.0." }) }, "fish-community");
     for (const p of copy.terms.points["fish-community"]!) expect(await screen.findByText(p)).toBeTruthy();
     expect(screen.getByText("Books made with this reader are for personal use.")).toBeTruthy();

@@ -155,9 +155,10 @@ class Remakes:
             known = all(costs[eid] is not None for eid in charged)
             usd = sum(costs[eid] for eid in charged) if charged and known else None
             first = engines[books[0]["entry_id"]]
-            reader = engine_caps(next((engines[e] for e in charged), first)).label
+            # the reader by its id: the page names it, by a trait for a guest (review I1)
+            engine = next((engines[e] for e in charged), first)
             r = {"id": secrets.token_hex(6), "pid": pid, "word": word, "say": after, "before": first_before,
-                 "scope": scope, "book_id": book_id, "books": books, "costs": costs, "usd": usd, "reader": reader,
+                 "scope": scope, "book_id": book_id, "books": books, "costs": costs, "usd": usd, "engine": engine,
                  "paid": bool(charged), "charged": charged, "held": set(),
                  "due": now + SETTLE_SECONDS, "state": "ask" if charged else "soon", "entries": {},
                  "again": again, "set_aside": aside, "created": now, "ended_at": None}
@@ -397,7 +398,7 @@ class Remakes:
                 "books": [{"title": b["title"], "parts": len(b["keys"]), "entry_id": b["entry_id"],
                            "book_id": b["book_id"]} for b in r["books"]],
                 "due": r["due"], "left": max(0.0, round(r["due"] - self.clock(), 1)), "settle": SETTLE_SECONDS,
-                "usd": r["usd"], "paid": r["paid"], "reader": r["reader"], "done": done,
+                "usd": r["usd"], "paid": r["paid"], "engine": r["engine"], "done": done,
                 "total": total, "position": position, "again": r["again"], "set_aside": r["set_aside"],
                 "entries": list(r["entries"]), "why": r.get("why")}
 

@@ -66,6 +66,8 @@ APP_STATIC = Path(__file__).parent / "app_static"  # the new page's build (web/)
 API_LEVEL = 6
 MAX_UPLOAD = 200 * 1024 * 1024
 PREVIEW_CHARS = 600
+# The classic engine list's line under VoxCPM2 (the new studio's is web/src/copy.ts, readers.about).
+VOXCPM2_BLURB = "Sounds the most like the voice you pick. Names it gets wrong are fixed with a respelling."
 NO_SPEECH = "We couldn't hear any speech in this recording. Try again somewhere quieter, or type what you said."
 # The classic handlers that routes built on state.core call after their own checks; each is called with a Request
 # carrying the path_params of its classic route.
@@ -1806,11 +1808,10 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                             # named native builds run under any runtime; "auto" picks them only with runtime=native
                             "native_builds": [b.id for b in bs if b.backend == "native"]})
         from folivox.tts import voxcpm2
-        from folivox.ui.capabilities import ABOUT
 
         if not voxcpm2.problem():  # a native-only reader shows once its engine and model are installed
             out.append({"name": "voxcpm2", "label": "VoxCPM2", "local": True, "cloud": False, "native_only": True,
-                        "blurb": ABOUT["voxcpm2"], "models": [], "per_hour": 0,
+                        "blurb": VOXCPM2_BLURB, "models": [], "per_hour": 0,
                         "languages": list(voxcpm2.VoxCPM2Engine.languages)})
         order = ["cosyvoice3", "voxcpm2", "fish-drama3", "fish-s2", "gemini", "cartesia", "fish", "elevenlabs",
                  "openai"]  # free first

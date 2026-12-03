@@ -407,7 +407,8 @@ def test_a_guest_hears_s2_test_lines_only_after_accepting_its_licence(checks, mo
     real = preflight.studio_env
     monkeypatch.setattr(preflight, "studio_env", lambda state: replace(  # Fish S2 set up here
         real(state), installed=lambda e: True, weights_ready=lambda e: True, licence_accepted=lambda e: True))
-    ann, p = checks.guest(engines=["cosyvoice3", "fish-s2"], default_engine="fish-s2")
+    checks.ui.people.set_reader_order(["fish-s2", "cosyvoice3"])  # Fish S2 is the reader she starts with
+    ann, p = checks.guest(engines=["cosyvoice3", "fish-s2"])
     x, sr = speech()
     token = upload(ann, x, sr)["token"]
     draft_done(ann, token)  # the automatic check's test lines

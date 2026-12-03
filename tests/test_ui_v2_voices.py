@@ -163,7 +163,7 @@ def test_fish_list_marks_bundled_unusable_with_reason(studio):
     assert BUILT_IN <= set(fish)
     assert fish[some]["kind"] == "bundled" and fish[some]["mine"] is False
     assert fish[some]["usable"] is False and fish[some]["reason"] == GUEST_REASONS[BUNDLED_ON_FISH]  # a guest's words
-    assert set(fish[some]) >= {"id", "name", "gender", "lang", "kind", "mine", "usable", "reason", "peaks", "seconds"}
+    assert set(fish[some]) >= {"id", "name", "gender", "lang", "kind", "mine", "usable", "reason"}
     cosy = listed(ann, "cosyvoice3")
     assert all(cosy[v]["usable"] and cosy[v]["reason"] is None for v in BUILT_IN)
 
@@ -286,7 +286,7 @@ def test_recorded_voice_usable_on_fish(studio):
     assert studio.ui.owners.meta("voice", v["id"]) == {"origin": "recorded"}
     fish = listed(ann, "fish-s2")[v["id"]]
     assert (fish["kind"], fish["mine"], fish["usable"], fish["reason"]) == ("recorded", True, True, None)
-    assert fish["peaks"] and fish["seconds"] > 5 and fish["lang"] == "en" and fish["gender"] == "f"
+    assert fish["lang"] == "en" and fish["gender"] == "f"
     sample = ann.get(f"/api/v2/voices/{v['id']}/sample")
     assert sample.status_code == 200 and sample.content[:4] == b"fLaC"
 

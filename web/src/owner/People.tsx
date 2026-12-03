@@ -4,7 +4,6 @@ import { useApi } from "../api/client";
 import type { Person, Template } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
-import { shortReader } from "../shell/readers";
 import { Avatar } from "../shell/status";
 import { useMe } from "../shell/useMe";
 import { Invite, LinkShown, failure } from "./Invite";
@@ -103,7 +102,7 @@ export function People() {
   }
 
   const engines = me?.engines ?? [];
-  const labelOf = (name: string) => shortReader(engines.find((e) => e.name === name)?.label ?? name);
+  const labelOf = (name: string) => engines.find((e) => e.name === name)?.label ?? name;
   /** "All readers" for someone who has every reader the studio has, else their readers' names. */
   const readersOf = (p: Person) =>
     engines.length > 0 && engines.every((e) => p.engines.includes(e.name)) ? copy.people.allReaders : p.engines.map(labelOf).join(", ");

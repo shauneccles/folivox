@@ -11,7 +11,7 @@ import { nowPlaying } from "./nowPlaying";
 const sampleAny = new RegExp("^" + copy.voice.sample("\u0000").split("\u0000").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+") + "$");
 
 const voice = (id: string, name: string, lang: string, gender = "f", over: Partial<Voice> = {}): Voice => ({
-  id, name, gender, lang, kind: "bundled", mine: false, shared: false, usable: true, reason: null, person: null, peaks: [], seconds: 3, ...over,
+  id, name, gender, lang, kind: "bundled", mine: false, shared: false, usable: true, reason: null, person: null, ...over,
 });
 
 function show(voices: Voice[], lang?: string, viewerId?: string, chosen = "", guest = false) {

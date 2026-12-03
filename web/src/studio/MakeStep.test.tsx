@@ -87,7 +87,7 @@ describe("MakeStep and a reader's licence", () => {
     make(fake({
       preflight, acceptTerms,
       terms: async () => ({ id: "fish-research", name: "Fish Audio Research License", version: "2026-03-07", sha256: "aa7d92",
-        readers: ["Fish S2 Pro"], text: "LICENCE TEXT", notice: null, attribution: "Built with Fish Audio", page: "", accepted: false, accepted_at: null }),
+        text: "LICENCE TEXT", notice: null, attribution: "Built with Fish Audio", page: "", accepted: false, accepted_at: null }),
     }), { me: { ...GUEST, engines: [COSY, S2] }, engine: "fish-s2", voice: "mine", onTermsAccepted });
     expect(await screen.findByText(terms.message)).toBeTruthy();
     expect(button(copy.make.render).disabled).toBe(true);
@@ -357,8 +357,8 @@ describe("MakeStep", () => {
 
   it("only a blocker's fix is tinted; a note's fix is neutral", async () => {
     const stop = problem("no_chapters", "Pick at least one chapter.", "pick_all_chapters");
-    const note = problem("language", "This engine can't read German.", "pick_engine", false);
-    make(fake({ preflight: async () => ({ problems: [stop, note], estimate: FREE }) }), { me: { ...GUEST, engines: [COSY, FISH] } });
+    const note = problem("language", "This reader can't read German.", "pick_engine", false);
+    make(fake({ preflight: async () => ({ problems: [stop, note], estimate: FREE }) }), { me: { ...GUEST, engines: [COSY, FISH] }, toCompare: 2 });
     const blocker = (await screen.findByText(stop.message)).closest("li")!;
     const noted = screen.getByText(note.message).closest("li")!;
     expect(within(blocker).getByRole("button").className).toContain("text-destructive");
@@ -817,7 +817,7 @@ const BOOK: Book = {
   person: { id: "g1", name: "Gina" },
 };
 const voice = (id: string, name: string): Voice => ({
-  id, name, gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null, peaks: [], seconds: 3,
+  id, name, gender: "f", lang: "en", kind: "bundled", mine: false, usable: true, reason: null, person: null,
 });
 const VOICES = [voice("bella", "Bella"), voice("adam", "Adam"), voice("clara", "Clara"), voice("dora", "Dora"), voice("emil", "Emil")];
 
@@ -1004,11 +1004,12 @@ describe("Studio", () => {
     expect(await screen.findByRole("tab", { name: copy.voice.describe, hidden: true })).toBeTruthy();
   });
 
-  it("with no voice the reader can use, Pick a voice becomes Change the reader", async () => {
+  it("with no voice the reader can use, Pick a voice becomes Try another reader, as a guest's reader line says (review M11)", async () => {
     const onFix = vi.fn();
     const preflight = async () => ({ problems: [problem("voice_unusable", "Pick another voice.", "pick_voice")], estimate: FREE });
-    make(fake({ preflight }), { me: { ...GUEST, engines: [COSY, FISH] }, engine: "fish-s2", noVoices: true, onFix });
-    fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.pick_engine }));
+    make(fake({ preflight }), { me: { ...GUEST, engines: [COSY, FISH] }, engine: "fish-s2", noVoices: true, onFix, toCompare: 2 });
+    fireEvent.click(await screen.findByRole("button", { name: copy.readers.tryAnother }));
+    expect(screen.queryByRole("button", { name: copy.make.fixes.pick_engine })).toBeNull();
     expect(onFix).toHaveBeenCalledWith("pick_engine");
     expect(screen.queryByRole("button", { name: copy.make.fixes.pick_voice })).toBeNull();
   });
@@ -1106,9 +1107,9 @@ describe("Studio", () => {
   it("a guest with nothing left on a paid reader still gets Change and the pick_engine fix", async () => {
     const broke = { ...GUEST, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 0 } };
     const onFix = vi.fn();
-    const preflight = async () => ({ problems: [problem("language", "This engine can't read German.", "pick_engine", false)], estimate: FREE });
-    make(fake({ preflight }), { me: broke, engine: "openai", voice: "alloy", voiceName: "Alloy", onFix });
-    fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.pick_engine }));
+    const preflight = async () => ({ problems: [problem("language", "This reader can't read German.", "pick_engine", false)], estimate: FREE });
+    make(fake({ preflight }), { me: broke, engine: "openai", voice: "alloy", voiceName: "Alloy", onFix, toCompare: 2 });
+    fireEvent.click(await screen.findByRole("button", { name: copy.readers.tryAnother }));
     expect(onFix).toHaveBeenCalledWith("pick_engine");
   });
 
@@ -1116,7 +1117,7 @@ describe("Studio", () => {
     const preflight = vi.fn(async (p: PlanBody) => ({
       problems: [
         ...(p.chapters.length ? [] : [problem("no_chapters", "Pick at least one chapter.", "pick_all_chapters")]),
-        problem("language", "This engine can't read German.", "pick_engine", false),
+        problem("language", "This reader can't read German.", "pick_engine", false),
         problem("voice_unusable", "Pick another voice.", "pick_voice"),
       ],
       estimate: FREE,
@@ -1649,15 +1650,17 @@ describe("MakeStep names a guest's reader by what it is good at (review 2026-12-
     const view = make(fake({
       preflight: async () => ({ problems: [terms], estimate: FREE }),
       terms: async () => ({ id: "fish-research", name: "Fish Audio Research License", version: "2026-03-07", sha256: "aa7d92",
-        readers: ["Fish S2 Pro"], text: "LICENCE TEXT", notice: null, attribution: "Built with Fish Audio", page: "", accepted: false, accepted_at: null }),
+        text: "LICENCE TEXT", notice: null, attribution: "Built with Fish Audio", page: "", accepted: false, accepted_at: null }),
     }), { me: { ...GUEST, engines: [COSY, S2] }, engine: "fish-s2", voice: "mine" });
     fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.read_terms }));
-    expect(await screen.findByText(copy.terms.heading("Most natural"))).toBeTruthy();
+    // a trait is a label, not a name for a sentence (review I2): "this reader"
+    expect(await screen.findByText("Before your first book with this reader")).toBeTruthy();
     const dialog = screen.getAllByRole("dialog", { hidden: true }).at(-1)!;
     // the licence's own name and text may say Fish Audio; the sheet's words about the reader don't name the model
     const words = (dialog.cloneNode(true) as HTMLElement);
     words.querySelector("details")?.remove();
-    expect(words.textContent).not.toMatch(/S2 Pro|Fish S2|CosyVoice|VoxCPM|Drama 3/);
+    expect(words.textContent).not.toMatch(/S2 Pro|Fish S2|CosyVoice|VoxCPM|Drama 3|Most natural/);
+    expect(words.textContent).toContain("This reader is made by Fish Audio.");
     view.unmount();
   });
 });

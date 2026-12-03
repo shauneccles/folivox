@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiProvider, Blocked, type Api } from "../api/client";
-import type { Entry, Remake } from "../api/types";
+import type { EngineCaps, Entry, Me, Remake } from "../api/types";
 import { copy } from "../copy";
+import { MeContext } from "../shell/useMe";
 import { Audiobooks } from "./Audiobooks";
 import { RemakeStrip } from "./RemakeStrip";
 import { remakeStore, useRemakes } from "./useRemakes";
@@ -10,7 +11,7 @@ import { remakeStore, useRemakes } from "./useRemakes";
 const base: Remake = {
   id: "r1", word: "Telemachus", say: "tel-em-uh-kus", before: "", state: "soon", book_id: "b1", scope: "yours",
   books: [{ title: "The Odyssey · Book I", parts: 14, entry_id: "e1" }], due: Date.now() / 1000 + 10, settle: 10, usd: null,
-  reader: "CosyVoice 3", done: 0, total: 14, position: null, again: false, set_aside: 0, entries: [],
+  engine: "cosyvoice3", done: 0, total: 14, position: null, again: false, set_aside: 0, entries: [],
 };
 const r = (over: Partial<Remake>): Remake => ({ ...base, ...over });
 const plain = (text: string) => text.replace(/\*\*/g, "");
@@ -79,12 +80,13 @@ describe("RemakeStrip", () => {
   });
 
   it("a paid reader is asked with the price", async () => {
-    const ask = r({ state: "ask", usd: 0.04, reader: "ElevenLabs" });
+    const ask = r({ state: "ask", usd: 0.04, engine: "elevenlabs" });
     const api = fake([[ask]]);
     remakeStore.add(ask);
     strips(api);
-    expect(screen.getByRole("status").textContent).toBe(copy.remake.paid("Telemachus", 14, 0.04, "ElevenLabs"));
-    expect(screen.getByRole("status").textContent).toContain("costs about 4¢ with ElevenLabs");
+    // a guest's sentence names no model (review I1): "this reader", as the server sends only the engine's id
+    expect(screen.getByRole("status").textContent).toBe(copy.remake.paid("Telemachus", 14, 0.04, "this reader"));
+    expect(screen.getByRole("status").textContent).toContain("costs about 4¢ with this reader");
     fireEvent.click(screen.getByRole("button", { name: "Re-make for 4¢" }));
     await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "confirm"));
     fireEvent.click(screen.getByRole("button", { name: copy.remake.notNow }));
@@ -149,12 +151,27 @@ describe("RemakeStrip", () => {
     expect(within(rows[0]!).getByRole("link", { name: copy.make.download("Alice", false) })).toBeTruthy();
   });
 
+  it("the owner's ask names the reader by its model, a guest's by none (review I1)", () => {
+    const ELEVEN: EngineCaps = { name: "elevenlabs", label: "ElevenLabs online", local: false, paid: true, voice_kinds: [], speed: false,
+      device: false, quality_check: false, ready: true, why: null };
+    const person = (role: Me["role"]): Me => ({ id: role, name: "P", role, engines: [ELEVEN], default_engine: "elevenlabs",
+      default_voice: "", may_design: false, can_describe: false, deliver_abs: false, allowance: { usd: 5, period: "month", left: 5 } });
+    const ask = r({ state: "ask", usd: 0.04, paid: true, engine: "elevenlabs" });
+    for (const [role, said] of [["owner", "with ElevenLabs online, from"], ["guest", "with this reader, from"]] as const) {
+      const { unmount } = render(<MeContext.Provider value={person(role)}><ApiProvider api={fake([[ask]])}><RemakeStrip item={ask} /></ApiProvider></MeContext.Provider>);
+      const text = screen.getByRole("status").textContent ?? "";
+      expect(text).toContain(said);
+      expect(text).not.toContain("— paid");
+      unmount();
+    }
+  });
+
   it("a paid reader whose price can't be known asks, never free", async () => {
-    const ask = r({ state: "ask", usd: null, paid: true, reader: "ElevenLabs" });
+    const ask = r({ state: "ask", usd: null, paid: true, engine: "elevenlabs" });
     const api = fake([[ask]]);
     remakeStore.add(ask);
     strips(api);
-    expect(screen.getByRole("status").textContent).toBe(copy.remake.paidUnknown("Telemachus", 14, "ElevenLabs"));
+    expect(screen.getByRole("status").textContent).toBe(copy.remake.paidUnknown("Telemachus", 14, "this reader"));
     fireEvent.click(screen.getByRole("button", { name: copy.remake.confirmUnknown }));
     await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "confirm"));
   });
@@ -208,12 +225,12 @@ describe("RemakeStrip", () => {
   });
 
   it("a paid re-make's ask shows on the book's row, its yes in More", async () => {
-    const ask = r({ state: "ask", usd: 0.04, paid: true, reader: "ElevenLabs" });
+    const ask = r({ state: "ask", usd: 0.04, paid: true, engine: "elevenlabs" });
     remakeStore.add(ask);
     const api = fake([[ask]]);
     row(api, [BOOK]);
     const li = screen.getByRole("listitem");
-    expect(within(li).getByText(copy.remake.paid("Telemachus", 14, 0.04, "ElevenLabs"))).toBeTruthy();
+    expect(within(li).getByText(copy.remake.paid("Telemachus", 14, 0.04, "this reader"))).toBeTruthy();
     expect(controls(li).length, controls(li).join("\n")).toBeLessThanOrEqual(3);
     fireEvent.click(within(li).getByRole("button", { name: copy.make.moreFor(BOOK.label) }));
     fireEvent.click(await screen.findByRole("menuitem", { name: copy.remake.confirm(0.04), hidden: true }));
@@ -231,12 +248,13 @@ describe("RemakeStrip", () => {
 
   it("Try again on a paid reader shows the price and asks first (re-review m1)", async () => {
     const api = fake([[]]);
-    api.retake.mockRejectedValueOnce(new Blocked([{ code: "confirm_cost", message: "x", blocking: true, fix: null }], { usd: 0.04, reader: "ElevenLabs" }));
+    api.retake.mockRejectedValueOnce(new Blocked([{ code: "confirm_cost", message: "x", blocking: true, fix: null }], { usd: 0.04, engine: "elevenlabs" }));
     row(api, [{ ...BOOK, last_remake: { state: "error", word: "", voice: null, keys: ["k1"], at: 0 } }]);
     const li = screen.getByRole("listitem");
     fireEvent.click(within(li).getByRole("button", { name: copy.make.moreFor(BOOK.label) }));
     fireEvent.click(await screen.findByRole("menuitem", { name: copy.remake.tryAgain, hidden: true }));
-    expect(await within(li).findByText(copy.listen.againPaid(0.04, "ElevenLabs"))).toBeTruthy();
+    expect(await within(li).findByText(copy.listen.againPaid(0.04, "this reader"))).toBeTruthy();
+    expect(li.textContent).not.toContain("ElevenLabs");
     expect(within(li).queryByRole("alert")).toBeNull();
     fireEvent.click(within(li).getByRole("button", { name: copy.make.moreFor(BOOK.label) }));
     fireEvent.click(await screen.findByRole("menuitem", { name: copy.listen.againConfirm(0.04), hidden: true }));

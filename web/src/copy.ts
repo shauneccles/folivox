@@ -15,7 +15,11 @@ function ordinal(n: number): string {
   return `${n}${end}`;
 }
 
-/** A price: cents under a dollar ("1¢", never "0¢" for something that costs), else dollars ("$1.20"). */
+/** "1 audiobook", "2 audiobooks". */
+function audiobooks(n: number): string {
+  return n === 1 ? "1 audiobook" : `${n} audiobooks`;
+}
+
 /** A model's short name for a sentence ("Claude"); a model id that is no name ("gemma4:31b-it-qat") reads as the
  *  book's model. */
 export function modelName(label: string): string {
@@ -23,8 +27,14 @@ export function modelName(label: string): string {
   return /^[A-Z][A-Za-z]+$/.test(first) ? first : "The book's model";
 }
 
+/** A price: cents under a dollar ("1¢", never "0¢" for something that costs), else dollars ("$1.20"). */
 export function price(usd: number): string {
   return usd < 1 ? `${Math.max(1, Math.ceil(Math.round(usd * 1e6) / 1e4))}¢` : `$${usd.toFixed(2)}`;
+}
+
+/** A sentence that starts with a reader's name: "this reader" becomes "This reader". */
+function upper(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 export const copy = {
@@ -86,12 +96,9 @@ export const copy = {
   },
   voice: {
     heading: "Voice",
-    // the server's label already says what it costs and where it runs
+    /** The owner's reader line, by the model's name. */
     reader: (label: string) => `Reader: ${label}`,
     readerField: "Reader",
-    /** A guest with one reader hears where it runs, not its name. */
-    readHere: "Read on the studio's computer, free",
-    readOnline: "Read by an online service, paid",
     /** The owner's note under CosyVoice 3, which the studio runs with f16 weights (the owner's choice, 2026-12-01). */
     cosyvoiceWeights: "q8_0 weights: about 14% faster and 0.8 GB less of the graphics card's memory, with a slightly different voice.",
     /** A guest's note under a reader whose licence they accept (owner decision 2026-12-02), by licence. Fish S2's
@@ -117,8 +124,9 @@ export const copy = {
     loadFailed: "The voices couldn't be loaded. Try again later.",
     loading: "Loading voices...",
     none: "No voices are ready for this reader.",
+    /** `reader` as readerInSentence gives it: a guest's is "this reader". */
     noneOwnOnly: (reader: string, canChange: boolean) =>
-      `${reader} can't use the built-in voices. Make your own voice below${canChange ? ", or change the reader" : ""}.`,
+      `${upper(reader)} can't use the built-in voices. Make your own voice below${canChange ? ", or change the reader" : ""}.`,
     female: "Female",
     male: "Male",
     sample: (name: string) => `Hear a sample of ${name}`,
@@ -205,6 +213,7 @@ export const copy = {
       cartesia: "Fast online voices",
       fish: "Natural online voices",
     } as Record<string, string>,
+    /** Under a reader, for a guest's card and the owner's choice alike (one table, review M2). */
     about: {
       voxcpm2: "Sounds the most like the voice you picked.",
       cosyvoice3: "An even, careful reading.",
@@ -219,6 +228,8 @@ export const copy = {
       "fish-drama3": "it acts out the dialogue",
     } as Record<string, string>,
     dialogue: "good with lots of dialogue",
+    /** How a guest's sentence names a reader: a trait is a label, not a name (review I2). */
+    thisReader: "this reader",
     /** A guest's reader that has no trait: where it runs. */
     local: "The studio's reader",
     online: "An online reader",
@@ -258,7 +269,6 @@ export const copy = {
     checked: "checked",
     listening: "listening…",
     measuring: "checking…",
-    waitingTurn: "waiting its turn",
     wordsScript: "You read the script word for word.",
     wordsTyped: "What you typed matches what we heard.",
     toLookAt: (n: number) => `${n} to look at`,
@@ -268,7 +278,6 @@ export const copy = {
       heard && typed ? `You said “${heard}” where the script says “${typed}”.`
       : heard ? `You said “${heard}”, which isn't in the script.` : `The script's “${typed}” wasn't heard.`,
     useHeard: "Use what we heard",
-    usingHeard: "Using what we heard.",
     use: (w: string) => `Use “${w}”`,
     keep: (w: string) => `Keep “${w}”`,
     add: (w: string) => `Add “${w}”`,
@@ -352,18 +361,19 @@ export const copy = {
     close: "Close",
     nowBetter: (name: string) => `${name} now uses the better recording.`,
     // making books again (wave 2, Q8: the person decides alone)
-    remakeAsk: (name: string) => `Make your books again with the better ${name}?`,
+    // "audiobooks" are what is made, "books" what they are made from (review M9)
+    remakeAsk: (name: string) => `Make your audiobooks again with the better ${name}?`,
     remakeFree: (n: number, time: string) =>
-      `${n} ${n === 1 ? "book" : "books"} · about ${time} on the studio's graphics card · free. They wait behind other work in the queue; your current audiobooks stay until the new ones are ready.`,
+      `${audiobooks(n)} · about ${time} on the studio's graphics card · free. They wait behind other work in the queue; the ones you have stay until the new ones are ready.`,
     remakePaid: (n: number, usd: number, left: number | null) =>
-      `${n} ${n === 1 ? "book costs" : "books cost"} about $${usd.toFixed(2)} from your allowance${left === null ? "" : ` ($${left.toFixed(2)} left)`}. They wait behind other work in the queue; your current audiobooks stay until the new ones are ready.`,
-    remakeUnknown: (n: number) => `${n} ${n === 1 ? "book" : "books"}. The price can't be known in advance.`,
+      `${audiobooks(n)} ${n === 1 ? "costs" : "cost"} about $${usd.toFixed(2)} from your allowance${left === null ? "" : ` ($${left.toFixed(2)} left)`}. They wait behind other work in the queue; the ones you have stay until the new ones are ready.`,
+    remakeUnknown: (n: number) => `${audiobooks(n)}. The price can't be known in advance.`,
     agree: (usd: number) => `I agree to pay about $${usd.toFixed(2)}`,
     agreeUnknown: "I agree to pay what it costs",
     makeAgain: "Make them again",
     notNow: "Not now",
     queued: (n: number, place: number) =>
-      `Queued: ${n} ${n === 1 ? "book" : "books"}, ${ordinal(place)} in line. Follow them in Your audiobooks.`,
+      `Queued: ${audiobooks(n)}, ${ordinal(place)} in line. Follow ${n === 1 ? "it" : "them"} in Your audiobooks.`,
     time: (s: number) => {
       const m = Math.max(1, Math.round(s / 60));
       return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
@@ -384,7 +394,7 @@ export const copy = {
     queuedAudit: (n: number) => (n === 0 ? "Every voice is checked already." : `Checking ${n} ${n === 1 ? "voice" : "voices"}.`),
     waitingFor: (name: string) => `A proposal is waiting for ${name}`,
     remaking: (n: number, place: number | null) =>
-      `Accepted the better recording · making ${n} ${n === 1 ? "book" : "books"} again${place ? `, ${ordinal(place)} in line` : ""}`,
+      `Accepted the better recording · making ${audiobooks(n)} again${place ? `, ${ordinal(place)} in line` : ""}`,
     nothing: "Nothing to change",
     checking: "Being checked",
     notYet: "Not checked yet",
@@ -448,7 +458,6 @@ export const copy = {
       open: (word: string) => `${word}: hear it in the book`,
       heading: "Hear it in the book",
       loading: "Finding it in the book…",
-      loadFailed: "Couldn't find it in the book. Try again.",
       used: (total: number) => (total === 1 ? "Used once in the book." : `Used ${total} times in the book.`),
       notUsed: "This book doesn't use this word. You can still choose how it sounds.",
       hearSentence: (n: number) => `Hear sentence ${n}`,
@@ -476,7 +485,6 @@ export const copy = {
       soundAs: (say: string, asIn: string) => `${say}, as in ${asIn}`,
       close: "Close",
     },
-    /** The phoneme check heard a listed word otherwise in a render: a warning, the take was kept. */
   },
   tones: {
     heading: "Tone tags",
@@ -498,6 +506,7 @@ export const copy = {
     used: (tag: string) => `Using ${tag}.`,
     dismissed: (tag: string) => `${tag} won't be suggested here again.`,
     removed: (tag: string) => `${tag} removed.`,
+    /** `reader` as readerInSentence gives it: a guest's is "this reader" (review I2). */
     notUsed: (reader: string) => `Not used by ${reader}: it reads this line plain.`,
     hearWith: (tag: string) => `Hear it with ${tag}`,
     hearWithout: "Hear it without",
@@ -528,7 +537,7 @@ export const copy = {
     howSound: "3. How should it sound?",
     groups: { said: "How it’s said", sounds: "Sounds" } as Record<string, string>,
     ownWords: "Your own words",
-    fishOnly: "Fish S2 only",
+    fishOnly: "Fish S2 Pro only",
     ownPlaceholder: "e.g. speaking slowly, half asleep",
     ownCount: (n: number, max: number) => `${n} / ${max}`,
     noTagsHere: "This reader doesn't act on tone tags. Fish S2 Pro does.",
@@ -542,14 +551,15 @@ export const copy = {
     needWord: "Tap the word the tag goes before.",
     needTag: "Pick how it should sound.",
     added: (tag: string, word: string) => `Added ${tag} before ${word}.`,
-    ownSound: (reader: string, sound: string) => `${reader} reads this as its own ${sound} sound.`,
+    ownSound: (reader: string, sound: string) => `${upper(reader)} reads this as its own ${sound} sound.`,
     readerNoteCosy: "CosyVoice 3 acts on laugh, sigh, breath and stress on one word. Fish S2 Pro acts on more. Change the reader in Voice to hear the difference.",
     readerNote: (reader: string, tags: string[]) => (tags.length
       ? `${reader} acts on ${tags.length > 1 ? `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}` : tags[0]}. Fish S2 Pro acts on more. Change the reader in Voice to hear the difference.`
       : `${reader} doesn't act on tone tags. Fish S2 Pro does. Change the reader in Voice to hear the difference.`),
-    readerNoteGuest: (reader: string, tags: string[]) => (tags.length
-      ? `${reader} acts on ${tags.length > 1 ? `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}` : tags[0]}. Another reader acts on more: try another reader in Voice to hear the difference.`
-      : `${reader} doesn't act on tone tags. Another reader does: try another reader in Voice to hear the difference.`),
+    /** A guest's: the reader is "this reader", never its trait (review I2). */
+    readerNoteGuest: (tags: string[]) => (tags.length
+      ? `This reader acts on ${tags.length > 1 ? `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}` : tags[0]}. Another reader acts on more: try another reader in Voice to hear the difference.`
+      : "This reader doesn't act on tone tags. Another reader does: try another reader in Voice to hear the difference."),
     suggestedByRules: (why: string) => `Suggested by the rules: “${why.replace(/^“|”$/g, "")}”.`,
   },
   /** Places to listen to after a render (Wave 2, section 4). Guests never read fragment, take, CER or phoneme. */
@@ -578,6 +588,7 @@ export const copy = {
     again: "Make this part again",
     againQueued: "Making this part again. Follow it in Your audiobooks.",
     againAfter: "This part is made again once the re-make running now ends. Follow it in Your audiobooks.",
+    /** `reader` as readerInSentence gives it: the owner's by name, a guest's "this reader" (review I1). */
     againPaid: (usd: number, reader: string) => `Making this part again costs about ${price(usd)} with ${reader}, from your allowance.`,
     againPaidUnknown: (reader: string) => `Making this part again with ${reader} is paid from your allowance. Its price can't be known in advance.`,
     againConfirm: (usd: number | null) => (usd ? `Make it again for ${price(usd)}` : "Make it again, price unknown"),
@@ -687,7 +698,8 @@ export const copy = {
     mp3: "MP3 per chapter",
     cap: "Spending cap in dollars",
     previewHeading: "Preview",
-    previewOf: (voice: string, engine: string) => `Preview with ${voice}, read by ${engine}`,
+    /** "read by" names a voice everywhere (readBy), so the reader follows a dot (review M8). */
+    previewOf: (voice: string, reader: string) => `Preview with ${voice} · ${reader}`,
     previewMaking: "Making the preview...",
     previewGone: "This preview is no longer there. Make another.",
     playPreview: (voice: string) => `Play the preview with ${voice}`,
@@ -822,16 +834,15 @@ export const copy = {
     withTerms: (label: string) => `${label} (they accept its licence first)`,
     /** An owner-only reader given before the guard: kept on the person, but guests can't make books with it. */
     ownerOnlyKept: (label: string) => `${label} (only you can use it now)`,
-    editorEngine: "Reader they start with",
     editorVoice: "Voice they start with",
+    /** Under the voice: whose voices it lists (review I3, the order picks the reader they start with). */
+    editorVoiceNote: "For the first of their readers in the studio's reader order.",
     editorVoicePlaceholder: "No voice chosen",
-    editorEnginePlaceholder: "No reader chosen",
     editorVoicesLoading: "Loading voices...",
     voiceUnknownCleared: "That voice isn't available with this reader.",
     pickLater: "They'll pick a voice when they start.",
     noAllowance: "With no allowance, they can't use paid readers or describe voices.",
     allowanceBad: "Give the allowance as an amount of dollars, zero or more.",
-    refuseEngine: "The reader they start with must be one of the readers they may use.",
     refuseEngines: "Pick readers this studio has.",
     refuseAllowance: "Give the allowance as an amount of dollars, zero or more.",
     refusePeriod: "Choose whether the allowance renews each month or not.",
@@ -847,8 +858,9 @@ export const copy = {
   },
   /** The licence a guest accepts once before their first book with a reader (Fish S2 Pro, Fish Drama 3). */
   terms: {
-    heading: (reader: string) => `Before your first book with ${reader}`,
-    intro: (reader: string) => `${reader} is made by Fish Audio. You can use it here for free, on their terms.`,
+    // a guest's sheet: the reader is "this reader", never its trait (review I2)
+    heading: "Before your first book with this reader",
+    intro: "This reader is made by Fish Audio. You can use it here for free, on their terms.",
     /** What the studio asks, said once at the top of the sheet: what books made here are for, and the licence. */
     check: "Please check you're keeping to this reader's licence.",
     /** The short version, by licence, after the line on what books made here are for; the full text follows and is

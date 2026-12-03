@@ -55,4 +55,16 @@ describe("copy", () => {
     }
     expect(JARGON.test("The studio tried this part 3 times, and this was the closest.")).toBe(false);
   });
+
+  it("the recording check calls what is made audiobooks, never books (review M9)", () => {
+    const said = [copy.check.remakeAsk("Bella"), copy.check.remakeFree(2, "5 min"), copy.check.remakePaid(2, 0.5, 1),
+      copy.check.remakeUnknown(1), copy.check.queued(2, 1), copy.check.remaking(2, 1)];
+    for (const text of said) expect(text, text).not.toMatch(/\bbooks?\b/);
+    expect(copy.check.queued(1, 2)).toBe("Queued: 1 audiobook, 2nd in line. Follow it in Your audiobooks.");
+  });
+
+  it('"read by" names a voice, never a reader (review M8)', () => {
+    expect(copy.make.previewOf("Bella", "Most natural")).toBe("Preview with Bella · Most natural");
+    expect(copy.make.readBy("Bella")).toBe("read by Bella");
+  });
 });

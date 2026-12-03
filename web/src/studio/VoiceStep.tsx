@@ -4,7 +4,7 @@ import type { ReaderPick, Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { CLASSIC } from "../routes";
-import { readerName as nameOfReader } from "../shell/readers";
+import { readerInSentence, readerName } from "../shell/readers";
 import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
@@ -193,8 +193,8 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const chosen = voices?.find((v) => v.id === voice);
   const chosenName = chosen && voices ? voiceLabels(voices, lang, voice).get(chosen.id) ?? chosen.name : "";
   // the summary's "read by" names only a voice this reader can use
-  const readerName = chosen?.usable ? chosenName : "";
-  useEffect(() => { onVoiceName?.(readerName); }, [readerName]); // eslint-disable-line react-hooks/exhaustive-deps
+  const voiceShown = chosen?.usable ? chosenName : "";
+  useEffect(() => { onVoiceName?.(voiceShown); }, [voiceShown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cantUse = chosen && !chosen.usable && chosen.reason && !none && lang !== undefined ? chosen.reason : null;
   const shownKey = JSON.stringify({ messages: [failed?.message ?? null, cantUse].filter((m) => m !== null), failed: !!failed });
@@ -219,11 +219,11 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   }));
 
   const caps = me?.engines.find((e) => e.name === engine);
-  const another = byEar ? toCompare > 1 : me ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : false;
+  const another = byEar ? toCompare > 1 : me ? otherChoices(me.engines, engine).length > 0 : false;
   const ownOnly = caps !== undefined && caps.local !== false && !caps.voice_kinds.includes("bundled");
   const summary = lang === undefined
     ? copy.voice.noBook
-    : [readerName, chosen?.usable ? languageName(chosen.lang) : "", owner ? caps?.label ?? engine : nameOfReader(engine, caps, false)]
+    : [voiceShown, chosen?.usable ? languageName(chosen.lang) : "", readerName(engine, caps, owner)]
       .filter(Boolean).join(" · ");
   const makeVoice = (trigger: "button" | "tile") => me && caps?.local !== false ? (
     <MakeVoice
@@ -256,7 +256,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         {me && byEar ? (
           <ReaderChoice ref={readerChoice} me={me} bookId={bookId ?? null} voice={compareVoice ?? voice} lang={lang} engine={engine} pick={pick} studioPicked={studioPicked}
             onEngine={(e) => (onChosen ?? onEngine)(e)} onTermsAccepted={onTermsAccepted} />
-        ) : me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
+        ) : me ? <EngineChange ref={engineChange} engines={me.engines} engine={engine} onEngine={onEngine} /> : null}
         <p role="status" aria-live="polite" className="my-2 text-sm text-muted-foreground">{announced}</p>
         {failed ? (
           <p role="alert" className="my-2 text-sm text-destructive">
@@ -266,8 +266,8 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         ) : null}
         {none && lang !== undefined ? (
           <p className="my-2 text-sm">
-            {ownOnly ? copy.voice.noneOwnOnly(nameOfReader(engine, caps, owner), another) : copy.voice.none}
-            {another ? <>{" "}<button type="button" className={button.quiet} onClick={() => (byEar ? readerChoice.current?.open() : engineChange.current?.open())}>{copy.make.fixes.pick_engine}</button></> : null}
+            {ownOnly ? copy.voice.noneOwnOnly(readerInSentence(engine, caps, owner), another) : copy.voice.none}
+            {another ? <>{" "}<button type="button" className={button.quiet} onClick={() => (byEar ? readerChoice.current?.open() : engineChange.current?.open())}>{byEar ? copy.readers.tryAnother : copy.make.fixes.pick_engine}</button></> : null}
           </p>
         ) : null}
         {cantUse ? <p role="alert" className="my-2 text-sm text-destructive">{copy.voice.cantUse(chosenName, cantUse)}</p> : null}

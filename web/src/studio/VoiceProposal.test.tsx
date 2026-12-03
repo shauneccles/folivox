@@ -11,7 +11,7 @@ const ME: Me = {
   may_design: false, can_describe: false, deliver_abs: false, allowance: { usd: 10, period: "month", left: 6 },
 };
 const SAM = (open: number): Voice => ({ id: "g1-sam", name: "Sam", gender: "", lang: "en", kind: "recorded", mine: true,
-  usable: true, reason: null, person: null, peaks: [], seconds: 22, check: { state: "done", lights: null, open } });
+  usable: true, reason: null, person: null, check: { state: "done", lights: null, open } });
 const green = { snr_db: "green", clipped: "green", c50_db: "green", level_spread_db: "green", lead_s: "green", trail_s: "green" } as const;
 const REPORT: CheckReport = {
   complete: true, checked_at: 0, stamp: "s", lang: "en",

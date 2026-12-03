@@ -2,6 +2,8 @@
 undo, cancel and a paid reader's ask. Text: The Odyssey, after Butler's translation (public domain)."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytest.importorskip("starlette")
@@ -284,7 +286,8 @@ def test_a_paid_reader_asks_first(studio, clock):  # noqa: F811
     eid, _ = made(studio, ann, **paid())
     bid = studio.ui.queue.get(eid).book_id
     pending = respell(ann, bid, "tel-em-uh-kus")
-    assert pending["state"] == "ask" and pending["usd"] > 0 and pending["reader"]
+    assert pending["state"] == "ask" and pending["usd"] > 0 and pending["engine"] == "openai"
+    assert "OpenAI" not in json.dumps(pending)  # the page names the reader, by a trait for a guest (review I1)
     clock.now += 2 * remake.SETTLE_SECONDS
     studio.ui.remakes.tick()
     assert remakes_of(studio, eid) == []
@@ -454,7 +457,9 @@ def test_a_paid_retake_shows_its_price_and_asks_first(studio):  # noqa: F811
     r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [key]})
     assert r.status_code == 422, r.text
     got = r.json()
-    assert got["problems"][0]["code"] == "confirm_cost" and got["usd"] > 0 and got["reader"]
+    assert got["problems"][0]["code"] == "confirm_cost" and got["usd"] > 0 and got["engine"] == "openai"
+    # no model's name and no price in the words: the page says both, as the reader shows them (review I1, I7)
+    assert "OpenAI" not in r.text and "$" not in got["problems"][0]["message"]
     assert remakes_of(studio, eid) == []
     left = studio.ui.ledger.left(ann_p)
     r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [key], "confirm_cost": True})

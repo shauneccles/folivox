@@ -282,7 +282,7 @@ def test_cap_below_estimate(owners):
 def test_language(owners):
     env = fake_env(owners, book_languages=lambda b, d: ("en", ["ru"]), reads=lambda e, lang: lang != "ru")
     assert problems(plan(), env) == [
-        Problem("language", "This engine can't read Russian; those parts will be read in English.", False,
+        Problem("language", "This reader can't read Russian; those parts will be read in English.", False,
                 "pick_engine")]
 
 
@@ -382,7 +382,7 @@ def test_appendix_8_language_warning(owners):
     env = fake_env(owners, book_languages=lambda b, d: ("en", ["nl"]), reads=engine_reads)
     got = problems(plan(engine="cosyvoice3"), env)
     assert [(x.code, x.blocking, x.message) for x in got] == [
-        ("language", False, "This engine can't read Dutch; those parts will be read in English.")]
+        ("language", False, "This reader can't read Dutch; those parts will be read in English.")]
     assert problems(plan(engine="fish-s2"), env) == []
 
 

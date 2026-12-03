@@ -6,6 +6,7 @@ import type { Entry, Remake } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { Failure } from "../shell/Failure";
+import { useReaderInSentence } from "../shell/readers";
 import { useTabTitle } from "../shell/useTabTitle";
 import { Progress } from "../shell/Progress";
 import { PILL, pillColours, share } from "../shell/status";
@@ -145,9 +146,10 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, builtWith 
   const rowStrip = !remaking && strip && strip.state !== "running" ? strip : null;
   const last = entry.state === "done" && !remaking ? entry.last_remake ?? null : null;
   /** Try again on a paid reader: its price, asked before it is spent (re-review m1). */
-  const [retry, setRetry] = useState<{ usd: number | null; reader: string } | null>(null);
+  const [retry, setRetry] = useState<{ usd: number | null; engine: string } | null>(null);
+  const readerSaid = useReaderInSentence();
   const lastLine = !last ? null
-    : retry ? (retry.usd ? copy.listen.againPaid(retry.usd, retry.reader) : copy.listen.againPaidUnknown(retry.reader))
+    : retry ? (retry.usd ? copy.listen.againPaid(retry.usd, readerSaid(retry.engine)) : copy.listen.againPaidUnknown(readerSaid(retry.engine)))
     : last.voice ? copy.listen.failedVoice
     : last.state === "dropped" ? (last.word ? copy.listen.droppedRemake(last.word) : copy.listen.droppedRetake)
     : last.word ? copy.listen.failedRemake(last.word)
@@ -180,7 +182,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, builtWith 
           onEntry(await api.retake(entry.id, last.keys));
         } catch (e) {
           if (!(e instanceof Blocked && e.problems.some((p) => p.code === "confirm_cost"))) throw e;
-          setRetry({ usd: typeof e.detail.usd === "number" ? e.detail.usd : null, reader: String(e.detail.reader ?? "") });
+          setRetry({ usd: typeof e.detail.usd === "number" ? e.detail.usd : null, engine: String(e.detail.engine ?? "") });
         }
       } });
     }

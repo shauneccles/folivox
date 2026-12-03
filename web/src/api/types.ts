@@ -4,6 +4,7 @@ export type VoiceKind = "bundled" | "recorded" | "designed" | "public";
 
 export interface EngineCaps {
   name: string;
+  /** The reader's model name ("Fish S2 Pro"), for the owner; where it runs and what it costs are `local` and `paid`. */
   label: string;
   local: boolean;
   paid: boolean;
@@ -21,8 +22,6 @@ export interface EngineCaps {
   attribution?: string | null;
   /** For a guest: the licence they accept once before their first book with it, and whether they have; else null. */
   terms?: { id: string; accepted: boolean } | null;
-  /** A short plain line about the reader, shown under it when chosen (absent from an older server). */
-  about?: string | null;
 }
 
 /** A reader's licence, as the studio serves it to a guest (GET /api/v2/terms/{id}). */
@@ -31,8 +30,6 @@ export interface Terms {
   name: string;
   version: string;
   sha256: string;
-  /** The readers it covers, by name. */
-  readers: string[];
   text: string;
   /** The licence's attribution notice, kept with every copy. */
   notice: string | null;
@@ -47,6 +44,7 @@ export interface Me {
   name: string;
   role: "owner" | "guest";
   engines: EngineCaps[];
+  /** The reader they start with before a book is open: the first of theirs in the owner's reader order (review I3). */
   default_engine: string;
   default_voice: string;
   may_design: boolean;
@@ -113,8 +111,6 @@ export interface Voice {
   person: PersonRef | null;
   /** Who holds the voice (null for a built-in one). */
   person_id?: string | null;
-  peaks: number[];
-  seconds: number;
   preview_url?: string;
   /** The recording check of a person's own recorded voice, for its holder and the owner; absent or null otherwise. */
   check?: VoiceCheckSummary | null;
@@ -351,7 +347,8 @@ export interface Remake {
   paid?: boolean;
   /** Seconds of the settle left when the list was read (the browser's clock may differ from the server's). */
   left?: number;
-  reader: string;
+  /** The reader it is made with (a paid one, when any book is on one): the page names it (review I1). */
+  engine: string;
   done: number;
   total: number;
   position: number | null;
@@ -370,6 +367,7 @@ export interface JobEvent {
 
 export interface Template {
   engines: string[];
+  /** Derived by the server from the reader order (review I3); a page never sets it. */
   default_engine: string;
   default_voice: string;
   may_design: boolean;

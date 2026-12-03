@@ -10,7 +10,7 @@ const ME: Me = {
   may_design: false, can_describe: false, deliver_abs: false, allowance: { usd: 5, period: "month", left: 2.5 },
 };
 const MADE = { id: "g1-me", name: "Me", gender: "f", lang: "en", kind: "recorded", mine: true, usable: true, reason: null,
-  person: null, peaks: [], seconds: 4, warnings: [] } as Voice & { warnings: string[] };
+  person: null, warnings: [] } as Voice & { warnings: string[] };
 
 const green = { snr_db: "green", clipped: "green", c50_db: "green", level_spread_db: "green", lead_s: "green", trail_s: "green" } as const;
 

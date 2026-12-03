@@ -13,7 +13,6 @@ import { input, stack } from "../shell/fields";
 export function failure(e: unknown): string {
   if (!(e instanceof ApiFailure)) return copy.somethingWentWrong;
   const m = e.message;
-  if (m.startsWith("default_engine")) return copy.people.refuseEngine;
   if (m.startsWith("engines")) return copy.people.refuseEngines;
   if (m.startsWith("allowance_usd")) return copy.people.refuseAllowance;
   if (m.startsWith("allowance_period")) return copy.people.refusePeriod;

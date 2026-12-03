@@ -140,7 +140,8 @@ def test_a_guest_with_s2_reads_the_terms_the_studio_serves(studio, text):  # noq
     got = r.json()
     assert got["text"] == TEXT and got["sha256"] == SHA and got["notice"] == NOTICE
     assert got["name"] == "Fish Audio Research License" and got["version"] == "2026-03-07"
-    assert got["readers"] == ["Fish S2 Pro"] and got["attribution"] == "Built with Fish Audio"
+    assert got["attribution"] == "Built with Fish Audio"
+    assert "readers" not in got and "S2" not in r.text  # a guest reads a model's name only under Details (review M6)
     assert got["accepted"] is False and got["accepted_at"] is None
     bob, _ = studio.guest("Bob")  # no S2: nothing to accept
     assert bob.get("/api/v2/terms/fish-research").status_code == 403
@@ -241,7 +242,7 @@ def test_drama3_asks_for_its_own_licence(studio, monkeypatch):  # noqa: F811
     monkeypatch.setattr(licences, "fetch_text", lambda lic, opener=None: texts[lic.id])
     ann, p = studio.guest(engines=["cosyvoice3", "fish-s2", "fish-drama3"])
     got = ann.get("/api/v2/terms/fish-community").json()
-    assert got["text"] == texts["fish-community"] and got["readers"] == ["Fish Drama 3"]
+    assert got["text"] == texts["fish-community"] and "readers" not in got
     assert got["notice"] == ("These Fish Audio Materials are licensed under the Fish Audio Community License, Version "
                              "1.0. Copyright © 39 AI, INC. All Rights Reserved.")
     body = {"book_id": studio.book(ann), "chapters": [1], "engine": "fish-drama3", "voice": EN_VOICE, "kind": "render"}
