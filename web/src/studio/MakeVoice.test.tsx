@@ -535,16 +535,19 @@ describe("MakeVoice", () => {
   it("a design that ended in error offers Describe another voice", async () => {
     const dialog = await open({
       ...(await priced(0)), design: async () => entry("waiting"),
-      jobs: async () => [{ ...entry("error"), error: "That didn't work." }],
+      jobs: async () => [{ ...entry("error"), error: "ElevenLabs HTTP 503: upstream overloaded", cause: "busy" as const }],
     }, { ...ME, may_design: true, can_describe: true });
     fireEvent.click(tab(copy.voice.describe));
     fireEvent.change(field(dialog, copy.voice.description), { target: { value: "calm" } });
     fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.checkPrice, hidden: true }));
     fireEvent.click(await within(dialog).findByRole("button", { name: copy.voice.makeVoices, hidden: true }));
-    expect(await within(dialog).findByText("That didn't work.")).toBeTruthy();
+    // the one failure wording, as a book's row says it; a guest never reads the raw text (batch 2 re-check)
+    expect(await within(dialog).findByText(copy.failure.causes.busy!)).toBeTruthy();
+    expect(within(dialog).queryByText(/ElevenLabs|HTTP 503/)).toBeNull();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: copy.voice.another, hidden: true }));
     expect(await within(dialog).findByRole("button", { name: copy.voice.checkPrice, hidden: true })).toBeTruthy();
-    expect(within(dialog).queryByText("That didn't work.")).toBeNull();
+    expect(within(dialog).queryByText(copy.failure.causes.busy!)).toBeNull();
   });
 
   it("a design whose voice was kept is not offered again", async () => {

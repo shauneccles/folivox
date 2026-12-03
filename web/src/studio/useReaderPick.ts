@@ -1,0 +1,83 @@
+import { useEffect, useState } from "react";
+import { useApi } from "../api/client";
+import type { Me, ReaderPick } from "../api/types";
+
+/** The reader a guest chose for a book (a card of Try another reader), kept in this browser per person and book. */
+const readerKept = {
+  key: (personId: string, bookId: string) => `folivox.reader.${personId}.${bookId}`,
+  get(personId: string, bookId: string): string | null {
+    try { return localStorage.getItem(this.key(personId, bookId)); } catch { return null; }
+  },
+  set(personId: string, bookId: string, engine: string) {
+    try { localStorage.setItem(this.key(personId, bookId), engine); } catch { /* not kept: the studio picks next time */ }
+  },
+};
+
+/**
+ * A guest's reader for the open book (reader choice, owner decision 2026-12-03): the studio's pick once the voice is
+ * known, unless they chose one for this book; the owner picks by name, so nothing is asked for them. Out of App's
+ * Studio (review, structure), which holds only the steps.
+ */
+export function useReaderPick({ me, bookId, lang, engine, voice, setEngine }: {
+  me: Me; bookId: string | null; lang: string | undefined; engine: string; voice: string; setEngine: (engine: string) => void;
+}) {
+  const api = useApi();
+  /** The studio's pick of reader for the open book in the chosen voice, and the readers to compare. */
+  const [pick, setPick] = useState<ReaderPick | null>(null);
+  /** The reader in use is the studio's pick, not one the guest chose: a new voice picks again. */
+  const [studioPicked, setStudioPicked] = useState(true);
+  /** The last catalog voice: a guest's readers are compared in it, also while an online reader reads in its own. */
+  const [localVoice, setLocalVoice] = useState("");
+  /** The pick is being asked for: Make waits for the reader it will use. */
+  const [picking, setPicking] = useState(false);
+  const guest = me.role !== "owner";
+  const local = me.engines.find((e) => e.name === engine)?.local !== false;
+  useEffect(() => { if (local && voice) setLocalVoice(voice); }, [local, voice]);
+  const compareVoice = local ? voice : localVoice;
+  // a guest who starts on an online reader has no studio voice yet: their readers are compared in their start voice
+  // when it is a studio one, else the first studio voice that can be used for the book's language
+  useEffect(() => {
+    if (!guest || !bookId || local || localVoice) return;
+    const studioReader = me.engines.find((e) => e.local !== false && e.ready);
+    if (!studioReader) return;
+    let live = true;
+    api.voices(studioReader.name).then((list) => {
+      if (!live) return;
+      const usable = list.filter((v) => v.usable);
+      const first = usable.find((v) => v.id === me.default_voice) ?? usable.find((v) => v.lang === lang) ?? usable[0];
+      if (first) setLocalVoice(first.id);
+    }, () => {});
+    return () => { live = false; };
+  }, [api, guest, bookId, local, localVoice, lang, me.engines, me.default_voice]);
+  useEffect(() => {
+    if (!guest || !bookId || !compareVoice) { setPick(null); setPicking(false); return; }
+    let live = true;
+    setPicking(true);
+    Promise.resolve().then(() => api.readers(bookId, compareVoice)).then(
+      (p) => {
+        if (!live) return;
+        setPicking(false);
+        setPick(p);
+        const kept = readerKept.get(me.id, bookId);
+        if (kept && p.readers.some((r) => r.engine === kept)) {
+          setEngine(kept);
+          setStudioPicked(false);
+        } else if (p.pick) {
+          setEngine(p.pick.engine);
+          setStudioPicked(true);
+        } else setStudioPicked(true); // nothing chosen for this book: the next pick is the studio's
+      },
+      () => { if (live) { setPick(null); setPicking(false); } },
+    );
+    return () => { live = false; };
+  }, [api, guest, bookId, compareVoice, me.id]);
+
+  function chosen(next: string) {
+    setEngine(next);
+    setStudioPicked(false);
+    if (bookId) readerKept.set(me.id, bookId, next);
+  }
+
+
+  return { pick, studioPicked, picking, compareVoice, chosen };
+}
