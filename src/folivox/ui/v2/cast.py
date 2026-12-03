@@ -6,7 +6,8 @@ import asyncio
 import json
 import math
 import os
-from dataclasses import replace
+import threading
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -55,9 +56,14 @@ def why_of(place: dict) -> str:
     return words.format(named=place.get("named", ""), marked=place.get("marked", ""), says=says)
 
 
+RECORD = threading.Lock()  # one lock around every cast-run record: its spend and cap, and the batches it waits for
+
+
 def run_file(data_dir: Path, book_id: str) -> Path:
-    """What the book's cast run has cost so far against its cap: ``{"ask": [mode, chapters, split], "cap", "spent"}``.
-    The cap a person sets is the run's whole (Ruling 11): going on after a stop reserves only what is left of it."""
+    """What the book's cast run has cost so far against its cap: ``{"ask": [mode, chapters, split], "cap", "spent",
+    "batches": {batch id: {"pid", "ask", "price", "est"}}}``. The cap a person sets is the run's whole (Ruling 11):
+    going on after a stop reserves only what is left of it. ``batches``: the Message Batches a run sent and nobody
+    has collected yet, each charged to the person who started it when it is collected (review H1)."""
     return Path(data_dir) / "cast-run" / f"{Path(book_id).name}.json"
 
 
@@ -77,8 +83,35 @@ def save_run(data_dir: Path, book_id: str, record: dict) -> None:
     os.replace(part, f)
 
 
+def batch_collected(state, book_id: str, batch_id: str, usage, counted_by: str | None) -> None:
+    """A Message Batch of the book was collected. One a cast run sent is charged to the person who started that run,
+    at what its replies cost, and counted on that run's cap; unless ``counted_by`` is that person (their own run
+    collected it: its spend is counted there and settled when it ends). Taken past the cap or the allowance, the
+    true spend is recorded all the same: the provider billed it."""
+    from folivox import markup_cost as mc
+
+    with RECORD:
+        rec = load_run(state.data_dir, book_id)
+        entry = (rec.get("batches") or {}).pop(batch_id, None)
+        if not isinstance(entry, dict):
+            return
+        if entry.get("pid") != counted_by:
+            try:
+                usd = mc.Price(**entry["price"]).usd(usage) * mc.BATCH_PRICE
+            except (KeyError, TypeError, ValueError, AttributeError):
+                usd = float(entry.get("est") or 0.0)
+            person = state.people.get(entry.get("pid"))
+            if person is not None and usd > 0:
+                state.ledger.charge(person, usd, f"{CAST_SPEND}{book_id}")
+                if entry.get("ask") == rec.get("ask"):
+                    rec["spent"] = round(float(rec.get("spent") or 0.0) + usd, 6)
+        save_run(state.data_dir, book_id, rec)
+
+
 def build(v2: SimpleNamespace) -> SimpleNamespace:
     ApiError, state, json_object = v2.ApiError, v2.state, v2.json_object
+    # whoever collects a batch (a run, the sweep, a start after a restart) charges it here
+    state.batch_collected = lambda book_id, bid, usage, by: batch_collected(state, book_id, bid, usage, by)
 
     def seen(request: Request) -> tuple[str, Person]:
         bid = request.path_params["book_id"]
@@ -344,8 +377,6 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         return float(cap)
 
     async def start_run(request: Request):
-        from folivox import markup_cost as mc
-
         bid, person = paying(request)
         body = await json_object(request)
         mode = body.get("mode", "best")
@@ -362,51 +393,87 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         if price is None:  # a cap needs a price: nobody's run goes uncapped
             raise ApiError(NO_PRICE, 409)
         depth = book_settings.load(state.data_dir, bid).depth
-        ask = ask_of(mode, chapters, depth)
-        spent = spent_on(bid, ask)
-        remaining = round(cap - spent, 6)
-        if remaining <= 0:
-            return JSONResponse({"problems": [{"code": "cap_reached", "message": CAP_REACHED}]}, status_code=422)
-        left = state.ledger.left(person)
-        if left is not None and remaining > left + 1e-9:
-            return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_LEFT.format(
-                cap=money(remaining), left=money(left, up=False))}]}, status_code=422)
-        try:  # the owner's run is held and settled too: recorded as their spend, never limited by it
-            rid = state.ledger.reserve(person, remaining, f"{CAST_SPEND}{bid}")
-        except OverAllowance as e:
-            return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_LEFT.format(
-                cap=money(remaining), left=money(e.left, up=False))}]}, status_code=422)
-        save_run(state.data_dir, bid, {"ask": ask, "cap": cap, "spent": spent})
-        budget = mc.Budget(price, remaining, hint="raise the cap to go on")
         batch = bool(body.get("batch", True)) and mode == "best" and bool(getattr(llm, "batches", False))
+        return await asyncio.to_thread(begin, bid, person, mode, chapters, depth, cap, llm, model, price, batch)
 
-        def on_end(task) -> None:
-            used = min(budget.usd or 0.0, remaining)
-            if used > 0:
-                state.ledger.settle(rid, used)
-            else:
+    def begin(bid: str, person: Person, mode: str, chapters: list[int], depth: int, cap: float, llm, model: str,
+              price, batch: bool) -> JSONResponse:
+        """Hold what is left of the cap and start the run, under the record's lock: a run still going or still
+        recording its spend makes this Busy, so two starts make one run and no start reads a spend not yet recorded."""
+        from folivox import markup_cost as mc
+
+        with RECORD:
+            if running(bid):
+                raise ApiError(BUSY, 409)
+            ask = ask_of(mode, chapters, depth)
+            rec = load_run(state.data_dir, bid)
+            spent = float(rec.get("spent") or 0.0) if rec.get("ask") == ask else 0.0
+            remaining = round(cap - spent, 6)
+            if remaining <= 0:
+                return JSONResponse({"problems": [{"code": "cap_reached", "message": CAP_REACHED}]}, status_code=422)
+            left = state.ledger.left(person)
+            if left is not None and remaining > left + 1e-9:
+                return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_LEFT.format(
+                    cap=money(remaining), left=money(left, up=False))}]}, status_code=422)
+            try:  # the owner's run is held and settled too: recorded as their spend, never limited by it
+                rid = state.ledger.reserve(person, remaining, f"{CAST_SPEND}{bid}")
+            except OverAllowance as e:
+                return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_LEFT.format(
+                    cap=money(remaining), left=money(e.left, up=False))}]}, status_code=422)
+            save_run(state.data_dir, bid, {**rec, "ask": ask, "cap": cap, "spent": spent})
+            budget = mc.Budget(price, remaining, hint="raise the cap to go on")
+            try:
+                priced = asdict(price)
+            except TypeError:
+                priced = None
+
+            def on_sent(batch_id: str, est: float | None) -> None:  # charged when collected, whoever collects it
+                with RECORD:
+                    now = load_run(state.data_dir, bid)
+                    now.setdefault("batches", {})[batch_id] = {"pid": person.id, "ask": ask, "price": priced,
+                                                               "est": est}
+                    save_run(state.data_dir, bid, now)
+
+            def on_collected(batch_id: str, usage) -> None:  # counted on this run's budget, settled at its end
+                batch_collected(state, bid, batch_id, usage, person.id)
+
+            def on_end(task) -> None:
+                used = budget.usd or 0.0  # the true spend: a batch collected past the cap was billed all the same
+                with RECORD:
+                    if used > 0:
+                        state.ledger.settle(rid, used)
+                    else:
+                        state.ledger.release(rid)
+                    now = load_run(state.data_dir, bid)
+                    if now.get("ask") == ask:  # added to what the record holds: a batch charged meanwhile stays
+                        now["spent"] = round(float(now.get("spent") or 0.0) + used, 6)
+                        save_run(state.data_dir, bid, now)
+
+            try:
+                markup_routes.run_cast(state, bid, mode, {n - 1 for n in chapters} or None, llm, model, budget,
+                                       depth=depth, batch=batch, on_end=on_end, on_sent=on_sent,
+                                       on_collected=on_collected)
+            except markup_routes.Busy:
                 state.ledger.release(rid)
-            save_run(state.data_dir, bid, {"ask": ask, "cap": cap, "spent": round(spent + used, 6)})
-
-        try:
-            markup_routes.run_cast(state, bid, mode, {n - 1 for n in chapters} or None, llm, model, budget,
-                                   depth=depth, batch=batch, on_end=on_end)
-        except markup_routes.Busy:
-            state.ledger.release(rid)
-            raise ApiError(BUSY, 409) from None
-        except BaseException:  # it never started: nothing is held for it
-            state.ledger.release(rid)
-            raise
+                raise ApiError(BUSY, 409) from None
+            except BaseException:  # it never started: nothing is held for it
+                state.ledger.release(rid)
+                raise
         return JSONResponse({"state": "running"}, status_code=202)
 
     async def run_state(request: Request):
         bid, person = seen(request)
         snap = run_snapshot(bid, person)
         rec = load_run(state.data_dir, bid)
-        return JSONResponse({**snap, "cap": rec.get("cap"), "spent_total": rec.get("spent", 0.0)})
+        cap, spent = rec.get("cap"), float(rec.get("spent") or 0.0)
+        return JSONResponse({**snap, "cap": cap, "spent_total": spent,
+                             "cap_reached": cap is not None and spent >= cap - 1e-9})
 
     async def cancel_run(request: Request):
-        bid, _ = own(request)
+        """Stop: the book's owner, or the studio's owner stopping a guest's run (who still can't start one there)."""
+        bid, person = seen(request)
+        if person.id != OWNER_ID and state.owners.owner_of("book", bid) != person.id:
+            raise ApiError(ONLY_BOOK_OWNER, 403)
         t = getattr(state, "markup_tasks", {}).get(bid)
         if t is not None and t.task in RUN_TASKS:
             t.cancel.set()

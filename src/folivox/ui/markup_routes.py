@@ -90,7 +90,8 @@ class BatchSweeper:
     starts, then every :data:`SWEEP_EVERY`, and only when the anthropic provider can be made (it has its key). A book
     whose markup is running now is left to that run, which collects its own batches: the run holds the book's lock
     (:class:`folivox.markup_llm.BookLock`, one writer per cache file) and the sweep skips a book it cannot lock.
-    What a sweep collects is logged with its estimated cost and counted against no run's spending cap."""
+    What a sweep collects is logged with its estimated cost; a batch a cast run sent is charged to the person who
+    started that run and counted on its cap (``state.batch_collected``, :func:`folivox.ui.v2.cast.batch_collected`)."""
 
     def __init__(self, state, services: dict | None = None, every: float = SWEEP_EVERY,
                  say=lambda line: print(line, flush=True)):
@@ -130,7 +131,9 @@ class BatchSweeper:
             price = mc.price_of("anthropic", getattr(llm, "model", ""))
         except ValueError:
             price = None
-        return ml.sweep(self.books(), llm, self.log, price=price)
+        hook = getattr(self.state, "batch_collected", None)
+        told = (lambda path, bid, usage: hook(path.stem, bid, usage, None)) if hook is not None else None
+        return ml.sweep(self.books(), llm, self.log, price=price, on_collected=told)
 
     def start(self) -> None:
         def loop() -> None:
@@ -235,12 +238,15 @@ def run_tags(state, book_id: str, chapters: set[int] | None, llm, model: str, bu
 
 
 def run_cast(state, book_id: str, mode: str, chapters: set[int] | None, llm, model: str, budget, depth: int = 2,
-             batch: bool = False, on_end=None) -> Task:
+             batch: bool = False, on_end=None, on_sent=None, on_collected=None) -> Task:
     """Start finding who speaks in the book, in the book's markup task: ``mode`` "preview" (a sample, minutes) or
     "best" (every chapter chosen, 0-based; None: every chapter; the whole book read, the characters looked at again,
     doubtful places asked about again). Its spend counts on ``budget``; a reply already in the book's cache is free,
     so a run stopped and started again pays only for what it hasn't asked. The classic ``/llm/start`` and the v2 cast
-    run both start it; ``on_end(task)`` runs once it has ended, whatever the end."""
+    run both start it; ``on_end(task)`` runs once it has ended, whatever the end, before the task stops showing as
+    running (a start meanwhile is Busy, so it never reads a spend the ending run has yet to record).
+    ``on_sent(batch id, estimate)`` and ``on_collected(batch id, usage)``: told of each Message Batch (Runner); a
+    batch collected without ``on_collected`` is charged to whoever started it (``state.batch_collected``)."""
     book = state.book(book_id)["book"]
     every = book.chapters(depth)
     bp, mp, cp = book_files(state, book_id)
@@ -260,16 +266,23 @@ def run_cast(state, book_id: str, mode: str, chapters: set[int] | None, llm, mod
     def progress(stage: str, done: int, total: int, message: str) -> None:
         t.stage, t.done, t.total, t.message = stage, done, total, message
 
+    hook = getattr(state, "batch_collected", None)
+    if on_collected is None and hook is not None:
+        def on_collected(bid: str, usage) -> None:
+            hook(book_id, bid, usage, None)
+
     def work() -> None:
+        end = {"state": "error", "reason": "", "message": None}  # set on the task once on_end has run
         try:
             cache = ml.open_cache(cp, cancelled=t.cancel.is_set,
                                   waiting=lambda: progress("waiting", 0, 0, "waiting for the batch collection of "
                                                            "this book to finish"))
             if cache is None:
-                t.state = "cancelled"
+                end["state"] = "cancelled"
                 unload(t)
                 return
             runner = ml.Runner(llm, model, cache, cancelled=t.cancel.is_set, budget=budget)
+            runner.on_sent, runner.on_collected = on_sent, on_collected
             try:
                 bible = ml.Bible.load(bp) if bp.is_file() else ml.Bible()
                 markup = mk.Markup.load(mp) if mp.is_file() else mk.Markup(depth=depth)
@@ -302,17 +315,24 @@ def run_cast(state, book_id: str, mode: str, chapters: set[int] | None, llm, mod
                     mk.stamp(markup, every)
                     markup.save(mp)
                     bible.save(bp)
-                t.state = "cancelled" if t.cancel.is_set() else "done"
+                end["state"] = "cancelled" if t.cancel.is_set() else "done"
             except ml.CostCapReached as e:  # progress is saved; a higher cap carries on
-                t.state, t.reason, t.message = "cancelled", "cost_cap", str(e)
+                end.update(state="cancelled", reason="cost_cap", message=str(e))
             except Exception as e:  # noqa: BLE001 — shown to the user; progress is saved
-                t.state, t.message = "error", str(e)
+                end.update(state="error", message=str(e))
             finally:
                 cache.close()
                 unload(t)
         finally:
-            if on_end is not None:
-                on_end(t)
+            try:
+                if on_end is not None:
+                    on_end(t)
+            finally:
+                if end["reason"]:
+                    t.reason = end["reason"]
+                if end["message"] is not None:
+                    t.message = end["message"]
+                t.state = end["state"]
 
     threading.Thread(target=work, daemon=True, name="folivox-llm-markup").start()
     return t

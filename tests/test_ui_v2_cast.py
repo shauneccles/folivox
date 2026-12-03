@@ -3,6 +3,8 @@ them, paid from a guest's allowance."""
 from __future__ import annotations
 
 import functools
+import math
+import threading
 import time
 
 import pytest
@@ -14,6 +16,7 @@ from test_markup_llm import P1, P2, P3, P4, P5, FakeLLM  # noqa: E402
 from test_ui_v2_jobs import EN_VOICE, OTHER_VOICE, OWNER, studio, until  # noqa: E402, F401
 
 from folivox import markup as mk  # noqa: E402
+from folivox import markup_cost as mc  # noqa: E402
 from folivox import markup_llm as ml  # noqa: E402
 from folivox import voices as catalog  # noqa: E402
 from folivox.tts import saved  # noqa: E402
@@ -189,23 +192,82 @@ def test_the_owner_shares_a_kept_voice_and_only_then_a_guest_sees_it(studio):  #
 RU_BOOK = "Глава 1\n\n" + "\n\n".join((P1, P2, P3, P4)) + "\n\nГлава 2\n\n" + P5 + "\n"
 
 
-PART = 0.7  # a cap of this share of a whole run's cost stops it about half way (3 of its 6 calls)
+# a cap of these shares of a whole run's cost stops it part way: one at a time after 3, 4 or 5 of its 6 calls; with
+# Batch on (the estimate of a round is cautious) after the reading round and the second looks, 4 of its 6
+PARTS = {False: (0.7, 0.9, 0.97), True: (1.0,)}
+
+
+def part(s, stop=0):
+    return PARTS[s.batch][stop]
 
 
 class Counted(FakeLLM):
     """The fake markup model, counting the calls it answers (a reply from the book's cache is no call)."""
 
 
-@pytest.fixture
-def rstudio(tmp_path, monkeypatch, request):
-    """The v2 studio with the fake markup model, priced as Claude Sonnet 5.5."""
+class Batched(Counted):
+    """The fake markup model with Message Batches (Batch is on by default): a batch's requests are answered, and
+    counted as paid, when it is sent; its results come once it is let go (``hold``), with the usage they report
+    (``dearer``: replies that cost that many times what they look like)."""
+
+    batches = True
+
+    def __init__(self, hold=False, dearer=1):
+        super().__init__()
+        self.sent, self.go, self.dearer = {}, threading.Event(), dearer
+        if not hold:
+            self.go.set()
+
+    def batch_submit(self, items):
+        bid = f"msgbatch_{len(self.sent)}"
+        self.sent[bid] = {key: (self.complete_json(prompt, system), len(system) + len(prompt))
+                          for key, prompt, system, *_ in items}
+        return bid
+
+    def batch_status(self, bid):
+        return "ended" if self.go.is_set() else "in_progress"
+
+    def batch_results(self, bid):
+        per = mc.CHARS_PER_TOKEN  # as a reply that reports no usage is counted (one at a time)
+        return {key: (reply, {"input": math.ceil(n / per),
+                              "output": math.ceil(len(reply) / per * mc.THINKING_LIKELY) * self.dearer})
+                for key, (reply, n) in self.sent[bid].items()}
+
+
+def make_rstudio(tmp_path, monkeypatch, request, batch):
     (tmp_path / "config.toml").write_text(
         '[providers]\nllm = "anthropic"\n[llm.anthropic]\nmodel = "claude-sonnet-5-5"\n')
-    holder = {"llm": Counted()}
-    monkeypatch.setattr(v2jobs, "create_app", functools.partial(create_app, services={"llm": lambda n: holder["llm"]}))
+    holder = {}
+
+    def llm(name):
+        (holder.get("before") or (lambda: None))()  # a test may hold the start here
+        return holder["llm"]
+
+    monkeypatch.setattr(v2jobs, "create_app", functools.partial(create_app, services={"llm": llm}))
+    monkeypatch.setattr(ml.Runner, "BATCH_POLL", 0.01)
     s = request.getfixturevalue("studio")
-    s.holder = holder
+    s.holder, s.batch = holder, batch
+
+    def fresh(**kw):
+        holder["llm"] = Batched(**kw) if batch else Counted()
+        return holder["llm"]
+
+    s.fresh = fresh
+    fresh()
     return s
+
+
+@pytest.fixture(params=["one at a time", "batch"])
+def rstudio(tmp_path, monkeypatch, request):
+    """The v2 studio with the fake markup model, priced as Claude Sonnet 5.5: every money test runs with Batch off
+    and on (on is the default)."""
+    return make_rstudio(tmp_path, monkeypatch, request, request.param == "batch")
+
+
+@pytest.fixture
+def bstudio(tmp_path, monkeypatch, request):
+    """The studio with Batch on, for what happens to a batch."""
+    return make_rstudio(tmp_path, monkeypatch, request, True)
 
 
 def run_state(c, bid, headers=None):
@@ -218,7 +280,7 @@ def run_state(c, bid, headers=None):
 
 
 def start(c, bid, cap, headers=None, mode="best", chapters=None):
-    return c.post(f"/api/v2/books/{bid}/cast/run", json={"mode": mode, "chapters": chapters or [], "batch": False,
+    return c.post(f"/api/v2/books/{bid}/cast/run", json={"mode": mode, "chapters": chapters or [], "batch": True,
                                                          "max_cost": cap}, headers=headers or {})
 
 
@@ -275,25 +337,27 @@ def test_a_guests_run_is_charged_to_their_allowance(rstudio):
 
 def test_a_run_stops_at_the_cap_keeping_what_is_done(rstudio):
     calls, spent, _ = whole_run(rstudio)
-    rstudio.holder["llm"] = Counted()
+    rstudio.fresh()
     ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
     bid = rstudio.book(ann, text=RU_BOOK)
-    assert start(ann, bid, spent * PART).status_code == 202
+    assert start(ann, bid, spent * part(rstudio)).status_code == 202
     st = run_state(ann, bid)
     assert (st["state"], st["reason"]) == ("cancelled", "cost_cap"), st
     assert 0 < len(rstudio.holder["llm"].calls) < calls
-    assert 0 < rstudio.ui.ledger.spent(p) <= spent * PART + 1e-9  # never past the cap
+    assert 0 < rstudio.ui.ledger.spent(p) <= spent * part(rstudio) + 1e-9  # never past the cap
     assert (rstudio.ui.data_dir / "characters" / f"{bid}.json").is_file()  # what it found is kept
     assert rstudio.ui.ledger.open_reservations() == []
 
 
-@pytest.mark.parametrize("part", [PART, 0.9, 0.97])  # stopped in the second looks, or while marking
-def test_raising_the_cap_goes_on_and_charges_nothing_twice(rstudio, part):
+@pytest.mark.parametrize("stop", [0, 1, 2])  # stopped in the second looks, or while marking
+def test_raising_the_cap_goes_on_and_charges_nothing_twice(rstudio, stop):
+    if stop >= len(PARTS[rstudio.batch]):
+        pytest.skip("with Batch on, this book's run stops in one place only")
     calls, spent, _ = whole_run(rstudio)
-    rstudio.holder["llm"] = Counted()
+    rstudio.fresh()
     ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
     bid = rstudio.book(ann, text=RU_BOOK)
-    start(ann, bid, spent * part)
+    start(ann, bid, spent * part(rstudio, stop))
     assert run_state(ann, bid)["reason"] == "cost_cap"
     first = rstudio.ui.ledger.spent(p)
     r = start(ann, bid, spent * 2)  # Raise the cap and go on: the cap is the run's whole
@@ -306,10 +370,10 @@ def test_raising_the_cap_goes_on_and_charges_nothing_twice(rstudio, part):
 
 def test_a_resume_reserves_only_what_the_cap_has_left(rstudio):
     calls, spent, _ = whole_run(rstudio)
-    rstudio.holder["llm"] = Counted()
+    rstudio.fresh()
     ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
     bid = rstudio.book(ann, text=RU_BOOK)
-    start(ann, bid, spent * PART)
+    start(ann, bid, spent * part(rstudio))
     run_state(ann, bid)
     first = rstudio.ui.ledger.spent(p)
     held = []
@@ -322,10 +386,10 @@ def test_a_resume_reserves_only_what_the_cap_has_left(rstudio):
 
 def test_a_resume_after_a_restart_pays_nothing_for_windows_already_answered(rstudio):
     calls, spent, _ = whole_run(rstudio)
-    rstudio.holder["llm"] = Counted()
+    rstudio.fresh()
     ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
     bid = rstudio.book(ann, text=RU_BOOK)
-    start(ann, bid, spent * PART)
+    start(ann, bid, spent * part(rstudio))
     run_state(ann, bid)
     rstudio.app, rstudio.owner = rstudio.make()  # the studio restarts
     ann = v2jobs.TestClient(rstudio.app, base_url=v2jobs.BASE, cookies=ann.cookies, follow_redirects=False)
@@ -380,14 +444,135 @@ def test_the_owner_runs_nothing_on_a_guests_book_and_pays_no_allowance_on_their_
     ann, _ = rstudio.guest()
     bid = rstudio.book(ann, text=RU_BOOK)
     for r in (start(rstudio.owner, bid, 1.0, OWNER),
-              rstudio.owner.get(f"/api/v2/books/{bid}/cast/run?mode=best", headers=OWNER),
-              rstudio.owner.post(f"/api/v2/books/{bid}/cast/run/cancel", headers=OWNER)):
+              rstudio.owner.get(f"/api/v2/books/{bid}/cast/run?mode=best", headers=OWNER)):
         assert r.status_code == 403 and r.json()["error"] == v2_cast.ONLY_BOOK_OWNER, r.text
     mine = rstudio.book(rstudio.owner, OWNER, RU_BOOK)
     assert start(rstudio.owner, mine, 2.0, OWNER).status_code == 202
     assert run_state(rstudio.owner, mine, OWNER)["state"] == "done"
     owner = rstudio.ui.people.get("owner")
     assert rstudio.ui.ledger.month_spend(owner, v2_cast.CAST_SPEND) > 0  # recorded, as a render's spend is
+
+
+def test_the_owner_can_stop_a_guests_run(rstudio):
+    ann, p = rstudio.guest(allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    gate = threading.Event()
+    llm = rstudio.holder["llm"]
+    real = llm.complete_json
+    llm.complete_json = lambda *a, **k: (gate.wait(5), real(*a, **k))[1]
+    assert start(ann, bid, 1.0).status_code == 202
+    r = rstudio.owner.post(f"/api/v2/books/{bid}/cast/run/cancel", headers=OWNER)
+    assert r.status_code == 200, r.text
+    gate.set()
+    assert run_state(ann, bid)["state"] == "cancelled"
+    assert rstudio.ui.ledger.open_reservations() == []
+
+
+def test_two_starts_at_the_same_moment_make_one_run(rstudio):
+    """Both pass the first look at once; the second is told the run is going, never that the cap is past what's left
+    (the first holds all of it)."""
+    ann, p = rstudio.guest(allowance_usd=1.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    other = v2jobs.TestClient(rstudio.app, base_url=v2jobs.BASE, cookies=ann.cookies, follow_redirects=False)
+    gate, both = threading.Event(), threading.Barrier(2)
+    llm = rstudio.holder["llm"]
+    real = llm.complete_json
+    llm.complete_json = lambda *a, **k: (gate.wait(5), real(*a, **k))[1]
+    rstudio.holder["before"] = lambda: both.wait(5)
+    got = []
+    threads = [threading.Thread(target=lambda c=c: got.append(start(c, bid, 1.0))) for c in (ann, other)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(10)
+    rstudio.holder.pop("before")
+    assert sorted(r.status_code for r in got) == [202, 409], [r.text for r in got]
+    assert next(r for r in got if r.status_code == 409).json()["error"] == v2_cast.BUSY
+    gate.set()
+    run_state(ann, bid)
+    assert rstudio.ui.ledger.open_reservations() == []
+
+
+def test_a_start_while_a_run_is_ending_waits_for_its_spend_to_be_recorded(rstudio):
+    """The race between a run's end and Raise the cap and go on: a start is refused until the ending run's spend is
+    in the record, so the record never loses it and the next run's room is cap less all that was spent."""
+    calls, spent, _ = whole_run(rstudio)
+    rstudio.fresh()
+    ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    settling, go = threading.Event(), threading.Event()
+    real = rstudio.ui.ledger.settle
+    rstudio.ui.ledger.settle = lambda rid, usd: (settling.set(), go.wait(5), real(rid, usd))[2]
+    assert start(ann, bid, spent * part(rstudio)).status_code == 202
+    assert settling.wait(5)
+    r = start(ann, bid, spent * 2)
+    assert r.status_code == 409, r.text
+    go.set()
+    run_state(ann, bid)
+    rstudio.ui.ledger.settle = real
+    assert start(ann, bid, spent * 2).status_code == 202
+    st = run_state(ann, bid)
+    assert st["state"] == "done" and st["spent_total"] == pytest.approx(rstudio.ui.ledger.spent(p))
+
+
+# ---- a batch is charged to whoever started it, whoever collects it (review H1) ---------------------------------------
+
+def stopped_mid_batch(s):
+    """A guest's run stopped while its first batch runs: (client, book, person, the model)."""
+    llm = s.fresh(hold=True)
+    ann, p = s.guest("Cleo", allowance_usd=5.0)
+    bid = s.book(ann, text=RU_BOOK)
+    assert start(ann, bid, 1.0).status_code == 202
+    until(lambda: llm.sent)
+    assert ann.post(f"/api/v2/books/{bid}/cast/run/cancel").status_code == 200
+    assert run_state(ann, bid)["state"] == "cancelled"
+    return ann, bid, p, llm
+
+
+@pytest.mark.parametrize("when", ["the daily sweep", "the next start of the studio"])
+def test_a_batch_stopped_mid_run_is_charged_when_a_sweep_collects_it(bstudio, when):
+    calls, spent, _ = whole_run(bstudio)
+    ann, bid, p, llm = stopped_mid_batch(bstudio)
+    before = bstudio.ui.ledger.spent(p)
+    llm.go.set()  # the provider ends the batch all the same, and bills it
+    if when != "the daily sweep":
+        bstudio.app, bstudio.owner = bstudio.make()
+        ann = v2jobs.TestClient(bstudio.app, base_url=v2jobs.BASE, cookies=ann.cookies, follow_redirects=False)
+    assert bstudio.app.state.batch_sweeper.sweep_once().collected == 1
+    assert bstudio.ui.ledger.spent(p) > before  # charged to the guest who started it
+    assert run_state(ann, bid)["spent_total"] == pytest.approx(bstudio.ui.ledger.spent(p))  # and counted on the cap
+    assert start(ann, bid, 1.0).status_code == 202  # going on: the collected windows are free, nothing is free twice
+    assert run_state(ann, bid)["state"] == "done"
+    assert len(llm.calls) == calls
+    assert bstudio.ui.ledger.spent(p) == pytest.approx(spent, rel=0.05)
+
+
+def test_a_batch_stopped_mid_run_is_charged_when_the_next_run_collects_it(bstudio):
+    calls, spent, _ = whole_run(bstudio)
+    ann, bid, p, llm = stopped_mid_batch(bstudio)
+    llm.go.set()
+    assert start(ann, bid, 1.0).status_code == 202
+    st = run_state(ann, bid)
+    assert st["state"] == "done" and len(llm.calls) == calls
+    assert bstudio.ui.ledger.spent(p) == pytest.approx(spent, rel=0.05)
+    assert st["spent_total"] == pytest.approx(bstudio.ui.ledger.spent(p))
+    assert bstudio.ui.ledger.open_reservations() == []
+
+
+def test_a_batch_that_costs_more_than_the_cap_is_charged_in_full_and_the_cap_shows_reached(bstudio):
+    calls, spent, _ = whole_run(bstudio)
+    llm = bstudio.fresh(dearer=1000)  # its replies are far longer than the estimate guessed
+    ann, p = bstudio.guest("Cleo", allowance_usd=5.0)
+    bid = bstudio.book(ann, text=RU_BOOK)
+    assert start(ann, bid, spent).status_code == 202
+    st = run_state(ann, bid)
+    assert (st["state"], st["reason"]) == ("cancelled", "cost_cap"), st
+    assert len(llm.sent) == 1 and len(llm.calls) < calls  # nothing more was sent after it
+    paid = bstudio.ui.ledger.spent(p)
+    assert paid > spent  # the true spend, past the cap: the provider billed it
+    assert st["spent_total"] == pytest.approx(paid) and st["cap_reached"] is True
+    r = start(ann, bid, spent)
+    assert r.status_code == 422 and r.json()["problems"][0]["code"] == "cap_reached"
 
 
 RUN_ROUTES = [("GET", "/cast/run", None), ("POST", "/cast/run", {"mode": "best", "max_cost": 1.0}),
@@ -451,3 +636,4 @@ def test_the_owner_reads_a_guests_places_but_settles_none(studio):  # noqa: F811
     r = studio.owner.post(f"/api/v2/books/{bid}/cast/doubts", json={"chapter": 0, "b": 3, "action": "fine"},
                           headers=OWNER)
     assert r.status_code == 403 and r.json()["error"] == v2_cast.ONLY_BOOK_OWNER
+
