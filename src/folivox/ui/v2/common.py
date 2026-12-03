@@ -29,6 +29,7 @@ TERMS_NOT_YOURS = "None of your readers needs these terms."
 TERMS_CHANGED = "These terms have changed. Read them again."
 OWNER_ACCEPTS_CLASSIC = "The owner accepts licences in the classic studio."
 DEPTH_BAD = "depth must be a whole number from 1 to 6"
+BOOK_BUSY = "This book is being made into an audiobook. Stop it first."
 MARKUP_RUNNING = "This book's cast and tags are being made. Try again when they're done."
 LANGUAGE_UNKNOWN = "Unknown language"
 

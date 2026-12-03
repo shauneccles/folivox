@@ -17,7 +17,7 @@ from folivox.ui.capabilities import (
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import OWNER_ID, Person
 from folivox.ui.sessions import person_of
-from folivox.ui.v2.common import DEPTH_BAD, LANGUAGE_UNKNOWN, MARKUP_RUNNING
+from folivox.ui.v2.common import BOOK_BUSY, DEPTH_BAD, LANGUAGE_UNKNOWN, MARKUP_RUNNING
 
 
 def build(v2: SimpleNamespace) -> SimpleNamespace:
@@ -216,6 +216,10 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
     async def remove_book(request: Request):
         bid = request.path_params["book_id"]
         require(request, "book", bid)
+        # a render waiting for it would fail later on a book that is gone; one running needs its file now
+        if any(e.book_id == bid and e.state in ("waiting", "running") for e in state.queue.entries(None)) \
+                or any(j.book_id == bid for j in state.manager.running_jobs()):
+            raise ApiError(BOOK_BUSY, 409)
         out = await state.core.handlers["remove_book"](request)
         state.owners.drop("book", bid)
         return out

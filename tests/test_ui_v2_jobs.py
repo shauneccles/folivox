@@ -1034,3 +1034,27 @@ def test_the_preflight_checks_at_the_saved_split(studio, monkeypatch):
             "options": {"depth": 3}}
     assert ann.post("/api/v2/preflight", json=body).status_code == 200
     assert seen == [1]
+
+
+def test_remove_is_refused_while_its_book_is_being_made(studio):
+    studio.busy()  # the owner's render holds the line: the guest's waits
+    ann, _ = studio.guest()
+    bid = studio.book(ann)
+    e = studio.queued(ann, book=bid)
+    assert studio.state_of(ann, e["id"]) == "waiting"
+    r = ann.delete(f"/api/v2/books/{bid}")
+    assert r.status_code == 409 and r.json() == {"error": "This book is being made into an audiobook. Stop it first."}
+    assert ann.post(f"/api/v2/jobs/{e['id']}/cancel").status_code == 200
+    assert ann.delete(f"/api/v2/books/{bid}").status_code == 200
+
+
+def test_an_audiobook_outlives_its_book(studio):
+    ann, _ = studio.guest()
+    bid = studio.book(ann)
+    e = studio.queued(ann, book=bid)
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, e["id"]) == "done")
+    assert ann.delete(f"/api/v2/books/{bid}").status_code == 200
+    assert e["id"] in {j["id"] for j in ann.get("/api/v2/jobs").json()["jobs"]}
+    got = ann.get(f"/api/v2/jobs/{e['id']}/download")
+    assert got.status_code == 200 and got.content == b"m4b"
