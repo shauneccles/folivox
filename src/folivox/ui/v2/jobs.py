@@ -361,9 +361,11 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         kept. ``usd``: a paid re-make's price, held from the allowance (OverAllowance when it is not there); ``paid``:
         the person agreed to pay (a paid reader whose price is not known has no ``usd``). The finished book's plan is
         kept in its journal, so a re-make that stops puts it back (fold). The licence gate runs first
-        (preflight.LicenceRefused): nothing is held or queued for a reader the person may not use now."""
+        (preflight.LicenceRefused), then for a cast job its cast checks (preflight.CastRefused, review m3): nothing is
+        held or queued for a reader the person may not use now, nor for a cast that can't read it now."""
         p = entry.payload
         preflight.require_licence(state.people.get(entry.pid), p["engine"])
+        preflight.require_cast(state, state.people.get(entry.pid), entry.book_id, p)  # a cast job: its cast now
         rid = None
         if usd > 0:
             person = state.people.get(entry.pid)

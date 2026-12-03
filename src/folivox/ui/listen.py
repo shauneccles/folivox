@@ -282,6 +282,7 @@ def routes(ApiError, state) -> list[Route]:
         def start():
             # the gate again, before a take is forgotten: a start held for a running re-make runs later
             preflight.require_licence(state.people.get(entry.pid), entry.payload["engine"])
+            preflight.require_cast(state, state.people.get(entry.pid), entry.book_id, entry.payload)
             n = forget()
             return state.requeue(entry, {"remake_of": entry.id, "remake": {"word": "", "say": "", "parts": n},
                                          "retake_keys": list(keys)}, usd=usd or 0.0, paid=caps.paid)

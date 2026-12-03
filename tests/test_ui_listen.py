@@ -157,6 +157,27 @@ def test_a_part_of_an_s2_book_is_made_again_only_after_the_licence_is_accepted(s
     studio.renders.go.set()
 
 
+def test_a_part_of_a_cast_book_is_made_again_only_with_a_cast_that_can_read_it(studio):  # noqa: F811
+    """Review m3: Make this part again checks the cast as the Make did, before any take is forgotten."""
+    from test_ui_v2_jobs import write_cast
+
+    ann, _ = studio.guest()
+    eid, (ka, kb) = rendered(studio, ann)
+    entry = studio.ui.queue.get(eid)
+    entry.payload["options"]["use_markup"] = True  # made by its cast
+    write_cast(studio, entry.book_id, [(0, 1, "Anna", "a-voice-that-is-gone")])
+    r = ann.post(f"/api/v2/jobs/{eid}/retake", json={"keys": [kb]})
+    assert r.status_code == 422, r.text
+    assert [(x["code"], x["message"]) for x in r.json()["problems"]] == [
+        ("cast_voice", "Anna's voice isn't available. Pick another.")]
+    j = Journal(entry.payload["work_dir"])
+    try:
+        assert j.take(kb) is not None and j.audio_path(kb).exists()  # nothing forgotten
+    finally:
+        j.close()
+    assert [e for e in studio.ui.queue.entries(None) if e.payload.get("remake_of") == eid] == []
+
+
 def test_a_held_part_refused_later_is_logged_as_expected_not_as_a_crash(studio, monkeypatch):  # noqa: F811
     """Re-review nit: a part asked while a re-make of its book runs waits for it; when the licence refuses it then (the
     acceptance gone meanwhile), the log says so as a warning, with no traceback, and the book row says it failed."""

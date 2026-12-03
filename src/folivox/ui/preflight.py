@@ -424,6 +424,34 @@ def licence_gate(person: Person | None, engine: str, env: Env | None = None) -> 
     return None
 
 
+class CastRefused(LicenceRefused):
+    """A job made by its cast, made again (a part made again, the automatic re-make) when its cast can't read it now;
+    met wherever a licence refusal is, with ``problem`` in the preflight's words (review m3)."""
+
+
+def cast_refusal(state, person: Person | None, book_id: str, payload: dict) -> Problem | None:
+    """For a queued job made again as it was made: the first of the cast checks a Make would have stopped at now
+    (None: none, or the job is read by one voice). The narrator's voice is not checked again here, as before."""
+    if person is None or voices_of(payload) != "cast":
+        return None
+    options = dict(payload.get("options") or {})
+    plan = Plan(person=person, book_id=book_id, chapters=list(payload["chapters"]), engine=payload["engine"],
+                voice=payload.get("voice") or "", kind="render", options=options, confirm_cost=False, voices="cast")
+    env = studio_env(state)
+    try:
+        caps = env.caps(plan.engine)
+    except ProviderError:
+        return None  # a reader the studio no longer has: the render's start says so
+    return next((p for p in cast_problems(plan, caps, int(options.get("depth", 2)), env) if p.blocking), None)
+
+
+def require_cast(state, person: Person | None, book_id: str, payload: dict) -> None:
+    """:func:`cast_refusal`, raising :class:`CastRefused` when there is one."""
+    refused = cast_refusal(state, person, book_id, payload)
+    if refused is not None:
+        raise CastRefused(refused)
+
+
 def require_licence(person: Person | None, engine: str, env: Env | None = None) -> None:
     """:func:`licence_gate`, raising :class:`LicenceRefused` when it refuses."""
     refused = licence_gate(person, engine, env)

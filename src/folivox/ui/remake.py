@@ -271,8 +271,10 @@ class Remakes:
 
         books = [b for b in r["books"] if (o := self.state.queue.get(b["entry_id"])) is not None and o.state == "done"]
         person = self.state.people.get(r["pid"])
-        for b in books:  # the licence gate before anything is held or queued: a refused re-make queues no book
-            refused = preflight.licence_gate(person, self.state.queue.get(b["entry_id"]).payload["engine"])
+        for b in books:  # the licence and cast gates before anything is held or queued: a refused one queues no book
+            old = self.state.queue.get(b["entry_id"])
+            refused = preflight.licence_gate(person, old.payload["engine"]) \
+                or preflight.cast_refusal(self.state, person, old.book_id, old.payload)
             if refused is not None:
                 r["state"], r["ended_at"], r["why"] = "error", self.clock(), refused.message
                 raise preflight.LicenceRefused(refused)
