@@ -4,7 +4,6 @@ import { selectTrigger } from "../shell/fields";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
 import type { EngineCaps } from "../api/types";
 import { copy } from "../copy";
-import { readerName } from "../shell/readers";
 
 export interface EngineChangeHandle {
   /** Opens the choice of reader and puts the focus on it. */
@@ -19,9 +18,7 @@ export function engineChoices(engines: EngineCaps[], left: number | null, owner 
 
 /** A reader's name in the owner's choice: one that can't run yet says what it lacks. */
 export function readerLabel(e: EngineCaps, owner: boolean): string {
-  // a guest reads a local reader by what it is good at, never its model's name; an online one by its service
-  if (!owner) return e.local ? readerName(e.name, e, false) : e.label;
-  if (e.ready) return e.label;
+  if (!owner || e.ready) return e.label;
   return e.local ? copy.voice.notSetUp(e.label) : copy.voice.needsKey(e.label);
 }
 

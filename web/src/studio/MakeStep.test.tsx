@@ -996,10 +996,10 @@ describe("Studio", () => {
     expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull(); // the only reader left is the free one
   });
 
-  it("a guest with something left sees the design tab and the paid reader", async () => {
+  it("a guest with something left sees the design tab, and the paid reader only in the comparison", async () => {
     const some = { ...GUEST, may_design: true, can_describe: true, engines: [COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 1 } };
     await openStudio(studio(some));
-    expect(screen.getByRole("combobox", { name: copy.voice.readerField })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull(); // no Select for a guest
     fireEvent.click(screen.getByRole("button", { name: copy.voice.make }));
     expect(await screen.findByRole("tab", { name: copy.voice.describe, hidden: true })).toBeTruthy();
   });

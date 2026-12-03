@@ -410,6 +410,8 @@ def routes(ApiError, state) -> list[Route]:
         entry = state.book(book_id)
         lang = entry["book"].lang or "en"
         chosen = env.voice(p, voice) if voice else None
+        left = state.ledger.left(p)
+        spent = left is not None and left <= 0
         found = []
         for name in ENGINES.names():
             if p.id != OWNER_ID and name not in p.engines:
@@ -422,16 +424,21 @@ def routes(ApiError, state) -> list[Route]:
             except Exception:  # noqa: BLE001 — one reader's check failing must not fail the others
                 diag.event("reader check failed", level=40, exc_info=True, engine=name)
                 runs = False
+            if runs and caps.paid and spent:  # nothing left of the allowance for a paid reader
+                runs = False
             lic = builds.guest_terms(name)
             terms = ("none" if p.id == OWNER_ID or lic is None
                      else "due" if terms_due(p, name) is not None else "accepted")
+            # an online reader reads with its own voices: the catalog voice chosen is the local readers' concern
+            voice_ok = not caps.local or (chosen is not None and env.voice_reason(chosen, name) is None)
             found.append(reader_pick.Reader(name, runs=runs, speaks=env.speaks(name, lang), terms=terms,
-                                            voice_ok=chosen is not None and env.voice_reason(chosen, name) is None))
+                                            voice_ok=voice_ok, paid=caps.paid))
         order = state.people.reader_order()
         share, line = book_facts(book_id, entry)
         choice = reader_pick.pick(found, order, share)
         return {"pick": asdict(choice) if choice is not None else None,
-                "readers": [{"engine": r.name, "terms": r.terms} for r in reader_pick.ordered(found, order)],
+                "readers": [{"engine": r.name, "terms": r.terms, "paid": r.paid}
+                            for r in reader_pick.ordered(found, order)],
                 "line": line}
 
     async def get_book_readers(request: Request):

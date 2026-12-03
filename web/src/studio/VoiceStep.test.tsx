@@ -446,10 +446,12 @@ describe("VoiceStep", () => {
     const broken: EngineCaps = { ...ONLINE, name: "elevenlabs", label: "ElevenLabs online — paid", ready: false, why: "No key." };
     const unset: EngineCaps = { ...FISH, ready: false, why: "Not set up." };
     const view = render(<Harness api={fake({}, { ...ME, engines: [COSY, ONLINE, broken, unset] })} />);
-    // a guest who may read online keeps the Select: the studio's reader by what it is, the online one by its service
-    fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
-    const guestOptions = (await screen.findAllByRole("option", { hidden: true })).map((o) => o.textContent);
-    expect(guestOptions).toEqual([copy.readers.local, "OpenAI online"]);
+    // a guest who may also read online compares readers like any guest: no Select, no provider's name
+    expect(await screen.findByText(copy.readers.reader(copy.readers.local))).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull();
+    const outside = view.container.cloneNode(true) as HTMLElement;
+    outside.querySelectorAll("details").forEach((d) => d.remove());
+    expect(outside.textContent).not.toMatch(/OpenAI|CosyVoice/);
     view.unmount();
     render(<Harness api={fake({}, { ...ME, id: "owner", role: "owner", engines: [COSY, ONLINE, broken, unset] })} />);
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));

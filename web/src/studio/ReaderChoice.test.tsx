@@ -179,6 +179,33 @@ describe("ReaderChoice", () => {
     expect(asked).toHaveLength(4);
   });
 
+  it("an online reader is a card with its strength and its cost: never made unasked, its provider only in Details", async () => {
+    const ONLINE: EngineCaps = { ...BASE, name: "openai", label: "OpenAI online — paid", local: false, paid: true, voice_kinds: [] };
+    const me = { ...ME, engines: [VOX, COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 5 } };
+    const pick: ReaderPick = { ...PICK, readers: [...PICK.readers, { engine: "openai", terms: "none", paid: true }] };
+    const voices = vi.fn(async () => [
+      { id: "kore", name: "Kore", lang: "de", usable: true }, { id: "alloy", name: "Alloy", lang: "en", usable: true },
+    ]);
+    const { api, onEngine, view } = show({ voices } as unknown as Partial<Api>, { me, pick, lang: "en" });
+    tryAnother();
+    await waitFor(() => expect(screen.getByText(copy.readers.someReady(2, 3))).toBeTruthy()); // not "All ready"
+    expect(api.asked).toEqual(["voxcpm2", "cosyvoice3"]); // the paid one is not made unasked
+    const card = screen.getByRole("heading", { name: copy.readers.trait.openai! }).closest("li")!;
+    expect(within(card).getByText(copy.readers.costs)).toBeTruthy();
+    const outside = view.container.cloneNode(true) as HTMLElement;
+    outside.querySelector("details")!.remove();
+    expect(outside.textContent).not.toMatch(/OpenAI|VoxCPM|CosyVoice/);
+    expect(view.container.querySelector("details")!.textContent).toContain("OpenAI online");
+    fireEvent.click(within(card).getByRole("button", { name: copy.readers.hear(copy.readers.trait.openai!) }));
+    await waitFor(() => expect(api.asked).toEqual(["voxcpm2", "cosyvoice3", "openai"]));
+    // read in one of its own voices, in the book's language
+    expect(api.clip).toHaveBeenLastCalledWith(expect.objectContaining({ engine: "openai", voice: "alloy", sample: true }));
+    await within(card).findByRole("button", { name: copy.readers.play(copy.readers.trait.openai!) });
+    await waitFor(() => expect(screen.getByText(copy.readers.allReady)).toBeTruthy());
+    fireEvent.click(within(card).getByRole("button", { name: copy.readers.use }));
+    expect(onEngine).toHaveBeenCalledWith("openai");
+  });
+
   it("closing the panel cancels the clip being made and asks for no more", async () => {
     const { api } = show({ clipState: vi.fn(async (id: string) => ({ clip_id: id, state: "making" }) as ClipState) });
     tryAnother();

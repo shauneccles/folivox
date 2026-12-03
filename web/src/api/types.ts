@@ -537,7 +537,7 @@ export interface ReaderPick {
   /** The reader the studio picks and why: first in the owner's order, or Drama 3 for a book with lots of dialogue. */
   pick: { engine: string; why: "order" | "dialogue" } | null;
   /** The readers to compare, in the owner's order; one whose terms are "due" can't be heard before they're accepted. */
-  readers: { engine: string; terms: "none" | "accepted" | "due" }[];
+  readers: { engine: string; terms: "none" | "accepted" | "due"; /** online: costs money, never picked */ paid?: boolean }[];
   /** The line of the book they read. */
   line: string;
 }

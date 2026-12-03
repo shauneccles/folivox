@@ -50,6 +50,23 @@ def test_drama3_is_skipped_in_the_order_unless_it_is_the_only_reader():
     assert rp.pick([Reader("fish-drama3", terms="due")], rp.DEFAULT_ORDER, 0.0) == Pick("fish-drama3", "order")
 
 
+def test_a_paid_reader_is_offered_but_never_picked():
+    """Online readers go into the comparison with their cost (owner decision 2026-12-03); the studio never picks one."""
+    readers = [Reader("openai", paid=True), Reader("cosyvoice3")]
+    assert rp.pick(readers, ("openai", "cosyvoice3"), 0.0) == Pick("cosyvoice3", "order")
+    # a paid reader comes after the free ones, whatever the order says
+    assert [r.name for r in rp.ordered(readers, ("openai", "cosyvoice3"))] == ["cosyvoice3", "openai"]
+    assert rp.pick([Reader("openai", paid=True)], rp.DEFAULT_ORDER, 0.0) is None
+    # the filters hold for a paid reader too
+    assert rp.ordered([Reader("openai", paid=True, speaks=False)], rp.DEFAULT_ORDER) == []
+
+
+def test_a_reader_whose_terms_are_due_is_picked_only_when_nothing_else_passes():
+    readers = [Reader("fish-s2", terms="due"), Reader("cosyvoice3")]
+    assert rp.pick(readers, ("fish-s2", "cosyvoice3"), 0.0) == Pick("cosyvoice3", "order")
+    assert rp.pick([Reader("fish-s2", terms="due")], rp.DEFAULT_ORDER, 0.0) == Pick("fish-s2", "order")
+
+
 def test_dialogue_share_counts_letters_inside_quotes():
     said = "\u201cCome in,\u201d said he."  # 6 letters of 12 inside the quotes ("Comein," counts its comma)
     single = "\u2018I don\u2019t know,\u2019 she said."

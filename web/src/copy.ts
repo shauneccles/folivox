@@ -198,6 +198,12 @@ export const copy = {
       cosyvoice3: "Clear and steady",
       "fish-s2": "Most natural",
       "fish-drama3": "Most expressive (slower)",
+      // the online readers a guest may be allowed (owner decision 2026-12-03: compared with their cost)
+      openai: "Quick online voices",
+      gemini: "Expressive online voices",
+      elevenlabs: "Lifelike online voices",
+      cartesia: "Fast online voices",
+      fish: "Natural online voices",
     } as Record<string, string>,
     about: {
       voxcpm2: "Sounds the most like the voice you chose.",
@@ -216,6 +222,11 @@ export const copy = {
     /** A guest's reader that has no trait: where it runs. */
     local: "The studio's reader",
     online: "An online reader",
+    /** An online reader's card: it costs money, so its sample is made only when asked, in one of its own voices. */
+    costs: "Online, costs money. It reads in its own voices.",
+    hear: (trait: string) => `Hear a sample of ${trait}`,
+    hearText: "Hear a sample",
+    someReady: (n: number, of: number) => `${n} of ${of} ready. Press play to listen.`,
     picked: (why: string) => `Picked for you: ${why}.`,
     reader: (trait: string) => `Reader: ${trait}`,
     tryAnother: "Try another reader",
