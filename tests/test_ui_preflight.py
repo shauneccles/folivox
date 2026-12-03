@@ -96,7 +96,7 @@ def fake_env(owners, **over) -> Env:
         price_known=lambda engine: True,
         guest_class=builds.guest_class,
         terms_due=lambda who, engine: False,
-        cast=lambda book_id, depth: Cast([CastSpeaker(1, "Anna", "mine")], 0, 0),
+        cast=lambda book_id, depth, chapters: Cast([CastSpeaker(1, "Anna", "mine")], 0, 0, 0),
         markup_running=lambda book_id: False)
     env = {**base, **over}
     if "detected" not in over:  # the text reads as the book's own language unless a test says otherwise
@@ -639,12 +639,13 @@ def test_after_the_switch_a_reader_without_it_blocks(owners):
 
 # ---- several voices: the cast's checks (Characters phase 1, Rulings 5-10) -----------------------------------------
 
-CAST_CODES = {"no_cast", "cast_reader", "cast_voice", "cast_running", "cast_unvoiced", "cast_stale", "cast_doubts"}
+CAST_CODES = {"no_cast", "cast_reader", "cast_voice", "cast_running", "cast_unvoiced", "cast_stale", "cast_doubts",
+              "cast_unmarked"}
 
 
-def cast_of(*speakers, stale=0, doubts=0):
-    return lambda book_id, depth: Cast([CastSpeaker(i, name, voice) for i, (name, voice) in enumerate(speakers, 1)],
-                                       stale, doubts)
+def cast_of(*speakers, stale=0, doubts=0, unmarked=0):
+    return lambda book_id, depth, chapters: Cast(
+        [CastSpeaker(i, name, voice) for i, (name, voice) in enumerate(speakers, 1)], stale, doubts, unmarked)
 
 
 def cast_found(p: Plan, env: Env) -> list[tuple[str, str, bool, str | None]]:
@@ -663,8 +664,20 @@ def test_a_one_voice_plan_has_no_cast_checks(owners):
 
 
 def test_no_cast_blocks(owners):
-    for cast in (lambda book_id, depth: None, cast_of()):
-        assert cast_found(plan(voices="cast"), fake_env(owners, cast=cast)) == [("no_cast", NO_CAST, True, OPEN_CAST)]
+    assert cast_found(plan(voices="cast"), fake_env(owners, cast=lambda book_id, depth, chapters: None)) == [
+        ("no_cast", NO_CAST, True, OPEN_CAST)]
+    # the chosen chapters are marked, and only the narrator speaks in them
+    assert cast_found(plan(voices="cast"), fake_env(owners, cast=cast_of())) == [
+        ("no_cast", preflight.NO_CAST_SPEECH, True, OPEN_CAST)]
+
+
+def test_chosen_chapters_not_marked_yet(owners):
+    """Review M1: the cast is that of the chapters being made; those not marked yet are read by the narrator."""
+    assert cast_found(plan(voices="cast"), fake_env(owners, cast=cast_of(unmarked=2))) == [
+        ("no_cast", preflight.NO_CAST_CHOSEN, True, OPEN_CAST)]
+    env = fake_env(owners, cast=cast_of(("Anna", "mine"), unmarked=2))
+    assert cast_found(plan(voices="cast"), env) == [
+        ("cast_unmarked", "2 of the chosen chapters aren't marked yet: the narrator reads them.", False, OPEN_CAST)]
 
 
 def test_a_cast_lost_to_a_new_split_says_so(owners):
@@ -744,6 +757,6 @@ def test_a_running_markup_blocks_a_cast_make_only(owners):
 
 def test_the_cast_is_read_at_the_plans_split(owners):
     seen = []
-    env = fake_env(owners, cast=lambda book_id, depth: seen.append((book_id, depth)) or None)
-    problems(plan(voices="cast", options={"depth": 3}), env)
-    assert seen == [("b1", 3)]
+    env = fake_env(owners, cast=lambda book_id, depth, chapters: seen.append((book_id, depth, chapters)) or None)
+    problems(plan(voices="cast", options={"depth": 3}, chapters=(2, 4)), env)
+    assert seen == [("b1", 3, [2, 4])]

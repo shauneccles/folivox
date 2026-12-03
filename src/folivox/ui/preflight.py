@@ -55,6 +55,9 @@ COST_UNKNOWN_UNCONFIRMED = "The cost of this isn't known. Tick to confirm."
 # several voices (the book's cast): its checks and their fix, which opens the Characters panel
 OPEN_CAST = "open_cast"
 NO_CAST = "This book has no cast yet. Find who speaks under Characters."
+NO_CAST_CHOSEN = ("The chapters you chose aren't marked yet, so only the narrator would read them. Find who speaks "
+                  "under Characters.")
+NO_CAST_SPEECH = "Only the narrator speaks in the chapters you chose. Make them with one voice."
 NO_CAST_STALE = ("This book's chapters changed since its cast was found, so only the narrator would read. Mark them "
                  "again under Characters.")
 CAST_READER = "This reader can't read several voices. Try another reader."
@@ -105,11 +108,13 @@ class CastSpeaker:
 
 @dataclass(frozen=True)
 class Cast:
-    """A book's cast at one split: the speakers who read something there other than the narrator, the marked chapters
-    whose text no longer matches (the narrator reads them), and the places still to check."""
+    """A book's cast in the chapters being made, at one split: the speakers who read something there other than the
+    narrator, the chosen chapters whose marking no longer matches their text, the places still to check in them, and
+    the chosen chapters not marked at all (the narrator reads the last two kinds)."""
     speakers: list[CastSpeaker]
     stale: int
     doubts: int
+    unmarked: int
 
 
 @dataclass(frozen=True)
@@ -134,7 +139,8 @@ class Env:
     price_known: Callable[[str], bool]  # an online engine publishes a price (a guest's allowance can hold it)
     guest_class: Callable[[str], str]  # guest-usable | guest-with-terms | owner-only (folivox.tts.builds)
     terms_due: Callable[[Person, str], bool]  # (person, engine): a licence this guest has yet to accept
-    cast: Callable[[str, int], Cast | None]  # (book_id, depth): the book's cast there; None: no markup to read
+    # (book_id, depth, chapters 1-based): the cast of those chapters; None: the book has no cast anywhere
+    cast: Callable[[str, int, list[int]], Cast | None]
     markup_running: Callable[[str], bool]  # book_id: a markup run is changing its cast and tags now
 
 
@@ -298,9 +304,12 @@ def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Pr
     owner = plan.person.role == "owner"
     if env.markup_running(plan.book_id):
         return [Problem("cast_running", MARKUP_RUNNING, True)]
-    cast = env.cast(plan.book_id, depth)
-    if cast is None or not cast.speakers:  # nothing marked, or all of it marked on chapters of another split
-        return [Problem("no_cast", NO_CAST_STALE if cast is not None and cast.stale else NO_CAST, True, OPEN_CAST)]
+    cast = env.cast(plan.book_id, depth, list(plan.chapters))
+    if cast is None:
+        return [Problem("no_cast", NO_CAST, True, OPEN_CAST)]
+    if not cast.speakers:  # in the chosen chapters: marked on another split, not marked, or the narrator's alone
+        why = NO_CAST_STALE if cast.stale else NO_CAST_CHOSEN if cast.unmarked else NO_CAST_SPEECH
+        return [Problem("no_cast", why, True, OPEN_CAST)]
     fish_online = plan.engine == "fish"
     if not (caps.local or fish_online):
         return [Problem("cast_reader", CAST_READER_OWNER if owner else CAST_READER, True, "pick_engine")]
@@ -314,6 +323,10 @@ def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Pr
         out.append(Problem("cast_unvoiced", _count(
             unvoiced, "1 character has no voice of its own: the narrator reads it.",
             "{n} characters have no voice of their own: the narrator reads them."), False, OPEN_CAST))
+    if cast.unmarked:
+        out.append(Problem("cast_unmarked", _count(
+            cast.unmarked, "1 of the chosen chapters isn't marked yet: the narrator reads it.",
+            "{n} of the chosen chapters aren't marked yet: the narrator reads them."), False, OPEN_CAST))
     if cast.stale:
         out.append(Problem("cast_stale", _count(
             cast.stale, "1 marked chapter no longer matches the text: the narrator reads it.",
@@ -569,8 +582,9 @@ def studio_env(state) -> Env:
     def price_known(engine: str) -> bool:
         return cost.estimate_with(engine, 1000, {}, "")["usd"] is not None  # list prices: no call to the provider
 
-    def cast(book_id: str, depth: int) -> Cast | None:
-        """The book's markup bound to its chapters at this split, as the render binds it."""
+    def cast(book_id: str, depth: int, chosen: list[int]) -> Cast | None:
+        """The book's markup bound to its chapters at this split, as the render binds it, read in the chosen chapters
+        (1-based). None: no speaker but the narrator anywhere in it."""
         from folivox import markup as mk
         from folivox.ui.markup_routes import book_files
 
@@ -581,12 +595,18 @@ def studio_env(state) -> Env:
             markup = mk.Markup.load(f)
         except (OSError, ValueError, KeyError, TypeError):  # MarkupError is a ValueError
             return None
+        if not markup.used_speakers() - {0}:
+            return None
         chapters = state.book(book_id)["book"].chapters(depth)
         bound, _ = mk.bind(markup, chapters)
+        wanted = {n - 1 for n in chosen if 1 <= n <= len(chapters)}
+        stale = set(mk.stale_chapters(markup, chapters)) & wanted
+        mine = {i: cm for i, cm in bound.chapters.items() if i in wanted}
+        used = {s.speaker for cm in mine.values() for s in cm.spans} - {0}
         speakers = [CastSpeaker(sid, sp.name if sp else "", sp.voice if sp else "")
-                    for sid in sorted(bound.used_speakers() - {0}) for sp in [bound.speaker(sid)]]
-        return Cast(speakers, len(mk.stale_chapters(markup, chapters)),
-                    sum(len(cm.review) for cm in bound.chapters.values()))
+                    for sid in sorted(used) for sp in [bound.speaker(sid)]]
+        unmarked = [i for i in wanted - stale if not (i in mine and (mine[i].done or mine[i].spans))]
+        return Cast(speakers, len(stale), sum(len(cm.review) for cm in mine.values()), len(unmarked))
 
     def markup_running(book_id: str) -> bool:
         task = getattr(state, "markup_tasks", {}).get(book_id)

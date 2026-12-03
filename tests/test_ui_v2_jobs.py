@@ -1023,21 +1023,28 @@ PARTS_TEXT = ("PART ONE\n\nCHAPTER 1\n\nOnce there was a fox who lived by the ri
               "PART TWO\n\nCHAPTER 3\n\nAt the end the fox came home again and slept.\n")
 
 
-def cast_book(studio, c, voice=EN_VOICE, headers=None, text=None):
-    """A book whose markup gives speaker 1, Anna, a voice and a line in its first chapter, as a markup run leaves it
-    (marked at split 2)."""
+def write_cast(studio, bid, lines):
+    """The book's markup as a markup run leaves it (at split 2): each of ``lines``, (chapter 0-based, speaker id, name,
+    voice), gives that speaker the first word of the chapter."""
     from folivox import markup as mk
 
-    bid = studio.book(c, headers, text)
     book = studio.ui.book(bid)["book"]
     m = mk.Markup(depth=2)
-    m.ensure_speaker(1, "Anna")
-    m.speaker(1).voice = voice
-    m.assign(0, 0, 0, 4, 1)
+    for ch, sid, name, voice in lines:
+        if m.speaker(sid) is None:
+            m.ensure_speaker(sid, name)
+            m.speaker(sid).voice = voice
+        m.assign(ch, 0, 0, 4, sid)
     mk.stamp(m, book.chapters(2))
     f = studio.ui.data_dir / "markup" / f"{bid}.json"
     f.parent.mkdir(parents=True, exist_ok=True)
     m.save(f)
+
+
+def cast_book(studio, c, voice=EN_VOICE, headers=None, text=None):
+    """A book whose markup gives speaker 1, Anna, a voice and a line in its first chapter."""
+    bid = studio.book(c, headers, text)
+    write_cast(studio, bid, [(0, 1, "Anna", voice)])
     return bid
 
 
@@ -1106,6 +1113,24 @@ def test_a_cast_make_is_checked_before_the_click(studio, monkeypatch, tmp_path):
         ("cast_voice", "Anna's voice isn't available. Pick another.")]
     assert studio.owner.patch(f"/api/v2/voices/{v.id}", json={"shared": True}, headers=OWNER).status_code == 200
     assert studio.submit(ann, book=bid, voices="cast").status_code == 202
+
+
+def test_a_cast_make_is_checked_on_the_chosen_chapters_only(studio):
+    """Review M1: who speaks, and in what voice, is read from the chapters being made, never the whole book."""
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=PARTS_TEXT)  # three chapters at split 2
+    write_cast(studio, bid, [(0, 1, "Anna", EN_VOICE), (1, 2, "Bob", "a-voice-that-is-gone")])
+
+    def found(chapters):
+        r = ann.post("/api/v2/preflight", json={"book_id": bid, "chapters": chapters, "engine": "cosyvoice3",
+                                                "voice": EN_VOICE, "kind": "render", "options": {}, "voices": "cast"})
+        assert r.status_code == 200, r.text
+        return [(p["code"], p["message"]) for p in r.json()["problems"]]
+
+    assert found([1]) == []  # Bob's voice is gone, but Bob speaks in chapter 2 only
+    assert found([2]) == [("cast_voice", "Bob's voice isn't available. Pick another.")]
+    assert found([3]) == [("no_cast", preflight.NO_CAST_CHOSEN)]  # chapter 3 isn't marked: the narrator alone
+    assert found([1, 3]) == [("cast_unmarked", "1 of the chosen chapters isn't marked yet: the narrator reads it.")]
 
 
 def test_the_cast_is_read_at_the_saved_split(studio):
