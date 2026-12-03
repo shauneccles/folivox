@@ -54,7 +54,8 @@ const tryAnother = () => fireEvent.click(screen.getByRole("button", { name: copy
 describe("ReaderChoice", () => {
   it("shows the pick's trait and its line, and no model name until Details opens", () => {
     const { view } = show();
-    expect(screen.getByText(copy.readers.reader("Closest to your voice"))).toBeTruthy();
+    expect(screen.getByText("Reader: Closest to the chosen voice")).toBeTruthy(); // the chosen voice is often a stock one, not "yours"
+    expect(screen.queryByText(/your voice/i)).toBeNull();
     expect(screen.getByText("Picked for you: closest to the voice you chose.")).toBeTruthy();
     const details = view.container.querySelector("details")!;
     expect(details.open).toBe(false);
@@ -63,7 +64,7 @@ describe("ReaderChoice", () => {
     const outside = view.container.cloneNode(true) as HTMLElement;
     outside.querySelector("details")!.remove();
     expect(outside.textContent).not.toMatch(/VoxCPM2|CosyVoice/);
-    expect(details.textContent).toContain("Closest to your voice: VoxCPM2");
+    expect(details.textContent).toContain("Closest to the chosen voice: VoxCPM2");
     expect(details.textContent).toContain("Clear and steady: CosyVoice 3");
   });
 
@@ -125,7 +126,7 @@ describe("ReaderChoice", () => {
     const { onEngine } = show();
     tryAnother();
     await waitFor(() => expect(screen.getByText(copy.readers.allReady)).toBeTruthy());
-    const vox = screen.getByRole("heading", { name: "Closest to your voice" }).closest("li")!;
+    const vox = screen.getByRole("heading", { name: "Closest to the chosen voice" }).closest("li")!;
     expect(within(vox).getByText(copy.readers.inUse)).toBeTruthy();
     const cosy = screen.getByRole("heading", { name: "Clear and steady" }).closest("li")!;
     fireEvent.click(within(cosy).getByRole("button", { name: copy.readers.use }));
@@ -169,7 +170,7 @@ describe("ReaderChoice", () => {
     await waitFor(() => expect(asked).toEqual(["voxcpm2@bella", "cosyvoice3@bella", "voxcpm2@adam", "cosyvoice3@adam"]));
     await waitFor(() => expect(screen.getByText(copy.readers.allReady)).toBeTruthy());
     expect(screen.getByRole("heading", { name: "Clear and steady" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Closest to your voice" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Closest to the chosen voice" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: copy.readers.play("Clear and steady") }));
     expect(view.container.querySelector("audio")?.getAttribute("src")).toBe("/api/v2/clips/cosyvoice3-adam/audio");
     view.rerender(ui("adam", { ...PICK })); // the same readers again: nothing is asked or lost
@@ -190,6 +191,8 @@ describe("ReaderChoice", () => {
     tryAnother();
     await waitFor(() => expect(screen.getByText(copy.readers.someReady(2, 3))).toBeTruthy()); // not "All ready"
     expect(api.asked).toEqual(["voxcpm2", "cosyvoice3"]); // the paid one is not made unasked
+    // the intro does not claim an online reader reads in the chosen voice
+    expect(screen.getByText("Each reader reads this line from your book in the voice you chose (online readers use their own voices):")).toBeTruthy();
     const card = screen.getByRole("heading", { name: copy.readers.trait.openai! }).closest("li")!;
     expect(within(card).getByText(copy.readers.costs)).toBeTruthy();
     const outside = view.container.cloneNode(true) as HTMLElement;
@@ -260,7 +263,7 @@ describe("ReaderChoice", () => {
     tryAnother();
     await waitFor(() => expect(screen.getByRole("button", { name: copy.readers.tryAgain })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: copy.readers.tryAgain }));
-    await waitFor(() => expect(screen.getByRole("button", { name: copy.readers.play("Closest to your voice") })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: copy.readers.play("Closest to the chosen voice") })).toBeTruthy());
     expect(api.clip).toHaveBeenCalledTimes(3);
   });
 
@@ -268,7 +271,7 @@ describe("ReaderChoice", () => {
     for (const pick of [{ ...PICK, readers: [PICK.readers[0]!] }, null]) {
       const { view } = show({}, { pick });
       expect(screen.queryByRole("button", { name: copy.readers.tryAnother })).toBeNull();
-      expect(screen.getByText(copy.readers.reader("Closest to your voice"))).toBeTruthy();
+      expect(screen.getByText(copy.readers.reader("Closest to the chosen voice"))).toBeTruthy();
       const outside = view.container.cloneNode(true) as HTMLElement;
       outside.querySelector("details")?.remove();
       expect(outside.textContent).not.toMatch(/VoxCPM2|CosyVoice/);

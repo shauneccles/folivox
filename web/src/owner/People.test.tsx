@@ -817,7 +817,7 @@ describe("People: the reader order (reader choice, 2026-12-03)", () => {
     const section = await screen.findByRole("region", { name: copy.people.orderHeading });
     const names = within(section).getAllByRole("listitem").map((li) => li.querySelector("[data-name]")?.textContent);
     expect(names).toEqual(["VoxCPM2", "CosyVoice 3", "Fish S2 Pro"]); // local readers only, the rest after the order
-    expect(section.textContent).toContain("Closest to your voice");
+    expect(section.textContent).toContain("Closest to the chosen voice");
     fireEvent.click(within(section).getByRole("button", { name: copy.people.moveUp("CosyVoice 3") }));
     await waitFor(() => expect(putReaderOrder).toHaveBeenCalledWith(["cosyvoice3", "voxcpm2", "fish-s2"]));
     expect(await within(section).findByText(copy.people.orderSaved)).toBeTruthy();

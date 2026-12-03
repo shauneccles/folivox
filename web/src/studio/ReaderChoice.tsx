@@ -204,7 +204,7 @@ export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studi
       </details>
       {open ? (
         <section ref={panel} tabIndex={-1} aria-label={copy.readers.panel} className="mt-3 rounded-xl border border-border bg-card p-3 outline-none">
-          <p className="m-0 text-sm text-muted-foreground">{copy.readers.panelIntro}</p>
+          <p className="m-0 text-sm text-muted-foreground">{copy.readers.panelIntro(readers.some((r) => r.paid))}</p>
           <blockquote className="m-0 mt-1 border-l-[3px] border-input pl-3 font-serif">{pick?.line}</blockquote>
           <p role="status" aria-live="polite" className="m-0 mt-2 min-h-5 text-sm text-muted-foreground">{progress}</p>
           <ul className="m-0 mt-2 grid list-none gap-2 p-0">
