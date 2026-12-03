@@ -1,11 +1,12 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiFailure, useApi } from "../api/client";
-import type { ReaderPick, Voice } from "../api/types";
+import type { BookVoices, ReaderPick, Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { CLASSIC } from "../routes";
 import { readerInSentence, readerName } from "../shell/readers";
 import { useMe } from "../shell/useMe";
+import { Characters, charactersFor, type CharactersHandle } from "./Characters";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
 import { ReaderChoice, type ReaderChoiceHandle } from "./ReaderChoice";
@@ -27,6 +28,8 @@ export interface VoiceStepHandle {
   pickEngine(): void;
   /** Puts the focus on the chosen voice, or the first one that can be picked. */
   pickVoice(): void;
+  /** Opens Characters, at the character a fix names. */
+  openCast(speaker: number | null): void;
 }
 
 interface Props {
@@ -62,6 +65,15 @@ interface Props {
   compareVoice?: string;
   /** A guest accepted a reader's terms. */
   onTermsAccepted?: () => void;
+  /** The chosen chapters, which Characters marks. */
+  chapters?: number[];
+  /** The open book is the person's own (the owner on a guest's book only looks at its cast). */
+  ownBook?: boolean;
+  /** The open book is read by one voice or by its cast; Characters changes it. */
+  bookVoices?: BookVoices;
+  onBookVoices?: (voices: BookVoices) => void;
+  /** How many voices the cast reads with. */
+  onCastVoices?: (n: number) => void;
 }
 
 /** Whether no usable voice reads the book's language (false while no book is open). */
@@ -90,7 +102,8 @@ interface Failure {
 }
 
 export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, bookId, lastLang, card = OPEN_STEP,
-  pick = null, studioPicked = true, onChosen, onTermsAccepted, compareVoice }: Props) {
+  pick = null, studioPicked = true, onChosen, onTermsAccepted, compareVoice, chapters = [], ownBook = true, bookVoices = "one",
+  onBookVoices = () => {}, onCastVoices = () => {} }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
@@ -205,6 +218,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const heading = card.headingRef ?? ownHeading;
   const engineChange = useRef<EngineChangeHandle>(null);
   const readerChoice = useRef<ReaderChoiceHandle>(null);
+  const characters = useRef<CharactersHandle>(null);
   // every guest's reader line names readers by what they are good at, and compares them by ear, online ones included
   // with their cost (reader choice, owner decision 2026-12-03); the owner keeps the Select with the model names
   const byEar = guest;
@@ -216,6 +230,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         (r) => !r.hasAttribute("disabled") && r.getAttribute("aria-disabled") !== "true" && !r.closest("[hidden]"));
       (radios.find((r) => r.getAttribute("aria-checked") === "true") ?? radios[0] ?? heading.current)?.focus();
     },
+    openCast: (speaker) => characters.current?.open(speaker),
   }));
 
   const caps = me?.engines.find((e) => e.name === engine);
@@ -282,6 +297,10 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         {warnings.map((w) => <p key={w} role="status" className="my-2 text-sm text-muted-foreground">{w}</p>)}
         {/* neither while the list loads, so the trigger doesn't jump */}
         {lang === undefined || (voices === null ? !failed : withTile) ? null : <div ref={buttonBox}>{makeVoice("button")}</div>}
+        {lang !== undefined && bookId && me && charactersFor(me) ? (
+          <Characters ref={characters} me={me} bookId={bookId} ownBook={ownBook} engine={engine} voice={voice} chapters={chapters}
+            bookVoices={bookVoices} onBookVoices={onBookVoices} onCastVoices={onCastVoices} />
+        ) : null}
         {lang !== undefined && bookId && me ? <WordsToCheck bookId={bookId} engine={engine} voice={voice} me={me} /> : null}
         {lang !== undefined && bookId && me ? <Tones bookId={bookId} engine={engine} voice={voice} me={me} /> : null}
       </div>

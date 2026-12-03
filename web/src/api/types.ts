@@ -259,6 +259,8 @@ export interface Problem {
   fix: string | null;
   /** set_language's language: the one the text reads as. */
   lang?: string | null;
+  /** open_cast's character: the Characters panel opens at them. */
+  speaker?: number | null;
 }
 
 /** `usd` is null when the provider publishes no price. */
@@ -427,6 +429,10 @@ export interface Person extends Template {
   revoked: boolean;
   spent: number;
   left: number | null;
+  /** What finding who speaks (Characters) cost them this allowance period. */
+  cast_spent?: number;
+  /** What batches that finished after a run's cap was reached took past it, over all their books. */
+  cast_over_cap?: number;
   /** The licences this guest accepted: {licence id: {version, sha256, accepted_at}}. */
   terms?: Record<string, { version: string; sha256: string; accepted_at: string }>;
 }
@@ -571,6 +577,8 @@ export interface ClipBody {
   tone?: TonePlace & { with: boolean };
   /** The reader's sample of the book's own line (Try another reader), instead of a word: `word` is "". */
   sample?: boolean;
+  /** A character's own line from the book (the Characters panel's ▶), instead of a word: `word` is "". */
+  line?: { speaker: number };
 }
 
 /** The studio's pick of reader for a book in a voice, and the readers to compare (GET /books/{id}/readers). */
@@ -666,4 +674,89 @@ export interface KeptReader {
   label: string;
   /** Seconds until it frees itself. */
   frees_in_s: number;
+}
+
+// ---- the cast of a book: Characters (ui/v2/cast.py) ----
+
+export type Gender = "f" | "m" | "n" | "";
+
+/** One character of a book's cast, busiest first. */
+export interface CastCharacter {
+  id: number;
+  name: string;
+  aliases: string[];
+  gender: Gender;
+  age: string;
+  /** What is still a guess: "gender", "age". */
+  unsure: string[];
+  /** Other men, Other women: several minor characters who share one voice. */
+  shared: boolean;
+  /** "" reads them in Everyone else's voice. */
+  voice: string;
+  voice_name: string;
+  lines: number;
+  /** Under 3 lines: folded, read by Everyone else unless given a voice. */
+  minor: boolean;
+  /** Why the reader asked about can't read this voice (Everyone else reads them); null when it can. */
+  warning: string | null;
+}
+
+export interface CastRunState {
+  state: "idle" | "running" | "done" | "cancelled" | "error";
+  task?: "preview" | "best";
+  /** analyse, consolidate, annotate, review or waiting. */
+  stage?: string;
+  done?: number;
+  total?: number;
+  /** "cost_cap" when it stopped at its cap. */
+  reason?: string;
+  /** The owner's only: the model's words. */
+  message?: string;
+  cap?: number | null;
+  spent_total?: number;
+  /** What it has spent so far, the run going included. */
+  spent_now?: number;
+  /** "Spent $9.40 of a $9.00 cap: the last batch finished after the cap was reached". */
+  spend_line?: string | null;
+  cap_reached?: boolean;
+}
+
+export interface Cast {
+  everyone_else: { voice: string; voice_name: string; narrator: boolean; warning: string | null };
+  characters: CastCharacter[];
+  unassigned: number;
+  voices_needed: number;
+  /** Places to check. */
+  doubts: number;
+  /** Marked chapters whose text changed since. */
+  stale: number;
+  run: CastRunState;
+  /** No run has read this book yet: the privacy line shows before the first. */
+  first_run: boolean;
+}
+
+/** What finding who speaks would cost, per way ("preview", "best", "best_batch"). */
+export interface CastEstimate {
+  usd: Record<string, number | null>;
+  usd_max: Record<string, number | null>;
+  /** The model has batches: Batch (half the price, slower) can be on. */
+  batch: boolean;
+  secs: Record<string, number>;
+  /** The cap to start from: the upper figure rounded up to the dollar, no more than a guest has left. */
+  cap_prefill: number | null;
+  left: number | null;
+  /** What this run has spent against its cap so far. */
+  spent: number;
+  stale: number;
+  /** The model's name: the owner's only. */
+  label: string | null;
+  /** What finding who speaks has cost this person this allowance period (a guest's spend line). */
+  cast_spent?: number;
+}
+
+/** A voice the owner kept in a provider account (Fish), shared with every guest or not. */
+export interface KeptVoice {
+  id: string;
+  name: string;
+  shared: boolean;
 }

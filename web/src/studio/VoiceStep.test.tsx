@@ -6,6 +6,7 @@ import type { EngineCaps, Me, Voice } from "../api/types";
 import { copy } from "../copy";
 import type { StepView } from "./StepCard";
 import { VoiceStep, type VoiceArea } from "./VoiceStep";
+import { NO_CAST } from "./makeStep.testkit";
 
 /** Matches any voice's sample button, built from the copy. */
 const sampleAny = new RegExp("^" + copy.voice.sample("\u0000").split("\u0000").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+") + "$");
@@ -39,6 +40,7 @@ function fake(extra: Partial<Api> = {}, me: Me = ME): Api {
     voiceSample: (id: string) => `/api/v2/voices/${id}/sample`,
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
     tones: async () => ({ chapter: 0, chapters: 1, title: "", stale: false, items: [] }),
+    ...NO_CAST,
     wordsExport: () => "/api/v2/words/export?format=csv",
     ...extra,
   } as unknown as Api;

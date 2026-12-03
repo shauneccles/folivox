@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ApiFailure, ApiProvider, type Api } from "../api/client";
-import type { Entry, Me, PlanBody, Voice } from "../api/types";
+import type { Cast, Entry, Me, PlanBody, Voice } from "../api/types";
 import { copy } from "../copy";
 import { COSY, FISH, ONLINE, GUEST, OWNER, FREE, entry, problem, fake, pause, make, enabled, BOOK, voice, VOICES, studio, openStudio } from "./makeStep.testkit";
 
@@ -156,6 +156,28 @@ describe("Studio", () => {
     expect(onFix).toHaveBeenCalledWith("pick_engine", expect.objectContaining({ code: "language" }));
   });
 
+  it("a book read by its cast makes with its voices, and Open Characters opens the panel at the named character", async () => {
+    const cast: Cast = {
+      everyone_else: { voice: "", voice_name: "", narrator: true, warning: null },
+      characters: [{ id: 1, name: "Anna", aliases: [], gender: "f", age: "adult", unsure: [], shared: false, voice: "clara", voice_name: "Clara",
+        lines: 9, minor: false, warning: null }],
+      unassigned: 0, voices_needed: 0, doubts: 0, stale: 0, run: { state: "idle" }, first_run: false,
+    };
+    const preflight = async () => ({ problems: [{ ...problem("cast_voice", "Anna's voice isn't available.", "open_cast", false), speaker: 1 }], estimate: FREE });
+    const api = studio(GUEST, preflight);
+    const focus = vi.spyOn(HTMLElement.prototype, "focus"); // jsdom moves no focus into a dialog (a11y.test.tsx)
+    Object.assign(api, { books: async () => [{ ...BOOK, voices: "cast" }], cast: async () => cast, voices: async () => VOICES,
+      keptVoices: async () => [], castEstimate: async () => ({ usd: {}, usd_max: {}, batch: false, secs: {}, cap_prefill: 1, left: 5, spent: 0, stale: 0, label: null }) });
+    await openStudio(api);
+    fireEvent.click(await screen.findByRole("button", { name: /^Make it: / }));
+    expect(await screen.findByRole("button", { name: copy.make.renderCast(2) })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.open_cast }));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    const anna = await within(dialog).findByRole("combobox", { hidden: true, name: copy.cast.voiceFor("Anna") });
+    await waitFor(() => expect(focus.mock.contexts).toContain(anna));
+    focus.mockRestore();
+  });
+
   it("the fixes reach the step that owns them", async () => {
     const preflight = vi.fn(async (p: PlanBody) => ({
       problems: [
@@ -231,13 +253,27 @@ describe("Studio", () => {
   });
 
   it.each([
-    ["one reader", GUEST, 8],
-    ["several readers", { ...GUEST, engines: [COSY, FISH] }, 9],
+    // Characters… is one control more for a guest with an allowance (Ruling 12); the cap stays 10
+    ["one reader", GUEST, 9],
+    ["several readers", { ...GUEST, engines: [COSY, FISH] }, 10],
   ])("a guest with a book open, Words to check and Tone tags folded, has at most 10 controls (%s)", async (_label, me, most) => {
     await guestStudio(readers(3), me as Me);
     const names = reachable();
     expect(names, names.join("\n")).toContain(`button "${copy.words.headingCount(3)}"`);
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(most as number);
+  });
+
+  it("a guest with an allowance has Characters… once, and still at most 10 controls", async () => {
+    await guestStudio();
+    const names = reachable();
+    expect(names.filter((n) => n === `button "${copy.cast.button}"`), names.join("\n")).toHaveLength(1);
+    expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
+    expect(screen.getByText(copy.cast.findThem)).toBeTruthy();
+  });
+
+  it("a guest with no allowance sees no Characters", async () => {
+    await guestStudio(readers(3), { ...GUEST, allowance: { usd: 0, period: "month", left: 0 } });
+    expect(screen.queryByRole("button", { name: copy.cast.button })).toBeNull();
   });
 
   it("a guest with Book open has at most 10 controls, Chapters look wrong? counted once", async () => {

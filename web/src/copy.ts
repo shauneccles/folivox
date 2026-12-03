@@ -703,7 +703,10 @@ export const copy = {
       read_terms: "Read the terms",
       set_language: "Use this language",
       pick_language: "Choose the language",
+      open_cast: "Open Characters",
     },
+    /** Make's button for a book read by its cast. */
+    renderCast: (n: number) => `Make with ${n} voices`,
     /** The fix of "This looks like German, not English.": the book's language, saved for it. */
     useLanguage: (name: string) => `Use ${name}`,
     /** The More options button, naming what this reader shows there: "More options: speed, spending cap". */
@@ -766,6 +769,90 @@ export const copy = {
     /** When a job was made (`created`: seconds since 1970): "today 20:41", "28 Nov, 09:05", "3 Jan 2025, 09:05". */
     madeAt,
   },
+  cast: {
+    button: "Characters…",
+    heading: "Characters",
+    /** The status line under Characters…: what the book's cast is now. */
+    findThem: "Find who speaks, and give them voices",
+    status: (characters: number, unvoiced: number, doubts: number) => [
+      characters === 1 ? "1 character" : `${characters} characters`,
+      ...(unvoiced ? [`${unvoiced} without a voice`] : []),
+      ...(doubts ? [doubts === 1 ? "1 place to check" : `${doubts} places to check`] : []),
+    ].join(" · "),
+    stage: { analyse: "Reading the book", consolidate: "Looking again at the characters", annotate: "Marking who speaks",
+      review: "Asking again about doubtful places", waiting: "Waiting for the batch" } as Record<string, string>,
+    working: "Finding who speaks",
+    /** "Reading the book… 40% · $1.12 of $4.00". */
+    running: (stage: string, percent: number | null, spent: number, cap: number | null) => [
+      `${stage}…${percent === null ? "" : ` ${percent}%`}`,
+      ...(cap === null ? [] : [`${amount(spent)} of ${price(cap)}`]),
+    ].join(" · "),
+    // the run
+    findHeading: "Find who speaks",
+    sample: "Try on a sample",
+    sampleHelp: "A few pages from across the book: cheap, and it shows who the model finds.",
+    markChosen: "Mark the chosen chapters",
+    /** Ruling 13: "about 2 h · $3.40 (up to $4.50)". */
+    estimate: (secs: number, usd: number | null, max: number | null) => [
+      `about ${duration(secs)}`,
+      ...(usd === null ? [] : [max !== null && max > usd ? `${price(usd)} (up to ${price(max)})` : price(usd)]),
+    ].join(" · "),
+    batch: "Batch: half the price, slower",
+    cap: "Spending cap in dollars",
+    capNeeded: "Set a spending cap.",
+    capLeft: (left: number) => `Up to ${amount(left)}, what you have left.`,
+    privacyOwner: (model: string) => `To find who speaks, the book's text is sent to ${model}.`,
+    privacyGuest: "To find who speaks, the book's text is sent to an online service.",
+    keepsGoing: "You can close this page; it keeps going.",
+    stop: "Stop",
+    stopped: "Stopped. What it found is kept.",
+    done: "Done. Give the characters their voices below.",
+    capReached: "It stopped at the cap. What it found is kept.",
+    raise: "Raise the cap and go on",
+    failed: "Finding who speaks didn't finish. What it found is kept.",
+    notYours: "Only the book's owner can find who speaks in it.",
+    nothingLeft: "Nothing is left of your allowance. Ask the studio's owner.",
+    /** A guest's spend line (Ruling 16). */
+    guestSpend: (spent: number, left: number) => `Characters: ${amount(spent)} so far · ${amount(left)} of your allowance left`,
+    // reading by one voice or the cast
+    readBy: "Read the book with",
+    oneVoice: "One voice",
+    theCast: (n: number) => `The cast: ${n} voices`,
+    // the cast list
+    castHeading: "The cast",
+    lines: (n: number) => (n === 1 ? "1 line" : `${n} lines`),
+    everyoneElse: "Everyone else",
+    everyoneElseLine: "Reads every character without a voice of their own",
+    /** Everyone else's own voice: the narrator's (owner) or the chosen voice (a guest's words). */
+    narratorVoice: (owner: boolean) => (owner ? "The narrator's voice" : "The chosen voice"),
+    everyoneElseVoice: "Everyone else's voice",
+    voiceFor: (name: string) => `Voice for ${name}`,
+    yours: "Your voices",
+    shared: "Shared voices",
+    builtIn: "Built-in voices",
+    notForFish: "not for Fish readers",
+    /** Beside a voice the chosen reader can't use. */
+    readsThem: (reader: string) => `Everyone else reads them with ${reader}.`,
+    narratorReads: "The narrator reads them instead.",
+    gender: (name: string) => `Gender of ${name}`,
+    genders: { f: "Woman", m: "Man", n: "Neither", "": "Not known" } as Record<string, string>,
+    age: (name: string) => `Age of ${name}`,
+    ages: { child: "Child", young: "Young", adult: "Adult", old: "Old", "": "Not known" } as Record<string, string>,
+    guess: "a guess",
+    keepGuess: (name: string, what: string) => `${name}'s ${what} is a guess. Keep it`,
+    what: { gender: "gender", age: "age" },
+    model: (label: string) => `With ${label}`,
+    hear: (name: string) => `Hear ${name}'s line`,
+    stopHear: (name: string) => `Stop ${name}'s line`,
+    minor: (n: number) => (n === 1 ? "1 more, with few lines" : `${n} more, with few lines`),
+    groupsLine: "Other men and Other women share one voice each.",
+    noCast: "No one has been found yet. Find who speaks first.",
+    readOnly: "This is a guest's book: you can see its cast, not change it.",
+    tooMany: "This book has more speakers than the 16 a cast can have: the rest share Other men and Other women.",
+    close: "Close",
+    failedLoad: "The cast couldn't be loaded. Please try again.",
+    saveFailed: "That couldn't be saved. Please try again.",
+  },
   scheme: { toDark: "Switch to dark", toLight: "Switch to light", system: "System", light: "Light", dark: "Dark" },
   step: {
     change: "Change",
@@ -794,6 +881,9 @@ export const copy = {
     owner: "owner",
     allowanceLine: (usd: number, period: "once" | "month", spent: number) =>
       `${amount(usd)} ${period === "month" ? "a month" : "in all"}, ${amount(spent)} spent`,
+    /** What finding who speaks cost a guest (Ruling 16), and what batches took past a cap. */
+    castSpent: (usd: number) => `Characters ${amount(usd)}`,
+    castOverCap: (usd: number) => `${price(usd)} past a cap`,
     list: "People who can use this studio",
     edit: "Edit",
     editFor: (name: string) => `Edit ${name}`,

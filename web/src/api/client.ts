@@ -2,7 +2,7 @@ import { createContext, createElement, useContext, useMemo, useState, type React
 import type {
   Audit, Book, BookChapters, BookMeta, CheckReport, CoverKind, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
   Invited, JobEvent, KeptReader, Me, Person, ReaderPick, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
-  SayChips, SayChoice, Terms, Voice, WordList, WordSaved, WordUses,
+  SayChips, SayChoice, Terms, Voice, WordList, WordSaved, WordUses, BookVoices, Cast, CastCharacter, CastEstimate, CastRunState, Gender, KeptVoice,
 } from "./types";
 import { copy } from "../copy";
 
@@ -76,7 +76,17 @@ export interface Api {
   coverUrl(bookId: string, stamp: number): string;
   /** Saves the book's split and language; answers its chapters at the saved split. */
   /** `chosen`: the chapters chosen now, carried to the new split in the answer (`chosen`, `grew`). */
-  putBookSettings(bookId: string, changes: { depth?: number; lang?: string; chosen?: number[] }): Promise<BookChapters>;
+  putBookSettings(bookId: string, changes: { depth?: number; lang?: string; chosen?: number[]; voices?: BookVoices }): Promise<BookChapters>;
+  /** The book's cast; `engine`: the reader whose limits the warnings name. */
+  cast(bookId: string, engine: string): Promise<Cast>;
+  /** A character's voice, name, gender or age; the answer's warning is the reader's, as cast() says it. */
+  patchCharacter(bookId: string, speaker: number, changes: { voice?: string; name?: string; gender?: Gender; age?: string }, engine: string): Promise<CastCharacter>;
+  patchEveryoneElse(bookId: string, voice: string): Promise<Cast["everyone_else"]>;
+  castEstimate(bookId: string, mode: "preview" | "best", chapters: number[]): Promise<CastEstimate>;
+  startCast(bookId: string, body: { mode: "preview" | "best"; chapters: number[]; batch: boolean; max_cost: number }): Promise<void>;
+  castState(bookId: string): Promise<CastRunState>;
+  stopCast(bookId: string): Promise<void>;
+  keptVoices(engine: string): Promise<KeptVoice[]>;
   getPronounce(bookId: string): Promise<Pronounce>;
   putPronounce(bookId: string, text: string): Promise<Pronounce>;
   /** The names the book needs the reader to get right; `all` lifts the cap on how many come. */
@@ -260,6 +270,14 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     },
     coverUrl: (bid, stamp) => `${V2}/books/${id(bid)}/cover?v=${stamp}`,
     putBookSettings: (bid, changes) => call(`/books/${id(bid)}/settings`, send("PUT", changes)),
+    cast: (bid, engine) => call(`/books/${id(bid)}/cast?engine=${id(engine)}`),
+    patchCharacter: (bid, sp, changes, engine) => call(`/books/${id(bid)}/cast/${sp}?engine=${id(engine)}`, send("PATCH", changes)),
+    patchEveryoneElse: (bid, voice) => call(`/books/${id(bid)}/cast/everyone-else`, send("PATCH", { voice })),
+    castEstimate: (bid, mode, chapters) => call(`/books/${id(bid)}/cast/run?mode=${mode}&chapters=${chapters.join(",")}`),
+    startCast: async (bid, body) => { await call(`/books/${id(bid)}/cast/run`, send("POST", body)); },
+    castState: (bid) => call(`/books/${id(bid)}/cast/run/state`),
+    stopCast: async (bid) => { await call(`/books/${id(bid)}/cast/run/cancel`, send("POST")); },
+    keptVoices: async (engine) => (await call<{ voices: KeptVoice[] }>(`/kept-voices?engine=${id(engine)}`)).voices,
     getPronounce: (bid) => call(`/books/${id(bid)}/pronounce`),
     putPronounce: (bid, text) => call(`/books/${id(bid)}/pronounce`, send("PUT", { text })),
     words: (bid, engine, all) => call(`/books/${id(bid)}/words?engine=${id(engine)}${all ? "&all=1" : ""}`),
