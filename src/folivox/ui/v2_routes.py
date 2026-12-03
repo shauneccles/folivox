@@ -47,6 +47,7 @@ CONSENT = "Please confirm this is your voice, or the voice of someone who agreed
 PUBLIC_IS_THE_OWNERS = "Only the studio's owner can add a public figure's voice."
 NAME_TAKEN = "That name is taken"
 OWNERS_ONLY = "Only the studio's owner can do this."
+READER_ORDER_BAD = "order must list this studio's local readers, each once"
 NOT_STARTED = "This job hasn't started yet"
 STOP_FIRST = "Stop it first."
 NOT_READY = "Not ready yet."
@@ -253,6 +254,20 @@ def routes(ApiError, state) -> list[Route]:
     async def put_template(request: Request):
         changes = settings(await json_object(request), tuple(DEFAULT_TEMPLATE), state.people.template(), template=True)
         return JSONResponse(state.people.set_template(**changes))
+
+    # ---- the order the studio picks a guest's reader in (reader choice, owner decision 2026-12-03) -----------------
+    async def get_reader_order(request: Request):
+        return JSONResponse({"order": state.people.reader_order()})
+
+    async def put_reader_order(request: Request):
+        from folivox.pipeline import is_cloud
+
+        order = (await json_object(request)).get("order")
+        local = [n for n in ENGINES.names() if not is_cloud(n)]
+        if (not isinstance(order, list) or not all(isinstance(x, str) and x in local for x in order)
+                or len(set(order)) != len(order)):
+            raise ApiError(READER_ORDER_BAD, 400)
+        return JSONResponse({"order": state.people.set_reader_order(order)})
 
     # ---- a reader's licence, as a guest accepts it once before their first book with it --------------------------
     def terms_of(request: Request) -> tuple[Person, object]:
@@ -1480,6 +1495,8 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/people/{person_id}/link", owners(reissue), methods=["POST"]),
            Route("/api/v2/people/{person_id}", owners(change_person), methods=["PATCH"]),
            Route("/api/v2/people/{person_id}", owners(revoke_person), methods=["DELETE"]),
+           Route("/api/v2/readers/order", owners(get_reader_order)),
+           Route("/api/v2/readers/order", owners(put_reader_order), methods=["PUT"]),
            Route("/api/v2/terms/{licence_id}", get_terms),
            Route("/api/v2/terms/{licence_id}", accept_terms, methods=["POST"]),
            Route("/api/v2/queue", owners(whole_queue)),

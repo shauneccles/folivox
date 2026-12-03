@@ -254,7 +254,8 @@ def test_me_says_which_readers_can_run_and_why_not(tmp_path, monkeypatch):
     _, guest = invite(app, owner, "Ann", engines=readers, allowance_usd=5.0)
 
     def ready(c):
-        return {e["name"]: (e["ready"], e["why"]) for e in c.get("/api/v2/me").json()["engines"] if e["name"] in readers}
+        return {e["name"]: (e["ready"], e["why"])
+                for e in c.get("/api/v2/me").json()["engines"] if e["name"] in readers}
 
     assert ready(owner) == {"cosyvoice3": (True, None), "fish-s2": (False, preflight.ENGINE_NOT_INSTALLED_OWNER),
                             "openai": (True, None), "gemini": (True, None),  # the owner pays whatever it costs
@@ -295,3 +296,30 @@ def test_me_has_no_secrets(studio, owner):
     for text in seen:
         for secret in (TOKEN, code, sid):
             assert secret and secret not in text
+
+
+# ---- the order the studio picks readers in (reader choice, 2026-12-03)
+def test_the_reader_order_starts_as_the_default_and_is_kept(studio, owner, tmp_path):
+    from folivox.ui.people import People
+    from folivox.ui.reader_pick import DEFAULT_ORDER
+
+    assert owner.get("/api/v2/readers/order").json() == {"order": list(DEFAULT_ORDER)}
+    r = owner.put("/api/v2/readers/order", json={"order": ["cosyvoice3", "voxcpm2"]})
+    assert r.status_code == 200 and r.json() == {"order": ["cosyvoice3", "voxcpm2"]}
+    assert owner.get("/api/v2/readers/order").json()["order"] == ["cosyvoice3", "voxcpm2"]
+    assert People(tmp_path / "ui" / "people.json").reader_order() == ["cosyvoice3", "voxcpm2"]
+
+
+def test_the_reader_order_takes_known_local_readers_once(studio, owner):
+    for bad in ({"order": ["nope"]}, {"order": ["voxcpm2", "voxcpm2"]}, {"order": ["openai"]}, {"order": "voxcpm2"},
+                {"order": [3]}, {}):
+        r = owner.put("/api/v2/readers/order", json=bad)
+        assert r.status_code == 400, bad
+        assert r.json()["error"] == "order must list this studio's local readers, each once", bad
+    assert owner.get("/api/v2/readers/order").json()["order"][0] == "voxcpm2"
+
+
+def test_a_guest_cannot_see_or_set_the_reader_order(studio, owner):
+    _, guest = invite(studio, owner)
+    assert guest.get("/api/v2/readers/order").status_code == 403
+    assert guest.put("/api/v2/readers/order", json={"order": ["cosyvoice3"]}).status_code == 403
