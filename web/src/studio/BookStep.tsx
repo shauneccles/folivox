@@ -13,6 +13,7 @@ import type { Book, BookChapters, Chapter } from "../api/types";
 import { copy } from "../copy";
 import { Needs } from "../Needs";
 import { button } from "../shell/buttons";
+import { duration } from "../shell/format";
 import { UNDO_MS, useUndoRemove } from "../shell/jobs";
 import { input, stack, textarea } from "../shell/fields";
 import { BookDetails } from "./BookDetails";
@@ -26,8 +27,10 @@ import { languageName } from "./VoiceList";
 export interface BookStepHandle {
   /** Chooses every chapter and puts the focus on All chapters. */
   selectAll(): void;
-  /** Saves the book's language (Before you start's "Use German"); its chapters come again, all chosen. */
+  /** Saves the book's language (Before you start's "Use Greek"); the chosen chapters stay chosen. */
   setLanguage(lang: string): void;
+  /** Opens Chapters look wrong? with the focus on the book's language (Before you start's "Choose the language"). */
+  chooseLanguage(): void;
 }
 
 interface Props {
@@ -35,7 +38,8 @@ interface Props {
   book: Book | null;
   onBook: (book: Book) => void;
   /** Chapter numbers chosen for the work, reported on every change and once a book's chapters arrive. */
-  onChapters?: (selected: number[]) => void;
+  /** `note`: said on Make it when a new split made the choice hold more than was chosen (review N1). */
+  onChapters?: (selected: number[], note?: string) => void;
   /** The owner's book list names each book's person. */
   owner?: boolean;
   /** The open book was removed (its removal waits out the Undo time): the page has no book open now. */
@@ -59,6 +63,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, onClose
   const [chapters, setChapters] = useState<Chapter[]>([]);
   /** The open book's chapters as the server sent them, with its split and language. */
   const [info, setInfo] = useState<BookChapters | null>(null);
+  const [askLanguage, setAskLanguage] = useState(0);
   const [selected, setSelected] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -143,10 +148,23 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, onClose
     onChapters?.(all);
   }
 
-  /** The split or the language changed: the book's chapters as they now are, and the book as it now reads. */
+  /** The split or the language changed: the book's chapters as they now are, the chosen text still chosen (said on
+   *  Make it when that is now more), and the book as it now reads. */
   function resplit(next: BookChapters) {
     setInfo(next);
-    arrived(next.chapters);
+    if (next.chosen === undefined) arrived(next.chapters);
+    else {
+      const now = next.chosen;
+      const seconds = (list: Chapter[], picked: number[]) => list.filter((c) => picked.includes(c.n)).reduce((s, c) => s + c.seconds, 0);
+      const more = seconds(next.chapters, now) - seconds(chapters, selected);
+      const into = next.chapters.find((c) => c.n === now[0]);
+      const note = !next.grew || more <= 0 ? undefined : selected.length === 1 && now.length === 1 && into
+        ? copy.book.grewOne(into.title, 1, duration(more)) : copy.book.grewMany(now.length, duration(more));
+      setChapters(next.chapters);
+      setSelected(now);
+      setAnnouncement(copy.book.isIn(book?.title ?? "", next.chapters.length));
+      onChapters?.(now, note);
+    }
     if (book) onBook({ ...book, depth: next.depth, lang: next.lang });
   }
 
@@ -183,8 +201,9 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, onClose
     setLanguage: (lang: string) => {
       if (!bookId) return;
       setError(null);
-      api.putBookSettings(bookId, { lang }).then(resplit, (e: unknown) => setError(words(e, copy.somethingWentWrong)));
+      api.putBookSettings(bookId, { lang, chosen: selected }).then(resplit, (e: unknown) => setError(words(e, copy.somethingWentWrong)));
     },
+    chooseLanguage: () => setAskLanguage((n) => n + 1),
   }));
 
   const notes = (
@@ -272,7 +291,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, onClose
       {changing ? null : notes}
       <p role="status" className="sr-only">{announcement}</p>
       <ChapterList chapters={chapters} selected={selected} onChange={change} allRef={all} />
-      {info ? <ChapterFix bookId={book.book_id} info={info} onChanged={resplit} /> : null}
+      {info ? <ChapterFix bookId={book.book_id} info={info} onChanged={resplit} chosen={selected} ask={askLanguage} /> : null}
     </>,
   );
 }

@@ -91,6 +91,22 @@ describe("MakeStep", () => {
     expect(onFix).toHaveBeenLastCalledWith("set_language", german);
   });
 
+  it("a note about the chosen chapters shows on Make it, beside its length (review N1)", async () => {
+    const said = "Your chosen chapter is now part of Part One, so this makes 1 chapter (about 2 min more).";
+    make(fake(), { chapterNote: said });
+    expect(await screen.findByText(said)).toBeTruthy();
+  });
+
+  it("This doesn't look like English: Choose the language hands the problem to the page (review N2)", async () => {
+    const doubt = problem("language_doubt", "This doesn't look like English.", "pick_language", false);
+    const onFix = vi.fn();
+    make(fake({ preflight: vi.fn(async (_p: PlanBody) => ({ problems: [doubt], estimate: FREE })) }), { onFix });
+    const line = (await screen.findByText("This doesn't look like English.")).closest("li")!;
+    fireEvent.click(within(line).getByRole("button", { name: copy.make.fixes.pick_language }));
+    expect(copy.make.fixes.pick_language).toBe("Choose the language");
+    expect(onFix).toHaveBeenLastCalledWith("pick_language", doubt);
+  });
+
   it("with no chapters chosen the summary says so", async () => {
     make(fake(), { chapters: [] });
     expect(await screen.findByText(copy.make.noChaptersChosen)).toBeTruthy();

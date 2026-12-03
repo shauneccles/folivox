@@ -79,6 +79,11 @@ export const copy = {
     splits: { 1: "Fewer, longer", 2: "Usual", 3: "More, shorter" } as Record<number, string>,
     staleAsk: (n: number) => `${n === 1 ? "1 marked chapter" : `${n} marked chapters`} will be read without their cast and tags.`,
     staleYes: "Change the split",
+    /** A coarser split took in more than was chosen: said on Make it, with how much more (review N1). */
+    grewOne: (title: string, n: number, more: string) =>
+      `Your chosen chapter is now part of ${title}, so this makes ${n === 1 ? "1 chapter" : `${n} chapters`} (about ${more} more).`,
+    grewMany: (n: number, more: string) =>
+      `Your chosen chapters are now part of longer ones, so this makes ${n === 1 ? "1 chapter" : `${n} chapters`} (about ${more} more).`,
     staleNo: "Keep it",
     /** What reading the file noticed, by code (src/folivox/readers); an unknown code isn't shown. */
     warnings: {
@@ -697,6 +702,7 @@ export const copy = {
       check_again: "Check again",
       read_terms: "Read the terms",
       set_language: "Use this language",
+      pick_language: "Choose the language",
     },
     /** The fix of "This looks like German, not English.": the book's language, saved for it. */
     useLanguage: (name: string) => `Use ${name}`,

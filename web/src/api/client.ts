@@ -75,7 +75,8 @@ export interface Api {
   /** The cover's address; `stamp` makes a changed cover load again. */
   coverUrl(bookId: string, stamp: number): string;
   /** Saves the book's split and language; answers its chapters at the saved split. */
-  putBookSettings(bookId: string, changes: { depth?: number; lang?: string }): Promise<BookChapters>;
+  /** `chosen`: the chapters chosen now, carried to the new split in the answer (`chosen`, `grew`). */
+  putBookSettings(bookId: string, changes: { depth?: number; lang?: string; chosen?: number[] }): Promise<BookChapters>;
   getPronounce(bookId: string): Promise<Pronounce>;
   putPronounce(bookId: string, text: string): Promise<Pronounce>;
   /** The names the book needs the reader to get right; `all` lifts the cap on how many come. */

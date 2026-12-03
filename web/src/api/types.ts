@@ -118,6 +118,9 @@ export interface BookChapters {
   has_cover: boolean;
   /** The language the text is sure to be in when it isn't the book's; null otherwise. */
   detected: string | null;
+  /** After a settings change that sent the chosen chapters: them at the new split, and whether they hold more text. */
+  chosen?: number[];
+  grew?: boolean;
   /** For each split ("1", "2", "3"), the marked chapters it would leave without their cast and tags; {} with none. */
   marked_stale: Record<string, number>;
 }

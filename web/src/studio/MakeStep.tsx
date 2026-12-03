@@ -35,6 +35,8 @@ interface Props {
   onFix: (fix: Fix, problem: Problem) => void;
   /** What the server reads beside the plan ("en:2", the book's language and split): a change checks again. */
   bookStamp?: string;
+  /** Said beside the length when a new split made the chosen chapters hold more than was chosen (review N1). */
+  chapterNote?: string;
   /** The reader has no voice it can use: picking a voice cannot help, changing the reader can. */
   noVoices?: boolean;
   /** What the voice step already shows: those messages, and while its list failed the voice problems, aren't repeated. */
@@ -80,7 +82,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
@@ -232,6 +234,7 @@ export function MakeStep({
       <StepCard id="make" n={3} title={copy.make.heading} {...card} state={plan === null ? "waiting" : card.state}
         summary={plan === null ? copy.make.noBook : line ?? (renderCheck.pending ? copy.make.checking : copy.make.checkFailed)}>
         {line !== null ? <p>{line}</p> : null}
+        {chapterNote && plan !== null ? <p role="status">{chapterNote}</p> : null}
         {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
         <MoreOptions caps={caps} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
           onOpen={setMoreOpen} focusCap={focusCap} />

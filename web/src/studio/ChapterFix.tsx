@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { useApi, words } from "../api/client";
 import type { BookChapters } from "../api/types";
@@ -14,6 +14,10 @@ interface Props {
   info: BookChapters;
   /** A change was saved: the book's chapters at its new split or in its new language. */
   onChanged: (next: BookChapters) => void;
+  /** The chapters chosen now, sent with a change so the answer carries them to the new split. */
+  chosen: number[];
+  /** Asks, each time it grows, for the panel open with the focus on the language ("Choose the language"). */
+  ask?: number;
 }
 
 /**
@@ -21,13 +25,27 @@ interface Props {
  * book at once (the preflight and the render read them). A split that would leave marked chapters without their cast and
  * tags asks first, saying how many.
  */
-export function ChapterFix({ bookId, info, onChanged }: Props) {
+export function ChapterFix({ bookId, info, onChanged, chosen, ask = 0 }: Props) {
   const api = useApi();
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const panel = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const focusLanguage = useRef(false);
+
+  useEffect(() => {
+    if (ask === 0) return;
+    focusLanguage.current = true;
+    setOpen(true);
+  }, [ask]);
+
+  useEffect(() => {
+    if (!open || !focusLanguage.current) return;
+    focusLanguage.current = false;
+    box.current?.querySelector<HTMLElement>("[role=combobox]")?.focus();
+  });
   // an answer from before the server kept a split has none of these: the book's own, nothing stale, no notes. A split
   // deeper than 3 (set on the classic page) shows no choice, so any of the three moves it (review m3).
   const current = info.depth ?? 2;
@@ -38,7 +56,7 @@ export function ChapterFix({ bookId, info, onChanged }: Props) {
     setAsking(null);
     setBusy(true);
     try {
-      onChanged(await api.putBookSettings(bookId, changes));
+      onChanged(await api.putBookSettings(bookId, { ...changes, chosen }));
     } catch (e) {
       setError(words(e, copy.somethingWentWrong));
     } finally {
@@ -59,7 +77,7 @@ export function ChapterFix({ bookId, info, onChanged }: Props) {
         {copy.book.chaptersWrong}
       </button>
       {open ? (
-        <div id={panel} className="mt-2 grid gap-3">
+        <div id={panel} ref={box} className="mt-2 grid gap-3">
           <RadioGroup value={String(current)} onValueChange={(v) => split(Number(v))} aria-label={copy.book.split} disabled={busy}
             className="flex flex-wrap gap-x-4 gap-y-2">
             {SPLITS.map((d) => (

@@ -50,7 +50,9 @@ const lastBook = {
 };
 
 /** The steps a fix carries out in, opened first; the others are done in Make it. */
-const FIX_STEP: Partial<Record<Fix, StepId>> = { pick_all_chapters: "book", pick_engine: "voice", pick_voice: "voice" };
+const FIX_STEP: Partial<Record<Fix, StepId>> = {
+  pick_all_chapters: "book", pick_language: "book", pick_engine: "voice", pick_voice: "voice",
+};
 
 /** The three steps: the book, the voice, and making it, one open at a time. A book opening folds Book and opens Voice;
  *  a voice pressed opens Make it; a folded step's summary opens it. A fix the check offers opens the step that owns it,
@@ -59,6 +61,8 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   const api = useApi();
   const [book, setBook] = useState<Book | null>(null);
   const [chapters, setChapters] = useState<number[]>([]);
+  /** Said on Make it when a new split made the chosen chapters hold more (review N1); gone with the next choice. */
+  const [chapterNote, setChapterNote] = useState<string | null>(null);
   const [engine, setEngine] = useState(me.default_engine);
   const [voice, setVoice] = useState(""); // none before a book is open: the voice step picks one for its language
   const [voiceName, setVoiceName] = useState("");
@@ -111,8 +115,9 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   const { pick, studioPicked, picking, compareVoice, chosen } = useReaderPick({ me, bookId, lang: book?.lang, engine, voice, setEngine });
 
   // The chapters arrive once per book opened: the first time a book has some chosen, Book folds and Voice opens.
-  function chaptersChosen(next: number[]) {
+  function chaptersChosen(next: number[], note?: string) {
     setChapters(next);
+    setChapterNote(note ?? null);
     if (next.length === 0 || bookId === null || movedOnFor.current === bookId) return;
     movedOnFor.current = bookId;
     setOpenStep("voice");
@@ -135,6 +140,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     if (step) show(step);
     requestAnimationFrame(() => {
       if (code === "pick_all_chapters") bookStep.current?.selectAll();
+      else if (code === "pick_language") bookStep.current?.chooseLanguage();
       else if (code === "pick_engine") voiceStep.current?.pickEngine();
       else if (code === "pick_voice") voiceStep.current?.pickVoice();
     });
@@ -148,7 +154,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
         pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded} compareVoice={compareVoice}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
-        bookStamp={book ? `${book.lang}:${book.depth}` : ""}
+        bookStamp={book ? `${book.lang}:${book.depth}` : ""} chapterNote={chapterNote ?? undefined}
         noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} onTermsAccepted={onJobEnded} card={card("make")}
         toCompare={guest ? pick?.readers.length ?? 0 : undefined} picking={guest && picking} />
     </div>

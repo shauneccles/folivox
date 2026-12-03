@@ -181,9 +181,20 @@ describe("the steps unfold in turn", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
     fireEvent.click(await screen.findByRole("button", { name: MAKE_FOLDED }));
     fireEvent.click(await screen.findByRole("button", { name: "Use German" }));
-    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { lang: "de" }));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { lang: "de", chosen: [1, 2] }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Use German" })).toBeNull());
     expect(screen.queryByText("This looks like German, not English.")).toBeNull();
+  });
+
+  it("Choose the language, from Before you start, opens Book at the book's language (review N2)", async () => {
+    const doubt = { code: "language_doubt", message: "This doesn't look like English.", blocking: false, fix: "pick_language" };
+    const preflight = vi.fn(async (p: PlanBody) => ({ problems: p.chapters.length ? [doubt] : [], estimate: { seconds: 60, usd: 0 } }));
+    open(studio({ preflight } as Partial<Api>));
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    fireEvent.click(await screen.findByRole("button", { name: MAKE_FOLDED }));
+    fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.pick_language }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("combobox", { name: copy.voice.language })));
+    expect(screen.getByRole("button", { name: copy.book.chaptersWrong }).getAttribute("aria-expanded")).toBe("true");
   });
 
   it("a removed book isn't opened again on the next visit, and Undo remembers it again", async () => {

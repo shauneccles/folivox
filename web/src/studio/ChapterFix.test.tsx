@@ -40,7 +40,7 @@ describe("Chapters look wrong?", () => {
     await unfold();
     expect(radio(copy.book.splits[2]).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(radio(copy.book.splits[3]));
-    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 3 }));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 3, chosen: [1, 2, 3, 4] }));
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(7));
     expect(onChapters).toHaveBeenLastCalledWith([1, 2, 3, 4, 5, 6, 7]);
     expect(onBook).toHaveBeenCalledWith({ ...BOOK, depth: 3, lang: "en" });
@@ -58,7 +58,7 @@ describe("Chapters look wrong?", () => {
     expect(screen.queryByText(copy.book.staleAsk(4))).toBeNull();
     fireEvent.click(radio(copy.book.splits[1]));
     fireEvent.click(await screen.findByRole("button", { name: copy.book.staleYes }));
-    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 1 }));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 1, chosen: [1, 2, 3, 4] }));
   });
 
   it("a book split deeper on the classic page shows no choice, and More, shorter moves it to 3 (review m3)", async () => {
@@ -67,7 +67,33 @@ describe("Chapters look wrong?", () => {
     await unfold();
     expect(screen.getAllByRole("radio").map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "false", "false"]);
     fireEvent.click(radio(copy.book.splits[3]));
-    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 3 }));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 3, chosen: [1, 2, 3, 4] }));
+  });
+
+  it("a coarser split keeps the chosen text, and says so when that makes more (review N1)", async () => {
+    const parts: Chapter[] = [{ n: 1, title: "Part One", chars: 300, seconds: 180 }, { n: 2, title: "Part Two", chars: 100, seconds: 60 }];
+    const putBookSettings = vi.fn(async () => answer({ depth: 1, chapters: parts, chosen: [1], grew: true }));
+    const { onChapters } = open({ putBookSettings });
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(4));
+    fireEvent.click(screen.getByRole("checkbox", { name: copy.book.allChapters }));
+    fireEvent.click(screen.getAllByRole("option")[1]!);
+    expect(onChapters).toHaveBeenLastCalledWith([2]);
+    await unfold();
+    fireEvent.click(radio(copy.book.splits[1]));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 1, chosen: [2] }));
+    const said = "Your chosen chapter is now part of Part One, so this makes 1 chapter (about 2 min more).";
+    await waitFor(() => expect(onChapters).toHaveBeenLastCalledWith([1], said));
+  });
+
+  it("a split that holds just the chosen text says nothing more", async () => {
+    const putBookSettings = vi.fn(async () => answer({ depth: 3, chapters: chaptersOf(6), chosen: [3, 4], grew: false }));
+    const { onChapters } = open({ putBookSettings });
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(4));
+    fireEvent.click(screen.getByRole("checkbox", { name: copy.book.allChapters }));
+    fireEvent.click(screen.getAllByRole("option")[1]!);
+    await unfold();
+    fireEvent.click(radio(copy.book.splits[3]));
+    await waitFor(() => expect(onChapters).toHaveBeenLastCalledWith([3, 4], undefined));
   });
 
   it("a split with nothing stale saves at once", async () => {
@@ -75,7 +101,7 @@ describe("Chapters look wrong?", () => {
     open({ putBookSettings, chapters: async () => answer({ marked_stale: { "1": 0, "2": 0, "3": 0 } }) } as Partial<Api>);
     await unfold();
     fireEvent.click(radio(copy.book.splits[1]));
-    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 1 }));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 1, chosen: [1, 2, 3, 4] }));
     expect(screen.queryByRole("button", { name: copy.book.staleYes })).toBeNull();
   });
 
@@ -94,7 +120,7 @@ describe("Chapters look wrong?", () => {
     await unfold();
     fireEvent.click(screen.getByRole("combobox", { name: copy.voice.language }));
     fireEvent.click(await screen.findByRole("option", { name: "German", hidden: true }));
-    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { lang: "de" }));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { lang: "de", chosen: [1, 2, 3, 4] }));
     await waitFor(() => expect(onBook).toHaveBeenCalledWith({ ...BOOK, depth: 2, lang: "de" }));
   });
 
