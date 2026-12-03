@@ -33,6 +33,7 @@ WINDOW = 600.0
 CLIP_CAP_USD = 0.25  # what a guest may spend a calendar month hearing words with paid readers
 INLINE_WAIT = 15.0  # seconds a request waits for its clip before answering 202
 CLIP_PREFIX = "Clip: "  # what a clip's ledger entry starts with
+LINE_BAD = "line must name a character of this book"
 MIN_CLIP_USD = 0.0001  # a paid clip is never free in the books: the provider's price rounds a word down to nothing
 AHEAD_STOP = 20  # a guest who has used this many of the RATE gets no more clips asked ahead: pressed ones keep room
 SKIPPED = {"clip_id": "", "state": "skipped"}  # a clip asked ahead that isn't asked: nothing is said to the person
@@ -305,6 +306,12 @@ def routes(ApiError, state) -> list[Route]:
 
     def checked(person: Person, body: dict):
         """Everything a clip asks for, checked: the word, say, reader and voice. Raises ApiError."""
+        if body.get("line") is not None:  # a character's own line, for the cast's ▶: no word, no say
+            sid = body["line"].get("speaker") if isinstance(body["line"], dict) else None
+            if isinstance(sid, bool) or not isinstance(sid, int) or sid < 1 \
+                    or any(body.get(k) is not None for k in ("sample", "use", "tone")):
+                raise ApiError(LINE_BAD, 400)
+            return ("", None, *reader_of(person, body))
         if body.get("sample") is not None:  # a reader's sample of the book's line (Try another reader): no word, no say
             if body["sample"] is not True or body.get("use") is not None or body.get("tone") is not None:
                 raise ApiError(SAMPLE_BAD, 400)
@@ -369,7 +376,15 @@ def routes(ApiError, state) -> list[Route]:
         opts, voice_id, stamp = clip_options(person, bid, engine, voice)
         tone = tags_routes.tone_of(state, bid, body.get("tone"), ApiError) if body.get("tone") is not None else None
         context = None
-        if body.get("sample") is True:  # the line the readers are compared on, read as the book would read it
+        if body.get("line") is not None:  # the character's own line, from the book: the browser never sends its text
+            from folivox.voices.character_voice import sample_texts
+
+            markup = tags_routes._load(state, bid)
+            sid = body["line"]["speaker"]
+            if markup.speaker(sid) is None:
+                raise ApiError(LINE_BAD, 400)
+            context = sample_texts(markup, entry["book"].chapters(markup.depth), sid, entry["book"].lang)[0]
+        elif body.get("sample") is True:  # the line the readers are compared on, read as the book would read it
             from folivox.ui.reader_pick import sample_line
 
             context = sample_line(entry["book"])

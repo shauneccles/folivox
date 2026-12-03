@@ -21,8 +21,11 @@ from folivox.ui import book_settings, capabilities  # noqa: E402
 from folivox.ui.app import create_app  # noqa: E402
 from folivox.ui.v2 import cast as v2_cast  # noqa: E402
 
-TALE = ("Chapter 1\n\n\"Come here,\" said Anna.\n\n\"Not yet,\" said Anna.\n\n\"Now,\" said Anna.\n\n"
-        "\"Fine,\" said Bob.\n")
+LINES = [("Anna", "\"Come here at once, all of you, before the rain starts,\" said Anna."),
+         ("Anna", "\"Not yet, the bread is still warm in the oven,\" said Anna."),
+         ("Anna", "\"Now, and bring the lantern from the shed,\" said Anna."),
+         ("Bob", "\"Fine, but the lantern has no oil left in it,\" said Bob.")]
+TALE = "Chapter 1\n\n" + "\n\n".join(text for _, text in LINES) + "\n"
 
 
 def cast_tale(s, c, headers=None, anna=EN_VOICE, bob=""):
@@ -33,9 +36,8 @@ def cast_tale(s, c, headers=None, anna=EN_VOICE, bob=""):
     for sid, name, voice in ((1, "Anna", anna), (2, "Bob", bob)):
         m.ensure_speaker(sid, name)
         m.speaker(sid).voice = voice
-    for b in range(3):
-        m.assign(0, b, 0, 4, 1)
-    m.assign(0, 3, 0, 4, 2)
+    for b, (who, text) in enumerate(LINES):  # each quote, up to "said"
+        m.assign(0, b, 0, text.index(" said"), 1 if who == "Anna" else 2)
     mk.stamp(m, book.chapters(2))
     data = s.ui.data_dir
     (data / "markup").mkdir(parents=True, exist_ok=True)

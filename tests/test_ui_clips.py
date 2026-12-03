@@ -712,3 +712,50 @@ def test_a_sample_clip_names_no_sentence_or_tag(clips):
     bid = clips.book(ann)
     assert sample(ann, bid, use="c0.b0.0").status_code == 400
     assert sample(ann, bid, tone={"chapter": 0, "b": 0, "at": 0, "tag": "whisper", "with": True}).status_code == 400
+
+
+# ---- a character's own line, for the cast's ▶ (Characters phase 2, Task 9)
+def line(c, bid, speaker, engine="cosyvoice3", voice=EN_VOICE, headers=None, **extra):
+    return c.post("/api/v2/clips", json={"book_id": bid, "line": {"speaker": speaker}, "engine": engine,
+                                         "voice": voice, **extra}, headers=headers or {})
+
+
+def test_a_line_clip_reads_the_characters_own_line(clips, synth):
+    from test_ui_v2_cast import cast_tale
+
+    ann, _ = clips.guest()
+    bid = cast_tale(clips, ann)
+    r = line(ann, bid, 2)
+    assert r.status_code == 200, r.text
+    word, say, text = synth.seen[-1]
+    assert (word, say) == ("", None) and "Fine, but the lantern has no oil" in text
+    assert line(ann, bid, 1).status_code == 200
+    assert "Come here at once" in synth.seen[-1][2]
+
+
+def test_a_line_clip_names_a_character_of_the_book(clips, synth):
+    from test_ui_v2_cast import cast_tale
+
+    ann, _ = clips.guest()
+    bob, _ = clips.guest("Bob")
+    bid = cast_tale(clips, ann)
+    r = line(bob, bid, 1)
+    assert r.status_code == 404 and r.json() == {"error": "Not found"}
+    for bad in (9, 0, "1", True, None):
+        r = ann.post("/api/v2/clips", json={"book_id": bid, "line": {"speaker": bad}, "engine": "cosyvoice3",
+                                            "voice": EN_VOICE})
+        assert r.status_code == 400, (bad, r.text)
+    assert line(ann, bid, 1, sample=True).status_code == 400
+    assert line(ann, bid, 1, use="c0.b0.0").status_code == 400
+    assert synth.seen == []
+
+
+def test_a_line_clip_on_a_paid_reader_is_charged_as_any_clip(clips, synth):
+    from test_ui_v2_cast import cast_tale
+
+    ann, p = paid_guest(clips)
+    bid = cast_tale(clips, ann)
+    r = line(ann, bid, 1, engine="openai", voice="alloy")
+    assert r.status_code == 200, r.text
+    until(lambda: clips.ui.ledger.open_reservations() == [])
+    assert clips.ui.ledger.month_spend(p, words_routes.CLIP_PREFIX) > 0
