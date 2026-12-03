@@ -315,7 +315,7 @@ def test_custom_cover_upload_use_and_reset(client):
     r = client.put(f"/api/books/{bid}/cover", files={"file": ("c.png", png_bytes(), "image/png")})
     assert r.status_code == 200 and r.json() == {"cover": "custom"}
     got = client.get(f"/api/books/{bid}/cover")
-    assert got.status_code == 200 and got.content[:4] == b"\x89PNG"
+    assert got.status_code == 200 and got.content[:3] == b"\xff\xd8\xff"  # read on upload, kept as a JPEG
     assert client.get(f"/api/books/{bid}/chapters").json()["cover"] == "custom"
     seen = {}
 
@@ -326,7 +326,7 @@ def test_custom_cover_upload_use_and_reset(client):
     client.app.state.ui.manager._render = spy
     job = client.post("/api/jobs", json={"kind": "preview", "book_id": bid, "chapters": [1]}).json()["id"]
     wait_done(client, job)
-    assert seen["cover"].read_bytes()[:4] == b"\x89PNG" and seen["no_cover"] is False
+    assert seen["cover"].read_bytes() == got.content and seen["no_cover"] is False
     assert client.put(f"/api/books/{bid}/cover", json={"mode": "none"}).json() == {"cover": "none"}
     assert client.get(f"/api/books/{bid}/cover").status_code == 404
     job = client.post("/api/jobs", json={"kind": "preview", "book_id": bid, "chapters": [1]}).json()["id"]
