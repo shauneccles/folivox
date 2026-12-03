@@ -680,9 +680,13 @@ def test_chosen_chapters_not_marked_yet(owners):
         ("cast_unmarked", "2 of the chosen chapters aren't marked yet: the narrator reads them.", False, OPEN_CAST)]
 
 
-def test_a_cast_lost_to_a_new_split_says_so(owners):
+def test_a_cast_lost_to_a_new_split_names_no_control_that_isnt_there(owners):
+    """Review minor: until "Mark them again" exists (phase 4) the line says what happened and offers nothing."""
     env = fake_env(owners, cast=cast_of(stale=2))
-    assert cast_found(plan(voices="cast"), env) == [("no_cast", preflight.NO_CAST_STALE, True, OPEN_CAST)]
+    [(code, message, blocking, fix)] = cast_found(plan(voices="cast"), env)
+    assert (code, blocking, fix) == ("no_cast", True, None)
+    assert message == ("The chapters you chose changed since their cast was found, so only the narrator would read "
+                       "them.")
 
 
 def test_a_reader_without_several_voices_blocks(owners):

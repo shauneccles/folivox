@@ -58,8 +58,8 @@ NO_CAST = "This book has no cast yet. Find who speaks under Characters."
 NO_CAST_CHOSEN = ("The chapters you chose aren't marked yet, so only the narrator would read them. Find who speaks "
                   "under Characters.")
 NO_CAST_SPEECH = "Only the narrator speaks in the chapters you chose. Make them with one voice."
-NO_CAST_STALE = ("This book's chapters changed since its cast was found, so only the narrator would read. Mark them "
-                 "again under Characters.")
+# phase 4 adds its fix, "Mark them again"; until then it says what happened and offers nothing
+NO_CAST_STALE = "The chapters you chose changed since their cast was found, so only the narrator would read them."
 CAST_READER = "This reader can't read several voices. Try another reader."
 CAST_READER_OWNER = "Several voices need CosyVoice 3, VoxCPM2 or a Fish reader."
 CAST_MADE_ONLINE = "{name}'s voice is made online, which this studio doesn't do. Pick another voice."
@@ -309,8 +309,9 @@ def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Pr
     if cast is None:
         return [Problem("no_cast", NO_CAST, True, OPEN_CAST)]
     if not cast.speakers:  # in the chosen chapters: marked on another split, not marked, or the narrator's alone
-        why = NO_CAST_STALE if cast.stale else NO_CAST_CHOSEN if cast.unmarked else NO_CAST_SPEECH
-        return [Problem("no_cast", why, True, OPEN_CAST)]
+        if cast.stale:
+            return [Problem("no_cast", NO_CAST_STALE, True)]
+        return [Problem("no_cast", NO_CAST_CHOSEN if cast.unmarked else NO_CAST_SPEECH, True, OPEN_CAST)]
     fish_online = plan.engine == "fish"
     if not (caps.local or fish_online):
         return [Problem("cast_reader", CAST_READER_OWNER if owner else CAST_READER, True, "pick_engine")]
