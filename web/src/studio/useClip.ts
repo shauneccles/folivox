@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiFailure, useApi, words } from "../api/client";
-import type { ClipBody, ClipState } from "../api/types";
+import type { ClipBody } from "../api/types";
 import { copy } from "../copy";
 import { followClip, waitWords } from "./followClip";
 import { nowPlaying, usePlaying } from "./nowPlaying";

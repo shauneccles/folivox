@@ -365,7 +365,7 @@ function Recorder({ onFile }: { onFile: (file: File | null) => void }) {
   return (
     <div className="flex flex-col gap-5">
       <div className="rounded-xl border border-border bg-muted p-4">
-        <p className="m-0 font-sans text-[0.8125rem] font-medium text-muted-foreground">{copy.voice.script}</p>
+        <p className="m-0 font-sans text-small font-medium text-muted-foreground">{copy.voice.script}</p>
         <blockquote className="m-0 mt-2 font-serif text-lg leading-relaxed">{copy.voice.scriptText}</blockquote>
       </div>
       <div className="flex flex-col items-center gap-2">

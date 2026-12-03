@@ -6,14 +6,10 @@ import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
 import { useMe } from "../shell/useMe";
-import { audioName, clock, worstMeasure } from "./ClipCheck";
+import { clock } from "../shell/format";
+import { audioName, worstMeasure } from "./ClipCheck";
+import { ListenNote } from "./Marked";
 import { Sample } from "./VoiceList";
-
-const EAR = (
-  <svg aria-hidden="true" viewBox="0 0 24 24" className="mt-0.5 size-5 flex-none text-primary" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M4 15v-3a8 8 0 0 1 16 0v3" /><rect x="3" y="14" width="4.5" height="6.5" rx="1.5" /><rect x="16.5" y="14" width="4.5" height="6.5" rx="1.5" />
-  </svg>
-);
 
 const failure = (e: unknown) => words(e, copy.somethingWentWrong);
 
@@ -49,12 +45,11 @@ export function ProposalNote({ voices, onChanged }: { voices: Voice[]; onChanged
   return (
     <>
       {waiting ? (
-        <div role="note" className="mt-3 flex items-start gap-2.5 rounded-xl bg-accent-soft px-3 py-2.5 text-sm">
-          {EAR}
-          <div className="min-w-0 grow">
+        <div className="mt-3">
+          <ListenNote>
             <p className="m-0">{what.length ? copy.check.note(waiting.name, what) : copy.check.noteShort(waiting.name)}</p>
             <button type="button" className={`${button.secondarySmall} mt-2`} onClick={() => setSheet({ voice: waiting, report })}>{copy.check.lookAt}</button>
-          </div>
+          </ListenNote>
         </div>
       ) : null}
       <ProposalSheet open={sheet !== null} voice={sheet?.voice ?? null} report={sheet?.report ?? null}

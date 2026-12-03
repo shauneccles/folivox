@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { Entry, Place, Places, WordSaved } from "../api/types";
 import { copy } from "../copy";
+import { useAnnounce } from "../shell/useAnnounce";
 import { button } from "../shell/buttons";
 import { useReaderInSentence } from "../shell/readers";
 import { ListenNote, Marked, Rich } from "./Marked";
@@ -65,13 +66,13 @@ function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, a
   );
   return (
     <section role="group" aria-label={copy.listen.group(place.chapter, place.word)} className="grid gap-3">
-      <p ref={where} tabIndex={-1} className="m-0 text-[0.8125rem] text-muted-foreground outline-none">{copy.listen.where(place.chapter, place.minute)}</p>
+      <p ref={where} tabIndex={-1} className="m-0 text-small text-muted-foreground outline-none">{copy.listen.where(place.chapter, place.minute)}</p>
       <Marked before={place.before} word={place.word} after={place.after} />
       {place.gone ? (
         <p className="m-0 text-sm">{copy.listen.gone}</p>
       ) : (
         <>
-          <ListenNote><Rich text={noteOf(place)} /></ListenNote>
+          <ListenNote><p className="m-0"><Rich text={noteOf(place)} /></p></ListenNote>
           <div className="flex items-center gap-2.5 text-sm">
             <ClipButton clip={part} label={copy.listen.hear} stopLabel={copy.listen.stop} onStart={() => part.start(null)} />
             <span aria-hidden="true">{copy.listen.hear}</span>
@@ -107,7 +108,7 @@ function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, a
       {details ? (
         <details className="text-sm">
           <summary className="cursor-pointer">{copy.listen.details}</summary>
-          <p className="m-0 mt-1 font-mono text-xs text-muted-foreground">{details}</p>
+          <p className="m-0 mt-1 font-mono text-small text-muted-foreground">{details}</p>
         </details>
       ) : null}
     </section>
@@ -128,16 +129,9 @@ export function ListenSheet({ entry, word, open, onOpenChange, footer, onSaved, 
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
   const [at, setAt] = useState(0);
-  const [said, setSaid] = useState("");
+  const [said, announce] = useAnnounce();
   const where = useRef<HTMLParagraphElement | null>(null);
   const moved = useRef(false);
-  const speak = useRef<number | undefined>(undefined);
-  const announce = useCallback((text: string) => {
-    clearTimeout(speak.current);
-    setSaid("");
-    speak.current = window.setTimeout(() => setSaid(text), 50);
-  }, []);
-  useEffect(() => () => clearTimeout(speak.current), []);
 
   useEffect(() => {
     if (!open) return;
@@ -195,7 +189,7 @@ export function ListenSheet({ entry, word, open, onOpenChange, footer, onSaved, 
           <div className="flex items-start gap-3 border-b border-border pb-3">
             <div className="min-w-0 flex-1">
               <DialogTitle>{copy.listen.heading}</DialogTitle>
-              <p className="m-0 mt-0.5 text-[0.8125rem] text-muted-foreground">{entry.label}</p>
+              <p className="m-0 mt-0.5 text-small text-muted-foreground">{entry.label}</p>
             </div>
             {shown.length > 1 ? (
               <div className="flex flex-none items-center gap-1 text-sm">

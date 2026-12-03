@@ -218,7 +218,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, builtWith 
       {started ? (
         <>
           <p role="status" className="mb-0 mt-2 text-muted-foreground">{copy.make.downloadStarted}</p>
-          {!entry.mp3 ? <p className="mb-0 mt-1 hidden text-[0.8125rem] text-muted-foreground pointer-coarse:block">{copy.make.phoneHint}</p> : null}
+          {!entry.mp3 ? <p className="mb-0 mt-1 hidden text-small text-muted-foreground pointer-coarse:block">{copy.make.phoneHint}</p> : null}
         </>
       ) : null}
       {error ? <p role="alert" className="mb-0 mt-2 text-destructive">{error}</p> : null}

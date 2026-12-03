@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
@@ -6,6 +6,7 @@ import { Input } from "@ui-sdk/react/input";
 import { ApiFailure, useApi } from "../api/client";
 import type { ImportResult, Me, Remake, WordItem, WordList, WordSaved } from "../api/types";
 import { copy } from "../copy";
+import { useAnnounce } from "../shell/useAnnounce";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
 import { readerInSentence } from "../shell/readers";
@@ -37,7 +38,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   /** Added words saved so far: a list fetched after the save counts them itself. */
   const kept = useRef(new Set<string>());
   const [typed, setTyped] = useState("");
-  const [announced, setAnnounced] = useState("");
+  const [announced, announce] = useAnnounce();
   const [focusWord, setFocusWord] = useState<string | null>(null);
   /** The last file loaded, with what became of it; `replace` asks the same file again. */
   const [loaded, setLoaded] = useState<{ file: File; result: ImportResult } | null>(null);
@@ -48,14 +49,6 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
   const [listening, setListening] = useState<{ entry: string; title: string; word: string } | null>(null);
   /** The word whose Hear it in the book sheet is open. */
   const [inBook, setInBook] = useState<string | null>(null);
-  const speak = useRef<number | undefined>(undefined);
-  // cleared first, so a message said twice in a row is announced twice
-  const announce = useCallback((text: string) => {
-    clearTimeout(speak.current);
-    setAnnounced("");
-    speak.current = window.setTimeout(() => setAnnounced(text), 50);
-  }, []);
-  useEffect(() => () => clearTimeout(speak.current), []);
 
   useEffect(() => { setList(null); setAll(false); setAdded([]); kept.current.clear(); setLoaded(null); setLoadError(null); }, [bookId]);
   useEffect(() => {

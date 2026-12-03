@@ -9,9 +9,9 @@ import type { Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { input, selectTrigger } from "../shell/fields";
+import { clock } from "../shell/format";
+import { PlayButton } from "../shell/PlayButton";
 import { nowPlaying, usePlaying } from "./nowPlaying";
-
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /**
  * A round play button. The audio element exists only while this id is the one playing, so nothing loads by itself and
@@ -42,14 +42,8 @@ export function Sample({ id, src, label, stopLabel, text, disabled, failedText =
   const share = known ? Math.min(100, Math.round((at / length) * 100)) : 0;
   return (
     <>
-      <button type="button" aria-label={on ? stopLabel ?? label : label} aria-pressed={on} disabled={disabled}
-        onClick={() => { setFailed(false); if (on) nowPlaying.stop(id); else nowPlaying.play(id); }}
-        className={`flex flex-none cursor-pointer items-center justify-center gap-1.5 border border-border font-sans text-sm font-medium disabled:cursor-not-allowed disabled:opacity-(--disabled-opacity) rounded-full ${text ? "h-11 px-4 sm:h-10" : "size-11 sm:size-10"} ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-primary"}`}>
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor">
-          {on ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 5.5v13l11-6.5z" />}
-        </svg>
-        {text}
-      </button>
+      <PlayButton on={on} label={label} stopLabel={stopLabel} text={text} disabled={disabled}
+        onPress={() => { setFailed(false); if (on) nowPlaying.stop(id); else nowPlaying.play(id); }} />
       {on ? (
         <audio ref={audio} src={src}
           onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)}
@@ -63,7 +57,7 @@ export function Sample({ id, src, label, stopLabel, text, disabled, failedText =
             className="h-1 flex-1 overflow-hidden rounded-full bg-border">
             <div className="h-full bg-primary" style={{ width: `${share}%` }} />
           </div>
-          {known ? <span className="font-sans text-[0.8125rem] tabular-nums text-muted-foreground">{clock(at)} / {clock(length)}</span> : null}
+          {known ? <span className="font-sans text-small tabular-nums text-muted-foreground">{clock(at)} / {clock(length)}</span> : null}
         </div>
       ) : null}
       {failed ? <span role="status" className="order-last basis-full text-sm text-muted-foreground">{failedText}</span> : null}
@@ -219,7 +213,7 @@ export function VoiceList({ voices, voice, onVoice, lang, viewerId, guest = fals
             <ul className={GRID}>{main.map(row)}{end("main")}</ul>
           </>
         ) : null}
-        {credit ? <p className="m-0 mt-2 text-[0.8125rem] text-muted-foreground">{copy.voice.librivox}</p> : null}
+        {credit ? <p className="m-0 mt-2 text-small text-muted-foreground">{copy.voice.librivox}</p> : null}
         {languages.length > 0 || unusable.length > 0 ? (
           <Collapsible>
             <CollapsibleTrigger className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 font-sans text-sm font-medium text-muted-foreground hover:text-foreground">

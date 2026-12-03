@@ -25,7 +25,7 @@ export function statusWords(e: Pick<Entry, "state" | "status" | "prestarted">, m
   return copy.make.failed;
 }
 
-export const PILL = "flex-none rounded-full px-2.5 py-0.5 text-[0.8125rem] font-semibold";
+export const PILL = "flex-none rounded-full px-2.5 py-0.5 text-small font-semibold";
 
 /** The first letter of the first two words that start with one: "Gwen (G1)" is "G", "[A1] Guest" is "G". */
 export function initials(name: string): string {
@@ -36,7 +36,7 @@ export function initials(name: string): string {
 /** A round badge with the initials of a name; decoration only, so screen readers skip it. */
 export function Avatar({ name }: { name: string }) {
   return (
-    <span aria-hidden="true" className="inline-flex size-9 flex-none items-center justify-center rounded-full bg-accent-soft text-[0.8125rem] font-semibold text-primary">
+    <span aria-hidden="true" className="inline-flex size-9 flex-none items-center justify-center rounded-full bg-accent-soft text-small font-semibold text-primary">
       {initials(name)}
     </span>
   );

@@ -1,45 +1,12 @@
 // Every word the page shows lives here, so a translation can replace this file later.
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+import { amount, checkedWhen, day, duration, madeAt, modelName, ordinal, price } from "./shell/format";
 
-/** A day (`d`), with its year only when it isn't this year's: "28 Nov", "3 Jan 2025". */
-function day(d: Date, today: Date): string {
-  const year = d.getFullYear() === today.getFullYear() ? "" : ` ${d.getFullYear()}`;
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
-}
-
-/** 1st, 2nd, 3rd, 4th … 11th, 12th, 13th, 21st. */
-function ordinal(n: number): string {
-  const teen = n % 100 >= 11 && n % 100 <= 13;
-  const end = teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
-  return `${n}${end}`;
-}
+export { amount, price };
 
 /** "1 audiobook", "2 audiobooks". */
 function audiobooks(n: number): string {
   return n === 1 ? "1 audiobook" : `${n} audiobooks`;
-}
-
-/** A model's short name for a sentence ("Claude"); a model id that is no name ("gemma4:31b-it-qat") reads as the
- *  book's model. */
-export function modelName(label: string): string {
-  const first = label.split(" ")[0] ?? "";
-  return /^[A-Z][A-Za-z]+$/.test(first) ? first : "The book's model";
-}
-
-/** Whole cents, from dollars that carry float dust (0.07 * 100 is 7.000000000000001). */
-const cents = (usd: number) => Math.round(usd * 1e6) / 1e4;
-
-/** A price, the one format (review I7): dollars to the cent, rounded up, so something that costs is never "$0.00". The
- *  server's messages say prices the same way (allowance.money). */
-export function price(usd: number): string {
-  const c = Math.ceil(cents(usd));
-  return `$${((usd > 0 ? Math.max(1, c) : c) / 100).toFixed(2)}`;
-}
-
-/** An amount held (left, spent, an allowance): dollars to the cent, rounded down, never more than there is. */
-export function amount(usd: number): string {
-  return `$${(Math.floor(cents(usd)) / 100).toFixed(2)}`;
 }
 
 /** A sentence that starts with a reader's name: "this reader" becomes "This reader". */
@@ -389,18 +356,11 @@ export const copy = {
     notNow: "Not now",
     queued: (n: number, place: number) =>
       `Queued: ${audiobooks(n)}, ${ordinal(place)} in line. Follow ${n === 1 ? "it" : "them"} in Your audiobooks.`,
-    time: (s: number) => {
-      const m = Math.max(1, Math.round(s / 60));
-      return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
-    },
+    time: duration,
     // the owner's page
     page: "Voice check",
     checkAll: "Check every voice again",
-    when: (unix: number, now: Date = new Date()) => {
-      const d = new Date(unix * 1000);
-      const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-      return d.toDateString() === now.toDateString() ? `today ${hm}` : `${day(d, now)} ${hm}`;
-    },
+    when: checkedWhen,
     lastChecked: (when: string) => `Last checked ${when}.`,
     neverChecked: "No voice has been checked yet.",
     pageWhy: "People see proposals for their own voices and decide, and start making their own books again; you see where each one stands.",
@@ -531,12 +491,13 @@ export const copy = {
     capReached: "Stopped at this chapter's price. The tags found so far are below.",
     stop: "Stop",
     failed: "That didn't work. Try again.",
-    suggestModel: (label: string) => `Suggest with ${label}`,
-    modelLine: (label: string, price: string, left: string | null) =>
+    /** `label`: the model's name, for the owner; null for a guest, who never reads it (review, batch 1 re-check). */
+    suggestModel: (label: string | null) => (label ? `Suggest with ${label}` : "Suggest with the book's model"),
+    modelLine: (label: string | null, price: string, left: string | null) =>
       `${modelName(label)} reads this chapter's lines of speech. About ${price} for this chapter${left ? `, from your allowance (${left} left)` : ""}.`,
-    modelLineFree: (label: string) => `${modelName(label)} reads this chapter's lines of speech on this computer. Free.`,
-    modelLineUnpriced: (label: string) => `${modelName(label)} reads this chapter's lines of speech. Its price isn't known.`,
-    asking: (label: string) => `Asking ${label.split(" ")[0]}…`,
+    modelLineFree: (label: string | null) => `${modelName(label)} reads this chapter's lines of speech on this computer. Free.`,
+    modelLineUnpriced: (label: string | null) => `${modelName(label)} reads this chapter's lines of speech. Its price isn't known.`,
+    asking: (label: string | null) => (label ? `Asking ${label.split(" ")[0]}…` : "Asking the book's model…"),
     stopModel: "Stop",
     stopped: "Stopped.",
     suggestedByModel: (label: string, why: string) => `Suggested by ${modelName(label)}: ${why}`,
@@ -763,13 +724,7 @@ export const copy = {
     downloadStarted: "Download started",
     phoneHint: "Saves an .m4b; open it in Apple Books or any audiobook app.",
     /** When a job was made (`created`: seconds since 1970): "today 20:41", "28 Nov, 09:05", "3 Jan 2025, 09:05". */
-    madeAt: (created: number, now: number = Date.now()) => {
-      const d = new Date(created * 1000);
-      const today = new Date(now);
-      const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-      if (d.toDateString() === today.toDateString()) return `today ${time}`;
-      return `${day(d, today)}, ${time}`;
-    },
+    madeAt,
   },
   scheme: { toDark: "Switch to dark", toLight: "Switch to light", system: "System", light: "Light", dark: "Dark" },
   step: {

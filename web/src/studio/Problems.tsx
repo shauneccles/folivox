@@ -27,7 +27,7 @@ export function Problems({ problems, can, onFix, guest = false }: Props) {
   const ordered = [...problems.filter((p) => p.blocking), ...problems.filter((p) => !p.blocking)];
   return (
     <>
-      <p id={heading} className="mt-3.5 mb-0 text-[0.8125rem] font-semibold tracking-wide">{copy.make.problems}</p>
+      <p id={heading} className="mt-3.5 mb-0 text-small font-semibold tracking-wide">{copy.make.problems}</p>
       <ul aria-labelledby={heading} aria-live="polite" className="m-0 mt-2 grid list-none gap-2 p-0">
         {ordered.map((p) => {
           const fix = p.fix !== null && isFix(p.fix) && can(p.fix) ? p.fix : null;

@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiProvider, type Api } from "../api/client";
 import type { Voice } from "../api/types";
 import { copy } from "../copy";
-import { VoiceList, voiceLabels } from "./VoiceList";
+import { Sample, VoiceList, voiceLabels } from "./VoiceList";
+import { ClipButton } from "./WordRow";
+import type { Clip } from "./useClip";
 import { nowPlaying } from "./nowPlaying";
 
 /** Matches any voice's sample button, built from the copy. */
@@ -34,6 +36,22 @@ function Picking({ voices, lang }: { voices: Voice[]; lang: string }) {
     </ApiProvider>
   );
 }
+
+describe("one play button (review M3)", () => {
+  it("a sample and a word's clip are the same button: the same size, disabled the same findable way", () => {
+    const clip = { phase: "idle", status: "", url: null, start: vi.fn(), stop: vi.fn(), broke: vi.fn() } as unknown as Clip;
+    render(<>
+      <Sample id="s" src="/a.wav" label="Play sample" disabled />
+      <ClipButton clip={clip} label="Play word" stopLabel="Stop" onStart={vi.fn()} disabled reason="Not yet" />
+    </>);
+    const sample = screen.getByRole("button", { name: "Play sample" });
+    const word = screen.getByRole("button", { name: "Play word" });
+    expect(sample.className).toBe(word.className);
+    expect(sample.getAttribute("aria-disabled")).toBe("true"); // still found and focused, never `disabled`
+    fireEvent.click(sample);
+    expect(nowPlaying.get()).toBeNull();
+  });
+});
 
 describe("VoiceList samples", () => {
   const crowd = [

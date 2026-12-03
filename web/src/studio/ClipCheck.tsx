@@ -3,6 +3,8 @@ import { ApiFailure, useApi } from "../api/client";
 import type { CheckReport, CheckState, Light, Proposal } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
+import { clock } from "../shell/format";
+import { PlayButton } from "../shell/PlayButton";
 import { usePoll } from "../shell/usePoll";
 import { followClip, waitWords } from "./followClip";
 import { nowPlaying } from "./nowPlaying";
@@ -72,7 +74,6 @@ export function worstMeasure(lights: Record<string, Light> | undefined): string 
   return ORDER.find((m) => lights[m] === "red") ?? ORDER.find((m) => lights[m] === "amber") ?? null;
 }
 
-export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 export const audioName = (file: string | null) => (file ?? "").replace(/\.flac$/, "");
 
 /** The sound line: what the measures found, and for a red one a single tip and the way to a new recording. */
@@ -165,7 +166,7 @@ function Wave({ file, seconds, start, end }: { file: File; seconds: number; star
         })}
         <span className="absolute -bottom-1 -top-1 rounded-lg border-2 border-primary" style={{ left: `${from * 100}%`, width: `${(to - from) * 100}%` }} />
       </div>
-      <div className="mt-1 flex justify-between font-sans text-[0.8125rem] tabular-nums text-muted-foreground">
+      <div className="mt-1 flex justify-between font-sans text-small tabular-nums text-muted-foreground">
         <span>0:00</span><span>{`${clock(start)} – ${clock(end)}`}</span><span>{clock(seconds)}</span>
       </div>
     </>
@@ -209,11 +210,8 @@ function TryButton({ token, transcript, window, pollMs = 1000 }: { token: string
       {made ? (
         <Sample id={id} src={api.tryAudio(token, made)} label={copy.check.withChoicesLabel} stopLabel={copy.check.stopLine} text={copy.check.withChoices} />
       ) : (
-        <button type="button" aria-label={copy.check.withChoicesLabel} disabled={state === "making"} onClick={() => void make()}
-          className="flex h-11 flex-none cursor-pointer items-center justify-center gap-1.5 rounded-full border border-border bg-card px-4 font-sans text-sm font-medium text-primary disabled:cursor-not-allowed disabled:opacity-(--disabled-opacity) sm:h-10">
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
-          {copy.check.withChoices}
-        </button>
+        <PlayButton on={false} busy={state === "making"} label={copy.check.withChoicesLabel} text={copy.check.withChoices}
+          disabled={state === "making"} onPress={() => void make()} />
       )}
       {state === "making" ? <span role="status" className="order-last basis-full text-sm text-muted-foreground">{wait ?? copy.check.makingLine}</span> : null}
       {state === "failed" ? <span role="status" className="order-last basis-full text-sm text-muted-foreground">{copy.check.lineFailed}</span> : null}
