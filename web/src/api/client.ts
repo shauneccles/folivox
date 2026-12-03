@@ -1,7 +1,7 @@
 import { createContext, createElement, useContext, useMemo, useState, type ReactNode } from "react";
 import type {
   Audit, Book, BookChapters, CheckReport, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
-  Invited, JobEvent, KeptReader, Me, Person, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
+  Invited, JobEvent, KeptReader, Me, Person, ReaderPick, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
   SayChips, SayChoice, Terms, Voice, WordList, WordSaved, WordUses,
 } from "./types";
 import { copy } from "../copy";
@@ -94,6 +94,11 @@ export interface Api {
   /** Asks for one word spoken. Throws Blocked, with the server's problems, when refused; any other refusal is an
    *  ApiFailure with its status (429 when asked too often). */
   clip(body: ClipBody): Promise<ClipState>;
+  /** The studio's pick of reader for the book in this voice, the readers to compare and the line they read. */
+  readers(bookId: string, voice: string): Promise<ReaderPick>;
+  /** The owner's: the order the studio picks readers in. */
+  readerOrder(): Promise<string[]>;
+  putReaderOrder(order: string[]): Promise<string[]>;
   /** A chapter's expression tags and suggestions, and whether `engine` uses each. */
   tones(bookId: string, chapter: number, engine: string): Promise<ToneList>;
   /** Proposes tags for a chapter by rules (on this machine); answers how many are new. */
@@ -259,6 +264,9 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
       return call(person ? `/words/import?person=${id(person)}` : "/words/import", { method: "POST", body: form });
     },
     clip: (body) => call("/clips", send("POST", body)),
+    readers: (bid, voice) => call(`/books/${id(bid)}/readers?voice=${id(voice)}`),
+    readerOrder: async () => (await call<{ order: string[] }>("/readers/order")).order,
+    putReaderOrder: async (order) => (await call<{ order: string[] }>("/readers/order", send("PUT", { order }))).order,
     tones: (bid, chapter, engine) => call(`/books/${id(bid)}/tags?chapter=${chapter}&engine=${id(engine)}`),
     suggestTones: (bid, chapter) => call(`/books/${id(bid)}/tags/suggest`, send("POST", { chapter })),
     tonesModel: (bid, chapter) => call(`/books/${id(bid)}/tags/model?chapter=${chapter}`),

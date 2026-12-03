@@ -191,6 +191,49 @@ export const copy = {
     another: "Describe another voice",
   },
   /** The recording check: when a voice is made, its proposals later, and the owner's Voice check page. */
+  /** A guest's reader, by what it is good at (reader choice, owner decision 2026-12-03): a model's name only under
+   *  Details. The owner's pickers keep the names. */
+  readers: {
+    trait: {
+      voxcpm2: "Closest to your voice",
+      cosyvoice3: "Clear and steady",
+      "fish-s2": "Most natural",
+      "fish-drama3": "Most expressive (slower)",
+    } as Record<string, string>,
+    about: {
+      voxcpm2: "Sounds the most like the voice you chose.",
+      cosyvoice3: "An even, careful reading.",
+      "fish-s2": "Reads like a person telling the story.",
+      "fish-drama3": "Acts out the dialogue. Takes longer to make.",
+    } as Record<string, string>,
+    /** Why the studio picked it, after "Picked for you: ". */
+    why: {
+      voxcpm2: "closest to the voice you chose",
+      cosyvoice3: "clear and steady",
+      "fish-s2": "the most natural",
+      "fish-drama3": "the most expressive",
+    } as Record<string, string>,
+    dialogue: "good with lots of dialogue",
+    picked: (why: string) => `Picked for you: ${why}.`,
+    reader: (trait: string) => `Reader: ${trait}`,
+    tryAnother: "Try another reader",
+    panel: "Readers to compare",
+    panelIntro: "Each reader reads this line from your book in your voice:",
+    making: (n: number, of: number) => `Making ${n} of ${of}…`,
+    allReady: "All ready. Press play to listen.",
+    makingOne: "Making…",
+    play: (trait: string) => `Play ${trait}`,
+    stop: (trait: string) => `Stop ${trait}`,
+    use: "Use this reader",
+    inUse: "In use",
+    termsFirst: "Accept its terms to hear it.",
+    readTerms: "Read the terms",
+    tryAgain: "Try again",
+    failed: "Couldn't make this one.",
+    details: "Details",
+    model: (trait: string, name: string) => `${trait}: ${name}`,
+    close: "Close",
+  },
   check: {
     words: "Words",
     sound: "Sound",
