@@ -23,8 +23,9 @@ from folivox.providers import ProviderError  # noqa: E402
 from folivox.tts import builds, saved, weights  # noqa: E402
 from folivox.tts import runtime as tts_runtime  # noqa: E402
 from folivox.tts.cloud import generator_class  # noqa: E402
-from folivox.ui import outputs, preflight, v2_routes  # noqa: E402
+from folivox.ui import outputs, preflight  # noqa: E402
 from folivox.ui.app import PREVIEW_CHARS, create_app  # noqa: E402
+from folivox.ui.v2 import jobs as v2_jobs  # noqa: E402
 
 TOKEN = "network-token-0123456789"
 BASE = "http://192.168.1.20:8765"
@@ -706,7 +707,7 @@ def restarted(studio, *clients):
 
 
 def test_a_finished_audiobook_is_there_after_a_restart_until_removed(studio, monkeypatch):
-    monkeypatch.setattr(v2_routes, "MISSING_TTL", 0.0)
+    monkeypatch.setattr(v2_jobs, "MISSING_TTL", 0.0)
     studio.renders.go.set()
     ann, _ = studio.guest()
     a = studio.queued(ann)
@@ -729,7 +730,7 @@ def test_a_finished_audiobook_moved_by_another_tool_is_found_after_a_restart(stu
     moved = tmp_path / "shelf"
     moved.mkdir()
     monkeypatch.setenv(outputs.MOVED_ENV, str(moved))
-    monkeypatch.setattr(v2_routes, "MISSING_TTL", 0.0)
+    monkeypatch.setattr(v2_jobs, "MISSING_TTL", 0.0)
     studio.renders.go.set()
     ann, _ = studio.guest()
     a = studio.queued(ann)
@@ -864,7 +865,7 @@ def test_the_file_check_runs_off_the_event_loop(studio, monkeypatch):
         return real(rec, moved)
 
     monkeypatch.setattr(outputs, "locate", locate)
-    monkeypatch.setattr(v2_routes, "MISSING_TTL", 0.0)
+    monkeypatch.setattr(v2_jobs, "MISSING_TTL", 0.0)
     studio.renders.go.set()
     ann, _ = studio.guest()
     a = studio.queued(ann)

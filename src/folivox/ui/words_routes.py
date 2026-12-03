@@ -70,7 +70,7 @@ def routes(ApiError, state) -> list[Route]:
 
     def works_of(book_id: str) -> list[tuple[str, Path]]:
         """The book's renders as (job id, work folder), the latest first, each folder once: the jobs this run of the
-        studio knows, then the ended renders its queue keeps across a restart (v2_routes.keep_work)."""
+        studio knows, then the ended renders its queue keeps across a restart (folivox.ui.v2.jobs, keep_work)."""
         works: dict[Path, str] = {}
         for j in reversed(list(state.manager.jobs.values())):  # the jobs are kept in start order
             if j.book_id == book_id and j.opts is not None:

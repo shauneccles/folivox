@@ -1372,7 +1372,7 @@ def test_a_failed_delivery_never_undoes_a_book_that_changed(studio, clock, monke
     import errno
     import json
 
-    from folivox.ui import v2_routes
+    from folivox.ui import remake_fold
 
     ann, _ = studio.guest(deliver_abs=True)
     eid, _, bid, where = _book(studio, ann)
@@ -1381,12 +1381,12 @@ def test_a_failed_delivery_never_undoes_a_book_that_changed(studio, clock, monke
     (real_box / "001 - Chapter 1.m4a").write_bytes(b"old")
     listing = {"done": True, "chapters": [{"n": 1, "file": "001 - Chapter 1.m4a"}]}
     (real_box / "book.json").write_text(json.dumps(listing))
-    real_deliver = v2_routes.deliver_staged
+    real_deliver = remake_fold.deliver_staged
 
     def full(staged, folder):
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr(v2_routes, "deliver_staged", full)
+    monkeypatch.setattr(remake_fold, "deliver_staged", full)
     restored = []
     real_restore = Journal.restore_plan
     monkeypatch.setattr(Journal, "restore_plan",
@@ -1407,7 +1407,7 @@ def test_a_failed_delivery_never_undoes_a_book_that_changed(studio, clock, monke
     assert strip(ann, pending["id"])["state"] == "done" and studio.entry(ann, eid)["last_remake"] is None
     assert restored == [] and where.read_bytes() == b"m4b" and staged.is_dir()
     assert (real_box / "001 - Chapter 1.m4a").read_bytes() == b"old"
-    monkeypatch.setattr(v2_routes, "deliver_staged", real_deliver)  # the share has room again
+    monkeypatch.setattr(remake_fold, "deliver_staged", real_deliver)  # the share has room again
     studio.ui.retry_deliveries()
     assert (real_box / "001 - Chapter 1.m4a").read_bytes() == b"new" and not staged.exists()
     assert not studio.ui.queue.get(eid).payload.get("delivery")
