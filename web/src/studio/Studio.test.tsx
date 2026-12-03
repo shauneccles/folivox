@@ -227,7 +227,7 @@ describe("Studio", () => {
     expect(names, names.join("\n")).toContain(`button "${copy.words.headingCount(3)}"`);
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
     expect(names, names.join("\n")).toContain(`button "${copy.make.heading}: 2 chapters · about 34 min long · free · read by Bella. Next"`);
-    expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull(); // in the Book menu
+    expect(screen.queryByRole("button", { name: copy.book.detailsItem })).toBeNull(); // in the Book menu
   });
 
   it.each([

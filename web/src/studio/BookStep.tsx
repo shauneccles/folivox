@@ -14,6 +14,7 @@ import { copy } from "../copy";
 import { Needs } from "../Needs";
 import { button } from "../shell/buttons";
 import { input, stack, textarea } from "../shell/fields";
+import { BookDetails } from "./BookDetails";
 import { BookPicker } from "./BookPicker";
 import { ChapterList } from "./ChapterList";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
@@ -57,7 +58,7 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
   const [changing, setChanging] = useState(false);
   // the Book menu's dialogs live outside it, opened through their controllers, so closing one returns the focus to Book
   const [changeDialog] = useState(() => createDialogController());
-  const [renameDialog] = useState(() => createDialogController());
+  const [detailsDialog] = useState(() => createDialogController());
   const bookId = book?.book_id ?? null;
 
   useEffect(() => {
@@ -174,11 +175,11 @@ export function BookStep({ ref, book, onBook, onChapters, owner = false, card = 
           <MenuTrigger className={button.quiet}>{copy.book.menu}</MenuTrigger>
           <MenuContent>
             <MenuItem value="change" onSelect={() => { void changeDialog.open(); }}>{copy.book.changeItem}</MenuItem>
-            <MenuItem value="rename" onSelect={() => { void renameDialog.open(); }}>{copy.book.renameItem}</MenuItem>
+            <MenuItem value="details" onSelect={() => { void detailsDialog.open(); }}>{copy.book.detailsItem}</MenuItem>
           </MenuContent>
         </Menu>
       </div>
-      <EditDialog key={book.book_id} book={book} onBook={onBook} controller={renameDialog} />
+      <BookDetails key={book.book_id} book={book} onBook={onBook} controller={detailsDialog} owner={owner} />
       <Dialog controller={changeDialog} onOpenChange={(open) => { setChanging(open); setError(null); }}>
         <DialogBackdrop />
         <DialogContent>
@@ -228,46 +229,6 @@ function PasteDialog({ onPaste }: { onPaste: (title: string, text: string) => Pr
           disabled={!text.trim()} aria-describedby={text.trim() ? undefined : needs}>{copy.book.pasteUse}</DialogClose>
         <Needs id={needs} text={text.trim() ? null : copy.needs([copy.book.needText])} />
         <DialogClose className={`${button.quiet} mt-3 w-full`}>{copy.book.cancel}</DialogClose>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function EditDialog({ book, onBook, controller }: { book: Book; onBook: (book: Book) => void; controller: DialogController }) {
-  const api = useApi();
-  const [title, setTitle] = useState(book.title);
-  const [author, setAuthor] = useState(book.author);
-  const [failed, setFailed] = useState(false);
-  const needs = useId();
-  async function save() {
-    setFailed(false);
-    try {
-      const { meta } = await api.putBookMeta(book.book_id, { title: title.trim(), author: author.trim() });
-      onBook({ ...book, title: meta.title, author: meta.author });
-    } catch (e) {
-      setFailed(true);
-      throw e; // keeps the dialog open
-    }
-  }
-  return (
-    <Dialog controller={controller}>
-      <DialogBackdrop />
-      <DialogContent>
-        <DialogTitle>{copy.book.editHeading}</DialogTitle>
-        <div className={`${stack} my-4`}>
-          <Field>
-            <FieldLabel>{copy.book.title}</FieldLabel>
-            <Input className={input} value={title} onChange={(e) => setTitle(e.currentTarget.value)} />
-          </Field>
-          <Field>
-            <FieldLabel>{copy.book.author}</FieldLabel>
-            <Input className={input} value={author} onChange={(e) => setAuthor(e.currentTarget.value)} />
-          </Field>
-        </div>
-        {failed ? <p role="alert" className="text-destructive">{copy.somethingWentWrong}</p> : null}
-        <DialogClose className={`${button.primary} w-full`} action={save} disabled={!title.trim()} aria-describedby={title.trim() ? undefined : needs}>{copy.book.save}</DialogClose>
-        <Needs id={needs} text={title.trim() ? null : copy.needs([copy.book.needTitle])} />
-        <DialogClose className={`${button.quiet} mt-3 w-full`} action={() => { setTitle(book.title); setAuthor(book.author); setFailed(false); }}>{copy.book.cancel}</DialogClose>
       </DialogContent>
     </Dialog>
   );

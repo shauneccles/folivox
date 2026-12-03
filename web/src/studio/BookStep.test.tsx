@@ -162,27 +162,6 @@ describe("BookStep", () => {
     expect(within(dialog).queryByText(copy.needs([copy.book.needText]))).toBeNull();
   });
 
-  it("Save in Title and author names what it needs while it is off", async () => {
-    open(fake(), BOOK);
-    await fromBookMenu(copy.book.renameItem);
-    const dialog = await titled(copy.book.editHeading);
-    fireEvent.change(within(dialog).getByLabelText(copy.book.title), { target: { value: " " } });
-    expect(within(dialog).getByText(copy.needs([copy.book.needTitle])).textContent).toBe("Add a title to continue.");
-  });
-
-  it("Rename… in the Book menu saves title and author and shows them", async () => {
-    const putBookMeta = vi.fn(async () => ({ meta: { title: "Moby-Dick", author: "H. Melville" } })) as unknown as Api["putBookMeta"];
-    const onBook = vi.fn();
-    open(fake({ putBookMeta }), BOOK, onBook);
-    await fromBookMenu(copy.book.renameItem);
-    const dialog = await titled(copy.book.editHeading);
-    fireEvent.change(within(dialog).getByLabelText(copy.book.title), { target: { value: "Moby-Dick" } });
-    fireEvent.change(within(dialog).getByLabelText(copy.book.author), { target: { value: "H. Melville" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: copy.book.save, hidden: true }));
-    await waitFor(() => expect(putBookMeta).toHaveBeenCalledWith("b1", { title: "Moby-Dick", author: "H. Melville" }));
-    await waitFor(() => expect(onBook).toHaveBeenCalledWith({ ...BOOK, title: "Moby-Dick", author: "H. Melville" }));
-  });
-
   it("chapters all selected by default; the All chapters box clears; shift-click selects range", async () => {
     open(fake());
     await waitFor(() => expect(boxes()).toHaveLength(5));
@@ -291,16 +270,16 @@ describe("BookStep", () => {
     expect(within(list).getByRole("button", { name: "Moby" })).toBeTruthy();
   });
 
-  it("with a book open, one Book menu holds Change book… and Rename…", async () => {
+  it("with a book open, one Book menu holds Change book… and Edit details…", async () => {
     open(fake(), BOOK);
     await waitFor(() => expect(boxes()).toHaveLength(5));
     expect(screen.queryByRole("button", { name: copy.book.change })).toBeNull();
-    expect(screen.queryByRole("button", { name: copy.book.renameItem })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.book.detailsItem })).toBeNull();
     const menu = screen.getByRole("button", { name: copy.book.menu });
     expect(menu.parentElement!.textContent).toContain(BOOK.title);
     fireEvent.click(menu);
     const items = (await screen.findAllByRole("menuitem", { hidden: true })).map((i) => i.textContent);
-    expect(items).toEqual([copy.book.changeItem, copy.book.renameItem]);
+    expect(items).toEqual([copy.book.changeItem, copy.book.detailsItem]);
   });
 
   it("with a book open, upload and paste wait behind Change book…", async () => {
@@ -312,7 +291,7 @@ describe("BookStep", () => {
     expect(screen.queryByRole("button", { name: copy.book.paste })).toBeNull();
     const change = await changeBook();
     expect(within(change).getByRole("button", { name: copy.book.choose, hidden: true })).toBeTruthy();
-    expect(within(change).queryByRole("button", { name: copy.book.renameItem, hidden: true })).toBeNull();
+    expect(within(change).queryByRole("button", { name: copy.book.detailsItem, hidden: true })).toBeNull();
     fireEvent.click(within(change).getByRole("button", { name: copy.book.paste, hidden: true }));
     const paste = await titled(copy.book.paste);
     fireEvent.change(within(paste).getByLabelText(copy.book.pasteText), { target: { value: "Once." } });
