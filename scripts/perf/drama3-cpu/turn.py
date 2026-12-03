@@ -6,7 +6,7 @@ Windows shared/dedicated peaks and growth to its result.json. The container: the
 --ulimit core=0, studio.slice, weights and Whisper from $BIG_SCRATCH/model-weights only, removed when it ends.
 
 Usage: BIG_SCRATCH=... scripts/perf/drama3-resweep/d3_turn.py --out /sb/results/rs-scan --fragments f002 l31:31 l27:27
-(it re-runs itself under scripts/perf/gpu_turn.sh and $BIG_SCRATCH/commit-gate.sh unless W3_TURN_INNER=1)
+(it re-runs itself under scripts/perf/gpu_turn.sh and $BIG_SCRATCH/commit-gate.sh unless W3_TURN_INNER=1; the gate takes --gpu: the locks come first, the gate checks memory only)
 """
 import json
 import os
@@ -27,7 +27,7 @@ MW = BIG / "model-weights"
 
 def main():
     if os.environ.get("W3_TURN_INNER") != "1":
-        os.execvpe(str(PERF / "gpu_turn.sh"), [str(PERF / "gpu_turn.sh"), str(BIG / "commit-gate.sh"), sys.executable,
+        os.execvpe(str(PERF / "gpu_turn.sh"), [str(PERF / "gpu_turn.sh"), str(BIG / "commit-gate.sh"), "--gpu", sys.executable,
                                                __file__, *sys.argv[1:]], {**os.environ, "W3_TURN_INNER": "1"})
     st = subprocess.run(["wsl-gpu", "studio"], capture_output=True, text=True).stdout.strip()
     print(f"{datetime.now():%H:%M:%S} {st}", flush=True)
