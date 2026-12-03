@@ -65,6 +65,7 @@ class People:
         self._guests: dict[str, Person] = {}
         self._template: dict = dict(DEFAULT_TEMPLATE)
         self._codes: dict[str, dict] = {}  # sha256(code) -> {"pid", "expires"}
+        self._reader_order: list[str] | None = None  # the owner's order for the studio's pick; None: the default
         self._owner = Person(OWNER_ID, "Owner", "owner", [], "", "", True, 0.0, "month", True, self.clock())
         self._load()
 
@@ -80,6 +81,7 @@ class People:
             template = {**DEFAULT_TEMPLATE, **d.get("template", {})}
             codes = dict(d.get("codes", {}))
             records = list(d.get("guests", []))
+            order = d.get("reader_order")
         except (ValueError, TypeError):
             self._set_aside()
             return
@@ -92,6 +94,8 @@ class People:
                 p.terms = {}  # unreadable: asked again
             self._guests[p.id] = p
         self._template = template
+        if isinstance(order, list) and all(isinstance(x, str) for x in order):
+            self._reader_order = order
         self._codes = {h: c for h, c in codes.items() if isinstance(c, dict) and c.get("pid") in self._guests}
 
     def _set_aside(self) -> None:
@@ -109,6 +113,8 @@ class People:
         part = self.path.with_suffix(".json.part")
         data = {"template": self._template, "guests": [asdict(g) for g in self._guests.values()],
                 "codes": self._codes}
+        if self._reader_order is not None:
+            data["reader_order"] = self._reader_order
         part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         os.replace(part, self.path)
 
@@ -138,6 +144,19 @@ class People:
             self._template.update(fields_)
             self._save()
         return self.template()
+
+    def reader_order(self) -> list[str]:
+        """The order the studio picks a guest's reader in (folivox.ui.reader_pick): the owner's, else the default."""
+        from folivox.ui.reader_pick import DEFAULT_ORDER
+
+        return list(self._reader_order if self._reader_order is not None else DEFAULT_ORDER)
+
+    def set_reader_order(self, order: list[str]) -> list[str]:
+        """Keep the owner's order (the route checks it names this studio's local readers, each once)."""
+        with self._lock:
+            self._reader_order = list(order)
+            self._save()
+        return self.reader_order()
 
     def _new_code(self, pid: str) -> str:
         code = secrets.token_urlsafe(24)
