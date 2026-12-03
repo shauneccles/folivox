@@ -118,6 +118,31 @@ def test_a_reader_accepts_a_suggested_tag_and_the_render_reads_it(studio):  # no
     assert e["id"]
 
 
+TYPED = ("[whispering] And here... creeping through the bedroom undergrowth, [soft tone] our hunter finally spots the "
+         "elusive pair of pants. [pause] [whispering] Gently now... one sudden move, and they'll bolt straight back "
+         "into the laundry.")
+
+
+@pytest.mark.parametrize("engine,acts", [
+    ("fish-drama3", {"whispering": "whisper", "soft tone": False, "pause": None}),
+    ("fish-s2", {"whispering": None, "soft tone": None, "pause": None}),
+    ("cosyvoice3", {"whispering": False, "soft tone": False, "pause": False}),
+    ("voxcpm2", {"whispering": False, "soft tone": False, "pause": False}),
+])
+def test_directions_typed_into_the_book_are_listed_with_what_the_reader_does_with_them(studio, engine, acts):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text="Chapter 1\n\n" + TYPED + "\n")
+    items = tags_of(ann, bid, engine)["items"]
+    assert [(i["state"], i["tag"]) for i in items] == [("typed", "whispering"), ("typed", "soft tone"),
+                                                        ("typed", "pause"), ("typed", "whispering")]
+    for i in items:  # False: left out; None: given as written; else the reader's own spelling
+        want = acts[i["tag"]]
+        assert i["used_here"] is (want is not False) and i["given"] == (want or None), i
+    soft = items[1]
+    assert (soft["before"], soft["word"]) == ("creeping through the bedroom undergrowth,", "our")
+    assert soft["after"].startswith("our hunter finally spots")
+
+
 def test_dismissed_and_removed_tags_stay_gone(studio):  # noqa: F811
     ann, _ = studio.guest()
     bid = studio.book(ann, text=V2_TALE)

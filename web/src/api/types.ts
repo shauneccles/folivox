@@ -593,7 +593,8 @@ export interface TonePlace {
 
 /** A tag of the book ("used") or one proposed for it ("suggested"), with the sentence around it. */
 export interface ToneTag extends TonePlace {
-  state: "suggested" | "used";
+  /** "typed": a direction written in the book's own text ("[whispering]"), read by the same rule as a tag. */
+  state: "suggested" | "used" | "typed";
   /** "rules" or "model" for a suggestion; "" for a tag a person put in. */
   by: string;
   why: string;
@@ -605,6 +606,8 @@ export interface ToneTag extends TonePlace {
   used_here: boolean;
   /** The reader's own sound the tag becomes (CosyVoice 3: "laughter", "sigh", "breath"); null or absent otherwise. */
   own_sound?: string | null;
+  /** A typed direction the reader acts on in its own spelling ("whisper" for "whispering"); null or absent otherwise. */
+  given?: string | null;
 }
 
 export interface ToneList {

@@ -564,6 +564,10 @@ export const copy = {
     needTag: "Pick how it should sound.",
     added: (tag: string, word: string) => `Added ${tag} before ${word}.`,
     ownSound: (reader: string, sound: string) => `${upper(reader)} reads this as its own ${sound} sound.`,
+    /** A direction written in the book's own text ("[whispering]"): what the reader does with it. */
+    typedUsed: (reader: string, given: string | null) =>
+      `Written in the book. ${upper(reader)} acts on it${given ? ` as “${given}”` : ""}.`,
+    typedLeftOut: (reader: string) => `Written in the book. ${upper(reader)} has no tag for this, so it's left out, not read aloud.`,
     readerNoteCosy: "CosyVoice 3 acts on laugh, sigh, breath and stress on one word. Fish S2 Pro acts on more. Change the reader in Voice to hear the difference.",
     readerNote: (reader: string, tags: string[]) => (tags.length
       ? `${reader} acts on ${tags.length > 1 ? `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}` : tags[0]}. Fish S2 Pro acts on more. Change the reader in Voice to hear the difference.`
