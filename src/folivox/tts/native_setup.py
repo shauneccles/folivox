@@ -418,6 +418,13 @@ def drama3_cpu_expert_layers(model_gb: float, gpu_gb: float | None, resident_gb:
     return int(max(0, min(40, -(-need // per_layer)))) if need > 0 else 0
 
 
+def drama3_configured_layers(configured=None) -> int | None:
+    """Drama 3's cpu_expert_layers as set: ``FOLIVOX_DRAMA3_CPU_EXPERT_LAYERS``, else ``configured`` (the config's
+    drama3_cpu_expert_layers); None for "auto" or unset (sized from the card)."""
+    value = os.environ.get("FOLIVOX_DRAMA3_CPU_EXPERT_LAYERS") or configured
+    return None if value in (None, "", "auto") else int(value)
+
+
 def drama3_whisper_on_card(model_gb: float, gpu_gb: float | None, configured=None) -> bool:
     """Whether a Drama 3 render keeps the QA's Whisper on its NVIDIA card: only when the card is large enough for
     Whisper at all (folivox.gpu.whisper_device's rule) and Drama 3 fits it whole beside Whisper, every expert layer on
@@ -425,14 +432,19 @@ def drama3_whisper_on_card(model_gb: float, gpu_gb: float | None, configured=Non
 
     Otherwise Whisper runs on the CPU (int8, folivox.qa.asr.whisper_cpu_threads), checking each take while the next
     fragment is synthesised, and the 1.2-1.45 GiB it held goes to Drama 3: about four more expert layers of the Q3
-    build on a 12 GB card (folivox-notes docs/perf/2026-12-04-drama3-vram)."""
+    build on a 12 GB card (folivox-notes docs/perf/2026-12-04-drama3-vram).
+
+    The rule reads the card's total less DRAMA3_OTHERS_GB, not its free memory (which the sizing uses): the studio
+    sizes the server in its own process and the render places Whisper in another, and a fixed rule keeps the two in
+    agreement. Where Drama 3 fits by the rule but not by the free memory (a busy desktop), Whisper stays on the card
+    and Drama 3 gets a few CPU layers (review m3)."""
     from folivox import gpu
 
     if not gpu_gb or gpu_gb * 2**30 / 1e9 < gpu.MIN_WHISPER_VRAM_GB:
         return False
-    value = os.environ.get("FOLIVOX_DRAMA3_CPU_EXPERT_LAYERS") or configured
-    if value not in (None, "", "auto"):
-        return int(value) == 0
+    value = drama3_configured_layers(configured)
+    if value is not None:
+        return value == 0
     from folivox.qa import phonemes
 
     whisper = phonemes.whisper_peak_mib() / 1024
@@ -459,10 +471,16 @@ def drama3_residents_gb(gpu_gb: float | None, model_gb: float, configured=None) 
     return mib / 1024
 
 
-def drama3_budget_gb(gpu_gb: float | None, device: int | None = None) -> float | None:
-    """GiB of the card Drama 3 and the render's QA may share: its free memory now, plus what this process's Whisper
-    already took of it (counted again in drama3_residents_gb at its peak); when the free memory cannot be read, the
-    card's total less DRAMA3_OTHERS_GB.
+def drama3_budget_gb(gpu_gb: float | None, device: int | None = None, whisper_on_card: bool = False) -> float | None:
+    """GiB of the card Drama 3 and the render's QA may share: its free memory now; when the free memory cannot be
+    read, the card's total less DRAMA3_OTHERS_GB.
+
+    A Whisper this process already holds on the card is added back, up to one Whisper's peak, only when
+    ``whisper_on_card`` (:func:`drama3_whisper_on_card`): it is then the render's own, which drama3_residents_gb counts
+    at its peak. Otherwise it stays where it is and is counted as held, like any other program's memory: the studio
+    sizes the server in its own process, where the voice check's Whisper may be on the card for the rest of its batch
+    (ui.voice_checks drops it when the batch ends and loads on the CPU once a job runs); unloading it from here would
+    pull it from under a running check (review M1, 2026-12-04).
 
     Sized from the total alone, Drama 3 counted on memory the desktop, browsers and other programs hold: 0.4 to 1.7 GB
     of the 12 GB RTX 3080 Ti before a render on 2026-12-01 and -02, the difference between spilling into the host's
@@ -472,15 +490,16 @@ def drama3_budget_gb(gpu_gb: float | None, device: int | None = None) -> float |
     free = nvidia_free_gb(device)
     if free is None:
         return gpu_gb - DRAMA3_OTHERS_GB
-    from folivox.qa import asr
+    from folivox.qa import asr, phonemes
 
-    return min(gpu_gb, free + asr.card_held_mib() / 1024)
+    held = min(asr.card_held_mib(), phonemes.whisper_peak_mib()) if whisper_on_card else 0.0
+    return min(gpu_gb, free + held / 1024)
 
 
 def drama3_options(model: Path, backend: str, device: int | None, configured=None) -> tuple:
     """Session options for Drama 3: ``cpu_expert_layers`` from config/env, else from the NVIDIA card's memory."""
-    value = os.environ.get("FOLIVOX_DRAMA3_CPU_EXPERT_LAYERS") or configured
-    if value in (None, "", "auto"):
+    value = drama3_configured_layers(configured)
+    if value is None:
         if backend != "cuda":
             return ()  # Metal shares memory with the CPU; for Vulkan the card's memory is not known here
         try:
@@ -488,7 +507,8 @@ def drama3_options(model: Path, backend: str, device: int | None, configured=Non
         except OSError:
             return ()
         gpu_gb = nvidia_memory_gb(device)
-        value = drama3_cpu_expert_layers(size, drama3_budget_gb(gpu_gb, device),
+        on_card = drama3_whisper_on_card(size, gpu_gb)
+        value = drama3_cpu_expert_layers(size, drama3_budget_gb(gpu_gb, device, on_card),
                                          drama3_residents_gb(gpu_gb, size) + DRAMA3_MARGIN_GB)
         if value is None:
             return ()

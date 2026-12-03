@@ -785,7 +785,10 @@ def test_drama3_keeps_whisper_on_the_card_only_when_drama3_fits_whole(monkeypatc
 def test_drama3_layers_follow_the_cards_free_memory(tmp_path, monkeypatch):
     """2026-12-02: the desktop and browsers held 0.4 to 1.7 GB of the 12 GB card before a render, and sizing from the
     card's total counted on it. Drama 3 is sized from the free memory when its server loads (NVML), less the QA's
-    Whisper at its peak and a 0.5 GB margin; a Whisper this process already loaded is in neither twice."""
+    Whisper at its peak and a 0.5 GB margin. A Whisper this process already loaded on the card is added back to the free
+    memory only when it is the render's own, counted in the residents at its peak (Drama 3 fits the card whole beside
+    it); otherwise it stays on the card and Drama 3 does not get its room (review M1, 2026-12-04: the studio's voice
+    check may hold one when the server is sized)."""
     from folivox.qa import asr
 
     monkeypatch.delenv("FOLIVOX_DRAMA3_CPU_EXPERT_LAYERS", raising=False)
@@ -802,8 +805,16 @@ def test_drama3_layers_follow_the_cards_free_memory(tmp_path, monkeypatch):
 
     assert layers(11.56) == 28  # 2026-12-02: 426-615 MiB held by others (31 while Whisper shared the card)
     assert layers(10.4) == 30  # a browser holding 1.2 GB more: 2-3 more layers on the CPU
-    monkeypatch.setattr(asr, "card_held_mib", lambda: 760.0)  # a Whisper this process loaded on the card first
-    assert layers(11.56 - 760 / 1024) == 28
+    monkeypatch.setattr(asr, "card_held_mib", lambda: 760.0)  # a voice check's Whisper on the card, which stays
+    assert layers(11.56 - 760 / 1024) == 29  # sized on what is really free: one layer more on the CPU
+
+    # a 32 GB card holds the Q3 build whole beside Whisper, so the render's Whisper is on it and counted at its peak
+    monkeypatch.setattr(ns, "nvidia_memory_gb", lambda index=None: 32.0)
+    monkeypatch.setattr(asr, "card_held_mib", lambda: 0.0)
+    whole = layers(25.0)
+    monkeypatch.setattr(asr, "card_held_mib", lambda: 1451.0)
+    assert layers(25.0 - 1451 / 1024) == whole  # its own Whisper, loaded first, is not counted twice
+    assert layers(25.0 - 2 * 1451 / 1024) > whole  # a second one (the voice check's) is held: at most one goes back
 
 
 def test_drama3_options_follow_setting(tmp_path, monkeypatch):
