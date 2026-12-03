@@ -74,6 +74,10 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   /** The reader in use is the studio's pick, not one the guest chose: a new voice picks again. */
   const [studioPicked, setStudioPicked] = useState(true);
   const [voice, setVoice] = useState(""); // none before a book is open: the voice step picks one for its language
+  /** The last catalog voice: a guest's readers are compared in it, also while an online reader reads in its own. */
+  const [localVoice, setLocalVoice] = useState("");
+  /** A guest's pick is being asked for: Make waits for the reader it will use. */
+  const [picking, setPicking] = useState(false);
   const [voiceName, setVoiceName] = useState("");
   const [noVoices, setNoVoices] = useState(false);
   const [voiceArea, setVoiceArea] = useState<VoiceArea>({ messages: [], failed: false });
@@ -117,12 +121,17 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   // A guest's reader is picked for the book once its voice is known (reader choice, owner decision 2026-12-03), unless
   // they chose one for this book. The owner picks by name, as before. An older server without the pick: the old line.
   const guest = me.role !== "owner";
+  const local = me.engines.find((e) => e.name === engine)?.local !== false;
+  useEffect(() => { if (local && voice) setLocalVoice(voice); }, [local, voice]);
+  const compareVoice = local ? voice : localVoice;
   useEffect(() => {
-    if (!guest || !bookId || !voice) { setPick(null); return; }
+    if (!guest || !bookId || !compareVoice) { setPick(null); setPicking(false); return; }
     let live = true;
-    Promise.resolve().then(() => api.readers(bookId, voice)).then(
+    setPicking(true);
+    Promise.resolve().then(() => api.readers(bookId, compareVoice)).then(
       (p) => {
         if (!live) return;
+        setPicking(false);
         setPick(p);
         const kept = readerKept.get(me.id, bookId);
         if (kept && p.readers.some((r) => r.engine === kept)) {
@@ -131,12 +140,12 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
         } else if (p.pick) {
           setEngine(p.pick.engine);
           setStudioPicked(true);
-        }
+        } else setStudioPicked(true); // nothing chosen for this book: the next pick is the studio's
       },
-      () => { if (live) setPick(null); },
+      () => { if (live) { setPick(null); setPicking(false); } },
     );
     return () => { live = false; };
-  }, [api, guest, bookId, voice, me.id]);
+  }, [api, guest, bookId, compareVoice, me.id]);
 
   function chosen(next: string) {
     setEngine(next);
@@ -175,11 +184,11 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     <div className="mx-auto grid max-w-[712px] grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-10">
       <BookStep ref={bookStep} book={book} onBook={open} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
       <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={voicePicked} onVoiceName={setVoiceName}
-        pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded}
+        pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded} compareVoice={compareVoice}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
         noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} onTermsAccepted={onJobEnded} card={card("make")}
-        toCompare={guest ? pick?.readers.length ?? 0 : undefined} />
+        toCompare={guest ? pick?.readers.length ?? 0 : undefined} picking={guest && picking} />
     </div>
   );
 }

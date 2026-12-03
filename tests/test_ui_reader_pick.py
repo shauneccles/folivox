@@ -37,7 +37,8 @@ def test_a_guest_gets_the_first_reader_of_the_order_their_voice_works_with(ready
     ann, _ = ready.guest(engines=["cosyvoice3", "voxcpm2"])
     got = readers(ann, ready.book(ann))
     assert got["pick"] == {"engine": "voxcpm2", "why": "order"}
-    assert got["readers"] == [{"engine": "voxcpm2", "terms": "none"}, {"engine": "cosyvoice3", "terms": "none"}]
+    assert got["readers"] == [{"engine": "voxcpm2", "terms": "none", "paid": False},
+                              {"engine": "cosyvoice3", "terms": "none", "paid": False}]
     assert got["line"].startswith("Once there was a fox in a quiet village.") and 80 <= len(got["line"]) <= 220
     # no voice, or one the person can't use: nothing to pick
     assert readers(ann, ready.book(ann), voice="")["pick"] is None
@@ -56,12 +57,12 @@ def test_a_dialogue_book_gets_drama3_once_its_terms_are_accepted(ready):
     book = ready.book(ann, text=DIALOGUE)
     got = readers(ann, book)
     assert got["pick"] == {"engine": "voxcpm2", "why": "order"}
-    assert got["readers"][-1] == {"engine": "fish-drama3", "terms": "due"}
+    assert got["readers"][-1] == {"engine": "fish-drama3", "terms": "due", "paid": False}
     lic = builds.guest_terms("fish-drama3")
     assert ann.post(f"/api/v2/terms/{lic.id}", json={"sha256": lic.text_sha256}).status_code == 200
     got = readers(ann, book)
     assert got["pick"] == {"engine": "fish-drama3", "why": "dialogue"}
-    assert {"engine": "fish-drama3", "terms": "accepted"} in got["readers"]
+    assert {"engine": "fish-drama3", "terms": "accepted", "paid": False} in got["readers"]
     # a book with little dialogue keeps the order's reader
     assert readers(ann, ready.book(ann))["pick"] == {"engine": "voxcpm2", "why": "order"}
 
@@ -73,8 +74,44 @@ def test_a_reader_not_allowed_or_not_ready_is_not_offered(ready, monkeypatch):
         env(state), installed=lambda engine: engine != "voxcpm2"))
     got = readers(ann, ready.book(ann))
     assert got["pick"] == {"engine": "cosyvoice3", "why": "order"}
-    # VoxCPM2 is not set up, Fish S2 is not this guest's, an online reader can't read a catalog voice
+    # VoxCPM2 is not set up, Fish S2 is not this guest's, the online reader has no key here
     assert [r["engine"] for r in got["readers"]] == ["cosyvoice3"]
+
+
+@pytest.fixture
+def online(ready, monkeypatch):
+    """The online reader is set up (a key, a known price): a dry one, nothing is ever sent to the provider here."""
+    real = preflight.studio_env
+    monkeypatch.setattr(preflight, "studio_env", lambda state: replace(
+        real(state), key_present=lambda engine: True, price_known=lambda engine: True))
+    return ready
+
+
+def test_an_online_reader_is_compared_with_its_cost_and_never_picked(online):
+    """Owner decision 2026-12-03: a guest's online readers go into the comparison, marked paid; the studio never picks
+    one, even first in the owner's order."""
+    ann, _ = online.guest(engines=["openai", "cosyvoice3"], allowance_usd=5.0)
+    got = readers(ann, online.book(ann))
+    assert got["pick"] == {"engine": "cosyvoice3", "why": "order"}
+    # the owner's order is of the local readers; the online ones come after them
+    assert got["readers"] == [{"engine": "cosyvoice3", "terms": "none", "paid": False},
+                              {"engine": "openai", "terms": "none", "paid": True}]
+    # with only the online reader, nothing is picked: the guest chooses it, at its cost
+    solo, _ = online.guest("Solo", engines=["openai"], allowance_usd=5.0)
+    got = readers(solo, online.book(solo))
+    assert got["pick"] is None and [r["engine"] for r in got["readers"]] == ["openai"]
+
+
+def test_an_online_reader_is_filtered_by_language_and_allowance(online, monkeypatch):
+    ann, _ = online.guest(engines=["cosyvoice3", "openai"], allowance_usd=5.0)
+    assert [r["engine"] for r in readers(ann, online.book(ann))["readers"]] == ["cosyvoice3", "openai"]
+    env = preflight.studio_env
+    monkeypatch.setattr(preflight, "studio_env", lambda state: replace(
+        env(state), speaks=lambda engine, lang: engine != "openai"))
+    assert [r["engine"] for r in readers(ann, online.book(ann))["readers"]] == ["cosyvoice3"]
+    monkeypatch.setattr(preflight, "studio_env", env)
+    spent, _ = online.guest("Spent", engines=["cosyvoice3", "openai"], allowance_usd=0.0)
+    assert [r["engine"] for r in readers(spent, online.book(spent))["readers"]] == ["cosyvoice3"]
 
 
 def test_another_persons_book_is_not_found(ready):

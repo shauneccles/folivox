@@ -19,6 +19,8 @@ interface Props {
   /** The open book; null while none is (nothing to compare yet). */
   bookId: string | null;
   voice: string;
+  /** The book's language: an online reader's sample is read in one of its own voices that speaks it. */
+  lang?: string;
   /** The reader in use. */
   engine: string;
   /** The studio's pick for the book in this voice; null while it loads, without a book, or from an older server. */
@@ -36,7 +38,8 @@ type Card =
   | { state: "waiting" | "making" }
   | { state: "done"; url: string }
   | { state: "failed"; message: string }
-  | { state: "terms" };
+  | { state: "terms" }
+  | { state: "paid" };
 
 function refusal(e: unknown): string {
   if (e instanceof Blocked) return e.problems[0]?.message ?? copy.readers.failed;
@@ -51,7 +54,7 @@ function refusal(e: unknown): string {
  * reader whose terms are due can't be heard before they are accepted: its card offers the terms, and accepting picks
  * it. Model names are only under Details.
  */
-export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicked, onEngine, onTermsAccepted, pollMs = 1500 }: Props) {
+export function ReaderChoice({ ref, me, bookId, voice, lang, engine, pick, studioPicked, onEngine, onTermsAccepted, pollMs = 1500 }: Props) {
   const api = useApi();
   const [open, setOpen] = useState(false);
   /** The made cards by book, voice and line: a new voice shows its own, and its old ones come back with it. */
@@ -89,7 +92,13 @@ export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicke
     async function make(name: string): Promise<void> {
       set(name, { state: "making" });
       try {
-        let clip: ClipState = await api.clip({ book_id: book, word: "", say: null, engine: name, voice, sample: true });
+        let said = voice;
+        if (caps(name)?.local === false) { // an online reader reads in one of its own voices, in the book's language
+          const own = (await api.voices(name)).filter((v) => v.usable);
+          said = (own.find((v) => v.lang === lang) ?? own[0])?.id ?? "";
+          if (!live) return;
+        }
+        let clip: ClipState = await api.clip({ book_id: book, word: "", say: null, engine: name, voice: said, sample: true });
         while (live && (clip.state === "waiting" || clip.state === "making")) {
           current = clip.clip_id;
           await wait(pollMs);
@@ -110,6 +119,10 @@ export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicke
         const had = madeNow.current[here]?.[r.engine];
         if (had?.state === "done") continue;
         if (due(r)) { set(r.engine, { state: "terms" }); continue; }
+        if (r.paid && !retry.current.has(r.engine)) { // costs money: made only when the guest asks
+          if (!had) set(r.engine, { state: "paid" });
+          continue;
+        }
         if (had?.state === "failed" && !retry.current.has(r.engine)) continue;
         retry.current.delete(r.engine);
         await make(r.engine);
@@ -140,7 +153,11 @@ export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicke
 
   const finished = readers.filter((r) => cards[r.engine] && cards[r.engine]!.state !== "making" && cards[r.engine]!.state !== "waiting").length;
   const makingAt = readers.findIndex((r) => cards[r.engine]?.state === "making");
-  const progress = makingAt >= 0 ? copy.readers.making(makingAt + 1, readers.length) : finished === readers.length && readers.length > 0 ? copy.readers.allReady : "";
+  // a card waiting on its terms or on the guest's ask (a paid one) is not ready to hear
+  const heard = readers.filter((r) => cards[r.engine]?.state === "done").length;
+  const progress = makingAt >= 0 ? copy.readers.making(makingAt + 1, readers.length)
+    : finished === readers.length && readers.length > 0 ? (heard === readers.length ? copy.readers.allReady : copy.readers.someReady(heard, readers.length))
+    : "";
   const why = pick?.pick?.engine === engine ? (pick.pick.why === "dialogue" ? copy.readers.dialogue : copy.readers.why[engine]) : undefined;
   const listed = readers.length ? readers.map((r) => r.engine) : [engine];
   const now = caps(engine);
@@ -174,6 +191,7 @@ export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicke
               if (!card || card.state === "waiting") return null; // a card shows when its turn comes
               return (
                 <ReaderCard key={r.engine} engine={r.engine} trait={readerName(r.engine, caps(r.engine), false)} card={card} inUse={r.engine === engine}
+                  paid={!!r.paid}
                   onUse={() => onEngine(r.engine)} onTerms={() => setTerms(r.engine)} onAgain={() => again(r.engine)} />
               );
             })}
@@ -196,8 +214,8 @@ export function ReaderChoice({ ref, me, bookId, voice, engine, pick, studioPicke
   );
 }
 
-function ReaderCard({ engine, trait, card, inUse, onUse, onTerms, onAgain }: {
-  engine: string; trait: string; card: Card; inUse: boolean; onUse: () => void; onTerms: () => void; onAgain: () => void;
+function ReaderCard({ engine, trait, card, inUse, paid, onUse, onTerms, onAgain }: {
+  engine: string; trait: string; card: Card; inUse: boolean; paid: boolean; onUse: () => void; onTerms: () => void; onAgain: () => void;
 }) {
   const url = card.state === "done" ? card.url : "";
   const clip = usePart(`reader:${engine}`, url);
@@ -211,11 +229,14 @@ function ReaderCard({ engine, trait, card, inUse, onUse, onTerms, onAgain }: {
       <div className="min-w-0 flex-1 basis-48">
         <h3 className="m-0 text-base font-medium">{trait}</h3>
         {copy.readers.about[engine] ? <p className="m-0 text-sm text-muted-foreground">{copy.readers.about[engine]}</p> : null}
+        {paid ? <p className="m-0 text-sm">{copy.readers.costs}</p> : null}
         {card.state === "terms" ? <p className="m-0 text-sm">{copy.readers.termsFirst}</p> : null}
         {card.state === "failed" ? <p role="alert" className="m-0 text-sm text-destructive">{card.message}</p> : null}
       </div>
       {card.state === "terms" ? (
         <button type="button" className={button.secondarySmall} onClick={onTerms}>{copy.readers.readTerms}</button>
+      ) : card.state === "paid" ? (
+        <button type="button" className={button.secondarySmall} aria-label={copy.readers.hear(trait)} onClick={onAgain}>{copy.readers.hearText}</button>
       ) : card.state === "failed" ? (
         <button type="button" className={button.secondarySmall} onClick={onAgain}>{copy.readers.tryAgain}</button>
       ) : null}

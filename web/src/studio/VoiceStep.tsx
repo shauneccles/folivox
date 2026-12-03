@@ -6,7 +6,7 @@ import { button } from "../shell/buttons";
 import { CLASSIC } from "../routes";
 import { readerName as nameOfReader } from "../shell/readers";
 import { useMe } from "../shell/useMe";
-import { EngineChange, engineChoices, otherChoices, type EngineChangeHandle } from "./EngineChange";
+import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
 import { ReaderChoice, type ReaderChoiceHandle } from "./ReaderChoice";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
@@ -57,6 +57,9 @@ interface Props {
   studioPicked?: boolean;
   /** A guest chose a reader by ear. */
   onChosen?: (engine: string) => void;
+  /** The catalog voice the guest's readers are compared in: the voice, or the last one while an online reader (with
+   *  its own voices) reads. */
+  compareVoice?: string;
   /** A guest accepted a reader's terms. */
   onTermsAccepted?: () => void;
 }
@@ -87,7 +90,7 @@ interface Failure {
 }
 
 export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, bookId, lastLang, card = OPEN_STEP,
-  pick = null, studioPicked = true, onChosen, onTermsAccepted }: Props) {
+  pick = null, studioPicked = true, onChosen, onTermsAccepted, compareVoice }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
@@ -202,11 +205,9 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const heading = card.headingRef ?? ownHeading;
   const engineChange = useRef<EngineChangeHandle>(null);
   const readerChoice = useRef<ReaderChoiceHandle>(null);
-  // a guest's reader line names readers by what they are good at, and compares them by ear (reader choice); the owner
-  // keeps the Select with the model names, and so does a guest who may also use an online reader (paid, from their
-  // allowance), with no model's name in it
-  const online = guest && !!me && engineChoices(me.engines, me.allowance.left, false).some((e) => e.paid);
-  const byEar = guest && !online;
+  // every guest's reader line names readers by what they are good at, and compares them by ear, online ones included
+  // with their cost (reader choice, owner decision 2026-12-03); the owner keeps the Select with the model names
+  const byEar = guest;
   const toCompare = pick?.readers.length ?? 0;
   useImperativeHandle(ref, () => ({
     pickEngine: () => (byEar ? (toCompare > 1 ? readerChoice.current?.open() : undefined) : engineChange.current?.open()),
@@ -253,7 +254,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       waitingAction={lang === undefined ? makeVoice("button") : undefined}>
       <div ref={body}>
         {me && byEar ? (
-          <ReaderChoice ref={readerChoice} me={me} bookId={bookId ?? null} voice={voice} engine={engine} pick={pick} studioPicked={studioPicked}
+          <ReaderChoice ref={readerChoice} me={me} bookId={bookId ?? null} voice={compareVoice ?? voice} lang={lang} engine={engine} pick={pick} studioPicked={studioPicked}
             onEngine={(e) => (onChosen ?? onEngine)(e)} onTermsAccepted={onTermsAccepted} />
         ) : me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
         <p role="status" aria-live="polite" className="my-2 text-sm text-muted-foreground">{announced}</p>

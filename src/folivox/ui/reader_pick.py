@@ -29,6 +29,7 @@ class Reader:
     speaks: bool = True  # it reads the book's language
     voice_ok: bool = True  # the chosen voice works with it
     terms: Literal["none", "accepted", "due"] = "none"  # its licence, for a guest: none to accept, accepted, or due
+    paid: bool = False  # an online reader: compared with its cost, never picked (owner decision 2026-12-03)
 
 
 @dataclass(frozen=True)
@@ -39,21 +40,23 @@ class Pick:
 
 def ordered(readers: list[Reader], order: Sequence[str]) -> list[Reader]:
     """The readers that pass the filters (they run, read the book, take the voice), in ``order``, then the others in
-    the order given."""
+    the order given; the paid ones after the free."""
     rank = {name: i for i, name in enumerate(order)}
     ok = [r for r in readers if r.runs and r.speaks and r.voice_ok]
-    return sorted(ok, key=lambda r: rank.get(r.name, len(rank)))  # sorted is stable: the rest keep their order
+    return sorted(ok, key=lambda r: (r.paid, rank.get(r.name, len(rank))))  # stable: the rest keep their order
 
 
 def pick(readers: list[Reader], order: Sequence[str], dialogue: float) -> Pick | None:
-    """The reader the studio picks; None when none passes the filters. Drama 3 for a book whose dialogue share is
-    DIALOGUE_SHARE or more when its terms are not due; else the first other reader in the order; Drama 3 alone when it
-    is the only one (its licence step is then asked for before anything is made, as for any reader)."""
-    found = ordered(readers, order)
+    """The reader the studio picks; None when no free reader passes the filters (a paid one is never picked: the guest
+    chooses it, at its cost). Drama 3 for a book whose dialogue share is DIALOGUE_SHARE or more when its terms are not
+    due; else the first other reader in the order whose terms are not due; one whose terms are due (Drama 3 last) only
+    when nothing else passes (its licence step is then asked for before anything is made, as for any reader)."""
+    found = [r for r in ordered(readers, order) if not r.paid]
     drama = next((r for r in found if r.name == DRAMA), None)
     if drama is not None and drama.terms != "due" and dialogue >= DIALOGUE_SHARE:
         return Pick(DRAMA, "dialogue")
-    first = next((r for r in found if r.name != DRAMA), drama)
+    others = [r for r in found if r.name != DRAMA] + ([drama] if drama is not None else [])
+    first = next((r for r in others if r.terms != "due"), others[0] if others else None)
     return Pick(first.name, "order") if first is not None else None
 
 

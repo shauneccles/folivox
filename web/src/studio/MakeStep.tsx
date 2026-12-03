@@ -7,7 +7,7 @@ import { button } from "../shell/buttons";
 import { usePoll } from "../shell/usePoll";
 import { readerName } from "../shell/readers";
 import { Audiobooks, UNDO_MS, type RowFocus } from "./Audiobooks";
-import { engineChoices, otherChoices } from "./EngineChange";
+import { otherChoices } from "./EngineChange";
 import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
 import { Player, type PreviewMade } from "./Player";
 import { Problems, type Fix } from "./Problems";
@@ -42,6 +42,8 @@ interface Props {
   onTermsAccepted?: () => void;
   /** A guest's: how many readers the studio offers to compare for this book and voice (undefined: not known). */
   toCompare?: number;
+  /** A guest's reader is still being picked: nothing is made until it is known. */
+  picking?: boolean;
   /** How often the queue is asked; tests shorten it. */
   pollMs?: number;
   /** How long Undo is offered after an audiobook is removed; tests shorten it. */
@@ -75,13 +77,11 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
   const owner = me.role === "owner";
-  /** A guest who may also read online keeps the reader Select (VoiceStep), so Change the reader is as before. */
-  const online = !owner && engineChoices(me.engines, me.allowance.left, false).some((e) => e.paid);
   const caps = me.engines.find((e) => e.name === engine) ?? null;
   const [choices, setChoices] = useState<Choices>(DEFAULT_CHOICES);
   const [confirm, setConfirm] = useState(false);
@@ -152,12 +152,12 @@ export function MakeStep({
     .map((p) => (noVoices && p.fix === "pick_voice" ? { ...p, fix: "pick_engine" }
       : RECHECK.has(p.code) && p.fix === null ? { ...p, fix: "check_again" } : p));
   const off = (check: { pending: boolean }, problems: Problem[]) =>
-    plan === null || busy || check.pending || problems.some((p) => p.blocking);
+    plan === null || busy || picking || check.pending || problems.some((p) => p.blocking);
   const renderOff = off(renderCheck, renderProblems);
   const previewOff = off(previewCheck, previewProblems);
 
   function can(fix: Fix): boolean {
-    if (fix === "pick_engine") return owner || toCompare === undefined || online ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : toCompare > 1;
+    if (fix === "pick_engine") return owner || toCompare === undefined ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : toCompare > 1;
     if (fix === "confirm_cost") return !!caps?.paid && !ticked; // the tick, when shown, is the fix
     if (fix === "raise_cap") return owner && !!caps?.paid;
     if (fix === "open_classic_keys" || fix === "open_classic") return owner;

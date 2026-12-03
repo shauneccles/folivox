@@ -381,9 +381,29 @@ describe("App: a guest never reads a model name outside Details (review 2026-12-
   }
 
   it("while the pick loads", async () => {
-    const view = await openMoby(guestWith(() => new Promise(() => {})));
+    let answer: (p: ReaderPick) => void = () => {};
+    const view = await openMoby(guestWith(() => new Promise((r) => { answer = r; })));
     expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull();
     expect(shown(view.container)).not.toMatch(NAMES);
+    // nothing is made before the reader it would be made with is known
+    const make = () => screen.getByRole("button", { name: copy.make.render, hidden: true }) as HTMLButtonElement;
+    await new Promise((r) => setTimeout(r, 400));
+    expect(make().disabled).toBe(true);
+    answer({ pick: { engine: "voxcpm2", why: "order" }, readers: [{ engine: "voxcpm2", terms: "none" }], line: LINE });
+    await waitFor(() => expect(make().disabled).toBe(false));
+  });
+
+  it("with an online reader too: the same comparison, no provider's name, the free reader picked", async () => {
+    const OPENAI: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online — paid", local: false, paid: true, voice_kinds: [] };
+    const pick: ReaderPick = { pick: { engine: "voxcpm2", why: "order" }, line: LINE,
+      readers: [{ engine: "voxcpm2", terms: "none", paid: false }, { engine: "openai", terms: "none", paid: true }] };
+    const api = { ...studio({ readers: async () => pick }), me: async () => ({ ...THREE, engines: [COSY, VOX, OPENAI],
+      allowance: { usd: 5, period: "month", left: 5 } }) } as unknown as Api;
+    const view = await openMoby(api);
+    expect(await screen.findByText(copy.readers.reader("Closest to your voice"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: copy.readers.tryAnother })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull();
+    expect(shown(view.container)).not.toMatch(/OpenAI|VoxCPM|CosyVoice/);
   });
 
   it("with no reader to compare, or one", async () => {
