@@ -215,6 +215,14 @@ def test_voice_unusable(owners):
         Problem("voice_unusable", cap.BUNDLED_ON_FISH, True, "pick_voice")]
 
 
+def test_a_guests_voice_problem_names_no_model(owners):
+    """Reader choice (review 2026-12-03): a guest reads readers by what they are good at, never a model's name."""
+    for voice, said in (("bundled", cap.BUNDLED_ON_FISH), ("famous", cap.PUBLIC_OFF_COSYVOICE)):
+        got = problems(plan(GUEST, engine="fish-s2", voice=voice), fake_env(owners))
+        assert [(x.code, x.message) for x in got] == [("voice_unusable", cap.GUEST_REASONS[said])]
+        assert not re.search(r"CosyVoice|VoxCPM|Fish|Drama", got[0].message)
+
+
 def test_owners_kept_online_voice_is_not_a_guests(owners):
     env = fake_env(owners, saved_voice=lambda engine, voice: (engine, voice) == ("gemini", "My voice"))
     assert problems(plan(GUEST, engine="gemini", voice="My voice", confirm_cost=True), env) == [

@@ -123,7 +123,7 @@ describe("Tones", () => {
 
   it("says when the reader does not use a tag", async () => {
     await open(fake([tag({ used_here: false })]), 1, "fish-s2");
-    expect(within(row("angry", "I'm")).getByText(copy.tones.notUsed("Fish S2"))).toBeTruthy();
+    expect(within(row("angry", "I'm")).getByText(copy.tones.notUsed("Most natural"))).toBeTruthy();
   });
 
   it("changes nothing in a chapter whose text changed", async () => {
@@ -193,13 +193,13 @@ describe("Tones", () => {
       fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
       const r = row("whisper", "I'm");
       expect(within(r).getByLabelText(copy.tones.chip("whisper")).className).toContain("line-through");
-      expect(within(r).getByText(copy.tones.notUsed("CosyVoice 3"))).toBeTruthy();
+      expect(within(r).getByText(copy.tones.notUsed("Clear and steady"))).toBeTruthy();
     });
 
     it("a CosyVoice 3 sound says it is the reader's own", async () => {
       render(ui3(fake([tag({ state: "used", tag: "laughing", used_here: true, own_sound: "laughter" })], {}, "cosyvoice3")));
       fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
-      expect(within(row("laughing", "I'm")).getByText("CosyVoice 3 reads this as its own laughter sound.")).toBeTruthy();
+      expect(within(row("laughing", "I'm")).getByText("Clear and steady reads this as its own laughter sound.")).toBeTruthy();
       expect(within(row("laughing", "I'm")).getByLabelText(copy.tones.chip("laughing")).className).not.toContain("line-through");
     });
 
@@ -210,7 +210,8 @@ describe("Tones", () => {
       cleanup();
       render(ui3(fake([tag({ state: "used", tag: "whisper", used_here: false })], {}, "cosyvoice3")));
       fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
-      expect(screen.getByRole("note").textContent).toBe(copy.tones.readerNoteCosy);
+      // a guest's note names no model (review 2026-12-03); the owner's is CosyVoice 3's own
+      expect(screen.getByRole("note").textContent).toBe(copy.tones.readerNoteGuest("Clear and steady", ["laugh", "sigh", "breath", "stress"]));
       cleanup();
       await open(fake([tag({ used_here: false })]), 1, "fish-s2");
       expect(screen.queryByRole("note")).toBeNull(); // Fish S2 takes any words: nothing to say about the reader

@@ -467,11 +467,11 @@ describe("MakeStep", () => {
     listed.push(preview);
     answer(preview);
     const player = await screen.findByRole("region", { name: copy.make.previewHeading }, { timeout: 3000 });
-    expect(within(player).getByText(copy.make.previewOf("Bella", "CosyVoice 3"))).toBeTruthy();
+    expect(within(player).getByText(copy.make.previewOf("Bella", "Clear and steady"))).toBeTruthy();
     preview = { ...preview, state: "done", job_id: "j1", position: null, status: null };
     // the next list says it is done: on a loaded machine that list and its render can take past findBy's 1 s default
     const play = await within(player).findByRole("button", { name: copy.make.playPreview("Bella") }, { timeout: 3000 });
-    expect(within(player).getByText(copy.make.previewOf("Bella", "CosyVoice 3"))).toBeTruthy();
+    expect(within(player).getByText(copy.make.previewOf("Bella", "Clear and steady"))).toBeTruthy();
     expect(within(player).queryByText(/Adam/)).toBeNull();
     expect(document.querySelector("audio")).toBeNull(); // nothing plays before the click
     fireEvent.click(play);
@@ -1025,7 +1025,8 @@ describe("Studio", () => {
   });
 
   it("the summary names no voice the reader can't use: Bella, chosen on CosyVoice, on Fish", async () => {
-    const api = studio({ ...GUEST, engines: [COSY, FISH], default_voice: "bella" });
+    // the owner's Select changes the reader here; a guest compares readers by ear (ReaderChoice)
+    const api = studio({ ...GUEST, role: "owner", engines: [COSY, FISH], default_voice: "bella" });
     (api as unknown as { voices: (e: string) => Promise<Voice[]> }).voices = async (engine: string) => (engine === "fish-s2"
       ? [{ ...voice("bella", "Bella"), usable: false, reason: "These built-in voices are recordings of real readers." }]
       : [voice("bella", "Bella")]);
@@ -1120,7 +1121,8 @@ describe("Studio", () => {
       ],
       estimate: FREE,
     }));
-    await openStudio(studio({ ...GUEST, engines: [COSY, FISH] }, preflight));
+    // the owner's Change the reader focuses the Select; a guest's opens Try another reader (ReaderChoice's tests)
+    await openStudio(studio({ ...GUEST, role: "owner", engines: [COSY, FISH] }, preflight));
     const openMake = async () => fireEvent.click(await screen.findByRole("button", { name: /^Make it: / }));
     fireEvent.click(screen.getByRole("button", { name: /^Your book: / }));
     fireEvent.click(screen.getByRole("checkbox", { name: copy.book.allChapters }));
@@ -1637,5 +1639,25 @@ describe("warm readers (Wave 2)", () => {
     await within(row).findByText(copy.make.finishing);
     const lines = [...row.querySelectorAll("p, small, span")].map((el) => el.textContent ?? "");
     for (const line of lines) expect(line).not.toMatch(/\d+(\.\d+)? ?s\b/);
+  });
+});
+
+
+describe("MakeStep names a guest's reader by what it is good at (review 2026-12-03)", () => {
+  it("the licence sheet and the preview line never name the model", async () => {
+    const terms = problem("terms_needed", "Before your first book with this reader, read its terms and accept them.", "read_terms");
+    const view = make(fake({
+      preflight: async () => ({ problems: [terms], estimate: FREE }),
+      terms: async () => ({ id: "fish-research", name: "Fish Audio Research License", version: "2026-03-07", sha256: "aa7d92",
+        readers: ["Fish S2 Pro"], text: "LICENCE TEXT", notice: null, attribution: "Built with Fish Audio", page: "", accepted: false, accepted_at: null }),
+    }), { me: { ...GUEST, engines: [COSY, S2] }, engine: "fish-s2", voice: "mine" });
+    fireEvent.click(await screen.findByRole("button", { name: copy.make.fixes.read_terms }));
+    expect(await screen.findByText(copy.terms.heading("Most natural"))).toBeTruthy();
+    const dialog = screen.getAllByRole("dialog", { hidden: true }).at(-1)!;
+    // the licence's own name and text may say Fish Audio; the sheet's words about the reader don't name the model
+    const words = (dialog.cloneNode(true) as HTMLElement);
+    words.querySelector("details")?.remove();
+    expect(words.textContent).not.toMatch(/S2 Pro|Fish S2|CosyVoice|VoxCPM|Drama 3/);
+    view.unmount();
   });
 });

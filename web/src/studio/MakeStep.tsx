@@ -5,9 +5,9 @@ import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
 import { usePoll } from "../shell/usePoll";
-import { shortReader } from "../shell/readers";
+import { readerName } from "../shell/readers";
 import { Audiobooks, UNDO_MS, type RowFocus } from "./Audiobooks";
-import { otherChoices } from "./EngineChange";
+import { engineChoices, otherChoices } from "./EngineChange";
 import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
 import { Player, type PreviewMade } from "./Player";
 import { Problems, type Fix } from "./Problems";
@@ -40,6 +40,8 @@ interface Props {
   onJobEnded?: () => void;
   /** The person accepted a reader's licence: what /me says about their readers changed. */
   onTermsAccepted?: () => void;
+  /** A guest's: how many readers the studio offers to compare for this book and voice (undefined: not known). */
+  toCompare?: number;
   /** How often the queue is asked; tests shorten it. */
   pollMs?: number;
   /** How long Undo is offered after an audiobook is removed; tests shorten it. */
@@ -73,11 +75,13 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
   const owner = me.role === "owner";
+  /** A guest who may also read online keeps the reader Select (VoiceStep), so Change the reader is as before. */
+  const online = !owner && engineChoices(me.engines, me.allowance.left, false).some((e) => e.paid);
   const caps = me.engines.find((e) => e.name === engine) ?? null;
   const [choices, setChoices] = useState<Choices>(DEFAULT_CHOICES);
   const [confirm, setConfirm] = useState(false);
@@ -153,7 +157,7 @@ export function MakeStep({
   const previewOff = off(previewCheck, previewProblems);
 
   function can(fix: Fix): boolean {
-    if (fix === "pick_engine") return otherChoices(me.engines, me.allowance.left, engine, owner).length > 0;
+    if (fix === "pick_engine") return owner || toCompare === undefined || online ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : toCompare > 1;
     if (fix === "confirm_cost") return !!caps?.paid && !ticked; // the tick, when shown, is the fix
     if (fix === "raise_cap") return owner && !!caps?.paid;
     if (fix === "open_classic_keys" || fix === "open_classic") return owner;
@@ -185,7 +189,7 @@ export function MakeStep({
 
   async function start(kind: "render" | "preview") {
     if (!plan) return;
-    const made = { voiceName: voiceName || voice, engineLabel: caps?.label ?? engine };
+    const made = { voiceName: voiceName || voice, engineLabel: owner ? caps?.label ?? engine : readerName(engine, caps ?? undefined, false) };
     setBusy(true);
     setError(null);
     setRefused((r) => ({ ...r, [kind]: null }));
@@ -249,7 +253,7 @@ export function MakeStep({
         ) : null}
         {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
         {caps?.terms ? (
-          <TermsSheet licenceId={caps.terms.id} reader={shortReader(caps.label)} attribution={caps.attribution ?? null} open={termsOpen}
+          <TermsSheet licenceId={caps.terms.id} reader={readerName(engine, caps ?? undefined, owner)} attribution={caps.attribution ?? null} open={termsOpen}
             onOpenChange={setTermsOpen}
             onAccepted={() => { setTermsOpen(false); renderCheck.recheck(); previewCheck.recheck(); onTermsAccepted?.(); }} />
         ) : null}

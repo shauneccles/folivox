@@ -6,7 +6,7 @@ import type { Me, TagVocabulary, ToneList, ToneModel, ToneTag } from "../api/typ
 import { copy, price } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
-import { shortReader } from "../shell/readers";
+import { readerName, shortReader } from "../shell/readers";
 import { AddTag } from "./AddTag";
 import { ClipAudio, ClipButton } from "./WordRow";
 import { useClip } from "./useClip";
@@ -222,7 +222,8 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
   }, [api, engine]);
 
   const caps = me.engines.find((e) => e.name === engine);
-  const reader = caps ? shortReader(caps.label) : engine;
+  const owner = me.role === "owner";
+  const reader = owner ? (caps ? shortReader(caps.label) : engine) : readerName(engine, caps, false);
   const items = list?.items ?? [];
   return (
     <Collapsible className="mt-4">
@@ -258,7 +259,7 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
             )
           ) : null}
         </div>
-        <AddTag bookId={bookId} chapter={chapter} engine={engine} voice={voice} pollMs={pollMs} disabled={!list || list.stale}
+        <AddTag bookId={bookId} chapter={chapter} engine={engine} voice={voice} pollMs={pollMs} guest={!owner} disabled={!list || list.stale}
           onAdded={(tag, word) => { announce(copy.tones.added(tag, word)); setReload((n) => n + 1); }} />
         {own && model ? <p className="my-2 text-sm text-muted-foreground">{modelLine(model)}</p> : null}
         {modelNote ? <p className="my-2 text-sm text-muted-foreground">{modelNote}</p> : null}
@@ -274,7 +275,8 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
         {!FISH.includes(engine) && items.some((t) => !t.used_here) ? (
           <div role="note" className="mt-3 flex items-start gap-2.5 rounded-xl bg-accent-soft px-3 py-2.5 text-sm text-foreground">
             {EAR}
-            <p className="m-0">{engine === "cosyvoice3" ? copy.tones.readerNoteCosy : copy.tones.readerNote(reader, vocab?.groups.flatMap((g) => g.tags) ?? [])}</p>
+            <p className="m-0">{!owner ? copy.tones.readerNoteGuest(reader, vocab?.groups.flatMap((g) => g.tags) ?? [])
+              : engine === "cosyvoice3" ? copy.tones.readerNoteCosy : copy.tones.readerNote(reader, vocab?.groups.flatMap((g) => g.tags) ?? [])}</p>
           </div>
         ) : null}
         <p aria-live="polite" className="sr-only">{announced}</p>

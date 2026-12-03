@@ -357,3 +357,55 @@ describe("App: the guest's reader (reader choice, 2026-12-03)", () => {
     expect(screen.queryByText(/Picked for you/)).toBeNull();
   });
 });
+
+
+describe("App: a guest never reads a model name outside Details (review 2026-12-03)", () => {
+  const VOX: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2 — free, on the studio's computer" };
+  const S2: EngineCaps = { ...COSY, name: "fish-s2", label: "Fish S2 Pro — free, on the studio's computer", voice_kinds: ["bundled", "recorded"] };
+  const THREE: Me = { ...READER, engines: [COSY, VOX, S2], default_engine: "cosyvoice3" };
+  const NAMES = /VoxCPM|CosyVoice|S2 Pro|Fish S2|Drama 3/;
+  const LINE = "The rain came down all through the night and into the grey morning, and nobody wanted to go out.";
+  /** The page's text without what Details holds (and without the hidden live regions' empty lines). */
+  const shown = (root: HTMLElement) => {
+    const copyOf = root.cloneNode(true) as HTMLElement;
+    copyOf.querySelectorAll("details").forEach((d) => d.remove());
+    return copyOf.textContent ?? "";
+  };
+  const guestWith = (readers: Api["readers"]) => ({ ...studio({ readers }), me: async () => THREE }) as unknown as Api;
+
+  async function openMoby(api: Api) {
+    const view = open(api);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    await screen.findByRole("radio", { name: /Bella/ });
+    return view;
+  }
+
+  it("while the pick loads", async () => {
+    const view = await openMoby(guestWith(() => new Promise(() => {})));
+    expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull();
+    expect(shown(view.container)).not.toMatch(NAMES);
+  });
+
+  it("with no reader to compare, or one", async () => {
+    for (const readers of [[], [{ engine: "voxcpm2", terms: "none" as const }]]) {
+      const pick: ReaderPick = { pick: readers.length ? { engine: "voxcpm2", why: "order" } : null, readers, line: LINE };
+      const view = await openMoby(guestWith(async () => pick));
+      await waitFor(() => expect(screen.queryByText(copy.readers.reader(readers.length ? "Closest to your voice" : "Clear and steady"))).toBeTruthy());
+      expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull();
+      expect(screen.queryByRole("button", { name: copy.readers.tryAnother })).toBeNull();
+      expect(shown(view.container)).not.toMatch(NAMES);
+      view.unmount();
+      localStorage.clear(); // the next one opens Moby from the list again
+    }
+  });
+
+  it("in the folded Voice step's summary", async () => {
+    const pick: ReaderPick = { pick: { engine: "voxcpm2", why: "order" }, readers: [{ engine: "voxcpm2", terms: "none" }, { engine: "cosyvoice3", terms: "none" }], line: LINE };
+    const view = await openMoby(guestWith(async () => pick));
+    await screen.findByText(copy.readers.reader("Closest to your voice"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Make it:/ }));
+    const summary = await screen.findByRole("button", { name: /^Voice:/ });
+    expect(summary.textContent).toContain("Closest to your voice");
+    expect(shown(view.container)).not.toMatch(NAMES);
+  });
+});

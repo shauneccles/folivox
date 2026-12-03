@@ -190,7 +190,6 @@ export const copy = {
     keep: "Keep this voice",
     another: "Describe another voice",
   },
-  /** The recording check: when a voice is made, its proposals later, and the owner's Voice check page. */
   /** A guest's reader, by what it is good at (reader choice, owner decision 2026-12-03): a model's name only under
    *  Details. The owner's pickers keep the names. */
   readers: {
@@ -214,6 +213,9 @@ export const copy = {
       "fish-drama3": "the most expressive",
     } as Record<string, string>,
     dialogue: "good with lots of dialogue",
+    /** A guest's reader that has no trait: where it runs. */
+    local: "The studio's reader",
+    online: "An online reader",
     picked: (why: string) => `Picked for you: ${why}.`,
     reader: (trait: string) => `Reader: ${trait}`,
     tryAnother: "Try another reader",
@@ -234,6 +236,7 @@ export const copy = {
     model: (trait: string, name: string) => `${trait}: ${name}`,
     close: "Close",
   },
+  /** The recording check: when a voice is made, its proposals later, and the owner's Voice check page. */
   check: {
     words: "Words",
     sound: "Sound",
@@ -516,6 +519,9 @@ export const copy = {
     ownPlaceholder: "e.g. speaking slowly, half asleep",
     ownCount: (n: number, max: number) => `${n} / ${max}`,
     noTagsHere: "This reader doesn't act on tone tags. Fish S2 Pro does.",
+    /** A guest's words for the two above, with no model's name (reader choice, 2026-12-03). */
+    fishOnlyGuest: "Some readers only",
+    noTagsHereGuest: "This reader doesn't act on tone tags. Another reader does.",
     hearTag: "Hear it with the tag",
     addThis: (tag: string, word: string) => `Add “${tag}” before “${word}”`,
     addPick: "Add the tag",
@@ -528,6 +534,9 @@ export const copy = {
     readerNote: (reader: string, tags: string[]) => (tags.length
       ? `${reader} acts on ${tags.length > 1 ? `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}` : tags[0]}. Fish S2 Pro acts on more. Change the reader in Voice to hear the difference.`
       : `${reader} doesn't act on tone tags. Fish S2 Pro does. Change the reader in Voice to hear the difference.`),
+    readerNoteGuest: (reader: string, tags: string[]) => (tags.length
+      ? `${reader} acts on ${tags.length > 1 ? `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}` : tags[0]}. Another reader acts on more: try another reader in Voice to hear the difference.`
+      : `${reader} doesn't act on tone tags. Another reader does: try another reader in Voice to hear the difference.`),
     suggestedByRules: (why: string) => `Suggested by the rules: “${why.replace(/^“|”$/g, "")}”.`,
   },
   /** Places to listen to after a render (Wave 2, section 4). Guests never read fragment, take, CER or phoneme. */

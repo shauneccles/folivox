@@ -4,9 +4,9 @@ import type { ReaderPick, Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { CLASSIC } from "../routes";
-import { shortReader } from "../shell/readers";
+import { readerName as nameOfReader } from "../shell/readers";
 import { useMe } from "../shell/useMe";
-import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
+import { EngineChange, engineChoices, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
 import { ReaderChoice, type ReaderChoiceHandle } from "./ReaderChoice";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
@@ -202,10 +202,14 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const heading = card.headingRef ?? ownHeading;
   const engineChange = useRef<EngineChangeHandle>(null);
   const readerChoice = useRef<ReaderChoiceHandle>(null);
-  // a guest with readers to compare hears them by ear; the owner, and a guest with one reader, keep the reader line
-  const byEar = guest && !!pick && !!bookId && pick.readers.length > 1;
+  // a guest's reader line names readers by what they are good at, and compares them by ear (reader choice); the owner
+  // keeps the Select with the model names, and so does a guest who may also use an online reader (paid, from their
+  // allowance), with no model's name in it
+  const online = guest && !!me && engineChoices(me.engines, me.allowance.left, false).some((e) => e.paid);
+  const byEar = guest && !online;
+  const toCompare = pick?.readers.length ?? 0;
   useImperativeHandle(ref, () => ({
-    pickEngine: () => (byEar ? readerChoice.current?.open() : engineChange.current?.open()),
+    pickEngine: () => (byEar ? (toCompare > 1 ? readerChoice.current?.open() : undefined) : engineChange.current?.open()),
     pickVoice: () => {
       const radios = Array.from(body.current?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []).filter(
         (r) => !r.hasAttribute("disabled") && r.getAttribute("aria-disabled") !== "true" && !r.closest("[hidden]"));
@@ -214,11 +218,12 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   }));
 
   const caps = me?.engines.find((e) => e.name === engine);
-  const another = me ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : false;
+  const another = byEar ? toCompare > 1 : me ? otherChoices(me.engines, me.allowance.left, engine, owner).length > 0 : false;
   const ownOnly = caps !== undefined && caps.local !== false && !caps.voice_kinds.includes("bundled");
   const summary = lang === undefined
     ? copy.voice.noBook
-    : [readerName, chosen?.usable ? languageName(chosen.lang) : "", caps?.label ?? engine].filter(Boolean).join(" · ");
+    : [readerName, chosen?.usable ? languageName(chosen.lang) : "", owner ? caps?.label ?? engine : nameOfReader(engine, caps, false)]
+      .filter(Boolean).join(" · ");
   const makeVoice = (trigger: "button" | "tile") => me && caps?.local !== false ? (
     <MakeVoice
       trigger={trigger}
@@ -248,7 +253,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       waitingAction={lang === undefined ? makeVoice("button") : undefined}>
       <div ref={body}>
         {me && byEar ? (
-          <ReaderChoice ref={readerChoice} me={me} bookId={bookId!} voice={voice} engine={engine} pick={pick!} studioPicked={studioPicked}
+          <ReaderChoice ref={readerChoice} me={me} bookId={bookId ?? null} voice={voice} engine={engine} pick={pick} studioPicked={studioPicked}
             onEngine={(e) => (onChosen ?? onEngine)(e)} onTermsAccepted={onTermsAccepted} />
         ) : me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
         <p role="status" aria-live="polite" className="my-2 text-sm text-muted-foreground">{announced}</p>
@@ -260,8 +265,8 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         ) : null}
         {none && lang !== undefined ? (
           <p className="my-2 text-sm">
-            {ownOnly ? copy.voice.noneOwnOnly(shortReader(caps.label), another) : copy.voice.none}
-            {another ? <>{" "}<button type="button" className={button.quiet} onClick={() => engineChange.current?.open()}>{copy.make.fixes.pick_engine}</button></> : null}
+            {ownOnly ? copy.voice.noneOwnOnly(nameOfReader(engine, caps, owner), another) : copy.voice.none}
+            {another ? <>{" "}<button type="button" className={button.quiet} onClick={() => (byEar ? readerChoice.current?.open() : engineChange.current?.open())}>{copy.make.fixes.pick_engine}</button></> : null}
           </p>
         ) : null}
         {cantUse ? <p role="alert" className="my-2 text-sm text-destructive">{copy.voice.cantUse(chosenName, cantUse)}</p> : null}

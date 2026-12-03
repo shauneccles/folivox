@@ -24,14 +24,14 @@ describe("EngineChange", () => {
     // openai is no longer offered (nothing left), but the trigger still names it
     expect(screen.getByRole("combobox", { name: copy.voice.readerField }).textContent).toContain("OpenAI online");
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
-    fireEvent.click(await screen.findByRole("option", { name: "CosyVoice 3", hidden: true }));
+    fireEvent.click(await screen.findByRole("option", { name: "Clear and steady", hidden: true })); // a guest: no model's name
     expect(onEngine).toHaveBeenCalledWith("cosyvoice3");
   });
 
   it("the reader line is the reader choice: one combobox named Reader, showing the reader", () => {
     show(null, "cosyvoice3");
     expect(screen.getAllByRole("combobox")).toHaveLength(1);
-    expect(screen.getByRole("combobox", { name: copy.voice.readerField }).textContent).toContain("CosyVoice 3");
+    expect(screen.getByRole("combobox", { name: copy.voice.readerField }).textContent).toContain("Clear and steady");
     expect(screen.queryByRole("button", { name: "Change" })).toBeNull();
   });
 

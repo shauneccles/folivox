@@ -132,7 +132,7 @@ describe("ReaderChoice", () => {
     expect(onEngine).toHaveBeenCalledWith("cosyvoice3");
   });
 
-  it("a reader whose terms are due shows its licence step, and accepting picks it", async () => {
+  it("a reader whose terms are due shows its licence step; accepting unlocks its sample, choosing it stays a click", async () => {
     const withDrama = { ...PICK, readers: [...PICK.readers, { engine: "fish-drama3", terms: "due" as const }] };
     const terms = { id: "fish-community", name: "Fish Audio Community License", version: "1", sha256: "abc", readers: ["Fish Drama 3"], text: "TEXT", notice: "", accepted: false, accepted_at: null };
     const acceptTerms = vi.fn(async () => ({ id: "fish-community", accepted: true, accepted_at: "2026-12-03T00:00:00Z" }));
@@ -145,9 +145,38 @@ describe("ReaderChoice", () => {
     await waitFor(() => expect((accept as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(accept);
     await waitFor(() => expect(acceptTerms).toHaveBeenCalledWith("fish-community", "abc"));
-    await waitFor(() => expect(onEngine).toHaveBeenCalledWith("fish-drama3"));
-    expect(onTermsAccepted).toHaveBeenCalled();
+    await waitFor(() => expect(onTermsAccepted).toHaveBeenCalled());
     await waitFor(() => expect(api.asked).toEqual(["voxcpm2", "cosyvoice3", "fish-drama3"])); // now it can be heard
+    expect(onEngine).not.toHaveBeenCalled(); // the guest hasn't heard it yet: the reader stays as it was
+    const drama = (await screen.findByRole("heading", { name: "Most expressive (slower)" })).closest("li")!;
+    fireEvent.click(await within(drama).findByRole("button", { name: copy.readers.use }));
+    expect(onEngine).toHaveBeenCalledWith("fish-drama3");
+  });
+
+  it("a new voice while the panel is open makes the cards for it, and the old voice's come back with it", async () => {
+    const asked: string[] = [];
+    const clip = vi.fn(async (b: { engine: string; voice: string }) => { asked.push(`${b.engine}@${b.voice}`); return done(`${b.engine}-${b.voice}`); });
+    const api = { ...lane(), clip, terms: vi.fn(), acceptTerms: vi.fn() } as unknown as Api;
+    const ui = (voice: string, pick: ReaderPick) => (
+      <ApiProvider api={api}>
+        <ReaderChoice me={ME} bookId="b1" voice={voice} engine="voxcpm2" pick={pick} studioPicked onEngine={() => {}} pollMs={5} />
+      </ApiProvider>
+    );
+    const view = render(ui("bella", PICK));
+    tryAnother();
+    await waitFor(() => expect(screen.getByText(copy.readers.allReady)).toBeTruthy());
+    view.rerender(ui("adam", { ...PICK })); // App asks again for the new voice: a new pick object
+    await waitFor(() => expect(asked).toEqual(["voxcpm2@bella", "cosyvoice3@bella", "voxcpm2@adam", "cosyvoice3@adam"]));
+    await waitFor(() => expect(screen.getByText(copy.readers.allReady)).toBeTruthy());
+    expect(screen.getByRole("heading", { name: "Clear and steady" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Closest to your voice" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: copy.readers.play("Clear and steady") }));
+    expect(view.container.querySelector("audio")?.getAttribute("src")).toBe("/api/v2/clips/cosyvoice3-adam/audio");
+    view.rerender(ui("adam", { ...PICK })); // the same readers again: nothing is asked or lost
+    view.rerender(ui("bella", PICK)); // back to the first voice: its cards are there, made already
+    expect(screen.getByText(copy.readers.allReady)).toBeTruthy();
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(asked).toHaveLength(4);
   });
 
   it("closing the panel cancels the clip being made and asks for no more", async () => {
@@ -173,8 +202,15 @@ describe("ReaderChoice", () => {
     expect(api.clip).toHaveBeenCalledTimes(3);
   });
 
-  it("with one reader to offer, no Try another reader", () => {
-    show({}, { pick: { ...PICK, readers: [PICK.readers[0]!] } });
-    expect(screen.queryByRole("button", { name: copy.readers.tryAnother })).toBeNull();
+  it("with one reader to offer, or none yet, no Try another reader and no model name", () => {
+    for (const pick of [{ ...PICK, readers: [PICK.readers[0]!] }, null]) {
+      const { view } = show({}, { pick });
+      expect(screen.queryByRole("button", { name: copy.readers.tryAnother })).toBeNull();
+      expect(screen.getByText(copy.readers.reader("Closest to your voice"))).toBeTruthy();
+      const outside = view.container.cloneNode(true) as HTMLElement;
+      outside.querySelector("details")?.remove();
+      expect(outside.textContent).not.toMatch(/VoxCPM2|CosyVoice/);
+      view.unmount();
+    }
   });
 });
