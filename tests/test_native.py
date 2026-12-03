@@ -506,6 +506,30 @@ def test_native_fish_engine_round_trip(fake_engine, tmp_path, monkeypatch):
         eng.close()
 
 
+def test_native_drama3_sends_its_request_ahead(fake_engine, tmp_path, monkeypatch):
+    """2026-12-04: Drama 3 sends a fragment's request as stage 1 (prepare), as S2 does, so the pipeline's Prefetcher
+    synthesises fragment N+1 while the render thread checks fragment N. With Whisper on the CPU beside Drama 3 the
+    check took about 3 s a fragment, and without the look-ahead it added up in the chapter's wall time (207.6 s
+    against 200.9 s with Whisper on the card; with it, 177.8 s)."""
+    from folivox.tts import builds, fish, fish_setup, licences
+
+    voice, requests = fake_engine
+    monkeypatch.setattr(builds, "detect_hardware", lambda: builds.Hardware("darwin", "arm64", 64.0, 50.0))
+    monkeypatch.setattr(fish_setup, "is_ready", lambda b: True)
+    monkeypatch.setattr(licences, "require", lambda b: None)
+    monkeypatch.setattr(fish, "to_reference_wav", lambda src, dst: Path(src))
+    monkeypatch.setattr(builds, "weights_dir", lambda b: tmp_path / "w")
+    eng = fish.FishDrama3Engine(build="drama3-native-q3", runtime="native")
+    try:
+        assert eng.native
+        prepared, _ = eng.prepare("Это Drama 3.", voice, 5)
+        assert [r["seed"] for r in requests()] == [5]  # at the server before the take is collected
+        audio, _ = eng.finish(prepared, voice)
+        assert len(audio) > 0 and len(requests()) == 1
+    finally:
+        eng.close()
+
+
 def test_native_fish_slower_than_mlx_is_said_so():
     from folivox.tts import builds
 

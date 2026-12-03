@@ -362,3 +362,8 @@ class FishS2Engine(FishEngine):
 
 class FishDrama3Engine(FishEngine):
     name = "fish-drama3"
+    # One fragment ahead, as S2 (2026-12-04): with one generation per fragment and the windowed codec a Drama 3
+    # fragment takes 10-40 s, no longer 80-235 s, and a Whisper that checks takes on the CPU (no room on the card,
+    # pipeline.qa_asr_options) needs the next fragment's synthesis to hide behind: 3 s of QA per fragment showed in
+    # the chapter's wall time without it
+    ahead = True
