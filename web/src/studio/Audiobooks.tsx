@@ -9,7 +9,7 @@ import { Failure } from "../shell/Failure";
 import { useReaderInSentence } from "../shell/readers";
 import { useTabTitle } from "../shell/useTabTitle";
 import { Progress } from "../shell/Progress";
-import { PILL, pillColours, share } from "../shell/status";
+import { PILL, pillColours, share, statusWords } from "../shell/status";
 import { ListenSheet } from "./ListenSheet";
 import { EAR_SMALL } from "./Marked";
 import { RemakeStrip } from "./RemakeStrip";
@@ -228,13 +228,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, builtWith 
   const position = layout && chapter !== null ? layout.findIndex((i) => i + 1 === chapter) + 1 : 0;
   useTabTitle(running ? copy.make.tabTitle(made, entry.label) : null);
   const soon = entry.state === "waiting" && !!entry.prestarted;
-  const status =
-    soon ? copy.make.startingSoon
-    : entry.state === "waiting" ? entry.status ?? copy.make.waiting
-    : entry.state === "running" ? copy.make.making(made)
-    : entry.state === "done" ? copy.make.ready
-    : entry.state === "cancelled" ? copy.make.stopped
-    : copy.make.failed;
+  const status = statusWords(entry, made);
   return (
     <li ref={row} tabIndex={-1} className="rounded-lg border border-border bg-card p-3.5">
       {removing ? (
@@ -275,7 +269,7 @@ function Audiobook({ entry, onEntry, onRemoved, onAgain, paid, owner, builtWith 
               </button>
             </div>
           ) : null}
-          {entry.state === "error" ? <div className="mt-2.5"><Failure raw={entry.error} owner={owner} /></div> : null}
+          {entry.state === "error" ? <div className="mt-2.5"><Failure cause={entry.cause} raw={entry.error} owner={owner} /></div> : null}
           {gone ? <p className="mb-0 mt-2.5 text-muted-foreground">{copy.make.fileGone}</p> : null}
           {!live ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">

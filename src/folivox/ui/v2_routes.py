@@ -726,7 +726,9 @@ def routes(ApiError, state) -> list[Route]:
                 "finishing": entry.state == "running" and summary is not None and not entry.payload.get("remake_of")
                 and summary["total_chars"] > 0 and summary["done_chars"] >= summary["total_chars"],
                 # the last re-make or part made again that failed or was stopped, until one ends well (review I7)
-                "last_remake": entry.payload.get("last_remake")}
+                "last_remake": entry.payload.get("last_remake"),
+                # why it failed, as a code the page words for everyone; the owner also reads the raw error (I5)
+                "cause": plain.cause(entry.error, entry.state) if entry.state in ("error", "cancelled") else None}
         if for_guest:
             item["error"] = plain.job_error(entry.error, entry.state)
             item["job"] = plain.job(summary) if summary else None

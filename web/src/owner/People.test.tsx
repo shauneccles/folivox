@@ -681,8 +681,8 @@ describe("Queue", () => {
     page(fake({ queue: async () => entries, cancelJob }), <Queue pollMs={20} />);
     const hal = await screen.findByRole("row", { name: /Hal/ });
     expect(within(hal).getByText("Emma")).toBeTruthy();
-    expect(within(hal).getByText(copy.queue.states.waiting)).toBeTruthy();
-    expect(within(screen.getByRole("row", { name: /Gina/ })).getByText(copy.queue.states.running)).toBeTruthy();
+    expect(within(hal).getByText(copy.make.waiting)).toBeTruthy();
+    expect(within(screen.getByRole("row", { name: /Gina/ })).getByText(copy.make.making(null))).toBeTruthy();
     const olly = screen.getByRole("row", { name: /Olly/ }); // done: nothing to cancel, only to remove
     expect(within(olly).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([copy.queue.remove("Olly: Dracula")]);
     fireEvent.click(screen.getByRole("button", { name: copy.queue.cancel("Hal: Emma") }));
@@ -714,12 +714,12 @@ describe("Queue", () => {
     let gone = false;
     const at = new Date();
     at.setHours(9, 5, 0, 0);
-    const failed = entry({ id: "e4", label: "Emma", state: "error", error: "Boom.", person: { id: "g2", name: "Hal" }, created: at.getTime() / 1000 });
+    const failed = entry({ id: "e4", label: "Emma", state: "error", error: "Boom.", cause: "failed", person: { id: "g2", name: "Hal" }, created: at.getTime() / 1000 });
     const done = entry({ id: "e3", label: "Dracula", state: "done", person: { id: "o", name: "Olly" } });
     const removeJob = vi.fn(async () => { gone = true; });
     page(fake({ queue: async () => (gone ? [failed] : [failed, done]), removeJob }), <Queue pollMs={20} undoMs={50} />);
     const hal = await screen.findByRole("row", { name: /Hal/ });
-    const why = within(hal).getByText(copy.failure.unknown);
+    const why = within(hal).getByText(copy.failure.causes.failed!);
     expect(why.className).not.toContain("text-destructive");
     expect(within(hal).queryByText("Boom.")).toBeNull();
     fireEvent.click(within(hal).getByRole("button", { name: copy.failure.details }));
@@ -757,7 +757,7 @@ describe("Queue", () => {
     await waitFor(() => expect(againJob).toHaveBeenCalledWith("e3", false));
     await waitFor(() => expect(removeJob).toHaveBeenCalledWith("e3"));
     await waitFor(() => expect(screen.getAllByRole("row", { name: /Olly/ })).toHaveLength(1));
-    expect(within(screen.getByRole("row", { name: /Olly/ })).getByText(copy.queue.states.waiting)).toBeTruthy();
+    expect(within(screen.getByRole("row", { name: /Olly/ })).getByText(copy.make.waiting)).toBeTruthy();
   });
 
   it("Remove waits with Undo, as Your audiobooks does, and Undo keeps the entry", async () => {
@@ -775,7 +775,7 @@ describe("Queue", () => {
   });
 
   it("a removal in the queue is carried out once the Undo time passes, or at once when the page goes", async () => {
-    let listed = [entry({ id: "e3", label: "Dracula", state: "error", error: "Boom.", person: { id: "g2", name: "Hal" } })];
+    let listed = [entry({ id: "e3", label: "Dracula", state: "error", error: "Boom.", cause: "failed", person: { id: "g2", name: "Hal" } })];
     const removeJob = vi.fn(async (id: string) => { listed = listed.filter((e) => e.id !== id); });
     page(fake({ queue: async () => listed, removeJob }), <Queue pollMs={20} undoMs={50} />);
     fireEvent.click(await screen.findByRole("button", { name: copy.queue.remove("Hal: Dracula") }));
@@ -791,11 +791,17 @@ describe("Queue", () => {
     expect(removeJob).toHaveBeenCalledWith("e4");
   });
 
+  it("one word for one state on every page: a done entry is Ready, a stopped one Stopped (review I6)", async () => {
+    page(fake({ queue: async () => [entry({ id: "e1", state: "done" }), entry({ id: "e2", label: "Emma", state: "cancelled", person: { id: "g2", name: "Hal" } })] }), <Queue pollMs={20} />);
+    expect(within(await screen.findByRole("row", { name: /Gina/ })).getByText("Ready")).toBeTruthy();
+    expect(within(screen.getByRole("row", { name: /Hal/ })).getByText("Stopped")).toBeTruthy();
+  });
+
   it("a finished entry whose file is gone says so, as Your audiobooks does", async () => {
     page(fake({ queue: async () => [entry({ state: "done", missing: true })] }), <Queue pollMs={20} />);
     const row = await screen.findByRole("row", { name: /Gina/ });
     expect(within(row).getByText(copy.make.fileGone)).toBeTruthy();
-    expect(within(row).queryByText(copy.queue.states.done)).toBeNull();
+    expect(within(row).queryByText(copy.make.ready)).toBeNull();
   });
 
   it("asks the queue again", async () => {

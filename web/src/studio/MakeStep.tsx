@@ -251,7 +251,7 @@ export function MakeStep({
         {entries.some((e) => e.kind === "render" && LIVE.has(e.state)) ? (
           <p className="text-sm text-muted-foreground">{copy.make.keepsGoing}</p>
         ) : null}
-        {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} /> : null}
+        {preview ? <Player key={preview.entryId} made={preview} entry={entries.find((e) => e.id === preview.entryId)} owner={owner} /> : null}
         {caps?.terms ? (
           <TermsSheet licenceId={caps.terms.id} attribution={caps.attribution ?? null} open={termsOpen}
             onOpenChange={setTermsOpen}

@@ -74,6 +74,27 @@ def test_a_plain_voice_warning_is_kept():
     assert plain.voice_warning(kept) == kept
 
 
+@pytest.mark.parametrize("raw,state,code", [
+    ("Fragment 12 of 403 chunks failed after 3 tries", "error", "failed"),  # a count, not a status (review I5)
+    ("Line 401: the text could not be read", "error", "failed"),
+    ("HTTP 403 Forbidden from the provider", "error", "no_key"),
+    ("status code: 401", "error", "no_key"),
+    (NO_KEY_RAW, "error", "no_key"),
+    ("CUDA out of memory. Tried to allocate 2.00 GiB", "error", "out_of_memory"),
+    ("The native runtime for fish-s2 is not installed", "error", "native_missing"),
+    ("Gemini: rate limit reached. Wait a minute and try again.", "error", "busy"),
+    ("The spending cap of $1.00 was reached", "cancelled", "stopped"),
+    (None, "done", None),
+])
+def test_a_failure_has_one_cause_for_everyone(raw, state, code):
+    """Review I5: the server classifies a failure once; the page words the code for the guest and the owner alike."""
+    assert plain.cause(raw, state) == code and (code is None or code in plain.CAUSES)
+
+
+def test_a_count_of_403_is_no_key_trouble_for_a_guest():
+    assert plain.job_error("Fragment 12 of 403 chunks failed after 3 tries") == plain.RENDER_FAILED
+
+
 def test_a_stopped_job_says_stopped():
     assert plain.job_error("The spending cap of $1.00 was reached; raise --max-cost", "cancelled") == plain.STOPPED
     assert plain.job_error(None) is None and plain.job_error(None, "cancelled") is None

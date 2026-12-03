@@ -31,9 +31,39 @@ VOICE_CHECK = "Listen to the recording again: it may not make a good voice."
 
 # words the studio already wrote for a guest: passed on as they are
 _PLAIN = frozenset({NO_KEY, BUSY, FAILED, RENDER_FAILED, STOPPED, OUT_OF_MEMORY, DESIGN_OFF})
-_AUTH = re.compile(r"api key|\b40[13]\b|unauthori[sz]ed|forbidden", re.IGNORECASE)
+# a 401 or 403 counts only after HTTP, status or code: "line 401" or "403 chunks" is no key trouble (review I5)
+_AUTH = re.compile(r"api key|\b(?:HTTP(?:/[\d.]+)?|status(?: code)?|code)[\s:=]*40[13]\b|unauthori[sz]ed|forbidden",
+                   re.IGNORECASE)
 _MEMORY = re.compile(r"out of memory|OutOfMemoryError", re.IGNORECASE)
 _BUSY = re.compile(r"rate limit|request limit|quota|credits|\b429\b|too many requests", re.IGNORECASE)
+_NATIVE = re.compile(r"native (runtime|engine).*not installed", re.IGNORECASE)
+
+# Why a job failed, as a code the page words for the guest and the owner alike (review I5). One list, here.
+CAUSES = ("stopped", "native_missing", "out_of_memory", "no_key", "busy", "failed")
+# the guest's words for each, as the API has always sent them in `error`
+_GUEST_WORDS = {"stopped": STOPPED, "native_missing": RENDER_FAILED, "out_of_memory": OUT_OF_MEMORY, "no_key": NO_KEY,
+                "busy": BUSY, "failed": RENDER_FAILED}
+_KNOWN = {STOPPED: "stopped", OUT_OF_MEMORY: "out_of_memory", NO_KEY: "no_key", BUSY: "busy", FAILED: "failed",
+          RENDER_FAILED: "failed"}
+
+
+def cause(text: str | None, state: str | None = None) -> str | None:
+    """Why a job or queue entry failed, as one of :data:`CAUSES`; None when nothing failed."""
+    if state == "cancelled":
+        return "stopped"
+    if text is None:
+        return None
+    if text in _KNOWN:
+        return _KNOWN[text]
+    if _NATIVE.search(text):
+        return "native_missing"
+    if _MEMORY.search(text):
+        return "out_of_memory"
+    if _AUTH.search(text):
+        return "no_key"
+    if _BUSY.search(text):
+        return "busy"
+    return "failed"
 
 
 def service_error(e: BaseException) -> str:
@@ -52,17 +82,9 @@ def job_error(text: str | None, state: str | None = None) -> str | None:
     """A job's or queue entry's error, which crossed from the render process as text."""
     if text is None:
         return None
-    if state == "cancelled":
-        return STOPPED
-    if text in _PLAIN:
+    if text in _PLAIN and state != "cancelled":
         return text
-    if _AUTH.search(text):
-        return NO_KEY
-    if _BUSY.search(text):
-        return BUSY
-    if _MEMORY.search(text):
-        return OUT_OF_MEMORY
-    return RENDER_FAILED
+    return _GUEST_WORDS[cause(text, state) or "failed"]
 
 
 def job(summary: dict) -> dict:
