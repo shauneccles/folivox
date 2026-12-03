@@ -82,6 +82,7 @@ class Problem:
     blocking: bool
     fix: str | None = None  # a UI action name, never prose
     lang: str | None = None  # set_language's language: the one the text reads as
+    speaker: int | None = None  # open_cast's character: the panel opens at them
 
 
 @dataclass(frozen=True)
@@ -334,7 +335,7 @@ def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Pr
         if why:
             name = sp.name or f"Character {sp.id}"
             out.append(Problem("cast_voice", f"{why} {who[0].upper()}{who[1:]} reads {name} instead.", False,
-                               OPEN_CAST))
+                               OPEN_CAST, speaker=sp.id))
     unvoiced = sum(1 for sp in cast.speakers if not sp.voice.strip())
     if unvoiced:
         out.append(Problem("cast_unvoiced", _count(
