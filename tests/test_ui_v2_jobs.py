@@ -1125,6 +1125,20 @@ def test_the_cast_is_read_at_the_saved_split(studio):
     assert notes() == [("no_cast", preflight.NO_CAST_STALE)]  # its marking was made on chapter 1 alone
 
 
+@pytest.mark.parametrize("kind", ["render", "preview"])
+def test_a_cast_make_reads_the_cast_and_one_voice_does_not(studio, kind):
+    """The render path already passes the markup when use_markup is on (build_options): these pin it for the queue."""
+    ann, _ = studio.guest()
+    bid = cast_book(studio, ann)
+    cast_file = studio.ui.data_dir / "markup" / f"{bid}.json"
+    for voices in ("cast", "one"):
+        e = studio.queued(ann, book=bid, voices=voices, kind=kind)
+        studio.renders.go.set()
+        until(lambda eid=e["id"]: studio.state_of(ann, eid) == "done")
+        studio.renders.go.clear()
+        assert (studio.renders.seen[-1].markup == cast_file) is (voices == "cast"), voices
+
+
 def test_try_again_reproduces_the_job_as_it_was_made(studio):
     """Review N1: Try again makes the job again with its own split and chapters, whatever the book's split is now:
     Part one, chosen at the coarse split, stays Part one, never chapters 1 and 2 of a finer split, nor more text."""
