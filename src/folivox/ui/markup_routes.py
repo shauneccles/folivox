@@ -133,7 +133,9 @@ class BatchSweeper:
             price = None
         hook = getattr(self.state, "batch_collected", None)
         told = (lambda path, bid, usage: hook(path.stem, bid, usage, None)) if hook is not None else None
-        return ml.sweep(self.books(), llm, self.log, price=price, on_collected=told)
+        lost = getattr(self.state, "batch_lost", None)
+        gone = (lambda path, bid: lost(path.stem, bid)) if lost is not None else None
+        return ml.sweep(self.books(), llm, self.log, price=price, on_collected=told, on_lost=gone)
 
     def start(self) -> None:
         def loop() -> None:
@@ -238,7 +240,7 @@ def run_tags(state, book_id: str, chapters: set[int] | None, llm, model: str, bu
 
 
 def run_cast(state, book_id: str, mode: str, chapters: set[int] | None, llm, model: str, budget, depth: int = 2,
-             batch: bool = False, on_end=None, on_sent=None, on_collected=None) -> Task:
+             batch: bool = False, on_end=None, on_sent=None, on_collected=None, on_lost=None) -> Task:
     """Start finding who speaks in the book, in the book's markup task: ``mode`` "preview" (a sample, minutes) or
     "best" (every chapter chosen, 0-based; None: every chapter; the whole book read, the characters looked at again,
     doubtful places asked about again). Its spend counts on ``budget``; a reply already in the book's cache is free,
@@ -270,6 +272,10 @@ def run_cast(state, book_id: str, mode: str, chapters: set[int] | None, llm, mod
     if on_collected is None and hook is not None:
         def on_collected(bid: str, usage) -> None:
             hook(book_id, bid, usage, None)
+    lost = getattr(state, "batch_lost", None)
+    if on_lost is None and lost is not None:
+        def on_lost(bid: str) -> None:
+            lost(book_id, bid)
 
     def work() -> None:
         end = {"state": "error", "reason": "", "message": None}  # set on the task once on_end has run
@@ -282,7 +288,7 @@ def run_cast(state, book_id: str, mode: str, chapters: set[int] | None, llm, mod
                 unload(t)
                 return
             runner = ml.Runner(llm, model, cache, cancelled=t.cancel.is_set, budget=budget)
-            runner.on_sent, runner.on_collected = on_sent, on_collected
+            runner.on_sent, runner.on_collected, runner.on_lost = on_sent, on_collected, on_lost
             try:
                 bible = ml.Bible.load(bp) if bp.is_file() else ml.Bible()
                 markup = mk.Markup.load(mp) if mp.is_file() else mk.Markup(depth=depth)

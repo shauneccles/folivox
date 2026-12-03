@@ -127,10 +127,26 @@ def add_spend(rec: dict, usd: float, who: str, book_id: str) -> None:
                                  f"{PAST_CAP}")
 
 
-def batch_collected(state, book_id: str, batch_id: str, usage, counted_by: str | None) -> None:
+def batch_lost(state, book_id: str, batch_id: str, into: str | None = None) -> None:
+    """A batch of the book the provider no longer has (a 404, its results archived): nothing was collected, so its
+    hold goes back (to the run's own reservation ``into`` when its run is going on) and nothing is charged. Its
+    work counts as not done: a run asks it again."""
+    with RECORD:
+        rec = load_run(state.data_dir, book_id)
+        entry = (rec.get("batches") or {}).pop(batch_id, None)
+        if not isinstance(entry, dict):
+            return
+        if entry.get("rid"):
+            state.ledger.fold(entry["rid"], into)
+        save_run(state.data_dir, book_id, rec)
+
+
+def batch_collected(state, book_id: str, batch_id: str, usage, counted_by: str | None,
+                    into: str | None = None) -> None:
     """A Message Batch of the book was collected. One a cast run sent is charged to the person who started that run,
     at what its replies cost, and counted on that run's cap; unless ``counted_by`` is that person (their own run
-    collected it: its spend is counted there and settled when it ends). Taken past the cap or the allowance, the
+    collected it: its spend is counted there and settled when it ends, and the batch's hold goes back into that
+    run's reservation ``into``). Taken past the cap or the allowance, the
     true spend is recorded all the same: the provider billed it."""
     from folivox import markup_cost as mc
 
@@ -142,7 +158,7 @@ def batch_collected(state, book_id: str, batch_id: str, usage, counted_by: str |
         rid = entry.get("rid")
         if entry.get("pid") == counted_by:  # the person's own run collected it: counted and settled there
             if rid:
-                state.ledger.release(rid)
+                state.ledger.fold(rid, into)
             save_run(state.data_dir, book_id, rec)
             return
         try:
@@ -171,6 +187,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
     ApiError, state, json_object = v2.ApiError, v2.state, v2.json_object
     # whoever collects a batch (a run, the sweep, a start after a restart) charges it here
     state.batch_collected = lambda book_id, bid, usage, by: batch_collected(state, book_id, bid, usage, by)
+    state.batch_lost = lambda book_id, bid: batch_lost(state, book_id, bid)
 
     def seen(request: Request) -> tuple[str, Person]:
         bid = request.path_params["book_id"]
@@ -494,15 +511,18 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             def on_sent(batch_id: str, est: float | None) -> None:
                 """Held against the allowance from now (the provider bills it whatever happens to this run), settled
                 at its true cost when collected, whoever collects it."""
-                with RECORD:
-                    held = state.ledger.hold(person, est, f"{CAST_SPEND}{bid}") if est else None
+                with RECORD:  # taken out of the run's own reservation: held once, not twice
+                    held = state.ledger.hold_from(rid, est, f"{CAST_SPEND}{bid}") if est else None
                     now = load_run(state.data_dir, bid)
                     now.setdefault("batches", {})[batch_id] = {"pid": person.id, "ask": ask, "price": priced,
                                                                "est": est, "rid": held}
                     save_run(state.data_dir, bid, now)
 
             def on_collected(batch_id: str, usage) -> None:  # counted on this run's budget, settled at its end
-                batch_collected(state, bid, batch_id, usage, person.id)
+                batch_collected(state, bid, batch_id, usage, person.id, into=rid)
+
+            def on_lost(batch_id: str) -> None:  # nothing collected: its hold goes back to this run, its work is redone
+                batch_lost(state, bid, batch_id, into=rid)
 
             def on_end(task) -> None:
                 used = budget.usd or 0.0  # the true spend: a batch collected past the cap was billed all the same
@@ -519,7 +539,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             try:
                 markup_routes.run_cast(state, bid, mode, {n - 1 for n in chapters} or None, llm, model, budget,
                                        depth=depth, batch=batch, on_end=on_end, on_sent=on_sent,
-                                       on_collected=on_collected)
+                                       on_collected=on_collected, on_lost=on_lost)
             except markup_routes.Busy:
                 state.ledger.release(rid)
                 raise ApiError(BUSY, 409) from None

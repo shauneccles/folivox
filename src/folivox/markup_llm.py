@@ -601,6 +601,7 @@ class Runner:
         # cost, as folivox.markup_cost.Usage at the full price): whoever started a run pays for its batches
         self.on_sent: Callable[[str, float | None], None] | None = None
         self.on_collected: Callable[[str, object], None] | None = None
+        self.on_lost: Callable[[str], None] | None = None  # a batch the provider no longer has: nothing collected
 
     def frozen(self, unit: str, build: Callable[[], str]) -> str:
         """The prompt of a paid unit (``unit`` names it and the reading it belongs to): the one it was first asked
@@ -819,6 +820,8 @@ class Runner:
                     else:  # its answers are asked again on their own
                         _log(logging.ERROR, f"markup batch lost: {bid}: {e}")
                         self.cache.collected(bid)
+                        if self.on_lost is not None:
+                            self.on_lost(bid)
                     continue
                 if not prove(self.cache, bid, results):
                     again = True
@@ -985,7 +988,8 @@ class Sweep:
 
 def collect_batches(path: Path, llm, log: Callable[[int, str], None] = _log, *, book: str | None = None, price=None,
                     clock: Callable[[], float] = time.time,
-                    on_collected: Callable[[str, object], None] | None = None) -> Sweep:
+                    on_collected: Callable[[str, object], None] | None = None,
+                    on_lost: Callable[[str], None] | None = None) -> Sweep:
     """Collect the Message Batches of one cache file without a run (the caller holds the book's lock, as
     :func:`sweep` does): settle its cut-off sends (:func:`reconcile`), then for every batch not collected yet, keep
     each text reply of an ended one under its key and only then cross it off (a crash in between downloads it again).
@@ -994,7 +998,8 @@ def collect_batches(path: Path, llm, log: Callable[[int, str], None] = _log, *, 
     :data:`BATCH_WARN_DAYS` after it was sent is logged at WARNING every time. ``book``: the name the log lines give
     (default: from the file name); ``price`` (:class:`folivox.markup_cost.Price`) estimates what the kept replies
     cost, at the batch price. ``on_collected(batch id, usage)``: told what each batch collected cost (at the full
-    price), so whoever started it pays for it."""
+    price), so whoever started it pays for it; ``on_lost(batch id)``: told of each batch the provider no longer has
+    (nothing collected, nothing to pay)."""
     from folivox import markup_cost as mc
 
     name = book or Path(path).name.removesuffix(".llm-cache.sqlite")
@@ -1026,6 +1031,8 @@ def collect_batches(path: Path, llm, log: Callable[[int, str], None] = _log, *, 
                     log(logging.ERROR, f"markup batch lost: {bid}, {n} requests, {days} days old, {name}: {e}")
                     cache.collected(bid)
                     out.lost += 1
+                    if on_lost is not None:
+                        on_lost(bid)
                     continue
                 except (ConnectionError, LLMError) as e:
                     results, trouble = None, str(e)
@@ -1078,7 +1085,8 @@ def has_uncollected(path: Path) -> bool:
 
 def sweep(books: Iterable[tuple[Path, str]], llm, log: Callable[[int, str], None] = _log, *, price=None,
           clock: Callable[[], float] = time.time, wait: float = 0.0,
-          on_collected: Callable[[Path, str, object], None] | None = None) -> Sweep:
+          on_collected: Callable[[Path, str, object], None] | None = None,
+          on_lost: Callable[[Path, str], None] | None = None) -> Sweep:
     """:func:`collect_batches` over ``(cache file, book name)`` pairs, each under the book's lock (:class:`BookLock`):
     a book a run holds for longer than ``wait`` seconds is skipped (that run collects its own batches) and logged.
     Then one INFO line with the counts (and one with what the kept replies cost, which no run's spending cap counts)."""
@@ -1091,7 +1099,9 @@ def sweep(books: Iterable[tuple[Path, str]], llm, log: Callable[[int, str], None
             continue
         try:
             told = (lambda b, u, path=path: on_collected(path, b, u)) if on_collected is not None else None
-            total.add(collect_batches(path, llm, log, book=name, price=price, clock=clock, on_collected=told))
+            gone = (lambda b, path=path: on_lost(path, b)) if on_lost is not None else None
+            total.add(collect_batches(path, llm, log, book=name, price=price, clock=clock, on_collected=told,
+                                      on_lost=gone))
         except Exception as e:  # noqa: BLE001 — one unreadable file must not stop the others
             log(logging.ERROR, f"markup batches of {name} could not be swept: {e}")
         finally:

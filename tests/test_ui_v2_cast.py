@@ -216,7 +216,7 @@ class Batched(Counted):
 
     def __init__(self, hold=False, dearer=1):
         super().__init__()
-        self.sent, self.go, self.dearer = {}, threading.Event(), dearer
+        self.sent, self.go, self.dearer, self.gone = {}, threading.Event(), dearer, set()
         if not hold:
             self.go.set()
 
@@ -227,9 +227,13 @@ class Batched(Counted):
         return bid
 
     def batch_status(self, bid):
+        if bid in self.gone:  # the provider no longer has it (a 404, or results archived)
+            raise ml.BatchGone("not found")
         return "ended" if self.go.is_set() else "in_progress"
 
     def batch_results(self, bid):
+        if bid in self.gone:
+            raise ml.BatchGone("not found")
         per = mc.CHARS_PER_TOKEN  # as a reply that reports no usage is counted (one at a time)
         return {key: (reply, {"input": math.ceil(n / per),
                               "output": math.ceil(len(reply) / per * mc.THINKING_LIKELY) * self.dearer})
@@ -588,6 +592,41 @@ def test_books_stopped_mid_batch_hold_their_batches_against_the_allowance(bstudi
     assert run_state(ann, books[0])["state"] in ("done", "cancelled")  # done, or stopped at the cap
     assert bstudio.ui.ledger.open_reservations() == []
     assert bstudio.ui.ledger.spent(p) <= spent + held["usd"]  # one round past the allowance at most
+
+
+def test_a_batch_out_is_held_once_while_its_run_goes_on(bstudio):
+    llm = bstudio.fresh(hold=True)
+    ann, p = bstudio.guest("Cleo", allowance_usd=5.0)
+    bid = bstudio.book(ann, text=RU_BOOK)
+    assert start(ann, bid, 1.0).status_code == 202
+    until(lambda: llm.sent)
+    held = bstudio.ui.ledger.open_reservations()
+    assert sum(r["usd"] for r in held) == pytest.approx(1.0) and len(held) == 2  # the run's cap, the batch inside it
+    assert bstudio.ui.ledger.left(p) == pytest.approx(4.0)
+    assert ann.post(f"/api/v2/books/{bid}/cast/run/cancel").status_code == 200
+    run_state(ann, bid)
+    [batch] = bstudio.ui.ledger.open_reservations()
+    assert bstudio.ui.ledger.left(p) == pytest.approx(5.0 - batch["usd"])
+
+
+@pytest.mark.parametrize("who", ["the sweep", "the next run"])
+def test_a_lost_batch_gives_its_hold_back_and_charges_nothing(bstudio, who):
+    calls, spent, _ = whole_run(bstudio)
+    ann, bid, p, llm = stopped_mid_batch(bstudio)
+    llm.gone.update(llm.sent)  # the provider lost it: nothing comes back, nothing is collected
+    if who == "the sweep":
+        bstudio.app, bstudio.owner = bstudio.make()  # through a restart too
+        assert bstudio.app.state.batch_sweeper.sweep_once().lost == 1
+        assert bstudio.ui.ledger.open_reservations() == [] and bstudio.ui.ledger.spent(p) == 0
+        ann = v2jobs.TestClient(bstudio.app, base_url=v2jobs.BASE, cookies=ann.cookies, follow_redirects=False)
+    assert bstudio.ui.ledger.spent(p) == 0  # the stopped run spent nothing; the lost batch is charged to nobody
+    llm.go.set()
+    assert start(ann, bid, 1.0).status_code == 202  # the lost work is not done: asked again, and paid for once
+    st = run_state(ann, bid)
+    assert st["state"] == "done" and len(llm.calls) > calls  # (a batch lost mid-run is asked again one at a time)
+    assert bstudio.ui.ledger.open_reservations() == []
+    assert v2_cast.load_run(bstudio.ui.data_dir, bid).get("batches") == {}
+    assert 0 < bstudio.ui.ledger.spent(p) == pytest.approx(st["spent_total"])
 
 
 def test_a_batch_held_by_a_stopped_run_is_kept_through_a_restart(bstudio):

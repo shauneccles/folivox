@@ -145,6 +145,33 @@ class Ledger:
                                                  "ts": self.clock(), "open": True}})
             return rid
 
+    def hold_from(self, rid: str | None, usd: float, what: str) -> str:
+        """Hold ``usd`` on its own entry, taken out of the open reservation ``rid`` (which shrinks by as much, never
+        below zero): money a run held, now committed to one Message Batch, is held once, not twice."""
+        with self._lock:
+            src = self._entries.get(rid) if rid else None
+            new = secrets.token_hex(8)
+            pid = src["pid"] if src else None
+            entries = dict(self._entries)
+            if src is not None and src["open"]:
+                entries[rid] = {**src, "usd": max(0.0, src["usd"] - float(usd))}
+            entries[new] = {"pid": pid, "usd": float(usd), "what": what, "ts": self.clock(), "open": True}
+            if pid is None:
+                raise ValueError("hold_from needs an open reservation")
+            self._commit(entries)
+            return new
+
+    def fold(self, rid: str, into: str | None) -> None:
+        """Give an open hold back to the open reservation ``into`` (released when ``into`` is not open)."""
+        with self._lock:
+            e, dst = self._entries.get(rid), self._entries.get(into) if into else None
+            if e is None or not e["open"]:
+                return
+            entries = {k: v for k, v in self._entries.items() if k != rid}
+            if dst is not None and dst["open"] and dst["pid"] == e["pid"]:
+                entries[into] = {**dst, "usd": dst["usd"] + e["usd"]}
+            self._commit(entries)
+
     def charge(self, person: Person, usd: float, what: str) -> None:
         """Record a spend already made, without the allowance check: a Message Batch the provider billed, collected
         after the run that sent it ended. What it takes past the allowance leaves nothing left, never less."""
