@@ -207,15 +207,16 @@ def test_cloud_engine_lists_the_providers_voices(studio):
 
 def test_a_reader_the_studio_no_longer_has_is_not_set_up(studio, monkeypatch):
     from folivox.providers import ProviderError
+    from folivox.ui.v2 import voices as v2_voices
 
-    real = v2_routes.engine_caps
+    real = v2_voices.engine_caps
 
     def caps(name):
         if name == "fish-s2":
             raise ProviderError("Unknown tts provider 'fish-s2'")
         return real(name)
 
-    monkeypatch.setattr(v2_routes, "engine_caps", caps)
+    monkeypatch.setattr(v2_voices, "engine_caps", caps)
     ann, _ = studio.guest(engines=["cosyvoice3", "fish-s2"])
     r = ann.get("/api/v2/voices?engine=fish-s2")
     assert r.status_code == 412 and r.json() == {"error": preflight.ENGINE_NOT_INSTALLED}
