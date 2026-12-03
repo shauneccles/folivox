@@ -22,19 +22,25 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--cpu-threads", type=int, default=4)
+    ap.add_argument("--cpu-only", action="store_true",
+                    help="no card: the card's transcript is the one the render recorded, so only renders whose QA ran on "
+                         "the card (mode gpu) are compared")
     ap.add_argument("dirs", nargs="+")
     a = ap.parse_args()
-    from folivox.qa import QA_LEVELS, score, threshold_for
+    from folivox.pipeline import QA_LEVELS
+    from folivox.qa import score, threshold_for
     from folivox.qa.asr import FasterWhisper
 
-    models = {"cuda": FasterWhisper("en", model=WHISPER, device="cuda"),
-              "cpu": FasterWhisper("en", model=WHISPER, device="cpu", cpu_threads=a.cpu_threads)
+    models = {} if a.cpu_only else {"cuda": FasterWhisper("en", model=WHISPER, device="cuda")}
+    models |= {"cpu": FasterWhisper("en", model=WHISPER, device="cpu", cpu_threads=a.cpu_threads)
               if "cpu_threads" in FasterWhisper.__init__.__code__.co_varnames
               else FasterWhisper("en", model=WHISPER, device="cpu")}
     rows = []
     for d in a.dirs:
         for p in sorted(Path(d).glob("*/result.json")):
             r = json.loads(p.read_text())
+            if a.cpu_only and r.get("mode") != "gpu":
+                continue
             for t in r.get("takes", []):
                 audio, sr = sf.read(t["audio"], dtype="float32", always_2d=True)
                 audio = audio.mean(axis=1)
@@ -42,6 +48,9 @@ def main():
                 row = {"render": f"{Path(d).name}/{r['config']}", "key": t["key"][:12], "chars": t["chars"],
                        "duration_s": round(dur, 2), "render_asr": t["asr"]}
                 lim = threshold_for(t["source"], QA_LEVELS["standard"], "en")
+                if a.cpu_only:  # the render's own int8_float16 transcript of this audio
+                    sc = score(t["source"], t["asr"], dur, "en", "standard", ())
+                    row["cuda"] = {"text": t["asr"], "score": round(sc, 4), "pass": sc <= lim, "s": t.get("qa_s")}
                 for dev, m in models.items():
                     t0 = time.time()
                     hyp = m.transcribe(audio, sr)

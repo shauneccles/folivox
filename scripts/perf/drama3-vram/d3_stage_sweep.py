@@ -44,6 +44,19 @@ MODEL = Path("/data/share/folivox/engines/drama3-native-q3/weights/drama-3-backb
 SEED = 7
 
 
+BACKEND = "cuda"
+
+
+class NoCard:
+    """--backend cpu: the container has no card, so nothing to read."""
+
+    def used(self):
+        return 0
+
+    def total(self):
+        return 0
+
+
 class Nvml:
     """One NVML handle for the whole run: used memory of GPU 0 in MiB (the v2 call, as nvidia-smi counts)."""
 
@@ -165,7 +178,7 @@ def run_config(name, build, layers, extra, frags, out, voice, ref_src, asr, nvml
     opts = {"fish_drama3.cpu_expert_layers": layers, **extra}
     if not PLAIN:  # the studio's settings; --plain is for builds of plain upstream, which lack the windowed codec
         opts.update({"fish_drama3.codec_window_frames": 32, "fish_drama3.reuse_prefill": True})
-    spec = native.Spec(W3BIN / build / "audiocpp_server", MODEL, "cuda", "native", 12, family="fish_drama3", options=tuple(sorted(opts.items())))
+    spec = native.Spec(W3BIN / build / "audiocpp_server", MODEL, BACKEND, "native", 12, family="fish_drama3", options=tuple(sorted(opts.items())))
     request_options = native.fish_options("fish_drama3", windowed=not PLAIN)
     res = {"config": name, "build": build, "options": opts, "request_options": request_options, "started": time.time(),
            "card_total_mib": nvml.total(), "used_before_server_mib": nvml.used(), "takes": []}
@@ -256,10 +269,11 @@ def main():
     ap.add_argument("--fragments-file", default=str(HERE / "fragments-600.json"))
     ap.add_argument("--compare-to", help="a config folder of an earlier run")
     ap.add_argument("--no-whisper", action="store_true", help="no Whisper on the card; takes are not transcribed")
+    ap.add_argument("--backend", default="cuda", help="cpu: no card at all (the routing log while GPU work is held)")
     ap.add_argument("configs", nargs="+", help="NAME:BUILD:LAYERS[,option=value...]")
     a = ap.parse_args()
-    global PLAIN, COLD
-    PLAIN, COLD = a.plain, a.cold
+    global PLAIN, COLD, BACKEND
+    PLAIN, COLD, BACKEND = a.plain, a.cold, a.backend
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     import folivox
@@ -272,7 +286,7 @@ def main():
     data = json.loads(Path(a.fragments_file).read_text(encoding="utf-8"))
     by_id = {f["id"]: f for f in data["fragments"]}
     frags = [by_id[i] for i in a.fragments.split(",")]
-    nvml = Nvml()
+    nvml = Nvml() if BACKEND == "cuda" else NoCard()
     used0 = nvml.used()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # the turn's timeout: stop the server, keep the results
     asr = None
@@ -281,7 +295,7 @@ def main():
         asr.transcribe(np.zeros(16000 * 3, np.float32), 16000)  # its first transcription allocates its working memory
     from folivox.tts import native_setup
 
-    studio = native_setup.drama3_options(MODEL, "cuda", None)  # what the studio's own sizing would pick right now
+    studio = native_setup.drama3_options(MODEL, "cuda", None) if BACKEND == "cuda" else {}  # what the studio's own sizing would pick right now
     print(json.dumps({"card_used_before_whisper_mib": used0, "after_whisper_mib": nvml.used(),
                       "whisper": asr.compute_type if asr else None, "whisper_card_mib": round(asr.card_mib) if asr else 0,
                       "studio_sizing_now": dict(studio)}), flush=True)

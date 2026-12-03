@@ -46,6 +46,9 @@ def parse(path, skip):
             cur.append(step)
     if cur:
         reqs.append(cur)
+    # A step logged with fewer layers than the rest (one in 1,861 on 2026-12-04, the request's last) is dropped
+    full = Counter(len(s) for r in reqs for s in r).most_common(1)[0][0] if reqs else 0
+    reqs = [[s for s in r if len(s) == full] for r in reqs]
     reqs = [r for r in reqs if len(r) > 1]
     return reqs[skip:]
 
