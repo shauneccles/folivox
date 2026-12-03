@@ -380,6 +380,58 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError("Unknown book", 404)
         return JSONResponse(listed(bid, info))
 
+    book_facts_kept: dict[str, tuple[int, float, str]] = {}  # book id -> (file mtime, dialogue share, line)
+
+    def book_facts(book_id: str, entry: dict) -> tuple[float, str]:
+        """The book's dialogue share and its comparison line (folivox.ui.reader_pick), kept until its file changes."""
+        from folivox.ui import reader_pick
+
+        stamp = entry["path"].stat().st_mtime_ns
+        kept = book_facts_kept.get(book_id)
+        if kept is None or kept[0] != stamp:
+            kept = book_facts_kept[book_id] = (stamp, reader_pick.dialogue_share(entry["book"]),
+                                               reader_pick.sample_line(entry["book"]))
+        return kept[1], kept[2]
+
+    def book_readers(p: Person, book_id: str, voice: str) -> dict:
+        """The studio's pick of reader for this person's book in this voice, the readers to compare (in the owner's
+        order, Drama 3 included while its terms are due) and the line they are compared on."""
+        from folivox.ui import reader_pick
+
+        env = preflight.studio_env(state)
+        entry = state.book(book_id)
+        lang = entry["book"].lang or "en"
+        chosen = env.voice(p, voice) if voice else None
+        found = []
+        for name in ENGINES.names():
+            if p.id != OWNER_ID and name not in p.engines:
+                continue
+            try:
+                caps = engine_caps(name)
+                runs = preflight.readiness(p, caps, env) is None
+            except ProviderError:  # a reader no longer installed
+                continue
+            except Exception:  # noqa: BLE001 — one reader's check failing must not fail the others
+                diag.event("reader check failed", level=40, exc_info=True, engine=name)
+                runs = False
+            lic = builds.guest_terms(name)
+            terms = ("none" if p.id == OWNER_ID or lic is None
+                     else "due" if terms_due(p, name) is not None else "accepted")
+            found.append(reader_pick.Reader(name, runs=runs, speaks=env.speaks(name, lang), terms=terms,
+                                            voice_ok=chosen is not None and env.voice_reason(chosen, name) is None))
+        order = state.people.reader_order()
+        share, line = book_facts(book_id, entry)
+        choice = reader_pick.pick(found, order, share)
+        return {"pick": asdict(choice) if choice is not None else None,
+                "readers": [{"engine": r.name, "terms": r.terms} for r in reader_pick.ordered(found, order)],
+                "line": line}
+
+    async def get_book_readers(request: Request):
+        bid = request.path_params["book_id"]
+        require(request, "book", bid)
+        return JSONResponse(await asyncio.to_thread(book_readers, person_of(request), bid,
+                                                    request.query_params.get("voice", "")))
+
     async def remove_book(request: Request):
         bid = request.path_params["book_id"]
         require(request, "book", bid)
@@ -1506,6 +1558,7 @@ def routes(ApiError, state) -> list[Route]:
            Route("/api/v2/books", upload_book, methods=["POST"]),
            Route("/api/v2/books/text", paste_text, methods=["POST"]),
            Route("/api/v2/books/{book_id}", get_book),
+           Route("/api/v2/books/{book_id}/readers", get_book_readers),
            Route("/api/v2/books/{book_id}", remove_book, methods=["DELETE"]),
            Route("/api/v2/preflight", run_preflight, methods=["POST"]),
            Route("/api/v2/jobs", list_jobs),
