@@ -3,6 +3,7 @@ them, paid from a guest's allowance."""
 from __future__ import annotations
 
 import functools
+import logging
 import math
 import threading
 import time
@@ -21,6 +22,7 @@ from folivox import markup_llm as ml  # noqa: E402
 from folivox import voices as catalog  # noqa: E402
 from folivox.tts import saved  # noqa: E402
 from folivox.ui import book_settings, capabilities  # noqa: E402
+from folivox.ui.allowance import money  # noqa: E402
 from folivox.ui.app import create_app  # noqa: E402
 from folivox.ui.v2 import cast as v2_cast  # noqa: E402
 
@@ -193,8 +195,8 @@ RU_BOOK = "Глава 1\n\n" + "\n\n".join((P1, P2, P3, P4)) + "\n\nГлава 2
 
 
 # a cap of these shares of a whole run's cost stops it part way: one at a time after 3, 4 or 5 of its 6 calls; with
-# Batch on (the estimate of a round is cautious) after the reading round and the second looks, 4 of its 6
-PARTS = {False: (0.7, 0.9, 0.97), True: (1.0,)}
+# Batch on, one strand each way (rstudio), after 2, 3 or 5: in the reading, the second looks and between marking rounds
+PARTS = {False: (0.7, 0.9, 0.97), True: (0.6, 0.75, 0.97)}
 
 
 def part(s, stop=0):
@@ -234,7 +236,7 @@ class Batched(Counted):
                 for key, (reply, n) in self.sent[bid].items()}
 
 
-def make_rstudio(tmp_path, monkeypatch, request, batch):
+def make_rstudio(tmp_path, monkeypatch, request, batch, strands=None):
     (tmp_path / "config.toml").write_text(
         '[providers]\nllm = "anthropic"\n[llm.anthropic]\nmodel = "claude-sonnet-5-5"\n')
     holder = {}
@@ -245,6 +247,9 @@ def make_rstudio(tmp_path, monkeypatch, request, batch):
 
     monkeypatch.setattr(v2jobs, "create_app", functools.partial(create_app, services={"llm": llm}))
     monkeypatch.setattr(ml.Runner, "BATCH_POLL", 0.01)
+    if strands:  # rounds of one window: a stop can fall between two marking rounds
+        monkeypatch.setattr(ml, "BATCH_READ_STRANDS", strands)
+        monkeypatch.setattr(ml, "BATCH_MARK_STRANDS", strands)
     s = request.getfixturevalue("studio")
     s.holder, s.batch = holder, batch
 
@@ -261,7 +266,7 @@ def make_rstudio(tmp_path, monkeypatch, request, batch):
 def rstudio(tmp_path, monkeypatch, request):
     """The v2 studio with the fake markup model, priced as Claude Sonnet 5.5: every money test runs with Batch off
     and on (on is the default)."""
-    return make_rstudio(tmp_path, monkeypatch, request, request.param == "batch")
+    return make_rstudio(tmp_path, monkeypatch, request, request.param == "batch", strands=1)
 
 
 @pytest.fixture
@@ -349,16 +354,15 @@ def test_a_run_stops_at_the_cap_keeping_what_is_done(rstudio):
     assert rstudio.ui.ledger.open_reservations() == []
 
 
-@pytest.mark.parametrize("stop", [0, 1, 2])  # stopped in the second looks, or while marking
+@pytest.mark.parametrize("stop", [0, 1, 2])  # stopped while reading, in the second looks, or while marking
 def test_raising_the_cap_goes_on_and_charges_nothing_twice(rstudio, stop):
-    if stop >= len(PARTS[rstudio.batch]):
-        pytest.skip("with Batch on, this book's run stops in one place only")
     calls, spent, _ = whole_run(rstudio)
     rstudio.fresh()
     ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
     bid = rstudio.book(ann, text=RU_BOOK)
     start(ann, bid, spent * part(rstudio, stop))
     assert run_state(ann, bid)["reason"] == "cost_cap"
+    assert 0 < len(rstudio.holder["llm"].calls) < calls
     first = rstudio.ui.ledger.spent(p)
     r = start(ann, bid, spent * 2)  # Raise the cap and go on: the cap is the run's whole
     assert r.status_code == 202, r.text
@@ -517,10 +521,10 @@ def test_a_start_while_a_run_is_ending_waits_for_its_spend_to_be_recorded(rstudi
 
 # ---- a batch is charged to whoever started it, whoever collects it (review H1) ---------------------------------------
 
-def stopped_mid_batch(s):
+def stopped_mid_batch(s, allowance=5.0):
     """A guest's run stopped while its first batch runs: (client, book, person, the model)."""
     llm = s.fresh(hold=True)
-    ann, p = s.guest("Cleo", allowance_usd=5.0)
+    ann, p = s.guest("Cleo", allowance_usd=allowance)
     bid = s.book(ann, text=RU_BOOK)
     assert start(ann, bid, 1.0).status_code == 202
     until(lambda: llm.sent)
@@ -559,7 +563,46 @@ def test_a_batch_stopped_mid_run_is_charged_when_the_next_run_collects_it(bstudi
     assert bstudio.ui.ledger.open_reservations() == []
 
 
-def test_a_batch_that_costs_more_than_the_cap_is_charged_in_full_and_the_cap_shows_reached(bstudio):
+def test_books_stopped_mid_batch_hold_their_batches_against_the_allowance(bstudio):
+    """A batch still out holds its estimate against the allowance until it is collected (review M1): Stop on one book
+    and start on the next can't take a guest past their allowance by a reading round a book."""
+    calls, spent, _ = whole_run(bstudio)
+    llm = bstudio.fresh(hold=True)
+    ann, p = bstudio.guest("Cleo", allowance_usd=spent)  # room for one whole run
+    books, got = [], []
+    for i in range(4):
+        bid = bstudio.book(ann, text=RU_BOOK + f"\nКонец {i}.\n")
+        r = start(ann, bid, spent)
+        got.append(r)
+        if r.status_code == 202:
+            books.append(bid)
+            until(lambda: len(llm.sent) == len(books))
+            assert ann.post(f"/api/v2/books/{bid}/cast/run/cancel").status_code == 200
+            assert run_state(ann, bid)["state"] == "cancelled"
+    assert [r.status_code for r in got] == [202, 422, 422, 422], [r.text for r in got]
+    assert {r.json()["problems"][0]["code"] for r in got[1:]} == {"over_cap"}
+    [held] = bstudio.ui.ledger.open_reservations()  # the batch out, held until it is collected
+    assert held["usd"] > 0 and bstudio.ui.ledger.left(p) == pytest.approx(spent - held["usd"])
+    llm.go.set()
+    assert start(ann, books[0], spent).status_code == 202  # going on with that book: its batch is its own
+    assert run_state(ann, books[0])["state"] in ("done", "cancelled")  # done, or stopped at the cap
+    assert bstudio.ui.ledger.open_reservations() == []
+    assert bstudio.ui.ledger.spent(p) <= spent + held["usd"]  # one round past the allowance at most
+
+
+def test_a_batch_held_by_a_stopped_run_is_kept_through_a_restart(bstudio):
+    ann, bid, p, llm = stopped_mid_batch(bstudio)
+    [held] = bstudio.ui.ledger.open_reservations()
+    bstudio.app, bstudio.owner = bstudio.make()  # the studio restarts: what a dead job held goes back, not this
+    assert [r["rid"] for r in bstudio.ui.ledger.open_reservations()] == [held["rid"]]
+    llm.go.set()
+    assert bstudio.app.state.batch_sweeper.sweep_once().collected == 1
+    assert bstudio.ui.ledger.open_reservations() == [] and bstudio.ui.ledger.spent(p) > 0
+
+
+def test_a_batch_that_costs_more_than_the_cap_is_charged_in_full_and_the_cap_shows_reached(bstudio, monkeypatch):
+    logged = []
+    monkeypatch.setattr(ml, "_log", lambda level, msg: logged.append((level, msg)))
     calls, spent, _ = whole_run(bstudio)
     llm = bstudio.fresh(dearer=1000)  # its replies are far longer than the estimate guessed
     ann, p = bstudio.guest("Cleo", allowance_usd=5.0)
@@ -571,8 +614,21 @@ def test_a_batch_that_costs_more_than_the_cap_is_charged_in_full_and_the_cap_sho
     paid = bstudio.ui.ledger.spent(p)
     assert paid > spent  # the true spend, past the cap: the provider billed it
     assert st["spent_total"] == pytest.approx(paid) and st["cap_reached"] is True
+    assert st["spend_line"] == (f"Spent {money(paid, up=False)} of a {money(spent)} cap: the last batch finished "
+                                "after the cap was reached")
     r = start(ann, bid, spent)
     assert r.status_code == 422 and r.json()["problems"][0]["code"] == "cap_reached"
+    assert any(level == logging.WARNING and "Cleo" in msg and money(paid - spent) in msg for level, msg in logged)
+    row = next(x for x in bstudio.owner.get("/api/v2/people", headers=OWNER).json() if x["id"] == p.id)
+    assert row["cast_over_cap"] == pytest.approx(paid - spent)
+    ann2, p2 = bstudio.guest("Dora", allowance_usd=5.0)
+    bstudio.fresh()
+    within = bstudio.book(ann2, text=RU_BOOK)
+    start(ann2, within, 5.0)
+    st = run_state(ann2, within)
+    assert st["spend_line"] == f"Spent {money(st['spent_total'], up=False)} of a $5.00 cap"
+    row = next(x for x in bstudio.owner.get("/api/v2/people", headers=OWNER).json() if x["id"] == p2.id)
+    assert row["cast_over_cap"] == 0
 
 
 RUN_ROUTES = [("GET", "/cast/run", None), ("POST", "/cast/run", {"mode": "best", "max_cost": 1.0}),

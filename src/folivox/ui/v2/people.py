@@ -75,10 +75,11 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
 
     # ---- the owner's: people, their template, the queue ----------------------------------------------------------
     def person_row(p: Person) -> dict:
-        from folivox.ui.v2.cast import CAST_SPEND
+        from folivox.ui.v2.cast import CAST_SPEND, over_cap_of
 
         return {**asdict(p), "spent": state.ledger.spent(p), "left": state.ledger.left(p),
-                "cast_spent": state.ledger.spent_on(p, CAST_SPEND)}  # Characters, on the People page (Ruling 16)
+                "cast_spent": state.ledger.spent_on(p, CAST_SPEND),  # Characters, on the People page (Ruling 16)
+                "cast_over_cap": over_cap_of(state.data_dir, p.id)}  # taken past a cap by a batch that finished late
 
     def link_to(request: Request, code: str) -> str:
         https = request.url.scheme == "https" or (state.network and request.headers.get("x-forwarded-proto") == "https")

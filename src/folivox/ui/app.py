@@ -510,8 +510,11 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
     for e in state.queue.entries(None):
         if e.state != "waiting" and e.payload.get("rid") and e.spent_usd > 0:
             state.ledger.settle(e.payload["rid"], e.spent_usd)
+    from folivox.ui.v2.cast import held_batches
+
+    # and a cast run's Message Batch still out keeps its hold: the provider bills it whatever happened to the run
     state.ledger.reap(keep={e.payload["rid"] for e in state.queue.entries(None)
-                            if e.state == "waiting" and e.payload.get("rid")})
+                            if e.state == "waiting" and e.payload.get("rid")} | held_batches(state.data_dir))
 
     def audio_record(book_id: str) -> tuple[dict | None, Path | None]:
         rec = library_read().get(Path(book_id).name, {}).get("output")

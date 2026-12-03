@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import os
 import threading
@@ -34,6 +35,8 @@ RUN_TASKS = ("preview", "best")  # the markup task's runs that find who speaks (
 CAST_SPEND = "cast:"  # a ledger entry's ``what`` for a cast run's spend (the People page's Characters line)
 CAP_NEEDED = "Set a spending cap"
 OVER_LEFT = "A cap of {cap} is more than the {left} left of your allowance."
+SPEND_LINE = "Spent {spent} of a {cap} cap"
+PAST_CAP = ": the last batch finished after the cap was reached"
 CAP_REACHED = "This run has spent its cap. Raise the cap to go on."
 NO_ALLOWANCE = "Finding who speaks is paid from an allowance, and you have none. Ask the studio's owner."
 NO_PRICE = "The price of the book's model isn't known, so it can't be paid for from here."
@@ -60,10 +63,12 @@ RECORD = threading.Lock()  # one lock around every cast-run record: its spend an
 
 
 def run_file(data_dir: Path, book_id: str) -> Path:
-    """What the book's cast run has cost so far against its cap: ``{"ask": [mode, chapters, split], "cap", "spent",
-    "batches": {batch id: {"pid", "ask", "price", "est"}}}``. The cap a person sets is the run's whole (Ruling 11):
-    going on after a stop reserves only what is left of it. ``batches``: the Message Batches a run sent and nobody
-    has collected yet, each charged to the person who started it when it is collected (review H1)."""
+    """What the book's cast run has cost so far against its cap: ``{"ask": [mode, chapters, split], "pid", "cap",
+    "spent", "over", "batches": {batch id: {"pid", "ask", "price", "est", "rid"}}}``. The cap a person sets is the
+    run's whole (Ruling 11): going on after a stop reserves only what is left of it. ``batches``: the Message
+    Batches a run sent and nobody has collected yet, each holding its estimate against the allowance (``rid``) and
+    settled at its true cost on the person who started it when it is collected (review H1, M1). ``over``: what
+    batches that finished after the cap was reached took past it, over every ask (the People page)."""
     return Path(data_dir) / "cast-run" / f"{Path(book_id).name}.json"
 
 
@@ -83,6 +88,45 @@ def save_run(data_dir: Path, book_id: str, record: dict) -> None:
     os.replace(part, f)
 
 
+def held_batches(data_dir: Path) -> set[str]:
+    """The ledger holds of every batch still out (kept when the studio starts: the provider bills them all the same)."""
+    out: set[str] = set()
+    for f in sorted((Path(data_dir) / "cast-run").glob("*.json")):
+        rec = load_run(data_dir, f.stem)
+        for e in (rec.get("batches") or {}).values():
+            if isinstance(e, dict) and e.get("rid"):
+                out.add(str(e["rid"]))
+    return out
+
+
+def over_cap_of(data_dir: Path, pid: str) -> float:
+    """What batches finished after the cap took past it, over all of a person's books (the owner's People view)."""
+    return round(sum(float(rec.get("over") or 0.0) for f in sorted((Path(data_dir) / "cast-run").glob("*.json"))
+                     if (rec := load_run(data_dir, f.stem)).get("pid") == pid), 6)
+
+
+def spend_line(rec: dict) -> str | None:
+    """The run's spend in words, said plainly when a batch took it past the cap."""
+    cap = rec.get("cap")
+    if cap is None:
+        return None
+    spent = float(rec.get("spent") or 0.0)
+    return SPEND_LINE.format(spent=money(spent, up=False), cap=money(cap)) + (PAST_CAP if spent > cap + 1e-9 else "")
+
+
+def add_spend(rec: dict, usd: float, who: str, book_id: str) -> None:
+    """Add ``usd`` to the record's spend (under RECORD); what it takes past the cap is kept in ``over`` and logged."""
+    cap, before = rec.get("cap"), float(rec.get("spent") or 0.0)
+    rec["spent"] = after = round(before + usd, 6)
+    if cap is None:
+        return
+    past = max(0.0, after - cap) - max(0.0, before - cap)
+    if past > 1e-9:
+        rec["over"] = round(float(rec.get("over") or 0.0) + past, 6)
+        ml._log(logging.WARNING, f"cast run of book {book_id} for {who}: {money(past)} past its {money(cap)} cap"
+                                 f"{PAST_CAP}")
+
+
 def batch_collected(state, book_id: str, batch_id: str, usage, counted_by: str | None) -> None:
     """A Message Batch of the book was collected. One a cast run sent is charged to the person who started that run,
     at what its replies cost, and counted on that run's cap; unless ``counted_by`` is that person (their own run
@@ -95,16 +139,31 @@ def batch_collected(state, book_id: str, batch_id: str, usage, counted_by: str |
         entry = (rec.get("batches") or {}).pop(batch_id, None)
         if not isinstance(entry, dict):
             return
-        if entry.get("pid") != counted_by:
-            try:
-                usd = mc.Price(**entry["price"]).usd(usage) * mc.BATCH_PRICE
-            except (KeyError, TypeError, ValueError, AttributeError):
-                usd = float(entry.get("est") or 0.0)
-            person = state.people.get(entry.get("pid"))
-            if person is not None and usd > 0:
+        rid = entry.get("rid")
+        if entry.get("pid") == counted_by:  # the person's own run collected it: counted and settled there
+            if rid:
+                state.ledger.release(rid)
+            save_run(state.data_dir, book_id, rec)
+            return
+        try:
+            usd = mc.Price(**entry["price"]).usd(usage) * mc.BATCH_PRICE
+        except (KeyError, TypeError, ValueError, AttributeError):
+            usd = float(entry.get("est") or 0.0)
+        person = state.people.get(entry.get("pid"))
+        if person is None:
+            if rid:
+                state.ledger.release(rid)
+        else:
+            if rid:  # held since it was sent: settled at its true cost
+                state.ledger.settle(rid, usd) if usd > 0 else state.ledger.release(rid)
+            elif usd > 0:
                 state.ledger.charge(person, usd, f"{CAST_SPEND}{book_id}")
-                if entry.get("ask") == rec.get("ask"):
-                    rec["spent"] = round(float(rec.get("spent") or 0.0) + usd, 6)
+            if entry.get("ask") == rec.get("ask"):
+                add_spend(rec, usd, person.name, book_id)
+            if person.role != "owner" and state.ledger.spent(person) > person.allowance_usd + 1e-9:
+                ml._log(logging.WARNING, f"cast run of book {book_id} for {person.name}: a batch collected after "
+                                         f"the run took them {money(state.ledger.spent(person) - person.allowance_usd)}"
+                                         " past their allowance")
         save_run(state.data_dir, book_id, rec)
 
 
@@ -411,27 +470,35 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             remaining = round(cap - spent, 6)
             if remaining <= 0:
                 return JSONResponse({"problems": [{"code": "cap_reached", "message": CAP_REACHED}]}, status_code=422)
+            # this ask's batches still out are held already, and this run collects them (counted on its cap): only
+            # the rest of the cap is held now; what is left is net of every hold (review M1)
+            out = sum(float(e.get("est") or 0.0) for e in (rec.get("batches") or {}).values()
+                      if isinstance(e, dict) and e.get("pid") == person.id and e.get("ask") == ask and e.get("rid"))
+            hold = max(0.0, round(remaining - out, 6))
             left = state.ledger.left(person)
-            if left is not None and remaining > left + 1e-9:
+            if left is not None and hold > left + 1e-9:
                 return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_LEFT.format(
-                    cap=money(remaining), left=money(left, up=False))}]}, status_code=422)
+                    cap=money(remaining), left=money(left + out, up=False))}]}, status_code=422)
             try:  # the owner's run is held and settled too: recorded as their spend, never limited by it
-                rid = state.ledger.reserve(person, remaining, f"{CAST_SPEND}{bid}")
+                rid = state.ledger.reserve(person, hold, f"{CAST_SPEND}{bid}")
             except OverAllowance as e:
                 return JSONResponse({"problems": [{"code": "over_cap", "message": OVER_LEFT.format(
-                    cap=money(remaining), left=money(e.left, up=False))}]}, status_code=422)
-            save_run(state.data_dir, bid, {**rec, "ask": ask, "cap": cap, "spent": spent})
+                    cap=money(remaining), left=money(e.left + out, up=False))}]}, status_code=422)
+            save_run(state.data_dir, bid, {**rec, "ask": ask, "pid": person.id, "cap": cap, "spent": spent})
             budget = mc.Budget(price, remaining, hint="raise the cap to go on")
             try:
                 priced = asdict(price)
             except TypeError:
                 priced = None
 
-            def on_sent(batch_id: str, est: float | None) -> None:  # charged when collected, whoever collects it
+            def on_sent(batch_id: str, est: float | None) -> None:
+                """Held against the allowance from now (the provider bills it whatever happens to this run), settled
+                at its true cost when collected, whoever collects it."""
                 with RECORD:
+                    held = state.ledger.hold(person, est, f"{CAST_SPEND}{bid}") if est else None
                     now = load_run(state.data_dir, bid)
                     now.setdefault("batches", {})[batch_id] = {"pid": person.id, "ask": ask, "price": priced,
-                                                               "est": est}
+                                                               "est": est, "rid": held}
                     save_run(state.data_dir, bid, now)
 
             def on_collected(batch_id: str, usage) -> None:  # counted on this run's budget, settled at its end
@@ -446,7 +513,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                         state.ledger.release(rid)
                     now = load_run(state.data_dir, bid)
                     if now.get("ask") == ask:  # added to what the record holds: a batch charged meanwhile stays
-                        now["spent"] = round(float(now.get("spent") or 0.0) + used, 6)
+                        add_spend(now, used, person.name, bid)
                         save_run(state.data_dir, bid, now)
 
             try:
@@ -466,7 +533,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         snap = run_snapshot(bid, person)
         rec = load_run(state.data_dir, bid)
         cap, spent = rec.get("cap"), float(rec.get("spent") or 0.0)
-        return JSONResponse({**snap, "cap": cap, "spent_total": spent,
+        return JSONResponse({**snap, "cap": cap, "spent_total": spent, "spend_line": spend_line(rec),
                              "cap_reached": cap is not None and spent >= cap - 1e-9})
 
     async def cancel_run(request: Request):

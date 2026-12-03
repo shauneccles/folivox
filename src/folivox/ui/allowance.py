@@ -136,6 +136,15 @@ class Ledger:
                                                  "ts": self.clock(), "open": True}})
             return rid
 
+    def hold(self, person: Person, usd: float, what: str) -> str:
+        """Hold ``usd`` against the allowance without the check: money already committed (a Message Batch sent, the
+        provider bills it whatever happens to the run) is held until it is settled at its true cost."""
+        with self._lock:
+            rid = secrets.token_hex(8)
+            self._commit({**self._entries, rid: {"pid": person.id, "usd": float(usd), "what": what,
+                                                 "ts": self.clock(), "open": True}})
+            return rid
+
     def charge(self, person: Person, usd: float, what: str) -> None:
         """Record a spend already made, without the allowance check: a Message Batch the provider billed, collected
         after the run that sent it ended. What it takes past the allowance leaves nothing left, never less."""
