@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ApiFailure, Blocked, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { Remake } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
@@ -65,7 +65,7 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
     try {
       await work();
     } catch (e) {
-      setError(e instanceof Blocked ? e.problems.map((p) => p.message).join(" ") : e instanceof ApiFailure && e.said ? e.message : copy.somethingWentWrong);
+      setError(words(e, copy.somethingWentWrong));
     }
   }
   const putBack = () => run(async () => {
@@ -74,13 +74,13 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
   });
 
   let icon = SPIN;
-  let words: string;
+  let line: string;
   let extra: string | null = null;
   let bar: "drain" | "progress" | null = null;
   let actions: { label: string; kind: "primary" | "secondary" | "quiet"; run: () => void }[] = [];
   switch (item.state) {
     case "soon":
-      words = item.again ? copy.remake.again(item.word, item.say)
+      line = item.again ? copy.remake.again(item.word, item.say)
         : item.books.length > 1 ? copy.remake.books(item.word, item.books) : copy.remake.soon(item.word, parts);
       extra = item.again && item.set_aside ? copy.remake.setAside(item.set_aside) : compact ? null : copy.remake.only;
       bar = "drain";
@@ -89,34 +89,34 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
       break;
     case "ask":
       icon = TICK;
-      words = item.usd != null ? copy.remake.paid(item.word, parts, item.usd) : copy.remake.paidUnknown(item.word, parts);
+      line = item.usd != null ? copy.remake.paid(item.word, parts, item.usd) : copy.remake.paidUnknown(item.word, parts);
       actions = [
         { label: item.usd != null ? copy.remake.confirm(item.usd) : copy.remake.confirmUnknown, kind: "primary", run: () => void run(() => remakes.confirm(item.id)) },
         { label: copy.remake.notNow, kind: "quiet", run: () => void run(() => remakes.cancel(item.id)) },
       ];
       break;
     case "waiting":
-      words = item.position ? copy.remake.pillLine(item.position) : copy.remake.pill;
+      line = item.position ? copy.remake.pillLine(item.position) : copy.remake.pill;
       extra = copy.remake.waiting(item.word, parts);
       actions = [{ label: copy.remake.cancel, kind: "secondary", run: () => void run(() => remakes.cancel(item.id)) }];
       break;
     case "running":
-      words = item.books.length > 1 ? copy.remake.books(item.word, item.books) : copy.remake.running(item.word, item.say, item.done, parts);
+      line = item.books.length > 1 ? copy.remake.books(item.word, item.books) : copy.remake.running(item.word, item.say, item.done, parts);
       bar = "progress";
       actions = [{ label: copy.remake.cancel, kind: "secondary", run: () => void run(() => remakes.cancel(item.id)) }];
       break;
     case "done":
       icon = TICK;
-      words = copy.remake.done(parts, item.say);
+      line = copy.remake.done(parts, item.say);
       actions = [{ label: copy.remake.putBack, kind: "quiet", run: () => void putBack() }];
       break;
     case "cancelled":
       icon = TICK;
-      words = copy.remake.cancelled(item.word, item.say);
+      line = copy.remake.cancelled(item.word, item.say);
       break;
     default:
       icon = TICK;
-      words = copy.remake.failed(item.word);
+      line = copy.remake.failed(item.word);
       actions = [{ label: copy.remake.tryAgain, kind: "secondary", run: () => void run(() => remakes.confirm(item.id)) }];
   }
   const failed = item.state === "error";
@@ -128,7 +128,7 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
       {failed ? null : icon}
       <div className="min-w-0 flex-1">
         <p role={failed ? "alert" : "status"} aria-live={failed ? undefined : "polite"} className={`m-0 ${failed ? "text-destructive" : ""}`}>
-          <Rich text={words} />
+          <Rich text={line} />
         </p>
         {bar === "drain" ? <Draining left={settleLeft} settle={item.settle} /> : bar === "progress" ? <Bar done={item.done} total={parts} /> : null}
         {extra ? <p className="m-0 mt-1 text-small text-muted-foreground">{extra}</p> : null}

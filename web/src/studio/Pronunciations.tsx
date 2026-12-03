@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { ApiFailure, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import { copy } from "../copy";
 
 /**
@@ -56,7 +56,7 @@ export function PronunciationText({ bookId, onSaved }: { bookId: string; onSaved
       setStatus([copy.words.saved, ...out.warnings]);
       onSaved?.();
     } catch (e) {
-      if (mounted.current) setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      if (mounted.current) setError(words(e, copy.somethingWentWrong));
     }
   }
 

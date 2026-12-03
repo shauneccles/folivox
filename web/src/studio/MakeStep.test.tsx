@@ -597,6 +597,15 @@ describe("MakeStep", () => {
     expect(ending).toHaveBeenCalledTimes(1);
   });
 
+  it("a submit failure in no words of the studio's says the one sentence, never the raw text (review M4)", async () => {
+    const submitJob = vi.fn(async () => { throw new ApiFailure("<html>502 Bad Gateway</html>", 502, false); });
+    make(fake({ submitJob }));
+    await enabled();
+    fireEvent.click(button(copy.make.render));
+    expect(await screen.findByText(copy.somethingWentWrong)).toBeTruthy();
+    expect(screen.queryByText(/Bad Gateway/)).toBeNull();
+  });
+
   it("Blocked on submit shows the returned problems", async () => {
     const refused = problem("over_allowance", "This would cost about $3.00, and you have $1.00 left.", null);
     const submitJob = vi.fn(async () => { throw new Blocked([refused]); });

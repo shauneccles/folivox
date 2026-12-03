@@ -3,7 +3,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { FileInput, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { Input } from "@ui-sdk/react/input";
-import { ApiFailure, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { ImportResult, Me, Remake, WordItem, WordList, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { useAnnounce } from "../shell/useAnnounce";
@@ -107,7 +107,7 @@ export function WordsToCheck({ bookId, engine, voice, me, pollMs = 1000 }: {
       setReload((n) => n + 1);
     } catch (e) {
       setLoaded(null);
-      setLoadError(e instanceof ApiFailure && e.said ? e.message : copy.words.loadFailed);
+      setLoadError(words(e, copy.words.loadFailed));
     }
   }
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiFailure, useApi } from "../api/client";
+import { useApi, words } from "../api/client";
 import type { Audit, AuditRow, Light } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
@@ -50,7 +50,7 @@ export function VoiceCheck({ pollMs = 3000 }: { pollMs?: number }) {
       setSaid(copy.check.queuedAudit(got.queued));
       setAudit(await api.audit());
     } catch (e) {
-      setError(e instanceof ApiFailure ? e.message : copy.somethingWentWrong);
+      setError(words(e, copy.somethingWentWrong));
     }
   }
 

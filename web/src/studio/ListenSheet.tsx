@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { ApiFailure, Blocked, useApi } from "../api/client";
+import { Blocked, useApi, words } from "../api/client";
 import type { Entry, Place, Places, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { useAnnounce } from "../shell/useAnnounce";
@@ -58,7 +58,7 @@ function PlaceView({ entry, place, details, where, onRight, onRetake, onSaved, a
         return;
       }
       setError(e instanceof Blocked ? e.problems.map((p) => p.message).join(" ")
-        : e instanceof ApiFailure && e.said ? e.message : copy.somethingWentWrong);
+        : words(e, copy.somethingWentWrong));
     }
   }
   const againButton = (
@@ -172,7 +172,7 @@ export function ListenSheet({ entry, word, open, onOpenChange, footer, onSaved, 
     try {
       await api.soundsRight(entry.id, p.key, p.word);
     } catch (e) {
-      announce(e instanceof ApiFailure && e.said ? e.message : copy.somethingWentWrong);
+      announce(words(e, copy.somethingWentWrong));
       return;
     }
     setList((l) => (l ? { places: l.places.filter((x) => x !== p), owner_details: l.owner_details?.filter((_, k) => l.places[k] !== p) ?? null } : l));
