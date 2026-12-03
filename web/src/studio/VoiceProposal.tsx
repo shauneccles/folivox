@@ -7,7 +7,7 @@ import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
 import { useMe } from "../shell/useMe";
 import { clock } from "../shell/format";
-import { audioName, worstMeasure } from "./ClipCheck";
+import { audioName, worstMeasure } from "./checkParts";
 import { ListenNote } from "./Marked";
 import { Sample } from "./VoiceList";
 
