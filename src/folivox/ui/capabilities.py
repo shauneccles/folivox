@@ -74,6 +74,17 @@ def engine_caps(name: str) -> EngineCaps:
         quality_check=not cloud, attribution=attribution(name) if not cloud else None)
 
 
+def sample_too_long(entry: VoiceEntry, engine: str) -> str | None:
+    """VoxCPM2 takes a sample only as long as its server's encoder has room for (tts.voxcpm2.capacity): a longer one
+    is said here, before the click, rather than refused by the server mid-render (2026-12-04)."""
+    if engine != "voxcpm2":
+        return None
+    from folivox.tts import voxcpm2
+
+    secs = voxcpm2.clip_seconds(entry.path)
+    return None if secs is None else voxcpm2.too_long(secs)
+
+
 def attribution(engine: str) -> str | None:
     """The line the engine's licence asks the studio to show (both Fish licences: "Built with Fish Audio")."""
     from folivox.tts import licences
@@ -154,7 +165,7 @@ def voice_reason(entry: VoiceEntry, engine: str, owners: Owners) -> str | None:
     caps = engine_caps(engine)
     kind = voice_kind(entry, owners)
     if kind in caps.voice_kinds:
-        return None
+        return sample_too_long(entry, engine)
     if not caps.local:
         return LOCAL_ON_CLOUD
     if kind == "public":

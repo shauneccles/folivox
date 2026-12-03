@@ -34,8 +34,9 @@ DEFAULT_IDLE = 600.0  # seconds a job's server stays warm after the job
 # not here (Drama 3, which takes the whole card, or one not measured) counts as the whole card.
 # VoxCPM2: measured 2026-12-03 as clip_facts measured the others (scripts/spikes/clip_queue_spike.py's measure(): the card's
 # used memory every 0.2 s through a load, clips, a fragment and clips during fragments), the desktop's 2,244 included; the
-# same turn measured CosyVoice 3 at 5,742.
-PEAK_MIB = {"cosyvoice3": 4813, "fish_audio": 10547, "voxcpm2": 6908}
+# same turn measured CosyVoice 3 at 5,742. Its encoder room for a 30 s sample (tts.voxcpm2.CAPACITY) added 510 MiB to a read's
+# peak on 2026-12-04 (8,236 against 7,726 at audio.cpp's default, one sampler at 0.2 s), so 6,908 + 510.
+PEAK_MIB = {"cosyvoice3": 4813, "fish_audio": 10547, "voxcpm2": 7418}
 
 # The reader a server family is, in the studio's words (the owner's Queue: "CosyVoice 3 is kept ready…").
 FAMILY_LABEL = {"cosyvoice3": "CosyVoice 3", "fish_audio": "Fish S2 Pro", "fish_drama3": "Fish Drama 3",

@@ -118,3 +118,33 @@ def test_another_persons_book_is_not_found(ready):
     ann, _ = ready.guest()
     bob, _ = ready.guest("Bob")
     assert bob.get(f"/api/v2/books/{ready.book(ann)}/readers", params={"voice": EN_VOICE}).status_code == 404
+
+
+def test_a_sample_too_long_for_voxcpm2_is_said_before_the_click_and_the_pick_skips_it(ready, tmp_path, monkeypatch):
+    """2026-12-04: a 16 s sample on VoxCPM2 was a 500 mid-render. On a server without room for it, the preflight says
+    so in plain words and the reader pick takes another reader; a sample that fits is VoxCPM2's as before."""
+    import numpy as np
+    import soundfile as sf
+
+    from folivox import voices as catalog
+    from folivox.tts import native_setup
+
+    monkeypatch.setattr(native_setup, "server_path", lambda *a, **k: None)  # an older server: audio.cpp's 15 s
+    monkeypatch.setattr("folivox.voices.user_voices_dir", lambda: tmp_path / "voices")
+    ids = {}
+    for secs in (16.0, 10.0):
+        wav = tmp_path / f"v{secs:.0f}.wav"
+        sf.write(str(wav), (0.3 * np.sin(np.arange(int(24000 * secs)) / 9)).astype("float32"), 24000)
+        v = catalog.add(f"mine-{secs:.0f}", wav, "Once there was a fox.", name=f"Mine {secs:.0f}", gender="f", lang="en")
+        ready.ui.owners.set("voice", v.id, "owner", origin="recorded")
+        ids[secs] = v.id
+    book = ready.book(ready.owner, OWNER)
+    got = readers(ready.owner, book, voice=ids[16.0], headers=OWNER)
+    assert got["pick"]["engine"] != "voxcpm2"
+    assert readers(ready.owner, book, voice=ids[10.0], headers=OWNER)["pick"]["engine"] == "voxcpm2"
+    r = ready.owner.post("/api/v2/preflight", headers=OWNER, json={
+        "book_id": book, "chapters": [1], "engine": "voxcpm2", "voice": ids[16.0], "kind": "render", "options": {}})
+    assert r.status_code == 200, r.text
+    assert [(p["code"], p["blocking"]) for p in r.json()["problems"] if p["code"] == "voice_unusable"] == [
+        ("voice_unusable", True)]
+    assert "too long for this reader (16 s; it takes at most 14 s)" in r.text

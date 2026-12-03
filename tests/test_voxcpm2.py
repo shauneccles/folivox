@@ -206,3 +206,74 @@ def test_a_voxcpm2_take_names_its_model_file():
     assert s.startswith("voxcpm2|v1|q8_0@8df1faf274e1|") and s.endswith("speed=1.0")
 
 
+def test_a_voxcpm2_take_names_its_servers_encoder_room(monkeypatch):
+    """The same sample and seed read differently at another room: a take kept from one is not reused at the other."""
+    from folivox.tts import voxcpm2
+
+    tags = set()
+    for room in (voxcpm2.DEFAULT_CAPACITY, voxcpm2.CAPACITY):
+        monkeypatch.setattr(voxcpm2, "capacity", lambda options=None, room=room: room)
+        tags.add(voxcpm2.settings_tag())
+    assert tags == {f"voxcpm2|v1|q8_0@8df1faf274e1|room={n}" for n in (240000, 481280)}
+
+
+# ------------------------------------------------------------------ the reference's room (2026-12-04)
+
+
+def write_sample(path, seconds, rate=24000):
+    import numpy as np
+    import soundfile as sf
+
+    sf.write(str(path), (0.3 * np.sin(np.arange(int(rate * seconds)) / 9)).astype("float32"), rate)
+    return path
+
+
+def declaring_server(tmp_path, *names):
+    """An audio.cpp server whose model_specs/voxcpm2.json declares ``names`` as session options."""
+    import json
+
+    server = tmp_path / "bin" / "audiocpp_server"
+    (server.parent / "model_specs").mkdir(parents=True)
+    server.write_bytes(b"")
+    (server.parent / "model_specs" / "voxcpm2.json").write_text(
+        json.dumps({"options": {"session": [{"name": n} for n in names]}}), encoding="utf-8")
+    return server
+
+
+def test_the_server_gets_room_for_the_longest_sample_folivox_takes(tmp_path):
+    """The owner's 16.0 s and 15.38 s samples were refused with a 500: audio.cpp reserves 240,000 samples at 16 kHz."""
+    from folivox.tts import native_setup, voice, voxcpm2
+
+    assert not voxcpm2.reference_fits(16.0, voxcpm2.DEFAULT_CAPACITY)
+    assert not voxcpm2.reference_fits(15.38, voxcpm2.DEFAULT_CAPACITY)
+    assert voxcpm2.reference_fits(14.85, voxcpm2.DEFAULT_CAPACITY)  # the longest catalog voice
+    assert voxcpm2.CAPACITY % 640 == 0 and voxcpm2.reference_fits(voice.MAX_SECONDS, voxcpm2.CAPACITY)
+    declared = native_setup.declared_session_options(
+        declaring_server(tmp_path, "audiovae_encoder_sample_capacity"), "voxcpm2")
+    assert voxcpm2.session_options(declared) == (("voxcpm2.audiovae_encoder_sample_capacity", voxcpm2.CAPACITY),)
+    assert voxcpm2.session_options(frozenset()) == ()  # an older server keeps its default
+
+
+def test_a_sample_the_server_has_no_room_for_is_refused_before_the_request(tmp_path, monkeypatch):
+    import numpy as np
+
+    from folivox.tts import native, voxcpm2
+
+    sent = []
+    long_ref = write_sample(tmp_path / "long.wav", 16.0)
+    monkeypatch.setattr(native, "reference_wav", lambda voice, rate=24000: voice.wav)
+    server = SimpleNamespace(speech=lambda *a: sent.append(a) or (np.zeros(4800, dtype=np.float32), 48000))
+    voice = SimpleNamespace(id="v", wav=long_ref, transcript="x")
+    for options, refused in (((), True), ((("voxcpm2.audiovae_encoder_sample_capacity", voxcpm2.CAPACITY),), False)):
+        spec = native.Spec(tmp_path / "s", tmp_path / "m", "cuda", "native", None, family="voxcpm2", options=options)
+        monkeypatch.setattr(voxcpm2, "spec", lambda *a, spec=spec, **k: spec)
+        monkeypatch.setattr(native, "acquire", lambda s: server)
+        monkeypatch.setattr(native, "release", lambda s: None)
+        engine = voxcpm2.VoxCPM2Engine()
+        if refused:
+            with pytest.raises(native.NativeError, match="too long for this reader"):
+                engine.synthesize_audio("Hello.", voice, 0, 1.0)
+            assert sent == []  # never asked: no 500
+        else:
+            engine.synthesize_audio("Hello.", voice, 0, 1.0)
+            assert len(sent) == 1
