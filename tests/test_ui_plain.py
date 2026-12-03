@@ -38,21 +38,21 @@ RAW = "Gemini rejected the API key (401). Check GEMINI_API_KEY, or requests_per_
 WARM = "A warm, unhurried older woman with a low voice and a gentle Irish lilt"
 
 
-@pytest.mark.parametrize("raw,said", [
-    (NO_KEY_RAW, preflight.NO_KEY),
-    ("OpenAI rejected the API key (401). Check OPENAI_API_KEY or save a new key", preflight.NO_KEY),
-    ("Gemini: rate limit reached. Wait a minute and try again.", plain.BUSY),
-    ("ElevenLabs: quota or credits exhausted — top up your account or wait for the reset", plain.BUSY),
-    ("Fragment 3 took too long (set FOLIVOX_SYNTH_TIMEOUT=seconds to wait longer)", plain.RENDER_FAILED),
-    ("The render process crashed (exit code -9). Last output: /home/me/.cache/torch", plain.RENDER_FAILED),
-    ("CUDA out of memory. Tried to allocate 2.00 GiB", plain.OUT_OF_MEMORY),
-    ("java.lang.OutOfMemoryError: Java heap space", plain.OUT_OF_MEMORY),
-    (plain.OUT_OF_MEMORY, plain.OUT_OF_MEMORY),  # already plain: kept
-    (plain.FAILED, plain.FAILED),  # already plain: kept
-    (plain.DESIGN_OFF, plain.DESIGN_OFF),
+@pytest.mark.parametrize("raw,code", [
+    (NO_KEY_RAW, "no_key"),
+    ("OpenAI rejected the API key (401). Check OPENAI_API_KEY or save a new key", "no_key"),
+    ("Gemini: rate limit reached. Wait a minute and try again.", "busy"),
+    ("ElevenLabs: quota or credits exhausted — top up your account or wait for the reset", "busy"),
+    ("Fragment 3 took too long (set FOLIVOX_SYNTH_TIMEOUT=seconds to wait longer)", "failed"),
+    ("The render process crashed (exit code -9). Last output: /home/me/.cache/torch", "failed"),
+    ("CUDA out of memory. Tried to allocate 2.00 GiB", "out_of_memory"),
+    ("java.lang.OutOfMemoryError: Java heap space", "out_of_memory"),
+    (plain.OUT_OF_MEMORY, "out_of_memory"),  # the studio's own sentences have their cause too
+    (plain.FAILED, "failed"),
+    (preflight.NO_KEY, "no_key"),
 ])
-def test_job_errors_in_plain_words(raw, said):
-    assert plain.job_error(raw) == said
+def test_job_errors_have_a_cause(raw, code):
+    assert plain.cause(raw) == code
 
 
 @pytest.mark.parametrize("raw", [
@@ -91,20 +91,18 @@ def test_a_failure_has_one_cause_for_everyone(raw, state, code):
     assert plain.cause(raw, state) == code and (code is None or code in plain.CAUSES)
 
 
-def test_a_count_of_403_is_no_key_trouble_for_a_guest():
-    assert plain.job_error("Fragment 12 of 403 chunks failed after 3 tries") == plain.RENDER_FAILED
-
-
-def test_a_stopped_job_says_stopped():
-    assert plain.job_error("The spending cap of $1.00 was reached; raise --max-cost", "cancelled") == plain.STOPPED
-    assert plain.job_error(None) is None and plain.job_error(None, "cancelled") is None
+def test_a_stopped_job_is_stopped_and_a_running_one_has_no_cause():
+    stopped = {"id": "j1", "state": "cancelled", "error": "The spending cap of $1.00 was reached; raise --max-cost"}
+    assert plain.job(stopped) == {"id": "j1", "state": "cancelled", "error": None, "cause": "stopped"}
+    assert plain.job({"id": "j1", "state": "running", "error": None})["cause"] is None
 
 
 def test_a_guests_job_has_no_result_and_plain_error():
     raw = {"id": "j1", "kind": "render", "book_id": "b", "state": "error", "result": "/srv/books/Tale.m4b",
            "error": NO_KEY_RAW, "done_chars": 1, "total_chars": 2}
+    # the cause, which the page words; no words of the server's (batch 2 re-check: one source for the words)
     assert plain.job(raw) == {"id": "j1", "kind": "render", "book_id": "b", "state": "error",
-                              "error": preflight.NO_KEY, "done_chars": 1, "total_chars": 2}
+                              "error": None, "cause": "no_key", "done_chars": 1, "total_chars": 2}
 
 
 def test_a_guests_events():
@@ -115,10 +113,9 @@ def test_a_guests_events():
                         "speed": 3.0, "eta": 4}) == {"type": "download", "t": 1, "done": 1, "total": 2, "speed": 3.0,
                                                      "eta": 4}
     assert plain.event({"type": "done", "t": 1, "result": "/srv/books/Tale.m4b"}) == {"type": "done", "t": 1}
-    assert plain.event({"type": "error", "t": 1, "message": NO_KEY_RAW}) == {
-        "type": "error", "t": 1, "message": preflight.NO_KEY}
+    assert plain.event({"type": "error", "t": 1, "message": NO_KEY_RAW}) == {"type": "error", "t": 1, "cause": "no_key"}
     assert plain.event({"type": "cancelled", "t": 1, "reason": "cost_cap", "message": "raise --max-cost"}) == {
-        "type": "cancelled", "t": 1, "reason": "cost_cap", "message": plain.STOPPED}
+        "type": "cancelled", "t": 1, "reason": "cost_cap", "cause": "stopped"}
     progress = {"type": "progress", "t": 1, "chapter": 2, "done_chars": 10, "total_chars": 20, "text": "Once"}
     assert plain.event(progress) == progress
 
@@ -268,10 +265,11 @@ def test_every_guest_error_path_is_plain(studio, monkeypatch):
     plays.append(leaky)
     e = got(ann.post("/api/v2/jobs", json=render), 202)
     failed = ended(e["id"])
-    assert failed["error"] == preflight.NO_KEY and failed["job"]["error"] == preflight.NO_KEY
+    assert failed["error"] is None and failed["job"]["error"] is None  # the cause only: the page words it
+    assert failed["cause"] == failed["job"]["cause"] == "no_key"
     stream = events(e["id"])
     assert [x["type"] for x in stream] == ["stage", "download", "error"]
-    assert stream[-1]["message"] == preflight.NO_KEY
+    assert stream[-1]["cause"] == "no_key" and "message" not in stream[-1]
     assert owner.get(f"/api/v2/jobs/{e['id']}").json()["error"] == NO_KEY_RAW  # the owner reads the raw words
 
     # a render that is stopped at the spending cap, and one that finishes: no path to the book
@@ -279,7 +277,7 @@ def test_every_guest_error_path_is_plain(studio, monkeypatch):
     e = got(ann.post("/api/v2/jobs", json=render), 202)
     assert ended(e["id"])["state"] == "cancelled"
     assert events(e["id"])[-1] == {"type": "cancelled", "t": pytest.approx(time.time(), abs=60),
-                                   "reason": "cost_cap", "message": plain.STOPPED}
+                                   "reason": "cost_cap", "cause": "stopped"}
     plays.append(finished)
     e = got(ann.post("/api/v2/jobs", json=render), 202)
     done = ended(e["id"])
@@ -293,7 +291,7 @@ def test_every_guest_error_path_is_plain(studio, monkeypatch):
     e = got(ann.post("/api/v2/jobs", json=paid), 202)
     monkeypatch.delenv(generator_class("openai").key_env)
     app.state.ui.queue.start()
-    assert ended(e["id"])["error"] == preflight.NO_KEY
+    assert ended(e["id"])["cause"] == "no_key"
     assert got(ann.get("/api/v2/jobs"))["jobs"]
 
     # the voice lists: a provider that fails, and one whose samples only the classic page can play
@@ -318,7 +316,7 @@ def test_every_guest_error_path_is_plain(studio, monkeypatch):
     gen.fail = CloudError(RAW, "auth")
     design = {"description": WARM, "lang": "en", "confirm_cost": True}
     e = got(ann.post("/api/v2/voices/design", json=design), 202)
-    assert ended(e["id"])["error"] == preflight.NO_KEY
+    assert ended(e["id"])["cause"] == "no_key"  # a failed design words its cause on the page, as a render does
     events(e["id"])
     gen.fail = None
     e = got(ann.post("/api/v2/voices/design", json=design), 202)
