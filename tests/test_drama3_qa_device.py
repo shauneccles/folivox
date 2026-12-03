@@ -26,6 +26,9 @@ def card(monkeypatch):
     monkeypatch.delenv("FOLIVOX_WHISPER_COMPUTE", raising=False)
     monkeypatch.setattr("sys.platform", "linux")
     monkeypatch.setattr(config, "native_options", lambda: {})
+    monkeypatch.setattr(ns, "server_backend", lambda backend="auto": "cuda")
+    monkeypatch.setenv("FOLIVOX_NATIVE_THREADS", "16")  # the studio's server (homelab narrate_native_threads)
+    monkeypatch.setattr("os.cpu_count", lambda: 24)  # the Ryzen 9 9900X: 12 cores, 24 logical CPUs
     size = {"gb": 12.0}
     monkeypatch.setattr(ns, "nvidia_memory_gb", lambda index=None: size["gb"])
     return size
@@ -82,3 +85,39 @@ def test_the_threads_reach_the_cpu_model_only(monkeypatch):
     asr.FasterWhisper("en", device="cpu")
     asr.FasterWhisper("en", device="cuda", cpu_threads=4)
     assert loaded == [("cpu", "int8", {"cpu_threads": 4}), ("cpu", "int8", {}), ("cuda", "int8_float16", {})]
+
+
+def test_the_default_thread_count_leaves_the_servers_threads_alone(card, monkeypatch):
+    """Review M3 (2026-12-04): the checks' threads come out of the logical CPUs the server does not use, at most 4."""
+    assert asr.whisper_cpu_threads() == 4  # 16 + 4 of 24
+    monkeypatch.setenv("FOLIVOX_NATIVE_THREADS", "22")
+    assert asr.whisper_cpu_threads() == 2
+    monkeypatch.setenv("FOLIVOX_NATIVE_THREADS", "24")
+    assert asr.whisper_cpu_threads() == 1  # never 0, never oversubscribing by 4
+    monkeypatch.delenv("FOLIVOX_NATIVE_THREADS")
+    assert asr.whisper_cpu_threads() == 4  # audio.cpp's own 4 leave 20
+    monkeypatch.setattr("os.cpu_count", lambda: 6)
+    assert asr.whisper_cpu_threads() == 2
+    monkeypatch.setattr("os.cpu_count", lambda: None)
+    assert asr.whisper_cpu_threads() == asr.WHISPER_CPU_THREADS
+    monkeypatch.setenv("FOLIVOX_WHISPER_CPU_THREADS", "8")
+    assert asr.whisper_cpu_threads() == 8  # the setting wins
+
+
+def test_a_server_on_another_backend_keeps_the_recognisers_own_choice(card, monkeypatch):
+    """Review m4: Drama 3 is sized from the NVIDIA card's memory only on CUDA; on Vulkan Whisper keeps the card."""
+    monkeypatch.setattr(ns, "server_backend", lambda backend="auto": "vulkan")
+    assert qa_asr_options(_opts()) == {}
+
+
+def test_a_bad_thread_setting_stops_the_render_before_it_starts(tmp_path, monkeypatch):
+    """Review m5: raised while loading the recogniser, it turned the quality check off for the whole book."""
+    from folivox.audio import assemble
+    from folivox.pipeline import Events, preflight
+
+    monkeypatch.setattr(assemble, "ffmpeg", lambda: "ffmpeg")
+    opts = RenderOptions(output=tmp_path / "b.m4b", lang="en")
+    monkeypatch.setenv("FOLIVOX_WHISPER_CPU_THREADS", "four")
+    with pytest.raises(RuntimeError, match="FOLIVOX_WHISPER_CPU_THREADS"):
+        preflight(opts, Events())
+    preflight(RenderOptions(output=tmp_path / "b.m4b", lang="en", qa=False), Events())  # no QA: not read

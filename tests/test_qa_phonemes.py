@@ -224,3 +224,54 @@ def test_a_drama3_render_keeps_the_model_on_the_cpu(tmp_path, monkeypatch):
         opts = RenderOptions(output=tmp_path / "x.m4b", lang="en", pronounce=(lex,), tts=engine)
         _listen(Whisper(), opts, chunk, np.zeros(16000, np.float32), 16000, GANYMEDE_WORDS, Events())
     assert made == ["cpu", "cuda"]  # one checker per device: Drama 3 and S2 share the CPU one
+
+
+def test_torch_threads_are_set_for_the_check_and_put_back():
+    """Review M2 (2026-12-04): beside a native engine the CPU check keeps to a few threads, then torch is as it was."""
+    seen = []
+
+    class Torch:
+        n = 12
+
+        def get_num_threads(self):
+            return self.n
+
+        def set_num_threads(self, n):
+            self.n = n
+            seen.append(n)
+
+    t = Torch()
+    with P.torch_threads(t, 4):
+        assert t.n == 4
+    assert t.n == 12 and seen == [4, 12]
+    with P.torch_threads(t, None):
+        pass
+    assert seen == [4, 12]
+    assert P.PhonemeChecker("cpu", threads=4).threads == 4 and P.PhonemeChecker("cuda", threads=4).threads is None
+
+
+def test_the_check_beside_a_native_engine_keeps_to_the_qa_threads(tmp_path, monkeypatch):
+    """With the look-ahead the next fragment is synthesising while the kept take is checked: the CPU phoneme model
+    gets folivox.qa.asr.whisper_cpu_threads(), not torch's default of every core (review M2). In-process engines,
+    which are idle then, keep the default."""
+    from folivox.journal import PlannedChunk
+    from folivox.pipeline import Events, RenderOptions, _listen
+
+    lex = tmp_path / "book.txt"
+    lex.write_text("Ganymede = Ganymede\n", encoding="utf-8")
+    made = []
+
+    class Checker:
+        def __init__(self, device, model=None, threads=None):
+            made.append((device, threads))
+
+    monkeypatch.setattr(P, "card_mib", lambda: float(CARD))
+    monkeypatch.setattr(P, "PhonemeChecker", Checker)
+    monkeypatch.setattr(P, "listen", lambda *a, **k: [])
+    monkeypatch.setattr("folivox.pipeline._checkers", {})
+    monkeypatch.setenv("FOLIVOX_WHISPER_CPU_THREADS", "3")
+    chunk = PlannedChunk(0, 0, "k", GANYMEDE, GANYMEDE, 0.3, "p")
+    opts = RenderOptions(output=tmp_path / "x.m4b", lang="en", pronounce=(lex,), tts="fish-drama3")
+    _listen(object(), opts, chunk, np.zeros(16000, np.float32), 16000, GANYMEDE_WORDS, Events(), beside=True)
+    _listen(object(), opts, chunk, np.zeros(16000, np.float32), 16000, GANYMEDE_WORDS, Events())
+    assert made == [("cpu", 3), ("cpu", None)]

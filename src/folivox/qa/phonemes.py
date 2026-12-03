@@ -20,6 +20,7 @@ loads the first time a fragment contains a listed word.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shutil
 import subprocess
@@ -231,11 +232,29 @@ class Flag:
     end: float
 
 
-class PhonemeChecker:
-    """The phoneme model, loaded on first use. ``device``: "cpu" or "cuda" (float16)."""
+@contextlib.contextmanager
+def torch_threads(torch, threads: int | None):
+    """torch's intra-op threads set to ``threads`` for the block, then put back (None: left as they are). The setting
+    is the process's; a render runs one phoneme check at a time, on its render thread."""
+    if not threads:
+        yield
+        return
+    before = torch.get_num_threads()
+    torch.set_num_threads(threads)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(before)
 
-    def __init__(self, device: str = "cpu", model: str | None = None):
+
+class PhonemeChecker:
+    """The phoneme model, loaded on first use. ``device``: "cpu" or "cuda" (float16). ``threads``: torch's threads
+    on the CPU while scoring; None keeps torch's default (every core), which beside a native engine synthesising the
+    next fragment oversubscribes the CPU (folivox.qa.asr.whisper_cpu_threads; review M2, 2026-12-04)."""
+
+    def __init__(self, device: str = "cpu", model: str | None = None, threads: int | None = None):
         self.device, self.path = device, model
+        self.threads = threads if device == "cpu" else None
         self._model = None
         self._vocab: dict[str, int] = {}
         self._blank = 0
@@ -277,7 +296,7 @@ class PhonemeChecker:
         self._load()
         x = (audio16k - audio16k.mean()) / np.sqrt(audio16k.var() + 1e-7)  # the feature extractor's normalisation
         t = torch.from_numpy(x.astype(np.float32))[None].to(self.device, self._model.dtype)
-        with torch.inference_mode():
+        with torch_threads(torch, self.threads), torch.inference_mode():
             logits = self._model(t).logits[0].float()
         return torch.log_softmax(logits, -1).cpu().numpy()
 

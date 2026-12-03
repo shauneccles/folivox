@@ -26,11 +26,13 @@ FW_MODEL = "large-v3-turbo"
 # int8_float16 holds about 1 GB less of the card (folivox.qa.phonemes.WHISPER_PEAK_MIB), which Drama 3 uses.
 WHISPER_COMPUTE_ENV = "FOLIVOX_WHISPER_COMPUTE"
 WHISPER_CUDA_COMPUTE = ("int8_float16", "float16")
-# Threads of a CPU Whisper that checks each take while the engine synthesises the next one on the same CPU (a Drama 3
-# render whose card has no room for Whisper, folivox.tts.native_setup.drama3_whisper_on_card). The engine's own expert
-# layers are memory bound and use FOLIVOX_NATIVE_THREADS; FOLIVOX_WHISPER_CPU_THREADS overrides the count.
+# Threads of the CPU quality checks that run while a native engine synthesises the next fragment on the same CPU: a
+# Whisper on the CPU (a Drama 3 render whose card has no room for it, folivox.tts.native_setup.drama3_whisper_on_card)
+# and the phoneme check of a kept take (folivox.qa.phonemes). The two run one after the other on the render thread,
+# never together, so one count serves both. FOLIVOX_WHISPER_CPU_THREADS overrides it.
 WHISPER_CPU_THREADS_ENV = "FOLIVOX_WHISPER_CPU_THREADS"
-WHISPER_CPU_THREADS = 4
+WHISPER_CPU_THREADS = 4  # at most: CTranslate2 gained under 15 % from 4 to 12 threads (2026-12-04, a 43 s take)
+NATIVE_DEFAULT_THREADS = 4  # audio.cpp's own count when FOLIVOX_NATIVE_THREADS is unset
 
 
 class ASRUnavailable(RuntimeError):
@@ -56,11 +58,28 @@ def whisper_cuda_compute() -> str:
 
 
 def whisper_cpu_threads() -> int:
-    """Threads for a CPU Whisper beside a synthesis that uses the CPU too: ``FOLIVOX_WHISPER_CPU_THREADS``, unset
-    :data:`WHISPER_CPU_THREADS`."""
+    """Threads for a CPU check (Whisper, the phoneme model) beside a synthesis that uses the CPU too:
+    ``FOLIVOX_WHISPER_CPU_THREADS``; unset, :data:`WHISPER_CPU_THREADS` or the logical CPUs the engine's server
+    leaves (``FOLIVOX_NATIVE_THREADS``), whichever is fewer, and at least 1.
+
+    The studio's Ryzen 9 9900X has 12 cores and 24 logical CPUs and runs its server at 16 threads (review M3,
+    2026-12-04): 16 + 4 = 20 runnable threads, no logical CPU asked twice, 4 left for the desktop and the server's own
+    HTTP and codec threads. Drama 3's 16 already pass the 12 cores, so the check's 4 run on SMT siblings of its workers;
+    the paired renders measured +8 % backbone step at 12 + 4 (20.9 -> 22.7 ms a frame) and the cost at 16 + 4 is still
+    to be measured on the card. Where the server takes every logical CPU, the check gets 1 rather than oversubscribing
+    them: audio.cpp's pool waits at a barrier for its slowest worker."""
     raw = os.environ.get(WHISPER_CPU_THREADS_ENV, "").strip()
     if not raw:
-        return WHISPER_CPU_THREADS
+        logical = os.cpu_count()
+        if not logical:
+            return WHISPER_CPU_THREADS
+        from folivox.tts import native
+
+        try:
+            synth = native.env_threads() or NATIVE_DEFAULT_THREADS
+        except native.NativeError:  # the server refuses to start with it and says why
+            synth = NATIVE_DEFAULT_THREADS
+        return min(WHISPER_CPU_THREADS, max(1, logical - synth))
     if not raw.isdigit() or int(raw) < 1:
         raise ValueError(f"{WHISPER_CPU_THREADS_ENV} must be a whole number of threads, 1 or more (got {raw!r})")
     return int(raw)

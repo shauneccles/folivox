@@ -7,8 +7,10 @@ environment variables: FAKE_LOG (file that gets one JSON line per request), FAKE
 FAKE_MARK (a file that remembers that the crash already happened), FAKE_TERM_MARK (a file written when the server
 gets SIGTERM, which audio.cpp handles as a graceful stop), FAKE_CONFIG_LOG (file that gets the server's config, one
 JSON line per start), FAKE_SECONDS (seconds slept per request before
-answering; FAKE_MODE = budget also writes Drama 3's "generation budget reached" line to stderr, the server's log), FAKE_ONLY_FOR (error and budget apply only to a request whose text contains it) and FAKE_SERVE = serial (default: one request at a time, the next waits in the socket) | busy (answers 503
-{"error":"busy"} while another request is in progress).
+answering; FAKE_MODE = budget also writes Drama 3's "generation budget reached" line to stderr, the server's log),
+FAKE_ONLY_FOR (error and budget apply only to a request whose text contains it) and FAKE_SERVE = serial (default: one
+request at a time, the next waits in the socket) | busy (answers 503 {"error":"busy"} while another request is in
+progress).
 """
 
 import io

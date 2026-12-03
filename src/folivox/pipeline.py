@@ -677,9 +677,12 @@ def _phoneme_words(opts: RenderOptions, source: str, lang: str):
 _checkers: dict[str, object] = {}
 
 
-def _listen(asr, opts: RenderOptions, chunk: PlannedChunk, audio, sr: int, words, events: Events) -> list:
+def _listen(asr, opts: RenderOptions, chunk: PlannedChunk, audio, sr: int, words, events: Events,
+            beside: bool = False) -> list:
     """The phoneme check of the kept take (folivox.qa.phonemes): the listed words that may not sound as their
-    entries say, each a warning; the take is kept either way."""
+    entries say, each a warning; the take is kept either way. ``beside``: the engine synthesises in another process
+    on the same CPU meanwhile (a native server running the next fragment ahead), so a CPU check keeps to
+    folivox.qa.asr.whisper_cpu_threads()."""
     from folivox.qa import phonemes
 
     lang = chunk.lang or opts.lang or "ru"
@@ -688,9 +691,16 @@ def _listen(asr, opts: RenderOptions, chunk: PlannedChunk, audio, sr: int, words
         return []
     device = phonemes.device_for(opts.tts, phonemes.card_mib(), getattr(asr, "device", None) == "cuda",
                                  opts.qa_phonemes)
-    checker = _checkers.get(device)
+    threads = None
+    if device == "cpu" and beside:
+        from folivox.qa import asr as recognisers
+
+        threads = recognisers.whisper_cpu_threads()
+    key = device if threads is None else f"{device}:{threads}"
+    checker = _checkers.get(key)
     if checker is None:
-        checker = _checkers[device] = phonemes.PhonemeChecker(device)
+        checker = _checkers[key] = (phonemes.PhonemeChecker(device, threads=threads) if threads
+                                    else phonemes.PhonemeChecker(device))
     try:
         flags = phonemes.listen(checker, audio, sr, chunk.source, lang, items, words)
     except phonemes.Unavailable as e:
@@ -800,7 +810,8 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
                 clock = now
                 journal.record(take)
             with timing.stage("qa"):  # the phoneme check of the kept take
-                flags = _listen(asr, opts, chunk, audio, sr, kept.get("words"), events)
+                flags = _listen(asr, opts, chunk, audio, sr, kept.get("words"), events,
+                                beside=not getattr(engine, "in_process", True))
             journal.flag_words(chunk.key, flags)
             events.chunk_done(chunk, take, attempts)
             for ci in sorted(waiting):
@@ -924,6 +935,14 @@ def preflight(opts: RenderOptions, events: Events) -> None:
             probe.unlink()
         except OSError as e:
             raise RuntimeError(f"Cannot write to {folder}: {e.strerror or e}. Pick another output folder") from None
+    if opts.qa:  # a bad setting here would otherwise turn the quality check off for the whole book, with one warning
+        from folivox.qa import asr
+
+        try:
+            asr.whisper_cpu_threads()
+            asr.whisper_cuda_compute()
+        except ValueError as e:
+            raise RuntimeError(str(e)) from None
     free = shutil.disk_usage(opts.resolved_work_dir()).free
     if free < 500 * 1024 * 1024:
         events.warning(f"Only {free / 1e6:.0f} MB free on the disk with the work folder; a long book needs several GB")
@@ -1268,6 +1287,12 @@ def qa_asr_options(opts: RenderOptions) -> dict:
         return {}
     if b.backend != "native":
         return {}
+    try:
+        if native_setup.server_backend() != "cuda":
+            return {}  # Drama 3 is sized from an NVIDIA card's memory only on CUDA (native_setup.drama3_options)
+    except native_setup.NativeError:
+        return {}
+    # the card drama3_options sizes: a CUDA server is never given a device (native_setup.choose_device), so card 0
     gpu_gb = native_setup.nvidia_memory_gb()
     if gpu_gb is None or native_setup.drama3_whisper_on_card(
             b.size_bytes / 2**30, gpu_gb, config.native_options().get("drama3_cpu_expert_layers")):
