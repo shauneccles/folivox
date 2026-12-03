@@ -1035,8 +1035,8 @@ describe("Studio", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
     expect(await screen.findByRole("button", { name: copy.step.onward(copy.make.heading, "2 chapters · about 34 min long · free · read by Bella") })).toBeTruthy();
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
-    fireEvent.click(await screen.findByRole("option", { name: "Fish S2 Pro", hidden: true }));
-    await screen.findByText(copy.voice.noneOwnOnly("Fish S2 Pro", true)); // Fish's list is in: none of its voices can be used
+    fireEvent.click(await screen.findByRole("option", { name: "Fish S2 Pro — free, on the studio's computer", hidden: true }));
+    await screen.findByText(copy.voice.noneOwnOnly("Fish S2 Pro")); // Fish's list is in: none of its voices can be used
     await pause(100);
     expect(screen.getByRole("button", { name: copy.step.onward(copy.make.heading, "2 chapters · about 34 min long · free") })).toBeTruthy();
     expect(screen.queryByText(/read by/)).toBeNull();

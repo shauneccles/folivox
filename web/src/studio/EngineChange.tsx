@@ -10,9 +10,10 @@ export interface EngineChangeHandle {
   open(): void;
 }
 
-/** A reader's name in the owner's choice: one that can't run yet says what it lacks. */
+/** A reader's name in the owner's choice, with where it runs and what it costs; one that can't run yet says what it
+ *  lacks instead. */
 export function readerLabel(e: EngineCaps): string {
-  if (e.ready) return e.label;
+  if (e.ready) return copy.voice.where(e.label, e.local);
   return e.local ? copy.voice.notSetUp(e.label) : copy.voice.needsKey(e.label);
 }
 

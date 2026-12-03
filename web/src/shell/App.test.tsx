@@ -299,7 +299,7 @@ describe("usePoll", () => {
 
 
 describe("App: the guest's reader (reader choice, 2026-12-03)", () => {
-  const VOX: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2 — free, on the studio's computer" };
+  const VOX: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2" };
   const TWO: Me = { ...READER, engines: [COSY, VOX] };
   const pickFor = (voiceId: string): ReaderPick => ({
     pick: { engine: voiceId === "adam" ? "cosyvoice3" : "voxcpm2", why: "order" },
@@ -360,8 +360,8 @@ describe("App: the guest's reader (reader choice, 2026-12-03)", () => {
 
 
 describe("App: a guest never reads a model name outside Details (review 2026-12-03)", () => {
-  const VOX: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2 — free, on the studio's computer" };
-  const S2: EngineCaps = { ...COSY, name: "fish-s2", label: "Fish S2 Pro — free, on the studio's computer", voice_kinds: ["bundled", "recorded"] };
+  const VOX: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2" };
+  const S2: EngineCaps = { ...COSY, name: "fish-s2", label: "Fish S2 Pro", voice_kinds: ["bundled", "recorded"] };
   const THREE: Me = { ...READER, engines: [COSY, VOX, S2], default_engine: "cosyvoice3" };
   const NAMES = /VoxCPM|CosyVoice|S2 Pro|Fish S2|Drama 3/;
   const LINE = "The rain came down all through the night and into the grey morning, and nobody wanted to go out.";
@@ -394,7 +394,7 @@ describe("App: a guest never reads a model name outside Details (review 2026-12-
   });
 
   it("with an online reader too: the same comparison, no provider's name, the free reader picked", async () => {
-    const OPENAI: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online — paid", local: false, paid: true, voice_kinds: [] };
+    const OPENAI: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [] };
     const pick: ReaderPick = { pick: { engine: "voxcpm2", why: "order" }, line: LINE,
       readers: [{ engine: "voxcpm2", terms: "none", paid: false }, { engine: "openai", terms: "none", paid: true }] };
     const api = { ...studio({ readers: async () => pick }), me: async () => ({ ...THREE, engines: [COSY, VOX, OPENAI],
@@ -420,7 +420,7 @@ describe("App: a guest never reads a model name outside Details (review 2026-12-
   });
 
   it("a guest who starts on an online reader is still offered the free readers, and the studio picks one", async () => {
-    const OPENAI: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online — paid", local: false, paid: true, voice_kinds: [] };
+    const OPENAI: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [] };
     const asked: string[] = [];
     const pick: ReaderPick = { pick: { engine: "cosyvoice3", why: "order" }, line: LINE,
       readers: [{ engine: "cosyvoice3", terms: "none", paid: false }, { engine: "openai", terms: "none", paid: true }] };

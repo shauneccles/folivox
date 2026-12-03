@@ -20,10 +20,10 @@ function show(engine: string, engines = [COSY, ONLINE]) {
 }
 
 describe("EngineChange", () => {
-  it("the owner can change to any reader, a paid one too", async () => {
+  it("the owner can change to any reader, a paid one too, each marked free or paid", async () => {
     const { onEngine } = show("cosyvoice3");
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
-    fireEvent.click(await screen.findByRole("option", { name: "OpenAI online", hidden: true }));
+    fireEvent.click(await screen.findByRole("option", { name: "OpenAI online — paid", hidden: true }));
     expect(onEngine).toHaveBeenCalledWith("openai");
   });
 
@@ -44,7 +44,7 @@ describe("EngineChange", () => {
   it("open() focuses the choice and opens it", async () => {
     const { ref } = show("cosyvoice3");
     act(() => ref.current!.open());
-    expect(await screen.findByRole("option", { name: "OpenAI online", hidden: true })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "OpenAI online — paid", hidden: true })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("combobox", { name: copy.voice.readerField }));
   });
 
@@ -72,9 +72,9 @@ describe("EngineChange", () => {
     expect(screen.queryByText("Built with Fish Audio")).toBeNull();
   });
 
-  it("the owner with one reader reads its name, quietly, with no suffix", () => {
+  it("the owner with one reader reads its name and where it runs, quietly", () => {
     show("cosyvoice3", [COSY]);
-    const line = screen.getByText(copy.voice.reader("CosyVoice 3"));
+    const line = screen.getByText("Reader: CosyVoice 3 — free, on the studio's computer");
     expect(line.className).toContain("text-muted-foreground");
     expect(screen.queryByRole("combobox")).toBeNull();
   });

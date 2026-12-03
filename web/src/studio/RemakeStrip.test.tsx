@@ -85,8 +85,8 @@ describe("RemakeStrip", () => {
     remakeStore.add(ask);
     strips(api);
     // a guest's sentence names no model (review I1): "this reader", as the server sends only the engine's id
-    expect(screen.getByRole("status").textContent).toBe(copy.remake.paid("Telemachus", 14, 0.04, "this reader"));
-    expect(screen.getByRole("status").textContent).toContain("costs about 4¢ with this reader");
+    expect(screen.getByRole("status").textContent).toBe(copy.remake.paid("Telemachus", 14, 0.04));
+    expect(screen.getByRole("status").textContent).toContain("Re-making the 14 parts with Telemachus costs about 4¢ from your allowance.");
     fireEvent.click(screen.getByRole("button", { name: "Re-make for 4¢" }));
     await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "confirm"));
     fireEvent.click(screen.getByRole("button", { name: copy.remake.notNow }));
@@ -151,17 +151,16 @@ describe("RemakeStrip", () => {
     expect(within(rows[0]!).getByRole("link", { name: copy.make.download("Alice", false) })).toBeTruthy();
   });
 
-  it("the owner's ask names the reader by its model, a guest's by none (review I1)", () => {
+  it("the ask names no reader, for the owner or a guest (review I1)", () => {
     const ELEVEN: EngineCaps = { name: "elevenlabs", label: "ElevenLabs online", local: false, paid: true, voice_kinds: [], speed: false,
       device: false, quality_check: false, ready: true, why: null };
     const person = (role: Me["role"]): Me => ({ id: role, name: "P", role, engines: [ELEVEN], default_engine: "elevenlabs",
       default_voice: "", may_design: false, can_describe: false, deliver_abs: false, allowance: { usd: 5, period: "month", left: 5 } });
     const ask = r({ state: "ask", usd: 0.04, paid: true, engine: "elevenlabs" });
-    for (const [role, said] of [["owner", "with ElevenLabs online, from"], ["guest", "with this reader, from"]] as const) {
+    for (const role of ["owner", "guest"] as const) {
       const { unmount } = render(<MeContext.Provider value={person(role)}><ApiProvider api={fake([[ask]])}><RemakeStrip item={ask} /></ApiProvider></MeContext.Provider>);
       const text = screen.getByRole("status").textContent ?? "";
-      expect(text).toContain(said);
-      expect(text).not.toContain("— paid");
+      expect(text).toBe("Re-making the 14 parts with Telemachus costs about 4¢ from your allowance.");
       unmount();
     }
   });
@@ -171,13 +170,13 @@ describe("RemakeStrip", () => {
     const api = fake([[ask]]);
     remakeStore.add(ask);
     strips(api);
-    expect(screen.getByRole("status").textContent).toBe(copy.remake.paidUnknown("Telemachus", 14, "this reader"));
+    expect(screen.getByRole("status").textContent).toBe(copy.remake.paidUnknown("Telemachus", 14));
     fireEvent.click(screen.getByRole("button", { name: copy.remake.confirmUnknown }));
     await waitFor(() => expect(api.remakeAction).toHaveBeenCalledWith("r1", "confirm"));
   });
 
   it("a price under a cent reads in cents, never $0.00", () => {
-    expect(copy.remake.paid("Telemachus", 14, 0.004, "ElevenLabs")).toContain("about 1¢ with");
+    expect(copy.remake.paid("Telemachus", 14, 0.004)).toContain("about 1¢ from");
     expect(copy.remake.confirm(0.004)).toBe("Re-make for 1¢");
   });
 
@@ -230,7 +229,7 @@ describe("RemakeStrip", () => {
     const api = fake([[ask]]);
     row(api, [BOOK]);
     const li = screen.getByRole("listitem");
-    expect(within(li).getByText(copy.remake.paid("Telemachus", 14, 0.04, "this reader"))).toBeTruthy();
+    expect(within(li).getByText(copy.remake.paid("Telemachus", 14, 0.04))).toBeTruthy();
     expect(controls(li).length, controls(li).join("\n")).toBeLessThanOrEqual(3);
     fireEvent.click(within(li).getByRole("button", { name: copy.make.moreFor(BOOK.label) }));
     fireEvent.click(await screen.findByRole("menuitem", { name: copy.remake.confirm(0.04), hidden: true }));

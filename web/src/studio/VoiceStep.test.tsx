@@ -73,7 +73,8 @@ function Harness({ api, start = "bella", onVoice = () => {}, onEngine = () => {}
 /** Opens the reader choice and picks one. */
 async function changeReader(label: string) {
   fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
-  fireEvent.click(await screen.findByRole("option", { name: label, hidden: true }));
+  // the owner's options say where a reader runs and what it costs after its name
+  fireEvent.click(await screen.findByRole("option", { name: (n) => n === label || n.startsWith(`${label} — `), hidden: true }));
 }
 
 describe("VoiceStep", () => {
@@ -173,7 +174,7 @@ describe("VoiceStep", () => {
     const onNoVoices = vi.fn();
     render(<Harness api={fake({ voices }, { ...ME, role: "owner", engines: [COSY, FISH] })} onNoVoices={onNoVoices} lang="en" />);
     await changeReader("Fish S2");
-    expect(await screen.findByText(copy.voice.noneOwnOnly("Fish S2", true))).toBeTruthy();
+    expect(await screen.findByText(copy.voice.noneOwnOnly("Fish S2"))).toBeTruthy();
     await waitFor(() => expect(onNoVoices).toHaveBeenLastCalledWith(true));
     expect(screen.getByRole("button", { name: copy.make.fixes.pick_engine })).toBeTruthy();
     expect(screen.queryByRole("button", { name: copy.make.fixes.pick_voice })).toBeNull();
@@ -188,7 +189,7 @@ describe("VoiceStep", () => {
     await changeReader("Fish S2");
     expect(await screen.findByRole("radio", { name: /Narrator/ })).toBeTruthy();
     expect(screen.getByRole("heading", { name: copy.voice.studioVoices })).toBeTruthy();
-    expect(screen.queryByText(copy.voice.noneOwnOnly("Fish S2", true))).toBeNull();
+    expect(screen.queryByText(copy.voice.noneOwnOnly("Fish S2"))).toBeNull();
     expect(screen.queryByText(copy.voice.none)).toBeNull();
   });
 
@@ -198,8 +199,7 @@ describe("VoiceStep", () => {
       { ...ME, role: "owner", engines: [COSY, { ...FISH, label: "Fish S2 Pro" }] });
     render(<Harness api={api} lang="en" />);
     await changeReader("Fish S2 Pro");
-    expect(await screen.findByText(copy.voice.noneOwnOnly("Fish S2 Pro", true))).toBeTruthy();
-    expect(copy.voice.noneOwnOnly("Fish S2 Pro", true)).toBe("Fish S2 Pro can't use the built-in voices. Make your own voice below, or change the reader.");
+    expect(await screen.findByText("Fish S2 Pro can't use the built-in voices. Make your own voice below.")).toBeTruthy();
     expect(screen.queryByText(copy.voice.none)).toBeNull();
     expect(screen.getByRole("button", { name: copy.make.fixes.pick_engine })).toBeTruthy();
     expect(screen.getByRole("button", { name: copy.voice.make })).toBeTruthy();
@@ -212,7 +212,7 @@ describe("VoiceStep", () => {
     render(<Harness api={api} lang="en" />);
     // a guest reads no name, and no trait as one (review I2)
     expect(await screen.findByText("This reader can't use the built-in voices. Make your own voice below.")).toBeTruthy();
-    expect(copy.voice.noneOwnOnly("Fish S2 Pro", false)).toBe("Fish S2 Pro can't use the built-in voices. Make your own voice below.");
+    expect(copy.voice.noneOwnOnly("Fish S2 Pro")).toBe("Fish S2 Pro can't use the built-in voices. Make your own voice below.");
     expect(screen.queryByRole("button", { name: copy.make.fixes.pick_engine })).toBeNull();
     expect(screen.getByRole("button", { name: copy.voice.make })).toBeTruthy();
   });
@@ -444,7 +444,7 @@ describe("VoiceStep", () => {
   });
 
   it("a guest picks no reader by name; the owner sees why the others can't", async () => {
-    const broken: EngineCaps = { ...ONLINE, name: "elevenlabs", label: "ElevenLabs online — paid", ready: false, why: "No key." };
+    const broken: EngineCaps = { ...ONLINE, name: "elevenlabs", label: "ElevenLabs online", ready: false, why: "No key." };
     const unset: EngineCaps = { ...FISH, ready: false, why: "Not set up." };
     const view = render(<Harness api={fake({}, { ...ME, engines: [COSY, ONLINE, broken, unset] })} />);
     // a guest who may also read online compares readers like any guest: no Select, no provider's name
@@ -457,7 +457,8 @@ describe("VoiceStep", () => {
     render(<Harness api={fake({}, { ...ME, id: "owner", role: "owner", engines: [COSY, ONLINE, broken, unset] })} />);
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
     const options = (await screen.findAllByRole("option", { hidden: true })).map((o) => o.textContent);
-    expect(options).toEqual(["CosyVoice 3", "OpenAI online", "ElevenLabs online — paid — needs a key", "Fish S2 — not set up"]);
+    // the owner's picker says where each runs and what it costs (re-check of batch 1), or what it lacks
+    expect(options).toEqual(["CosyVoice 3 — free, on the studio's computer", "OpenAI online — paid", "ElevenLabs online — needs a key", "Fish S2 — not set up"]);
   });
 
   it("changing engine clears the old list while the new one loads", async () => {
@@ -466,7 +467,7 @@ describe("VoiceStep", () => {
       engine === "fish-s2" ? new Promise<Voice[]>((r) => { release = r; }) : Promise.resolve([BELLA]));
     render(<Harness api={fake({ voices }, { ...ME, role: "owner", engines: [COSY, FISH] })} />);
     fireEvent.click(await screen.findByRole("combobox", { name: copy.voice.readerField }));
-    fireEvent.click(await screen.findByRole("option", { name: "Fish S2", hidden: true }));
+    fireEvent.click(await screen.findByRole("option", { name: "Fish S2 — free, on the studio's computer", hidden: true }));
     expect(await screen.findByText(copy.voice.loading)).toBeTruthy();
     expect(screen.queryByRole("radio", { name: /Bella/ })).toBeNull();
     release([]);

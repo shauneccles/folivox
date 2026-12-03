@@ -114,6 +114,8 @@ export const copy = {
     /** The voices a reader can't use, said once: "2 voices can't be used with this reader: <why>". */
     cantUseCount: (n: number, reason: string | null) =>
       `${n} ${n === 1 ? "voice" : "voices"} can't be used with this reader${reason ? `: ${reason}` : "."}`,
+    /** The owner's reader picker: where a reader runs and what it costs, after its name. */
+    where: (label: string, local: boolean) => (local ? `${label} — free, on the studio's computer` : `${label} — paid`),
     /** The owner's reader picker names a reader that can't run yet. */
     needsKey: (label: string) => `${label} — needs a key`,
     notSetUp: (label: string) => `${label} — not set up`,
@@ -124,9 +126,9 @@ export const copy = {
     loadFailed: "The voices couldn't be loaded. Try again later.",
     loading: "Loading voices...",
     none: "No voices are ready for this reader.",
-    /** `reader` as readerInSentence gives it: a guest's is "this reader". */
-    noneOwnOnly: (reader: string, canChange: boolean) =>
-      `${upper(reader)} can't use the built-in voices. Make your own voice below${canChange ? ", or change the reader" : ""}.`,
+    /** `reader` as readerInSentence gives it: a guest's is "this reader". The button after it offers the other
+     *  reader, in its own words (one wording, re-check of batch 1). */
+    noneOwnOnly: (reader: string) => `${upper(reader)} can't use the built-in voices. Make your own voice below.`,
     female: "Female",
     male: "Male",
     sample: (name: string) => `Hear a sample of ${name}`,
@@ -633,8 +635,9 @@ export const copy = {
     putBack: "Put back the old way",
     cancelled: (word: string, say: string) => `Stopped. The book is as it was. ${word} stays saved as ${say || "written"}, so the next time this book is made it is used.`,
     failed: (word: string) => `The parts with ${word} couldn't be made again. The book is as it was.`,
-    paid: (word: string, n: number, usd: number, reader: string) => `Re-making the ${n} parts with ${word} costs about ${price(usd)} with ${reader}, from your allowance.`,
-    paidUnknown: (word: string, n: number, reader: string) => `Re-making the ${n} parts with ${word} with ${reader} is paid from your allowance. Its price can't be known in advance.`,
+    // the word's parts, not the reader: "with Telemachus with this reader" read badly (re-check of batch 1)
+    paid: (word: string, n: number, usd: number) => `Re-making the ${n} parts with ${word} costs about ${price(usd)} from your allowance.`,
+    paidUnknown: (word: string, n: number) => `Re-making the ${n} parts with ${word} is paid from your allowance. Its price can't be known in advance.`,
     confirm: (usd: number) => `Re-make for ${price(usd)}`,
     confirmUnknown: "Re-make, price unknown",
     finishing: "Finishing a re-make…",

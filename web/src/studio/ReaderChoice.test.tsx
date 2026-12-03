@@ -6,13 +6,13 @@ import { copy } from "../copy";
 import { ReaderChoice } from "./ReaderChoice";
 
 const BASE: EngineCaps = {
-  name: "voxcpm2", label: "VoxCPM2 — free, on the studio's computer", local: true, paid: false, voice_kinds: ["bundled"],
+  name: "voxcpm2", label: "VoxCPM2", local: true, paid: false, voice_kinds: ["bundled"],
   speed: true, device: false, quality_check: true, ready: true, why: null,
 };
 const VOX = BASE;
-const COSY: EngineCaps = { ...BASE, name: "cosyvoice3", label: "CosyVoice 3 — free, on the studio's computer" };
+const COSY: EngineCaps = { ...BASE, name: "cosyvoice3", label: "CosyVoice 3" };
 const DRAMA: EngineCaps = {
-  ...BASE, name: "fish-drama3", label: "Fish Drama 3 — free, on the studio's computer", attribution: "Built with Fish Audio",
+  ...BASE, name: "fish-drama3", label: "Fish Drama 3", attribution: "Built with Fish Audio",
   guests: "guest-with-terms", terms: { id: "fish-community", accepted: false },
 };
 const ME: Me = {
@@ -181,7 +181,7 @@ describe("ReaderChoice", () => {
   });
 
   it("an online reader is a card with its strength and its cost: never made unasked, its provider only in Details", async () => {
-    const ONLINE: EngineCaps = { ...BASE, name: "openai", label: "OpenAI online — paid", local: false, paid: true, voice_kinds: [] };
+    const ONLINE: EngineCaps = { ...BASE, name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [] };
     const me = { ...ME, engines: [VOX, COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 5 } };
     const pick: ReaderPick = { ...PICK, readers: [...PICK.readers, { engine: "openai", terms: "none", paid: true }] };
     const voices = vi.fn(async () => [
@@ -210,7 +210,7 @@ describe("ReaderChoice", () => {
   });
 
   it("Try again on another card never cancels an online sample being made: it waits, and both cards end", async () => {
-    const ONLINE: EngineCaps = { ...BASE, name: "openai", label: "OpenAI online — paid", local: false, paid: true, voice_kinds: [] };
+    const ONLINE: EngineCaps = { ...BASE, name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [] };
     const me = { ...ME, engines: [VOX, COSY, ONLINE], allowance: { usd: 5, period: "month" as const, left: 5 } };
     const pick: ReaderPick = { ...PICK, readers: [...PICK.readers, { engine: "openai", terms: "none", paid: true }] };
     const asked: string[] = [];

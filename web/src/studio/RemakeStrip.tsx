@@ -3,7 +3,6 @@ import { ApiFailure, Blocked, useApi } from "../api/client";
 import type { Remake } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
-import { useReaderInSentence } from "../shell/readers";
 import { Rich } from "./Marked";
 import { useRemakeActions } from "./useRemakes";
 
@@ -59,7 +58,6 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
   const api = useApi();
   const remakes = useRemakeActions();
   const settleLeft = useSettleLeft(item);
-  const readerSaid = useReaderInSentence();
   const [error, setError] = useState<string | null>(null);
   const parts = item.total || item.books.reduce((n, b) => n + b.parts, 0);
   async function run(work: () => Promise<unknown>) {
@@ -91,7 +89,7 @@ export function RemakeStrip({ item, compact = false }: { item: Remake; compact?:
       break;
     case "ask":
       icon = TICK;
-      words = item.usd != null ? copy.remake.paid(item.word, parts, item.usd, readerSaid(item.engine)) : copy.remake.paidUnknown(item.word, parts, readerSaid(item.engine));
+      words = item.usd != null ? copy.remake.paid(item.word, parts, item.usd) : copy.remake.paidUnknown(item.word, parts);
       actions = [
         { label: item.usd != null ? copy.remake.confirm(item.usd) : copy.remake.confirmUnknown, kind: "primary", run: () => void run(() => remakes.confirm(item.id)) },
         { label: copy.remake.notNow, kind: "quiet", run: () => void run(() => remakes.cancel(item.id)) },

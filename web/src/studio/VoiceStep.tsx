@@ -266,7 +266,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         ) : null}
         {none && lang !== undefined ? (
           <p className="my-2 text-sm">
-            {ownOnly ? copy.voice.noneOwnOnly(readerInSentence(engine, caps, owner), another) : copy.voice.none}
+            {ownOnly ? copy.voice.noneOwnOnly(readerInSentence(engine, caps, owner)) : copy.voice.none}
             {another ? <>{" "}<button type="button" className={button.quiet} onClick={() => (byEar ? readerChoice.current?.open() : engineChange.current?.open())}>{byEar ? copy.readers.tryAnother : copy.make.fixes.pick_engine}</button></> : null}
           </p>
         ) : null}

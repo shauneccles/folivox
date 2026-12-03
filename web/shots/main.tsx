@@ -53,7 +53,7 @@ const PLACES: Place[] = [
 const remake = (over: Partial<Remake>): Remake => ({
   id: "r1", word: "Telemachus", say: "tel-em-uh-kus", before: "tel-em-a-kus", state: "soon", book_id: "b1", scope: "yours",
   books: [{ title: "The Odyssey · Book I", parts: 14, entry_id: "e1", book_id: "b1" }], due: NOW + 7, left: 7, settle: 10, usd: null,
-  reader: "CosyVoice 3", done: 0, total: 14, position: null, again: false, set_aside: 0, entries: [], ...over,
+  engine: "cosyvoice3", done: 0, total: 14, position: null, again: false, set_aside: 0, entries: [], ...over,
 });
 
 function api(extra: Record<string, unknown>): Api {
@@ -293,7 +293,7 @@ scenes.s2people = () => (
     usable: true, reason: null, person: null, peaks: [], seconds: 3 }] })}>
     <Page me={OWNER} title="Edit Gina">
       <PersonEditor engines={[{ ...COSY, guests: "guest-usable" }, { ...S2, terms: null }, { ...DRAMA, terms: null },
-        { ...COSY, name: "openai", label: "OpenAI online — paid", local: false, paid: true, guests: "guest-usable" }]}
+        { ...COSY, name: "openai", label: "OpenAI online", local: false, paid: true, guests: "guest-usable" }]}
         personId="g1" value={{ engines: ["cosyvoice3", "fish-s2"], default_engine: "fish-s2", default_voice: "bella", may_design: false,
           allowance_usd: 5, allowance_period: "month", deliver_abs: false }} onSave={async () => {}} />
     </Page>
