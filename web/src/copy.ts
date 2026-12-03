@@ -46,13 +46,16 @@ export const copy = {
   somethingWentWrong: "Something went wrong. Please try again.",
   failure: {
     details: "Details",
-    nativeMissing: "This reader's fast engine isn't installed. Set it up in the classic studio.",
-    outOfMemory: "The graphics card ran out of memory. Try again when nothing else is running.",
-    noKey: "The online service turned down its key. Check the key in the classic studio.",
-    busy: "The online service is busy or out of credit. Try again later.",
-    /** What a guest reads when the cause is known: the owner's words name the graphics card, a guest's do not. */
-    guestOom: "The studio's computer ran out of memory. Try again later, or with fewer chapters.",
-    unknown: "Something went wrong while making this.",
+    /** Why a job failed, by the server's cause code (folivox.ui.plain.CAUSES), for the guest and the owner alike; the
+     *  owner reads the raw text under Details (review I5). */
+    causes: {
+      stopped: "Stopped.",
+      native_missing: "This reader's fast engine isn't installed on the studio's computer.",
+      out_of_memory: "The studio's computer ran out of memory. Try again later, or with fewer chapters.",
+      no_key: "The online service didn't accept the studio's key.",
+      busy: "The online service is busy or out of credit. Try again later.",
+      failed: "Something went wrong while making this.",
+    } as Record<string, string>,
   },
   /** What a disabled button waits for: needs(["add a name", "tick the consent box"]) is "Add a name and tick the consent box to continue." */
   needs: (parts: string[]) => {
@@ -904,12 +907,5 @@ export const copy = {
     kept: (label: string, min: number) => `${label} is kept ready on the graphics card. It frees itself in ${min} min, or when another reader needs the card.`,
     free: "Free it now",
     freed: "Freed.",
-    states: {
-      waiting: "Waiting",
-      running: "Running",
-      done: "Done",
-      error: "Failed",
-      cancelled: "Cancelled",
-    },
   },
 };

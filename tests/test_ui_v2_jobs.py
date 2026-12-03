@@ -358,6 +358,8 @@ def test_failed_job_settles_what_it_spent(studio):
     until(lambda: studio.state_of(ann, e["id"]) == "error")
     assert studio.entry(ann, e["id"])["error"] == plain.RENDER_FAILED  # the guest reads plain words
     assert studio.entry(studio.owner, e["id"], OWNER)["error"] == "the provider refused the request"
+    # one cause for both, which the page words the same for each (review I5)
+    assert studio.entry(ann, e["id"])["cause"] == studio.entry(studio.owner, e["id"], OWNER)["cause"] == "failed"
     assert studio.ui.ledger.open_reservations() == []
     assert studio.ui.ledger.spent(ann_p) == pytest.approx(0.07)
 
@@ -568,7 +570,8 @@ def test_try_again_is_checked_and_paid_for_like_a_new_job(studio):
     for body in (None, {}, {"confirm_cost": False}):
         r = ann.post(f"/api/v2/jobs/{a['id']}/again", json=body)
         assert r.status_code == 422 and [p["code"] for p in r.json()["problems"]] == ["cost_unconfirmed"], body
-    assert studio.ui.queue.entries(ann_p.id) == [studio.ui.queue.get(a["id"])] and studio.ui.ledger.open_reservations() == []
+    assert studio.ui.queue.entries(ann_p.id) == [studio.ui.queue.get(a["id"])]
+    assert studio.ui.ledger.open_reservations() == []
     r = ann.post(f"/api/v2/jobs/{a['id']}/again", json={"confirm_cost": True})
     assert r.status_code == 202, r.text
     assert [h["usd"] for h in studio.ui.ledger.open_reservations()] == [PAID_USD]  # held again, as a new job is

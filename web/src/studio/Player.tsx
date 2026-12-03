@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useApi } from "../api/client";
 import type { Entry } from "../api/types";
 import { copy } from "../copy";
+import { Failure } from "../shell/Failure";
 import { Progress } from "../shell/Progress";
 import { Sample } from "./VoiceList";
 
@@ -19,7 +20,7 @@ const PREVIEW_FILE = 1;
  * The preview's state from the queue, and once it is made, a button that plays it (nothing plays before the click).
  * `entry` undefined: the queue no longer lists it, so it has ended without a clip to play.
  */
-export function Player({ made, entry }: { made: PreviewMade; entry: Entry | undefined }) {
+export function Player({ made, entry, owner = false }: { made: PreviewMade; entry: Entry | undefined; owner?: boolean }) {
   const api = useApi();
   const state = entry?.state;
   const box = useRef<HTMLElement>(null);
@@ -48,7 +49,8 @@ export function Player({ made, entry }: { made: PreviewMade; entry: Entry | unde
         />
       ) : null}
       {state === "cancelled" ? <p role="status" className="m-0">{copy.make.stoppedLine}</p> : null}
-      {state === "error" ? <p role="alert" className="m-0 text-destructive">{entry?.error ?? copy.somethingWentWrong}</p> : null}
+      {/* as the rows say it: the cause's words, not raw and red (review M15) */}
+      {state === "error" ? <div role="alert" className="basis-full"><Failure cause={entry?.cause} raw={entry?.error ?? null} owner={owner} /></div> : null}
       {state === undefined ? <p role="status" className="m-0">{copy.make.previewGone}</p> : null}
     </section>
   );

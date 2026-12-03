@@ -1,4 +1,5 @@
-import type { EntryState } from "../api/types";
+import type { Entry, EntryState } from "../api/types";
+import { copy } from "../copy";
 
 /** Whole percent done, or null when either count is missing or the total is not above zero. */
 export function share(done: unknown, total: unknown): number | null {
@@ -12,6 +13,16 @@ export function pillColours(state: EntryState): string {
   return state === "error" ? "bg-destructive-soft text-destructive"
     : state === "waiting" || state === "running" || state === "done" ? "bg-accent-soft text-primary"
     : "bg-muted text-muted-foreground";
+}
+
+/** A job's state in one word, the same on every page (review I6): Waiting (or its place in line), Starting soon,
+ *  Making: n%, Ready, Stopped, Failed. `made`: the percent made, when known. */
+export function statusWords(e: Pick<Entry, "state" | "status" | "prestarted">, made: number | null = null): string {
+  if (e.state === "waiting") return e.prestarted ? copy.make.startingSoon : e.status ?? copy.make.waiting;
+  if (e.state === "running") return copy.make.making(made);
+  if (e.state === "done") return copy.make.ready;
+  if (e.state === "cancelled") return copy.make.stopped;
+  return copy.make.failed;
 }
 
 export const PILL = "flex-none rounded-full px-2.5 py-0.5 text-[0.8125rem] font-semibold";

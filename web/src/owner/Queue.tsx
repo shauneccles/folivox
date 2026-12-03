@@ -7,7 +7,7 @@ import { useMe } from "../shell/useMe";
 import { usePoll } from "../shell/usePoll";
 import { button } from "../shell/buttons";
 import { Progress } from "../shell/Progress";
-import { Avatar, PILL, pillColours, share } from "../shell/status";
+import { Avatar, PILL, pillColours, share, statusWords } from "../shell/status";
 import { Failure } from "../shell/Failure";
 import { failureText, libraryOrder, TryAgain, UNDO_MS, UndoRemove, useUndoRemove } from "../studio/Audiobooks";
 
@@ -156,8 +156,8 @@ function QueueRow({ entry: e, reader, mine, paid, act, undoMs, onCancel, onRemov
       </th>
       <td role="cell" className={more ? "order-last flex basis-full flex-wrap items-center gap-x-3 gap-y-2" : "flex"}>
         {gone ? <span className="text-sm text-muted-foreground">{copy.make.fileGone}</span>
-          : <span className={`${PILL} ${pillColours(e.state)}`}>{e.state === "waiting" && e.prestarted ? copy.make.startingSoon : copy.queue.states[e.state]}</span>}
-        {why !== null ? <div className="min-w-0 flex-1 text-sm"><Failure raw={why} owner /></div> : null}
+          : <span className={`${PILL} ${pillColours(e.state)}`}>{statusWords({ ...e, status: null }, share(e.job?.done_chars, e.job?.total_chars))}</span>}
+        {why !== null ? <div className="min-w-0 flex-1 text-sm"><Failure cause={e.cause} raw={why} owner /></div> : null}
         {e.state === "running" ? (
           <div className="min-w-40 flex-1">
             <Progress label={copy.make.making(null)} value={share(e.job?.done_chars, e.job?.total_chars) ?? undefined} />

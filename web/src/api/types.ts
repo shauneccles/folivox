@@ -254,6 +254,9 @@ export interface JobSummary {
 
 export type EntryState = "waiting" | "running" | "done" | "error" | "cancelled";
 
+/** Why a job failed, as the server classifies it once for everyone (folivox.ui.plain.CAUSES). */
+export type FailureCause = "stopped" | "native_missing" | "out_of_memory" | "no_key" | "busy" | "failed";
+
 /** A queue entry with its job. */
 export interface Entry {
   id: string;
@@ -264,7 +267,10 @@ export interface Entry {
   created: number;
   state: EntryState;
   job_id: string | null;
+  /** The raw error for the owner; a guest's in plain words. The page words `cause`, and shows this under Details. */
   error: string | null;
+  /** Why it failed or stopped; null otherwise (absent from an older server). */
+  cause?: FailureCause | null;
   person: PersonRef;
   job: JobSummary | null;
   position: number | null;

@@ -928,9 +928,9 @@ describe("Your audiobooks", () => {
   });
 
   it("an owner's failed row is in plain words, with Details, and only its pill is red", async () => {
-    make(fake({ jobs: async () => [entry({ pid: "owner", state: "error", error: SHOT_06 })] }), { me: OWNER, undoMs: UNDO });
+    make(fake({ jobs: async () => [entry({ pid: "owner", state: "error", error: SHOT_06, cause: "native_missing" })] }), { me: OWNER, undoMs: UNDO });
     const list = await library();
-    expect(await within(list).findByText(copy.failure.nativeMissing)).toBeTruthy();
+    expect(await within(list).findByText(copy.failure.causes.native_missing!)).toBeTruthy();
     const row = within(list).getByRole("listitem");
     expect(row.className).not.toContain("destructive");
     expect(within(row).getByText(copy.make.failed).className).toContain("text-destructive");
