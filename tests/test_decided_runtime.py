@@ -64,11 +64,11 @@ def test_recommend_matches_runtime(monkeypatch):
 def test_book_warnings_reach_summary_and_library(tmp_path):
     from types import SimpleNamespace
 
-    from folivox.ui.app import _book_summary
+    from folivox.ui.book_summary import summary
 
     book = SimpleNamespace(title="T", author="", lang="ru", source_format="txt", year="", cover=None, chars=1,
                            estimated_seconds=1, warnings=["lang_uk"], chapters=lambda depth: [])
-    assert _book_summary("b", book)["warnings"] == ["lang_uk"]
+    assert summary("b", book)["warnings"] == ["lang_uk"]
     _, c = _client(tmp_path)
     text = "Це українська книга. Вона має багато слів, які пишуться через і та ї, тому її легко впізнати.\n" * 20
     r = c.post("/api/books", files={"file": ("uk.txt", text.encode(), "text/plain")})

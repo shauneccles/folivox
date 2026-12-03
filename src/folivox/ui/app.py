@@ -35,6 +35,7 @@ from folivox.text import pronounce as pronunciations
 from folivox.ui import (
     PRIVATE_NETS,
     book_settings,
+    book_summary,
     fish_routes,
     inbook_routes,
     lifecycle,
@@ -119,12 +120,6 @@ class State:
         return self.data_dir / "session.json"
 
 
-def _chapters(book, depth: int) -> list[dict]:
-    cps = book.chars / book.estimated_seconds if book.estimated_seconds else 14.0
-    return [{"n": i, "title": ch.title, "chars": ch.chars, "seconds": ch.chars / cps}
-            for i, ch in enumerate(book.chapters(depth), 1)]
-
-
 def _open_in_file_manager(target: Path) -> None:
     import subprocess
     import sys
@@ -136,20 +131,6 @@ def _open_in_file_manager(target: Path) -> None:
     else:
         cmd = ["xdg-open", str(target if target.is_dir() else target.parent)]
     subprocess.Popen(cmd)  # noqa: S603 — fixed argv, the path is a job's or a book's own recorded output
-
-
-def _book_summary(book_id: str, book, depth: int = 2, cover: str = "") -> dict:
-    from folivox import lang as languages
-
-    try:
-        lang_name = languages.get(book.lang).native
-    except ValueError:
-        lang_name = book.lang
-    return {"book_id": book_id, "title": book.title, "author": book.author, "lang": book.lang,
-            "lang_name": lang_name, "format": book.source_format, "year": book.year, "has_cover": bool(book.cover),
-            "cover": cover,
-            "chars": book.chars, "estimated_seconds": book.estimated_seconds, "chapters": _chapters(book, depth),
-            "warnings": list(getattr(book, "warnings", []) or [])}
 
 
 _PEAKS: dict[tuple[str, float], dict] = {}
@@ -574,7 +555,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         entry = await asyncio.to_thread(state.book, bid)
         library_note(bid, entry["book"], entry["path"])
         write_session({"book_id": bid})
-        return JSONResponse(with_audio(bid, _book_summary(bid, entry["book"], cover=cover_kind(bid, entry["book"]))))
+        shown = book_summary.summary(bid, entry["book"], cover=cover_kind(bid, entry["book"]))
+        return JSONResponse(with_audio(bid, shown))
 
     async def remove_book(request: Request):
         """Forget a book: the uploaded copy and everything the studio keeps for it (markup, characters, pronunciations,
@@ -639,7 +621,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         library_note(book_id, book, path)
         if not salt:  # the one session file is the classic studio's; a person's books do not move it
             write_session({"book_id": book_id})  # the last uploaded book survives a reload even before any other change
-        return with_audio(book_id, _book_summary(book_id, book, cover=cover_kind(book_id, book)))
+        return with_audio(book_id, book_summary.summary(book_id, book, cover=cover_kind(book_id, book)))
 
     async def upload_book(request: Request):
         form = await request.form()
@@ -675,7 +657,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         library_note(book_id, book, path)
         if not salt:
             write_session({"book_id": book_id})
-        return with_audio(book_id, _book_summary(book_id, book, cover=cover_kind(book_id, book)))
+        return with_audio(book_id, book_summary.summary(book_id, book, cover=cover_kind(book_id, book)))
 
     async def paste_text(request: Request):
         """A book made of pasted text (an article, a note): stored as a .txt so it is read like any upload."""
@@ -976,7 +958,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 raise ApiError(str(e)) from None
         depth = int(request.query_params.get("depth", 2))
         bid = request.path_params["book_id"]
-        return JSONResponse(with_audio(bid, _book_summary(bid, book, depth, cover_kind(bid, book))))
+        return JSONResponse(with_audio(bid, book_summary.summary(bid, book, depth, cover_kind(bid, book))))
 
     def write_session(body: dict) -> None:
         """Atomic, so a crash or two writers never leave a half-written file that would reset the page."""

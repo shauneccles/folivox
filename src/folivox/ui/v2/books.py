@@ -10,7 +10,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from folivox.tts import builds
-from folivox.ui import book_settings, media, plain, preflight
+from folivox.ui import book_settings, book_summary, media, plain, preflight, tags_routes
 from folivox.ui.capabilities import (
     terms_due,
 )
@@ -88,42 +88,13 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         """The book as the Book step shows it: its chapters at this split, its cover, and what the split and language
         controls need (filled in as they come: the language the text reads as, the marked chapters a split leaves
         stale)."""
-        from folivox.ui.app import _book_summary
-
         book = state.book(bid)["book"]
-        summary = _book_summary(bid, book, depth, state.core.cover_kind(bid))
+        summary = book_summary.summary(bid, book, depth, state.core.cover_kind(bid))
         seen, letters = preflight.text_language(state.core.language_use(bid, depth))
         chosen = book_settings.load(state.data_dir, bid).lang is not None  # the person's own choice stands
         detected = None if chosen else preflight.other_language(book.lang, seen, letters)
         return {**summary_of(bid, summary), "depth": depth, "detected": detected,
-                "marked_stale": marked_stale(bid, book)}
-
-    def marked_stale(bid: str, book) -> dict[str, int]:
-        """For each split the Book step offers, how many marked chapters it would leave without their markup."""
-        from folivox import markup as mk
-        from folivox.ui import tags_routes
-
-        f = tags_routes.markup_file(state, bid)
-        if not f.is_file():
-            return {}
-        try:
-            m = mk.Markup.load(f)
-        except (mk.MarkupError, OSError, ValueError):
-            return {}
-        return {str(d): len(mk.stale_chapters(m, book.chapters(d))) for d in (1, 2, 3)}
-
-    def move_markup(bid: str, depth: int) -> None:
-        """The markup follows the split: its depth changes, its chapters stay (going back finds them again)."""
-        from folivox import markup as mk
-        from folivox.ui import tags_routes
-
-        f = tags_routes.markup_file(state, bid)
-        with tags_routes._lock:
-            if f.is_file():
-                m = mk.Markup.load(f)
-                if m.depth != depth:
-                    m.depth = depth
-                    m.save(f)
+                "marked_stale": tags_routes.stale_by_split(state, bid, book)}
 
     async def get_chapters(request: Request):
         bid = request.path_params["book_id"]
@@ -161,7 +132,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         def save() -> dict:
             book = state.book(bid)["book"]
             if depth != now.depth:
-                move_markup(bid, depth)
+                tags_routes.follow_split(state, bid, depth)
             book_settings.save(state.data_dir, bid, book_settings.BookSettings(depth, lang))
             if lang:
                 book.lang = lang

@@ -48,6 +48,29 @@ def markup_file(state, book_id: str) -> Path:
     return state.data_dir / "markup" / f"{Path(book_id).name}.json"
 
 
+def stale_by_split(state, book_id: str, book, depths=(1, 2, 3)) -> dict[str, int]:
+    """For each split, how many marked chapters it would leave without their markup ({} with no markup)."""
+    f = markup_file(state, book_id)
+    if not f.is_file():
+        return {}
+    try:
+        m = mk.Markup.load(f)
+    except (mk.MarkupError, OSError, ValueError):
+        return {}
+    return {str(d): len(mk.stale_chapters(m, book.chapters(d))) for d in depths}
+
+
+def follow_split(state, book_id: str, depth: int) -> None:
+    """The markup follows the book's split: its depth changes, its chapters stay (going back finds them again)."""
+    f = markup_file(state, book_id)
+    with _lock:
+        if f.is_file():
+            m = mk.Markup.load(f)
+            if m.depth != depth:
+                m.depth = depth
+                m.save(f)
+
+
 def _load(state, book_id: str) -> mk.Markup:
     f = markup_file(state, book_id)
     if f.is_file():
