@@ -405,6 +405,16 @@ def bind(markup: Markup, chapters: list) -> tuple[Markup, list[str]]:
     return out, problems
 
 
+def stale_chapters(markup: Markup, chapters: list) -> list[int]:
+    """The chapters carrying spans or marks that :func:`bind` would drop against these chapters (one of another
+    split, say): out of range, or their text no longer the text they were marked on. A stamped chapter with nothing
+    marked loses nothing, so it is not counted."""
+    def moved(i: int, cm: ChapterMarkup) -> bool:
+        return not 0 <= i < len(chapters) or bool(cm.sig and cm.sig != chapter_sig(chapters[i]))
+
+    return [i for i, cm in sorted(markup.chapters.items()) if (cm.spans or cm.marks) and moved(i, cm)]
+
+
 def stamp(markup: Markup, chapters: list) -> None:
     """Record the text signature of every chapter that has markup (call before saving)."""
     for idx, cm in markup.chapters.items():

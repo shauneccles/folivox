@@ -17,7 +17,7 @@ from folivox.ui.capabilities import (
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import OWNER_ID, Person
 from folivox.ui.sessions import person_of
-from folivox.ui.v2.common import DEPTH_BAD, LANGUAGE_UNKNOWN
+from folivox.ui.v2.common import DEPTH_BAD, LANGUAGE_UNKNOWN, MARKUP_RUNNING
 
 
 def build(v2: SimpleNamespace) -> SimpleNamespace:
@@ -92,7 +92,34 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
 
         book = state.book(bid)["book"]
         summary = _book_summary(bid, book, depth, state.core.cover_kind(bid))
-        return {**summary_of(bid, summary), "depth": depth, "detected": None, "marked_stale": {}}
+        return {**summary_of(bid, summary), "depth": depth, "detected": None, "marked_stale": marked_stale(bid, book)}
+
+    def marked_stale(bid: str, book) -> dict[str, int]:
+        """For each split the Book step offers, how many marked chapters it would leave without their markup."""
+        from folivox import markup as mk
+        from folivox.ui import tags_routes
+
+        f = tags_routes.markup_file(state, bid)
+        if not f.is_file():
+            return {}
+        try:
+            m = mk.Markup.load(f)
+        except (mk.MarkupError, OSError, ValueError):
+            return {}
+        return {str(d): len(mk.stale_chapters(m, book.chapters(d))) for d in (1, 2, 3)}
+
+    def move_markup(bid: str, depth: int) -> None:
+        """The markup follows the split: its depth changes, its chapters stay (going back finds them again)."""
+        from folivox import markup as mk
+        from folivox.ui import tags_routes
+
+        f = tags_routes.markup_file(state, bid)
+        with tags_routes._lock:
+            if f.is_file():
+                m = mk.Markup.load(f)
+                if m.depth != depth:
+                    m.depth = depth
+                    m.save(f)
 
     async def get_chapters(request: Request):
         bid = request.path_params["book_id"]
@@ -122,8 +149,15 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             if lang is None:
                 raise ApiError(LANGUAGE_UNKNOWN)
 
+        if depth != now.depth:
+            task = getattr(state, "markup_tasks", {}).get(bid)
+            if task is not None and task.state == "running":
+                raise ApiError(MARKUP_RUNNING, 409)
+
         def save() -> dict:
             book = state.book(bid)["book"]
+            if depth != now.depth:
+                move_markup(bid, depth)
             book_settings.save(state.data_dir, bid, book_settings.BookSettings(depth, lang))
             if lang:
                 book.lang = lang

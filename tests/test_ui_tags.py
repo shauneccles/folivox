@@ -441,3 +441,35 @@ def test_a_model_run_that_cannot_start_holds_nothing(mstudio, monkeypatch):
     with pytest.raises(OSError):
         ann.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0})
     assert mstudio.ui.ledger.open_reservations() == []
+
+
+PARTS_TEXT = """PART ONE
+
+CHAPTER 1
+
+Once there was a fox who lived by the river and watched the boats.
+
+CHAPTER 2
+
+The fox went to the town and saw the market and its people.
+
+PART TWO
+
+CHAPTER 3
+
+At the end the fox came home again and slept.
+"""
+
+
+def test_tags_follow_the_saved_split(studio):  # noqa: F811
+    from folivox import markup as mk
+
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=PARTS_TEXT)
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).status_code == 200
+    r = ann.post(f"/api/v2/books/{bid}/tags/add", json={"chapter": 0, "b": 0, "at": 0, "tag": "whisper"})
+    assert r.status_code == 200, r.text
+    saved = mk.Markup.load(studio.ui.data_dir / "markup" / f"{bid}.json")
+    assert saved.depth == 1
+    first = studio.ui.book(bid)["book"].chapters(1)[0]
+    assert saved.chapters[0].sig == mk.chapter_sig(first)

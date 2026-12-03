@@ -512,3 +512,28 @@ def test_a_remake_never_assembles_a_book_missing_a_part(tmp_path):
     assert not out.exists() and Outbox.published == []
     assert not (tmp_path / "work" / "chapters").exists()
     j.close()
+
+
+def test_markup_binds_to_the_renders_own_chapters(tmp_path):
+    """A render at another split than the markup's ignores the chapters whose text moved, instead of laying their
+    spans on whatever chapter now has that number."""
+    from test_markup import marked_at_two, parts_book
+
+    from folivox.pipeline import Events, RenderOptions, load_markup
+
+    class Rec(Events):
+        def __init__(self):
+            self.warnings = []
+
+        def warning(self, msg):
+            self.warnings.append(msg)
+
+    book = parts_book()
+    path = tmp_path / "markup.json"
+    marked_at_two(book).save(path)
+    events = Rec()
+    clean = load_markup(book, RenderOptions(output=tmp_path / "o.m4b", depth=1, markup=path), events)
+    assert clean.chapters == {}
+    assert any("ignored" in w for w in events.warnings)
+    same = load_markup(book, RenderOptions(output=tmp_path / "o.m4b", depth=2, markup=path), Rec())
+    assert sorted(same.chapters) == [0, 2]  # the marked ones (a saved markup keeps no empty chapter)

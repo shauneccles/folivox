@@ -201,3 +201,78 @@ def test_a_single_book_says_its_cover(tmp_path):
     bid = upload(ann)["book_id"]
     got = ann.get(f"/api/v2/books/{bid}").json()
     assert got["cover"] == "" and got["has_cover"] is False
+
+
+PARTS = ("Parts.txt", b"""PART ONE
+
+CHAPTER 1
+
+Once there was a fox who lived by the river and watched the boats.
+
+CHAPTER 2
+
+The fox went to the town and saw the market and its people.
+
+PART TWO
+
+CHAPTER 3
+
+At the end the fox came home again and slept.
+""")
+
+
+def marked_book(app, client):
+    """A guest's book in three chapters at depth 2 (two at depth 1), with markup made at depth 2 on chapters 0 and 2."""
+    from folivox import markup as mk
+
+    r = client.post("/api/v2/books", files={"file": PARTS})
+    assert r.status_code == 200, r.text
+    bid = r.json()["book_id"]
+    book = app.state.ui.book(bid)["book"]
+    m = mk.Markup(depth=2)
+    m.ensure_speaker(1, "Fox")
+    m.assign(0, 0, 0, 4, 1)
+    m.add_mark(2, 0, 3, "sighs")
+    mk.stamp(m, book.chapters(2))
+    path = app.state.ui.data_dir / "markup" / f"{bid}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    m.save(path)
+    return bid, path
+
+
+def test_a_split_change_moves_the_markup_depth(tmp_path):
+    from folivox import markup as mk
+
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid, path = marked_book(app, ann)
+    before = sorted(mk.Markup.load(path).chapters)
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).status_code == 200
+    after = mk.Markup.load(path)
+    assert after.depth == 1 and sorted(after.chapters) == before
+    back = ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 2}).json()
+    assert back["marked_stale"]["2"] == 0 and mk.Markup.load(path).depth == 2
+
+
+def test_chapters_say_how_many_marked_chapters_go_stale(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid, _ = marked_book(app, ann)
+    assert ann.get(f"/api/v2/books/{bid}/chapters").json()["marked_stale"] == {"1": 2, "2": 0, "3": 0}
+    plain = upload(ann)["book_id"]
+    assert ann.get(f"/api/v2/books/{plain}/chapters").json()["marked_stale"] == {}
+
+
+def test_the_split_waits_for_a_running_markup_task(tmp_path):
+    from folivox.ui.markup_routes import Task
+
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid, _ = marked_book(app, ann)
+    task = Task()
+    task.state = "running"
+    app.state.ui.markup_tasks[bid] = task
+    r = ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1})
+    assert r.status_code == 409
+    assert r.json() == {"error": "This book's cast and tags are being made. Try again when they're done."}
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "de"}).status_code == 200

@@ -280,3 +280,29 @@ def test_cli_export_import_check(tmp_path):
     assert r.invoke(app, ["markup", "speaker", str(book), "2", "--name", "Он", "--voice", "ru-helga35"]).exit_code == 0
     assert r.invoke(app, ["markup", "clear", str(book)]).exit_code == 0
     assert not (tmp_path / "book.markup.json").exists()
+
+
+def parts_book() -> Book:
+    """Part One holds Chapters 1 and 2; Part Two has no children: three chapters at depth 2, two at depth 1."""
+    p = BlockKind.PARAGRAPH
+    one = Section("Part One", children=[Section("Chapter 1", [Block(p, "The fox lived by the river.")]),
+                                        Section("Chapter 2", [Block(p, "The fox went to the town.")])])
+    return Book(title="T", lang="en", sections=[one, Section("Part Two", [Block(p, "The fox came home.")])])
+
+
+def marked_at_two(book: Book) -> mk.Markup:
+    m = mk.Markup(depth=2)
+    m.ensure_speaker(1, "Fox")
+    m.assign(0, 0, 4, 7, 1)
+    m.add_mark(2, 0, 4, "sighs")
+    m.chapters[1] = mk.ChapterMarkup()  # stamped, nothing marked
+    mk.stamp(m, book.chapters(2))
+    return m
+
+
+def test_stale_chapters_names_marked_chapters_whose_text_moved():
+    book = parts_book()
+    m = marked_at_two(book)
+    assert len(book.chapters(2)) == 3 and len(book.chapters(1)) == 2
+    assert mk.stale_chapters(m, book.chapters(2)) == []
+    assert mk.stale_chapters(m, book.chapters(1)) == [0, 2]  # Part One merged; index 2 is gone; 1 is unmarked

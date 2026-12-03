@@ -50,7 +50,11 @@ def markup_file(state, book_id: str) -> Path:
 
 def _load(state, book_id: str) -> mk.Markup:
     f = markup_file(state, book_id)
-    return mk.Markup.load(f) if f.is_file() else mk.Markup()
+    if f.is_file():
+        return mk.Markup.load(f)
+    from folivox.ui import book_settings
+
+    return mk.Markup(depth=book_settings.load(state.data_dir, book_id).depth)  # first marks: at the book's split
 
 
 def _chapter(state, book_id: str, markup: mk.Markup, n: int, ApiError):

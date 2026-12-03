@@ -194,10 +194,12 @@ def load_markup(book: Book, opts: RenderOptions, events: Events):
         raw = mk.Markup.load(Path(opts.markup).expanduser())
     except (OSError, mk.MarkupError) as e:
         raise RuntimeError(f"Cannot use the markup {opts.markup}: {e}") from None
-    if raw.depth != opts.depth:
+    # bound to this render's own chapters: at another split a chapter whose text moved is ignored, never laid on
+    # whatever chapter now has its number
+    clean, problems = mk.bind(raw, book.chapters(opts.depth))
+    if raw.depth != opts.depth and problems:
         events.warning(f"The markup was made for chapter depth {raw.depth} but this render uses {opts.depth}: "
-                       "chapters may not line up; the parts that do not match are read by the narrator")
-    clean, problems = mk.bind(raw, book.chapters(raw.depth))
+                       "the chapters whose text moved are read by the narrator")
     for w in problems[:10]:
         events.warning(w)
     if len(problems) > 10:
