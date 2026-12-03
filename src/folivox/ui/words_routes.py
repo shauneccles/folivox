@@ -357,7 +357,7 @@ def routes(ApiError, state) -> list[Route]:
                 raise ApiError(why, 409)
         elif not voice:
             raise ApiError(cliplane.NO_VOICE, 400)
-        elif not owner and env.saved_voice(engine, voice):
+        elif preflight.kept_from(person, engine, voice, env):
             raise ApiError(preflight.OWNERS_CLOUD_VOICE, 409)
         return engine, caps, voice
 

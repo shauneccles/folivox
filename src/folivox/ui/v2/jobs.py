@@ -24,6 +24,7 @@ from folivox.ui import book_settings, listen, media, outputs, plain, preflight
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import (
     engine_caps,
+    saved_voice_shared,
 )
 from folivox.ui.jobs import Job, new_job_id
 from folivox.ui.ownership import require
@@ -169,7 +170,9 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             options["output_dir"] = str(config.output_dir() / "guests" / person.id)
         local = engine_caps(p["engine"]).local
         body = {"book_id": entry.book_id, "chapters": p["chapters"], "voice": p["voice"] if local else "",
-                "options": options, "acknowledged": p["confirm_cost"], "kept_voices": person.role == "owner"}
+                "options": options, "acknowledged": p["confirm_cost"],
+                # a voice kept in the provider account is read as kept for the owner, and for a guest once shared
+                "kept_voices": person.role == "owner" or saved_voice_shared(p["engine"], p["voice"], state.owners)}
         book_entry = state.book(entry.book_id)
         opts = state.core.build_options(body, book_entry, entry.kind)
         if preflight.voices_of(p) == "cast" and opts.markup is not None:  # the cast as this render can read it now

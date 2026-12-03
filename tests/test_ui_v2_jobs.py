@@ -426,6 +426,24 @@ def test_guest_cannot_name_the_owners_kept_online_voice(studio):
     assert studio.submit(studio.owner, OWNER, **paid(voice="My voice")).status_code == 202  # the owner's to use
 
 
+def test_a_kept_online_voice_the_owner_shares_is_the_guests_to_use(studio, monkeypatch):
+    """Re-check n1: the owner shares a voice kept in the provider account (its share flag, as for a catalog voice):
+    the guest's Make passes, and the render reads that kept voice, not a provider's of the same name."""
+    from folivox.ui import capabilities
+
+    saved.add("openai", "vc-owners-1", "Shimmer", "design")  # a voice designed in the account and kept
+    monkeypatch.setattr("folivox.tts.cloud.voice_modes_of", lambda cls: ("preset", "design"))  # as a reader that can
+    studio.ui.owners.set_meta("voice", capabilities.saved_voice_key("openai", "vc-owners-1"), shared=True)
+    ann, _ = studio.guest(engines=["openai"], allowance_usd=5.0)
+    book = studio.book(ann)
+    r = ann.post("/api/v2/preflight", json={"book_id": book, "kind": "render", "chapters": [1],
+                                                   **paid(voice="Shimmer")})
+    assert [p["code"] for p in r.json()["problems"]] == [], r.text
+    studio.queued(ann, book=book, **paid(voice="Shimmer"))
+    until(lambda: len(studio.renders.seen) == 1)
+    assert studio.renders.seen[0].tts_mode == "design"  # the kept voice, not the provider's Shimmer
+
+
 def test_a_guests_online_voice_is_only_ever_the_providers(studio):
     studio.ui.queue.stop()
     ann, _ = studio.guest(engines=["openai"], allowance_usd=5.0)

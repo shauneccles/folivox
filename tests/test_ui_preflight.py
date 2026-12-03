@@ -83,6 +83,7 @@ def fake_env(owners, **over) -> Env:
         licence_accepted=lambda engine: True,
         key_present=lambda engine: True,
         saved_voice=lambda engine, voice: False,
+        saved_shared=lambda engine, voice: False,
         book_languages=lambda book_id, depth: ("en", []),
         reads=lambda engine, lang: True,
         speaks=lambda engine, lang: True,
@@ -756,10 +757,20 @@ def test_a_guest_reads_the_guest_words_for_a_speakers_voice(owners):
         ("cast_voice", f"Anna: {cap.GUEST_REASONS[cap.BUNDLED_ON_FISH]}" + INSTEAD, False, OPEN_CAST)]
 
 
-def test_a_guest_casts_the_owners_saved_fish_voice(owners):
-    """Owner decision 5: the voices shared with guests are theirs to cast, Fish saved voices included."""
-    env = fake_env(owners, cast=cast_of(("Anna", "fish:kept")), saved_voice=lambda engine, voice: voice == "kept")
-    assert cast_found(plan(who=GUEST, engine="fish", voice="v1", voices="cast", confirm_cost=True), env) == []
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_saved_fish_voice_is_a_guests_only_when_shared(owners, shared):
+    """Owner decision 5, one rule for the narrator and the cast (re-check n1): a voice the owner kept in the provider
+    account is a guest's to use only once the owner shares it; the owner's, always."""
+    env = fake_env(owners, cast=cast_of(("Anna", "fish:kept")), saved_voice=lambda engine, voice: voice == "kept",
+                   saved_shared=lambda engine, voice: shared)
+    narrator = plan(who=GUEST, engine="fish", voice="kept", confirm_cost=True)
+    cast = plan(who=GUEST, engine="fish", voice="v1", voices="cast", confirm_cost=True)
+    assert [(x.code, x.message) for x in problems(narrator, env)] == (
+        [] if shared else [("voice_unusable", preflight.OWNERS_CLOUD_VOICE)])
+    assert cast_found(cast, env) == ([] if shared else [
+        ("cast_voice", "Anna's voice isn't available." + INSTEAD, False, OPEN_CAST)])
+    assert problems(replace(narrator, person=OWNER), env) == []
+    assert cast_found(replace(cast, person=OWNER), env) == []
 
 
 def test_good_speaker_voices_pass(owners):

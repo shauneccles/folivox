@@ -127,6 +127,20 @@ def voice_shared(entry: VoiceEntry, owners: Owners) -> bool:
             and not (entry.bundled or is_bundled_voice(entry.path or None) or is_public(entry.name)))
 
 
+def saved_voice_key(engine: str, voice_id: str) -> str:
+    """The ownership record of a voice the owner kept in a provider account (tts/saved.py): its share flag lives
+    there, as a catalog voice's does."""
+    return f"{engine}:{voice_id}"
+
+
+def saved_voice_shared(engine: str, voice: str, owners: Owners) -> bool:
+    """A voice kept in the provider account (by id or name) that the owner shares with guests."""
+    from folivox.tts import saved
+
+    found = saved.find(engine, voice)
+    return found is not None and owners.meta("voice", saved_voice_key(engine, found["id"])).get("shared") is True
+
+
 def voice_visible(entry: VoiceEntry, pid: str, owners: Owners) -> bool:
     """Guests see the built-in voices, the owner's shared ones and their own; the owner, every voice."""
     from folivox.tts.fish_check import is_bundled_voice

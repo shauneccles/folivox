@@ -132,6 +132,7 @@ class Env:
     licence_accepted: Callable[[str], bool]
     key_present: Callable[[str], bool]  # an online engine's key is in the environment or saved
     saved_voice: Callable[[str, str], bool]  # (engine, voice): one the owner kept in the provider account
+    saved_shared: Callable[[str, str], bool]  # (engine, voice): one of those, shared with guests
     book_languages: Callable[[str, int], tuple[str, list[str]]]  # (book_id, depth) -> (its language, others most first)
     reads: Callable[[str, str], bool]  # (engine, language): the engine reads it here
     speaks: Callable[[str, str], bool]  # (engine, language): the engine reads a book written in it
@@ -253,7 +254,7 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
             problem("voice_unusable", reason, "pick_voice")
     elif not plan.voice or caps.local:  # an online engine's own voices are not in the catalog
         problem("voice_unknown", VOICE_UNKNOWN, "pick_voice")
-    elif not owner and env.saved_voice(plan.engine, plan.voice):
+    elif kept_from(plan.person, plan.engine, plan.voice, env):
         problem("voice_unusable", OWNERS_CLOUD_VOICE, "pick_voice")
 
     options = _applicable(caps, plan.options, plan.voices)
@@ -353,6 +354,12 @@ def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Pr
     return out
 
 
+def kept_from(person: Person, engine: str, voice: str, env: Env) -> bool:
+    """A voice the owner kept in the provider account and hasn't shared: never a guest's, as narrator or in a cast (one
+    rule, owner decision 5); the owner's always."""
+    return person.role != "owner" and env.saved_voice(engine, voice) and not env.saved_shared(engine, voice)
+
+
 def _speaker_voice(plan: Plan, sp: CastSpeaker, fish_online: bool, owner: bool, env: Env) -> str | None:
     """Why this speaker's voice can't read for this plan, as a sentence (None: it can, or it has none). The voices
     shared with this person are theirs to cast, Fish saved voices included (owner decision 5)."""
@@ -362,7 +369,10 @@ def _speaker_voice(plan: Plan, sp: CastSpeaker, fish_online: bool, owner: bool, 
     if ref.startswith(("fish-design:", "fish-clone:")):
         return CAST_MADE_ONLINE.format(name=name)
     if ref.startswith("fish:"):
-        return None if fish_online else (CAST_FISH_ON_LOCAL if owner else CAST_NOT_FOR_READER).format(name=name)
+        if not fish_online:
+            return (CAST_FISH_ON_LOCAL if owner else CAST_NOT_FOR_READER).format(name=name)
+        return CAST_GONE.format(name=name) if kept_from(plan.person, plan.engine, ref.removeprefix("fish:"), env) \
+            else None
     if fish_online:
         return (CAST_CATALOG_ON_FISH if owner else CAST_NOT_FOR_READER).format(name=name)
     entry = env.voice(plan.person, ref)
@@ -561,7 +571,7 @@ def studio_env(state) -> Env:
     from folivox.tts import runtime as tts_runtime
     from folivox.tts.cloud import CHARS_PER_SECOND, generator_class
     from folivox.ui import book_settings
-    from folivox.ui.capabilities import terms_due, voice_reason, voice_visible
+    from folivox.ui.capabilities import saved_voice_shared, terms_due, voice_reason, voice_visible
     from folivox.ui.media import PREVIEW_CHARS, key_state
 
     hardware = functools.cache(builds.detect_hardware)
@@ -686,7 +696,9 @@ def studio_env(state) -> Env:
 
     return Env(caps=engine_caps, voice=voice, voice_reason=lambda e, engine: voice_reason(e, engine, state.owners),
                installed=installed, weights_ready=weights_ready, licence_accepted=licence_accepted,
-               key_present=key_present, saved_voice=saved_voice, book_languages=book_languages, reads=engine_reads,
+               key_present=key_present, saved_voice=saved_voice,
+               saved_shared=lambda engine, voice: saved_voice_shared(engine, voice, state.owners),
+               book_languages=book_languages, reads=engine_reads,
                speaks=engine_speaks, detected=detected, language_chosen=language_chosen,
                language_name=language_name, memory=memory, estimate=estimate, left=state.ledger.left,
                price_known=price_known, guest_class=builds.guest_class,
