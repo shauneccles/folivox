@@ -1,0 +1,79 @@
+"""A book's saved split and language (folivox.ui.book_settings): kept per book, applied wherever a book is loaded."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+pytest.importorskip("starlette")
+pytest.importorskip("multipart")
+from starlette.testclient import TestClient  # noqa: E402
+
+from folivox.ui import book_settings  # noqa: E402
+from folivox.ui.app import create_app  # noqa: E402
+from folivox.ui.book_settings import BookSettings  # noqa: E402
+
+TOKEN = "network-token-0123456789"
+BASE = "http://192.0.2.20:8765"  # TEST-NET-1: a LAN address that is nobody's
+OWNER = {"X-Folivox-Token": TOKEN}
+BOOK = ("Tale.txt", ("A short tale.\n\nOnce there was a fox. " * 20).encode())
+
+
+def make(tmp_path):
+    app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True,
+                     render=lambda b, o, e: o.output)
+    return app, TestClient(app, base_url=BASE, follow_redirects=False)
+
+
+def upload(c):
+    r = c.post("/api/v2/books", files={"file": BOOK}, headers=OWNER)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_nothing_saved_reads_as_the_books_own(tmp_path):
+    assert book_settings.load(tmp_path, "abc") == BookSettings(2, None)
+
+
+def test_saved_settings_round_trip(tmp_path):
+    book_settings.save(tmp_path, "abc", BookSettings(3, "de"))
+    assert book_settings.load(tmp_path, "abc") == BookSettings(3, "de")
+
+
+@pytest.mark.parametrize("raw", ["{", "[]", '{"depth": 0}', '{"depth": 7}', '{"depth": "2"}', '{"depth": true}'])
+def test_a_bad_file_reads_as_the_books_own(tmp_path, raw):
+    f = book_settings.settings_file(tmp_path, "abc")
+    f.parent.mkdir(parents=True)
+    f.write_text(raw, encoding="utf-8")
+    assert book_settings.load(tmp_path, "abc").depth == 2
+
+
+def test_a_language_that_is_not_text_reads_as_none(tmp_path):
+    f = book_settings.settings_file(tmp_path, "abc")
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps({"depth": 3, "lang": 5}), encoding="utf-8")
+    assert book_settings.load(tmp_path, "abc") == BookSettings(3, None)
+
+
+def test_saved_language_survives_a_restart(tmp_path):
+    app, owner = make(tmp_path)
+    bid = upload(owner)["book_id"]
+    book_settings.save(app.state.ui.data_dir, bid, BookSettings(2, "de"))
+    again, _ = make(tmp_path)
+    assert again.state.ui.book(bid)["book"].lang == "de"
+
+
+def test_uploading_a_known_book_again_keeps_its_language(tmp_path):
+    app, owner = make(tmp_path)
+    bid = upload(owner)["book_id"]
+    book_settings.save(app.state.ui.data_dir, bid, BookSettings(2, "de"))
+    assert upload(owner)["lang"] == "de"
+
+
+def test_remove_forgets_the_settings(tmp_path):
+    app, owner = make(tmp_path)
+    bid = upload(owner)["book_id"]
+    book_settings.save(app.state.ui.data_dir, bid, BookSettings(3, "de"))
+    assert owner.delete(f"/api/books/{bid}", headers=OWNER).status_code == 200
+    assert upload(owner)["book_id"] == bid
+    assert book_settings.load(app.state.ui.data_dir, bid) == BookSettings(2, None)

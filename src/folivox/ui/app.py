@@ -34,6 +34,7 @@ from folivox.pipeline import QA_LEVELS, RenderOptions
 from folivox.text import pronounce as pronunciations
 from folivox.ui import (
     PRIVATE_NETS,
+    book_settings,
     fish_routes,
     inbook_routes,
     lifecycle,
@@ -105,7 +106,9 @@ class State:
             files = [p for p in folder.iterdir() if p.is_file()] if folder.is_dir() else []
             if not files:
                 raise ApiError("Unknown book; upload it again", 404)
-            self.books[book_id] = {"book": read_book(files[0]), "path": files[0]}
+            book = read_book(files[0])
+            book_settings.apply(self.data_dir, book_id, book)
+            self.books[book_id] = {"book": book, "path": files[0]}
         return self.books[book_id]
 
     @property
@@ -583,7 +586,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         shutil.rmtree(folder, ignore_errors=True)
         for sub, pattern in (("markup", f"{bid}.json"), ("characters", f"{bid}.json"), ("meta", f"{bid}.json"),
                              ("pronounce", f"{bid}.txt"), ("pronounce", f"{bid}.words.json"),
-                             ("llm-cache", f"{bid}.sqlite*"), ("covers", f"{bid}.*")):
+                             ("llm-cache", f"{bid}.sqlite*"), ("covers", f"{bid}.*"),
+                             ("book-settings", f"{bid}.json")):
             d = state.data_dir / sub
             for f in (d.glob(pattern) if d.is_dir() else []):
                 f.unlink(missing_ok=True)
@@ -627,6 +631,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             if fresh:
                 shutil.rmtree(folder, ignore_errors=True)
             raise ApiError(f"Cannot read the book: {e}") from None
+        book_settings.apply(state.data_dir, book_id, book)
         state.books[book_id] = {"book": book, "path": path}
         library_note(book_id, book, path)
         if not salt:  # the one session file is the classic studio's; a person's books do not move it
@@ -662,6 +667,7 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             if fresh:
                 shutil.rmtree(folder, ignore_errors=True)
             raise ApiError(f"Cannot read the text: {e}") from None
+        book_settings.apply(state.data_dir, book_id, book)
         state.books[book_id] = {"book": book, "path": path}
         library_note(book_id, book, path)
         if not salt:
