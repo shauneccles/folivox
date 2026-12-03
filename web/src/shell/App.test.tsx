@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ApiProvider, Unauthorized, useApi, type Api } from "../api/client";
-import type { Book, EngineCaps, Entry, Me, PlanBody, Template, Voice } from "../api/types";
+import type { Book, EngineCaps, Entry, Me, PlanBody, ReaderPick, Template, Voice } from "../api/types";
 import { copy } from "../copy";
 import { usePoll } from "./usePoll";
 import { page } from "./useMe";
@@ -294,5 +294,66 @@ describe("usePoll", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     await act(async () => { fireEvent.click(screen.getByText("go")); });
     expect(meCalls).toBe(1);
+  });
+});
+
+
+describe("App: the guest's reader (reader choice, 2026-12-03)", () => {
+  const VOX: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2 — free, on the studio's computer" };
+  const TWO: Me = { ...READER, engines: [COSY, VOX] };
+  const pickFor = (voiceId: string): ReaderPick => ({
+    pick: { engine: voiceId === "adam" ? "cosyvoice3" : "voxcpm2", why: "order" },
+    readers: voiceId === "adam" ? [{ engine: "cosyvoice3", terms: "none" }, { engine: "voxcpm2", terms: "none" }]
+      : [{ engine: "voxcpm2", terms: "none" }, { engine: "cosyvoice3", terms: "none" }],
+    line: "The rain came down all through the night and into the grey morning, and nobody wanted to go out.",
+  });
+  const guestStudio = (extra: Partial<Api> = {}, me: Me = TWO) => ({ ...studio({ readers: vi.fn(async (_b: string, v: string) => pickFor(v)), ...extra }), me: async () => me }) as unknown as Api;
+
+  async function openMoby(api: Api) {
+    open(api);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    await screen.findByRole("radio", { name: /Bella/ });
+  }
+
+  it("a guest's reader is the studio's pick once a book and a voice are known", async () => {
+    const api = guestStudio();
+    await openMoby(api);
+    expect(await screen.findByText(copy.readers.reader("Closest to your voice"))).toBeTruthy();
+    expect(screen.getByText("Picked for you: closest to the voice you chose.")).toBeTruthy();
+    expect(api.readers).toHaveBeenCalledWith("b1", "bella");
+    expect(screen.queryByRole("combobox", { name: copy.voice.readerField })).toBeNull();
+  });
+
+  it("a new voice picks again while the reader is the studio's", async () => {
+    await openMoby(guestStudio());
+    await screen.findByText(copy.readers.reader("Closest to your voice"));
+    fireEvent.click(await screen.findByRole("radio", { name: /Adam/ }));
+    expect(await screen.findByText(copy.readers.reader("Clear and steady"))).toBeTruthy();
+    expect(screen.getByText("Picked for you: clear and steady.")).toBeTruthy();
+  });
+
+  it("a reader the guest chose is kept for the book", async () => {
+    const api = guestStudio({ clip: vi.fn(async (b: { engine: string }) => ({ clip_id: b.engine, state: "done" as const, url: "/a", cached: true })) });
+    const first = (await (async () => { const v = open(api); fireEvent.click(await screen.findByRole("button", { name: "Moby" })); return v; })());
+    fireEvent.click(await screen.findByRole("button", { name: copy.readers.tryAnother }));
+    await screen.findByText(copy.readers.allReady);
+    const cosy = screen.getByRole("heading", { name: "Clear and steady" }).closest("li")!;
+    fireEvent.click(within(cosy).getByRole("button", { name: copy.readers.use }));
+    expect(await screen.findByText(copy.readers.reader("Clear and steady"))).toBeTruthy();
+    expect(screen.queryByText(/Picked for you/)).toBeNull();
+    first.unmount();
+    // the page again: the book opens with the reader the guest chose
+    open(api);
+    expect(await screen.findByText(copy.readers.reader("Clear and steady"))).toBeTruthy();
+    expect(screen.queryByText(/Picked for you/)).toBeNull();
+  });
+
+  it("the owner's Voice step is unchanged", async () => {
+    const owner: Me = { ...TWO, id: "o1", role: "owner" };
+    const api = guestStudio({}, owner);
+    await openMoby(api);
+    expect(await screen.findByRole("combobox", { name: copy.voice.readerField })).toBeTruthy();
+    expect(api.readers).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Picked for you/)).toBeNull();
   });
 });

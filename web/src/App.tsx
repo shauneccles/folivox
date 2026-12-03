@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiFailure, useApi } from "./api/client";
-import type { Book, Me } from "./api/types";
+import type { Book, Me, ReaderPick } from "./api/types";
 import { copy } from "./copy";
 import { BookStep, type BookStepHandle } from "./studio/BookStep";
 import { MakeStep } from "./studio/MakeStep";
@@ -47,6 +47,17 @@ const lastBook = {
   },
 };
 
+/** The reader a guest chose for a book (a card of Try another reader), kept in this browser per person and book. */
+const readerKept = {
+  key: (personId: string, bookId: string) => `folivox.reader.${personId}.${bookId}`,
+  get(personId: string, bookId: string): string | null {
+    try { return localStorage.getItem(this.key(personId, bookId)); } catch { return null; }
+  },
+  set(personId: string, bookId: string, engine: string) {
+    try { localStorage.setItem(this.key(personId, bookId), engine); } catch { /* not kept: the studio picks next time */ }
+  },
+};
+
 /** The steps a fix carries out in, opened first; the others are done in Make it. */
 const FIX_STEP: Partial<Record<Fix, StepId>> = { pick_all_chapters: "book", pick_engine: "voice", pick_voice: "voice" };
 
@@ -58,6 +69,10 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   const [book, setBook] = useState<Book | null>(null);
   const [chapters, setChapters] = useState<number[]>([]);
   const [engine, setEngine] = useState(me.default_engine);
+  /** A guest's: the studio's pick of reader for the open book in the chosen voice, and the readers to compare. */
+  const [pick, setPick] = useState<ReaderPick | null>(null);
+  /** The reader in use is the studio's pick, not one the guest chose: a new voice picks again. */
+  const [studioPicked, setStudioPicked] = useState(true);
   const [voice, setVoice] = useState(""); // none before a book is open: the voice step picks one for its language
   const [voiceName, setVoiceName] = useState("");
   const [noVoices, setNoVoices] = useState(false);
@@ -99,6 +114,36 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     lastBook.setLang(me.id, next.lang);
   }
 
+  // A guest's reader is picked for the book once its voice is known (reader choice, owner decision 2026-12-03), unless
+  // they chose one for this book. The owner picks by name, as before. An older server without the pick: the old line.
+  const guest = me.role !== "owner";
+  useEffect(() => {
+    if (!guest || !bookId || !voice) { setPick(null); return; }
+    let live = true;
+    Promise.resolve().then(() => api.readers(bookId, voice)).then(
+      (p) => {
+        if (!live) return;
+        setPick(p);
+        const kept = readerKept.get(me.id, bookId);
+        if (kept && p.readers.some((r) => r.engine === kept)) {
+          setEngine(kept);
+          setStudioPicked(false);
+        } else if (p.pick) {
+          setEngine(p.pick.engine);
+          setStudioPicked(true);
+        }
+      },
+      () => { if (live) setPick(null); },
+    );
+    return () => { live = false; };
+  }, [api, guest, bookId, voice, me.id]);
+
+  function chosen(next: string) {
+    setEngine(next);
+    setStudioPicked(false);
+    if (bookId) readerKept.set(me.id, bookId, next);
+  }
+
   // The chapters arrive once per book opened: the first time a book has some chosen, Book folds and Voice opens.
   function chaptersChosen(next: number[]) {
     setChapters(next);
@@ -130,6 +175,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     <div className="mx-auto grid max-w-[712px] grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-10">
       <BookStep ref={bookStep} book={book} onBook={open} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
       <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={voicePicked} onVoiceName={setVoiceName}
+        pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
         noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} onTermsAccepted={onJobEnded} card={card("make")} />

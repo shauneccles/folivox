@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiFailure, useApi } from "../api/client";
-import type { Voice } from "../api/types";
+import type { ReaderPick, Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { CLASSIC } from "../routes";
@@ -8,6 +8,7 @@ import { shortReader } from "../shell/readers";
 import { useMe } from "../shell/useMe";
 import { EngineChange, otherChoices, type EngineChangeHandle } from "./EngineChange";
 import { MakeVoice } from "./MakeVoice";
+import { ReaderChoice, type ReaderChoiceHandle } from "./ReaderChoice";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
 import { Tones } from "./Tones";
 import { WordsToCheck } from "./WordsToCheck";
@@ -50,6 +51,14 @@ interface Props {
   /** The language the last book was in, for the dialog's Language while no book is open. */
   lastLang?: string;
   card?: StepView;
+  /** A guest's: the studio's pick of reader for the book and the readers to compare (null: none, the old line). */
+  pick?: ReaderPick | null;
+  /** The reader in use is the studio's pick. */
+  studioPicked?: boolean;
+  /** A guest chose a reader by ear. */
+  onChosen?: (engine: string) => void;
+  /** A guest accepted a reader's terms. */
+  onTermsAccepted?: () => void;
 }
 
 /** Whether no usable voice reads the book's language (false while no book is open). */
@@ -77,7 +86,8 @@ interface Failure {
   status: number | null;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, bookId, lastLang, card = OPEN_STEP }: Props) {
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, bookId, lastLang, card = OPEN_STEP,
+  pick = null, studioPicked = true, onChosen, onTermsAccepted }: Props) {
   const api = useApi();
   const { me } = useMe();
   const [voices, setVoices] = useState<Voice[] | null>(null);
@@ -191,8 +201,11 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const ownHeading = useRef<HTMLHeadingElement>(null);
   const heading = card.headingRef ?? ownHeading;
   const engineChange = useRef<EngineChangeHandle>(null);
+  const readerChoice = useRef<ReaderChoiceHandle>(null);
+  // a guest with readers to compare hears them by ear; the owner, and a guest with one reader, keep the reader line
+  const byEar = guest && !!pick && !!bookId && pick.readers.length > 1;
   useImperativeHandle(ref, () => ({
-    pickEngine: () => engineChange.current?.open(),
+    pickEngine: () => (byEar ? readerChoice.current?.open() : engineChange.current?.open()),
     pickVoice: () => {
       const radios = Array.from(body.current?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []).filter(
         (r) => !r.hasAttribute("disabled") && r.getAttribute("aria-disabled") !== "true" && !r.closest("[hidden]"));
@@ -234,7 +247,10 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       state={lang === undefined ? "waiting" : card.state} headingRef={heading}
       waitingAction={lang === undefined ? makeVoice("button") : undefined}>
       <div ref={body}>
-        {me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
+        {me && byEar ? (
+          <ReaderChoice ref={readerChoice} me={me} bookId={bookId!} voice={voice} engine={engine} pick={pick!} studioPicked={studioPicked}
+            onEngine={(e) => (onChosen ?? onEngine)(e)} onTermsAccepted={onTermsAccepted} />
+        ) : me ? <EngineChange ref={engineChange} engines={me.engines} left={me.allowance.left} owner={owner} engine={engine} onEngine={onEngine} /> : null}
         <p role="status" aria-live="polite" className="my-2 text-sm text-muted-foreground">{announced}</p>
         {failed ? (
           <p role="alert" className="my-2 text-sm text-destructive">
