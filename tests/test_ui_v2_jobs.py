@@ -477,6 +477,16 @@ def test_make_while_the_same_plan_waits_is_the_one_in_line(studio):
     assert after["id"] != first["id"]
 
 
+def test_a_spent_allowance_stops_a_paid_reader_in_me_as_in_the_pick(studio):
+    """Review M16: /me called a paid reader ready with nothing left, while the reader pick didn't run it. One rule."""
+    ann, _ = studio.guest(engines=["openai", "cosyvoice3"], allowance_usd=0.0)
+    readers = {e["name"]: e for e in ann.get("/api/v2/me").json()["engines"]}
+    assert (readers["openai"]["ready"], readers["openai"]["why"]) == (False, preflight.ALLOWANCE_SPENT)
+    assert readers["cosyvoice3"]["ready"] is True
+    owner = {e["name"]: e for e in studio.owner.get("/api/v2/me", headers=OWNER).json()["engines"]}
+    assert owner["openai"]["ready"] is True  # the owner has no allowance to spend
+
+
 def test_cancel_before_start_releases(studio):
     studio.busy()
     ann, ann_p = studio.guest(engines=["openai"], allowance_usd=5.0)

@@ -36,7 +36,8 @@ interface Props {
   card?: StepView;
 }
 
-/** The title the server will give pasted text left untitled (app.py paste_text): the first line, cut to 60 and cleaned for a file name. */
+/** The title the server will give pasted text left untitled (folivox.ui.media.pasted_title, tested on the same cases): the
+ *  first line, cut to 60 and cleaned for a file name. */
 export function pastedTitle(text: string): string {
   const first = text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/).map((l) => l.trim()).find(Boolean);
   if (first === undefined) return "";

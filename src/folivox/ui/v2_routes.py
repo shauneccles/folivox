@@ -29,10 +29,11 @@ from folivox.pipeline import RenderOptions
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES, builds, licences
 from folivox.tts.consent import is_public
-from folivox.ui import listen, outputs, plain, preflight, voice_checks, warm
+from folivox.ui import listen, media, outputs, plain, preflight, voice_checks, warm
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import (
     GUEST_REASONS,
+    EngineCaps,
     engine_caps,
     terms_due,
     voice_kind,
@@ -109,39 +110,48 @@ def routes(ApiError, state) -> list[Route]:
 
     def design_keyed() -> bool:
         """A provider that makes voices from a description has a key here."""
-        from folivox.ui.app import key_state
         from folivox.voicegen.cloud import cloud_providers
 
         for cls in cloud_providers().values():
             if "design" in cls.modes:
-                ks = key_state(cls)
+                ks = media.key_state(cls)
                 if ks["key_in_env"] or ks["key_saved"]:
                     return True
         return False
 
-    def readers(p: Person) -> list[dict]:
-        """The person's readers, each saying whether it can run now and, when not, why (as the preflight says it)."""
-        env = preflight.studio_env(state)
+    def reader_states(p: Person, env: preflight.Env) -> list[tuple[EngineCaps, str | None]]:
+        """The person's readers, each with why it can't run now (None: it can), the one loop /me and the reader pick
+        share (review M16). A paid reader with nothing left of the allowance doesn't run, in both."""
+        left = state.ledger.left(p)
+        spent = left is not None and left <= 0
         out = []
         for name in ENGINES.names():
-            if p.id == OWNER_ID or name in p.engines:
-                try:
-                    caps = engine_caps(name)
-                except ProviderError:  # a guest's engine that is no longer installed
-                    continue
-                try:
-                    why = preflight.readiness(p, caps, env)
-                except Exception:  # noqa: BLE001 — one reader's check failing must not fail /me
-                    from folivox import diag
+            if p.id != OWNER_ID and name not in p.engines:
+                continue
+            try:
+                caps = engine_caps(name)
+            except ProviderError:  # a guest's engine that is no longer installed
+                continue
+            try:
+                why = preflight.readiness(p, caps, env)
+            except Exception:  # noqa: BLE001 — one reader's check failing must not fail the others
+                diag.event("reader check failed", level=40, exc_info=True, engine=name)
+                why = preflight.READINESS_UNKNOWN
+            if why is None and caps.paid and spent:
+                why = preflight.ALLOWANCE_SPENT
+            out.append((caps, why))
+        return out
 
-                    diag.event("reader check failed", level=40, exc_info=True, engine=name)
-                    why = preflight.READINESS_UNKNOWN
-                fields = asdict(caps)
-                lic = builds.guest_terms(name)
-                terms = (None if p.id == OWNER_ID or lic is None
-                         else {"id": lic.id, "accepted": terms_due(p, name) is None})
-                out.append({**fields, "voice_kinds": sorted(fields["voice_kinds"]), "ready": why is None, "why": why,
-                            "guests": builds.guest_class(name), "terms": terms})
+    def readers(p: Person) -> list[dict]:
+        """The person's readers, each saying whether it can run now and, when not, why (as the preflight says it)."""
+        out = []
+        for caps, why in reader_states(p, preflight.studio_env(state)):
+            fields = asdict(caps)
+            lic = builds.guest_terms(caps.name)
+            terms = (None if p.id == OWNER_ID or lic is None
+                     else {"id": lic.id, "accepted": terms_due(p, caps.name) is None})
+            out.append({**fields, "voice_kinds": sorted(fields["voice_kinds"]), "ready": why is None, "why": why,
+                        "guests": builds.guest_class(caps.name), "terms": terms})
         return out
 
     async def me(request: Request):
@@ -381,15 +391,13 @@ def routes(ApiError, state) -> list[Route]:
         return JSONResponse({**summary, "person": named(person_of(request).id)})
 
     async def upload_book(request: Request):
-        from folivox.ui.app import MAX_UPLOAD
-
         form = await request.form()
         f = form.get("file")
         if f is None or not hasattr(f, "read"):
             raise ApiError("No file in the request")
         data = await f.read()
-        if len(data) > MAX_UPLOAD:
-            raise ApiError("File is too large", 413)
+        if why := media.upload_refusal(len(data), "File"):
+            raise ApiError(why, 413)
         try:
             summary = await asyncio.to_thread(state.core.store_book, data, f.filename or "", salt_of(request))
         except ApiError as e:
@@ -399,20 +407,15 @@ def routes(ApiError, state) -> list[Route]:
         return own(request, summary)
 
     async def paste_text(request: Request):
-        from folivox.ui.app import MAX_UPLOAD
-
         body = await request.json()
         if not isinstance(body, dict):
             raise ApiError("The text is empty")
         text = str(body.get("text") or "").strip()
         if not text:
             raise ApiError("The text is empty")
-        if len(text.encode("utf-8")) > MAX_UPLOAD:
-            raise ApiError("Text is too large", 413)
-        title = " ".join(str(body.get("title") or "").split())
-        if not title:
-            title = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")[:60].rstrip()
-        title = re.sub(r'[\\/:*?"<>|]', " ", title).replace(" - ", " – ").strip(" .") or "Pasted text"
+        if why := media.upload_refusal(len(text.encode("utf-8")), "Text"):
+            raise ApiError(why, 413)
+        title = media.pasted_title(text, str(body.get("title") or ""))  # the classic page's rule, shared (review I9)
         summary = await asyncio.to_thread(state.core.store_text, title, text, salt_of(request))
         return own(request, summary)
 
@@ -446,22 +449,9 @@ def routes(ApiError, state) -> list[Route]:
         entry = state.book(book_id)
         lang = entry["book"].lang or "en"
         chosen = env.voice(p, voice) if voice else None
-        left = state.ledger.left(p)
-        spent = left is not None and left <= 0
         found = []
-        for name in ENGINES.names():
-            if p.id != OWNER_ID and name not in p.engines:
-                continue
-            try:
-                caps = engine_caps(name)
-                runs = preflight.readiness(p, caps, env) is None
-            except ProviderError:  # a reader no longer installed
-                continue
-            except Exception:  # noqa: BLE001 — one reader's check failing must not fail the others
-                diag.event("reader check failed", level=40, exc_info=True, engine=name)
-                runs = False
-            if runs and caps.paid and spent:  # nothing left of the allowance for a paid reader
-                runs = False
+        for caps, why in reader_states(p, env):
+            name, runs = caps.name, why is None
             lic = builds.guest_terms(name)
             terms = ("none" if p.id == OWNER_ID or lic is None
                      else "due" if terms_due(p, name) is not None else "accepted")
@@ -504,10 +494,8 @@ def routes(ApiError, state) -> list[Route]:
             raise ApiError("chapters must be a list and options an object")
         person = person_of(request)
         if person.id != OWNER_ID and "preview_chars" in options:  # a guest's preview is the studio's at most
-            from folivox.ui.app import PREVIEW_CHARS
-
             try:
-                options = {**options, "preview_chars": min(int(options["preview_chars"]), PREVIEW_CHARS)}
+                options = {**options, "preview_chars": min(int(options["preview_chars"]), media.PREVIEW_CHARS)}
             except (TypeError, ValueError):
                 raise ApiError("preview_chars must be a number") from None
         try:
@@ -1236,8 +1224,6 @@ def routes(ApiError, state) -> list[Route]:
 
     async def download_job(request: Request):
         """The entry's own output, as its render wrote it: the m4b, or a zip of the mp3s (not the book's newest)."""
-        from folivox.ui.app import audio_download
-
         entry = rendered(request)
         if entry.state != "done":
             raise ApiError(NOT_READY, 409)
@@ -1246,7 +1232,7 @@ def routes(ApiError, state) -> list[Route]:
         found = await asyncio.to_thread(outputs.locate, rec, outputs.moved_dirs()) if rec else None
         if found is None:
             raise ApiError("Not found", 404)
-        return audio_download(rec, found)
+        return media.audio_download(rec, found)
 
     async def remove_job(request: Request):
         """An ended entry (done, failed or stopped) leaves its person's list; a live one is stopped first."""
@@ -1301,6 +1287,17 @@ def routes(ApiError, state) -> list[Route]:
                            else preflight.ENGINE_NOT_INSTALLED, 412) from None
         return engine
 
+    def judged_with(person: Person) -> str:
+        """The reader a person's own voice items are judged against (review M15, one lookup): their start reader when it
+        reads catalog voices, else the first of the owner's reader order. An online reader reads its own voices."""
+        engine = person.default_engine
+        try:
+            if engine and engine_caps(engine).local:
+                return engine
+        except ProviderError:  # a start reader no longer installed
+            pass
+        return state.people.reader_order()[0]
+
     def voice_item(v: VoiceEntry, engine: str, pid: str) -> dict:
         reason = voice_reason(v, engine, state.owners)
         if reason and pid != OWNER_ID:
@@ -1316,8 +1313,9 @@ def routes(ApiError, state) -> list[Route]:
 
     def own_list(request: Request) -> list[dict]:
         """The owner's own voices, recorded or designed: the ones that can be shared. Whether a reader can use
-        them does not matter here, so the list is made for the studio's local reader."""
-        return [voice_item(v, "cosyvoice3", OWNER_ID) for v in catalog.user()
+        them does not matter here, so the list is made for the owner's reader (judged_with)."""
+        engine = judged_with(state.people.owner())
+        return [voice_item(v, engine, OWNER_ID) for v in catalog.user()
                 if state.owners.owner_of("voice", v.id) == OWNER_ID and voice_kind(v, state.owners) != "public"
                 and voice_kind(v, state.owners) != "bundled"]
 
@@ -1444,7 +1442,7 @@ def routes(ApiError, state) -> list[Route]:
         if voice_kind(v, state.owners) in ("public", "bundled"):
             raise ApiError("Only your own voices can be shared")
         state.owners.set_meta("voice", v.id, shared=body["shared"])
-        return JSONResponse(voice_item(v, "cosyvoice3", OWNER_ID))
+        return JSONResponse(voice_item(v, judged_with(state.people.owner()), OWNER_ID))
 
     async def rename_voice(request: Request):
         body = await request.json()
@@ -1455,7 +1453,7 @@ def routes(ApiError, state) -> list[Route]:
         check_name(state.owners.owner_of("voice", v.id), name)
         v = await asyncio.to_thread(catalog.rename, v.id, name)
         person = person_of(request)
-        return JSONResponse(voice_item(v, person.default_engine, person.id))
+        return JSONResponse(voice_item(v, judged_with(person), person.id))
 
     async def remove_voice(request: Request):
         v = own_voice(request)
@@ -1481,7 +1479,6 @@ def routes(ApiError, state) -> list[Route]:
         generation's body, and its price (None: the provider publishes none). A guest reads why nobody accepts it in
         plain words."""
         from folivox import lang as languages
-        from folivox.ui.app import key_state
         from folivox.voicegen.cloud import cloud_providers
         from folivox.voices.design import safe_texts
 
@@ -1499,7 +1496,7 @@ def routes(ApiError, state) -> list[Route]:
                "description": str(body.get("description") or "")}
         offers, refusals = [], []
         for cls in cloud_providers().values():  # in the registry's order: the first of equal prices wins
-            ks = key_state(cls)
+            ks = media.key_state(cls)
             if "design" in cls.modes and lang in cls.languages and (ks["key_in_env"] or ks["key_saved"]):
                 gen = {**ask, "provider": cls.name}
                 try:
@@ -1590,7 +1587,7 @@ def routes(ApiError, state) -> list[Route]:
         # voice entries are not kept, so the mark lives as long as the entry does
         state.queue.update_payload(entry, kept=vid)
         person = person_of(request)
-        return JSONResponse(voice_item(v, person.default_engine, person.id))
+        return JSONResponse(voice_item(v, judged_with(person), person.id))
 
     def to_job(name: str, kinds: tuple[str, ...] | None = None):
         """A classic job route, for the job a queued entry became (``kinds``: the entry kinds it is for)."""
