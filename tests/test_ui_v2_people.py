@@ -102,6 +102,20 @@ def test_people_lists_spending(studio, owner):
     assert rows[pid]["spent"] == 1.25 and rows[pid]["left"] == 3.75 and rows[pid]["allowance_usd"] == 5.0
 
 
+def test_people_lists_what_finding_who_speaks_cost(studio, owner):
+    """Ruling 16: the owner reads each guest's Characters spend (cast runs, settled, this allowance period)."""
+    from folivox.ui.v2.cast import CAST_SPEND
+
+    pid, _ = invite(studio, owner, allowance_usd=5.0)
+    ui = studio.state.ui
+    person = ui.people.get(pid)
+    for what, usd in ((f"{CAST_SPEND}book1", 0.40), (f"{CAST_SPEND}book2", 0.25), ("Clip: word", 0.10)):
+        ui.ledger.settle(ui.ledger.reserve(person, usd, what), usd)
+    ui.ledger.reserve(person, 1.0, f"{CAST_SPEND}book3")  # a run still going: held, not spent
+    rows = {p["id"]: p for p in owner.get("/api/v2/people").json()}
+    assert rows[pid]["cast_spent"] == pytest.approx(0.65) and rows["owner"]["cast_spent"] == 0
+
+
 def test_patch_changes_a_guest(studio, owner):
     pid, _ = invite(studio, owner)
     r = owner.patch(f"/api/v2/people/{pid}", json={"engines": ["cosyvoice3", "gemini"], "default_engine": "gemini",

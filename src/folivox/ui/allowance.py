@@ -108,6 +108,14 @@ class Ledger:
         with self._lock:
             return self._spent(person)
 
+    def spent_on(self, person: Person, prefix: str) -> float:
+        """What this person spent, in their allowance period, on entries whose `what` starts with `prefix` (settled
+        only: a run still going holds, it hasn't spent)."""
+        with self._lock:
+            return sum(e["usd"] for e in self._entries.values()
+                       if e["pid"] == person.id and not e["open"] and e["what"].startswith(prefix)
+                       and self._in_period(person, e["ts"]))
+
     def month_spend(self, person: Person, prefix: str) -> float:
         """The USD of this person's entries whose `what` starts with `prefix` in the current calendar month, open
         reservations included (whatever the person's allowance period)."""

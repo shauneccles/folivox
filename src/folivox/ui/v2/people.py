@@ -75,7 +75,10 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
 
     # ---- the owner's: people, their template, the queue ----------------------------------------------------------
     def person_row(p: Person) -> dict:
-        return {**asdict(p), "spent": state.ledger.spent(p), "left": state.ledger.left(p)}
+        from folivox.ui.v2.cast import CAST_SPEND
+
+        return {**asdict(p), "spent": state.ledger.spent(p), "left": state.ledger.left(p),
+                "cast_spent": state.ledger.spent_on(p, CAST_SPEND)}  # Characters, on the People page (Ruling 16)
 
     def link_to(request: Request, code: str) -> str:
         https = request.url.scheme == "https" or (state.network and request.headers.get("x-forwarded-proto") == "https")
