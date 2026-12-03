@@ -146,12 +146,12 @@ function Panel(p: PanelProps) {
   return (
     <Dialog open onOpenChange={(o) => { if (!o) p.onClose(); }}>
       <DialogBackdrop />
-      <DialogContent className="sm:max-w-[760px] max-sm:h-dvh max-sm:max-h-dvh max-sm:gap-0 max-sm:overflow-hidden max-sm:p-0">
+      <DialogContent className="sm:w-full sm:max-w-[760px] max-sm:h-[100dvh] max-sm:max-h-none max-sm:gap-0 max-sm:overflow-hidden max-sm:p-0">
         <div className="max-sm:flex max-sm:min-h-0 max-sm:flex-1 max-sm:flex-col max-sm:overflow-y-auto max-sm:p-6 sm:contents">
           <DialogTitle className="font-serif">{copy.cast.heading}</DialogTitle>
           <RunCard {...p} />
           {cast === null ? <p role="status" className="text-sm text-muted-foreground">{copy.loading}</p>
-            : cast.characters.length === 0 ? <p className="text-sm text-muted-foreground">{copy.cast.noCast}</p>
+            : cast.characters.length === 0 ? (p.run?.state === "running" ? null : <p className="text-sm text-muted-foreground">{copy.cast.noCast}</p>)
             : <CastList {...p} cast={cast} />}
           <DialogClose className={`${button.quiet} mt-3 w-full`}>{copy.cast.close}</DialogClose>
         </div>
@@ -233,6 +233,8 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
   };
   const atCap = ended && (run?.cap_reached || run?.reason === "cost_cap");
   const off = busy || !capOk || nothingLeft || est === null;
+  const found = (cast?.characters.length ?? 0) > 0;
+  const [again, setAgain] = useState(false);
   const endLine = !ended ? null : atCap ? copy.cast.capReached : run?.state === "done" ? copy.cast.done
     : run?.state === "error" ? copy.cast.failed : copy.cast.stopped;
 
@@ -253,6 +255,9 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
           {endLine ? <p role="status" className="m-0 mt-2 text-sm">{endLine}</p> : null}
           {ended && run?.spend_line ? <p className="m-0 mt-1 text-sm font-medium">{run.spend_line}</p> : null}
           {owner && run?.state === "error" && run.message ? <p className="m-0 mt-1 text-sm text-muted-foreground">{run.message}</p> : null}
+          {found && !atCap && !again ? (
+            <button type="button" className={`${button.secondarySmall} mt-2`} onClick={() => setAgain(true)}>{copy.cast.again}</button>
+          ) : <>
           {estError ? <p role="alert" className="m-0 mt-2 text-sm text-destructive">{estError}</p> : null}
           {cast?.first_run && est ? (
             <p className="m-0 mt-2 text-sm text-muted-foreground">{owner ? copy.cast.privacyOwner(modelName(est.label)) : copy.cast.privacyGuest}</p>
@@ -287,6 +292,7 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
               </>
             )}
           </div>
+          </>}
         </>
       )}
     </section>
@@ -314,7 +320,7 @@ function VoicePicker({ label, value, valueName, empty, groups, fish, onChange, p
 }) {
   const known = groups.some((g) => g.items.some((c) => c.id === value));
   return (
-    <select ref={pickerRef} aria-label={label} className={`${input} min-w-0 sm:max-w-64`} value={value} onChange={(e) => onChange(e.currentTarget.value)}>
+    <select ref={pickerRef} aria-label={label} className={`${input} min-w-0`} value={value} onChange={(e) => onChange(e.currentTarget.value)}>
       <option value="">{empty}</option>
       {value && !known ? <option value={value}>{valueName || value}</option> : null}
       {groups.map((g) => (g.items.length ? (
@@ -423,16 +429,16 @@ function CastList({ me, bookId, ownBook, engine, voice, bookVoices, onBookVoices
       )}
       {error ? <p role="alert" className="m-0 mt-2 text-sm text-destructive">{error}</p> : null}
       <ul className="m-0 mt-2 list-none p-0">
-        <li className="flex flex-wrap items-center gap-2 border-b border-border py-2">
-          <div className="min-w-0 flex-1 basis-40">
+        <li className="border-b border-border py-2.5">
+          <div className="min-w-0">
             <p className="m-0 font-medium">{copy.cast.everyoneElse}</p>
             <p className="m-0 text-small text-muted-foreground">{copy.cast.everyoneElseLine}</p>
           </div>
           {ownBook ? (
-            <VoicePicker label={copy.cast.voiceFor(copy.cast.everyoneElse)} value={ee.voice} valueName={ee.voice_name}
-              empty={copy.cast.narratorVoice(owner)} groups={groups} fish={fish} onChange={everyone} />
+            <div className="mt-2"><VoicePicker label={copy.cast.voiceFor(copy.cast.everyoneElse)} value={ee.voice} valueName={ee.voice_name}
+              empty={copy.cast.narratorVoice(owner)} groups={groups} fish={fish} onChange={everyone} /></div>
           ) : <span className="text-sm">{ee.voice_name || copy.cast.narratorVoice(owner)}</span>}
-          {ee.warning ? <p role="status" className="m-0 basis-full text-sm text-destructive">{ee.warning} {copy.cast.narratorReads}</p> : null}
+          {ee.warning ? <p role="status" className="m-0 mt-1 text-sm text-destructive">{ee.warning} {copy.cast.narratorReads}</p> : null}
         </li>
         {main.map(row)}
       </ul>
@@ -469,36 +475,39 @@ function CharacterRow({ c, me, bookId, ownBook, engine, voice, groups, fish, pol
       onClick={() => onChange(what === "gender" ? { gender: c.gender } : { age })}>{copy.cast.guess}</button>
   ) : null);
   return (
-    <li className="flex flex-wrap items-center gap-2 border-b border-border py-2" data-speaker={c.id}>
-      <ClipButton clip={clip} label={copy.cast.hear(c.name)} stopLabel={copy.cast.stopHear(c.name)} onStart={() => clip.start(null)} />
-      <div className="min-w-0 flex-1 basis-32">
-        <p className="m-0 font-medium">{c.name}</p>
-        <p className="m-0 text-small text-muted-foreground">{copy.cast.lines(c.lines)}{c.aliases.length ? ` · ${c.aliases.join(", ")}` : ""}</p>
+    <li className="border-b border-border py-2.5" data-speaker={c.id}>
+      <div className="flex items-center gap-2.5">
+        <ClipButton clip={clip} label={copy.cast.hear(c.name)} stopLabel={copy.cast.stopHear(c.name)} onStart={() => clip.start(null)} />
+        <div className="min-w-0 flex-1">
+          <p className="m-0 font-medium">{c.name}</p>
+          <p className="m-0 text-small text-muted-foreground">{copy.cast.lines(c.lines)}{c.aliases.length ? ` · ${c.aliases.join(", ")}` : ""}</p>
+        </div>
+        {ownBook ? null : <span className="text-sm">{c.voice_name || copy.cast.everyoneElseVoice}</span>}
       </div>
       {ownBook ? (
-        <>
-          <span className="flex items-center gap-1">
-            <select aria-label={copy.cast.gender(c.name)} className={`${input} w-auto`} value={c.gender}
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+          <div className="col-span-2 sm:col-span-1">
+            <VoicePicker label={copy.cast.voiceFor(c.name)} value={c.voice} valueName={c.voice_name} empty={copy.cast.everyoneElseVoice}
+              groups={groups} fish={fish} onChange={(v) => onChange({ voice: v })} pickerRef={pickerRef} />
+          </div>
+          <span className="flex min-w-0 items-center gap-1">
+            <select aria-label={copy.cast.gender(c.name)} className={`${input} min-w-0 flex-1 sm:w-auto`} value={c.gender}
               onChange={(e) => onChange({ gender: e.currentTarget.value as CastCharacter["gender"] })}>
               {Object.entries(copy.cast.genders).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
             {guess("gender")}
           </span>
-          <span className="flex items-center gap-1">
-            <select aria-label={copy.cast.age(c.name)} className={`${input} w-auto`} value={age} onChange={(e) => onChange({ age: e.currentTarget.value })}>
+          <span className="flex min-w-0 items-center gap-1">
+            <select aria-label={copy.cast.age(c.name)} className={`${input} min-w-0 flex-1 sm:w-auto`} value={age} onChange={(e) => onChange({ age: e.currentTarget.value })}>
               {Object.entries(copy.cast.ages).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               {age && !AGES.includes(age) ? <option value={age}>{age}</option> : null}
             </select>
             {guess("age")}
           </span>
-          <VoicePicker label={copy.cast.voiceFor(c.name)} value={c.voice} valueName={c.voice_name} empty={copy.cast.everyoneElseVoice}
-            groups={groups} fish={fish} onChange={(v) => onChange({ voice: v })} pickerRef={pickerRef} />
-        </>
-      ) : (
-        <span className="text-sm">{c.voice_name || copy.cast.everyoneElseVoice}</span>
-      )}
-      {clip.status ? <p role="status" className="m-0 basis-full text-small text-muted-foreground">{clip.status}</p> : null}
-      {c.warning ? <p role="status" className="m-0 basis-full text-sm text-destructive">{c.warning} {readsThem}</p> : null}
+        </div>
+      ) : null}
+      {clip.status ? <p role="status" className="m-0 mt-1 text-small text-muted-foreground">{clip.status}</p> : null}
+      {c.warning ? <p role="status" className="m-0 mt-1 text-sm text-destructive">{c.warning} {readsThem}</p> : null}
     </li>
   );
 }

@@ -706,7 +706,7 @@ export const copy = {
       open_cast: "Open Characters",
     },
     /** Make's button for a book read by its cast. */
-    renderCast: (n: number) => `Make with ${n} voices`,
+    renderCast: (n: number) => (n === 1 ? "Make with 1 voice" : `Make with ${n} voices`),
     /** The fix of "This looks like German, not English.": the book's language, saved for it. */
     useLanguage: (name: string) => `Use ${name}`,
     /** The More options button, naming what this reader shows there: "More options: speed, spending cap". */
@@ -817,7 +817,8 @@ export const copy = {
     // reading by one voice or the cast
     readBy: "Read the book with",
     oneVoice: "One voice",
-    theCast: (n: number) => `The cast: ${n} voices`,
+    theCast: (n: number) => (n === 1 ? "The cast: 1 voice" : `The cast: ${n} voices`),
+    again: "Find who speaks again…",
     // the cast list
     castHeading: "The cast",
     lines: (n: number) => (n === 1 ? "1 line" : `${n} lines`),
