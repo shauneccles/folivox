@@ -19,7 +19,8 @@ READER_ORDER_BAD = "order must list this studio's local readers, each once"
 NOT_STARTED = "This job hasn't started yet"
 STOP_FIRST = "Stop it first."
 NOT_READY = "Not ready yet."
-# what a job's stored options hold beyond what was asked (depth: the book's saved split, book_settings)
+# what a job's stored options hold beyond what was asked (depth: the split it was made at; Try again and a voice's
+# re-render move to the book's split as saved now, book_settings.replanned)
 ADDED_OPTIONS = ("tts", "tts_voice", "use_markup", "depth")
 PERSON_FIELDS = (*DEFAULT_TEMPLATE, "name")  # what the owner may change on a guest
 DESIGN_TAKES = 3  # candidates a description makes, as the classic page asks for

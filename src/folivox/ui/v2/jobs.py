@@ -427,10 +427,12 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         except ValueError:  # no body: nothing agreed to
             body = None
         p = entry.payload
-        plan = preflight.Plan(person=person_of(request), book_id=entry.book_id, chapters=list(p["chapters"]),
-                              engine=p["engine"], voice=p["voice"], kind=entry.kind, options=dict(p["options"]),
+        require(request, "book", entry.book_id)
+        chapters, options = book_settings.replanned(state.data_dir, entry.book_id, state.book(entry.book_id)["book"],
+                                                    p["chapters"], dict(p["options"]))
+        plan = preflight.Plan(person=person_of(request), book_id=entry.book_id, chapters=chapters,
+                              engine=p["engine"], voice=p["voice"], kind=entry.kind, options=options,
                               confirm_cost=isinstance(body, dict) and body.get("confirm_cost") is True)
-        require(request, "book", plan.book_id)
         return await submit(request, plan)
 
     async def download_job(request: Request):

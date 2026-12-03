@@ -1018,6 +1018,44 @@ def test_a_render_uses_the_books_saved_split_and_language(studio):
     assert (studio.renders.seen[-1].depth, studio.renders.seen[-1].lang) == (1, "de")
 
 
+PARTS_TEXT = ("PART ONE\n\nCHAPTER 1\n\nOnce there was a fox who lived by the river and watched the boats.\n\n"
+              "CHAPTER 2\n\nThe fox went to the town and saw the market and its people.\n\n"
+              "PART TWO\n\nCHAPTER 3\n\nAt the end the fox came home again and slept.\n")
+
+
+def test_try_again_follows_the_saved_split_with_the_same_text_chosen(studio):
+    """Review m2: the saved split wins on Try again too; the chapters chosen before (Part one, at the coarse split)
+    become the chapters holding the same text at the new one (chapters 1 and 2)."""
+    studio.busy()
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=PARTS_TEXT)
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).status_code == 200
+    a = studio.queued(ann, book=bid, chapters=[1])
+    assert ann.post(f"/api/v2/jobs/{a['id']}/cancel").json()["state"] == "cancelled"
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 2}).status_code == 200
+    r = ann.post(f"/api/v2/jobs/{a['id']}/again")
+    assert r.status_code == 202, r.text
+    assert r.json()["plan"]["chapters"] == [1, 2]
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, r.json()["id"]) == "done")
+    assert studio.renders.seen[-1].depth == 2
+
+
+def test_the_chosen_chapters_carry_to_another_split():
+    from folivox.book import Block, BlockKind, Book, Section
+    from folivox.ui import book_settings
+
+    p = BlockKind.PARAGRAPH
+    one = Section("Part One", children=[Section("Chapter 1", [Block(p, "The fox lived by the river.")]),
+                                        Section("Chapter 2", [Block(p, "The fox went to the town.")])])
+    book = Book(title="T", lang="en", sections=[one, Section("Part Two", [Block(p, "The fox came home.")])])
+    assert [len(book.chapters(d)) for d in (1, 2)] == [2, 3]
+    assert book_settings.at_split(book, [1], 1, 2) == [1, 2]
+    assert book_settings.at_split(book, [2], 1, 2) == [3]
+    assert book_settings.at_split(book, [2, 3], 2, 1) == [1, 2]
+    assert book_settings.at_split(book, [3], 2, 2) == [3]
+
+
 def test_the_preflight_checks_at_the_saved_split(studio, monkeypatch):
     seen = []
     real = preflight.check
