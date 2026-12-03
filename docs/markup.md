@@ -110,8 +110,21 @@ effect, pause), with the model they were seen for and the source page (the S2 Pr
 card and Fish Audio's emotion documentation, retrieved 2026-10-15). It holds only the short tag names. The
 models take **free-form** tags, so a tag that is not in the list is kept (and flagged by `markup check`);
 the list feeds the editor's picker and the prompts of the automatic markup. Fish advises at most three tags
-per sentence, emotions at the start of a sentence, `[emphasis]` right before the word. Drama 3's own card shows
-only `[sighs]` and `[laughs]`; the others were documented for S2 and are expected to work, listen first.
+per sentence, emotions at the start of a sentence, `[emphasis]` right before the word. Drama 3 is given only its
+own tags: `[sighs]` and `[laughs]` (its card and audio.cpp's notes) and `[whisper]` and `[pause]` (measured to work
+on it). A word that means one of them is given in its spelling (`laughing` → `[laughs]`, `whispering` →
+`[whisper]`); any other tag is left out on Drama 3, never read aloud.
+
+### Directions typed into the book
+
+A stage direction written in the book's own text, such as `[whispering]`, `[soft tone]` or `[pause]`, is read by the
+same rule as a tag at that spot: each reader gets it in its own spelling or not at all, and quality control does
+not expect to hear it. A direction is one to four words of letters (hyphens allowed) in square brackets. These stay
+book text and are read without their brackets: `[sic]`, `[ibid]`, a single letter, words that start with an
+article or a pronoun (`[the king]`), and a name (`[Mr Smith]`). Notes about the page (`[Illustration: …]`,
+`[Figure 3]`) and footnote numbers (`[1]`) are not read. A direction in a poem is left out. Tone tags in the studio
+lists each direction of a chapter with what the chosen reader does with it, and a render's log names the ones its
+reader leaves out.
 
 Refresh the list with `python tools/fish_tags.py` (prints tags found in the vendors' pages that the database
 does not have yet).

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from folivox import lang as languages
 from folivox.book import Block, BlockKind, Chapter
 from folivox.lang import has_speech
+from folivox.text.brackets import directions, drop_directions
 from folivox.text.pronounce import Lexicon
 from folivox.text.stress import strip_marks
 
@@ -67,6 +68,8 @@ class ChunkOptions:
     speaks: frozenset[str] | None = None  # languages the engine can read (None: not checked)
     fallbacks: Counter = field(default_factory=Counter)  # {language: fragments the engine cannot read in it}
     join_paragraphs: bool = False  # online engines: put neighbouring paragraphs into one request (fewer requests)
+    engine: str = ""  # the reader: a direction typed into the book is given in its spelling or left out ("": left out)
+    expression_tags: bool = True  # False: typed directions are left out too
 
 
 @dataclass
@@ -99,6 +102,7 @@ _CLAUSE_SPLIT = re.compile(r"(?<=[,;:])\s+|\s+(?=—\s)|(?<=[，；：、])")
 # tag text once the fragment is final.
 _INLINE_FIRST, _INLINE_LAST = 0xE100, 0xE8FF
 _INLINE = re.compile(f"[{chr(_INLINE_FIRST)}-{chr(_INLINE_LAST)}]")
+_CLOSING = ".,;:!?…\"'”’»)]"  # what can follow the last word of a sentence
 
 
 def sentences(text: str, lang: str = "ru") -> list[str]:
@@ -125,7 +129,8 @@ def sentences(text: str, lang: str = "ru") -> list[str]:
         if start < 0:  # the rules re-joined the text differently: split it as it is
             return _sentences(text, lang)
         end = len(plain) + 1 if n == len(parts) - 1 else start + len(s)
-        for off, ch in sorted(((max(0, i - start), ch) for i, ch in held if cur <= i < end), reverse=True):
+        for off, _, ch in sorted(((max(0, i - start), n, ch) for n, (i, ch) in enumerate(held) if cur <= i < end),
+                                 reverse=True):  # tags at one place keep their order
             s = s[:off] + ch + s[off:]
         out.append(s)
         cur = end
@@ -283,11 +288,56 @@ def _render_tag(ctx: MarkupContext, tag: str) -> str:
     return tags.render(ctx.engine, tag) if ctx.engine else f"[{norm_tag(tag)}]"
 
 
-def _with_inline(text: str, marks, ctx: MarkupContext, inline: dict[str, str]) -> str:
+def _render_typed(opts: ChunkOptions, tag: str) -> str:
+    """The text the reader is given for a direction typed into the book; "" when it is left out."""
+    from folivox.tts import tags
+
+    return tags.render(opts.engine, tag) if opts.engine and opts.expression_tags else ""
+
+
+def _placed(seg, ctx: MarkupContext, opts: ChunkOptions) -> tuple[str, list[tuple[int, str]]]:
+    """The segment's text without the directions typed into it, and each inline tag as (offset in that text, the
+    engine's text for it, "" when it is left out), in reading order: a typed direction is an inline tag where it
+    stood, so it is read by the same rule as a person's tag and never as words."""
+    placed = [(off, _render_tag(ctx, tag)) for off, tag in seg.marks]
+    found = directions(seg.text)
+    if not found:
+        return seg.text, placed
+    text, cuts, at = seg.text, [], []  # cuts: (start, end) of each direction and a space by it; at: where it goes
+    for d in found:
+        start, end = d.start, d.end
+        while end < len(text) and text[end] in " \t":
+            end += 1
+        if end < len(text) and text[end] not in _CLOSING:  # a word comes next: the tag goes in front of it
+            at.append(start)
+        else:  # the sentence or the text ends here ("the room [laughs]."): the tag goes after its punctuation
+            end = d.end
+            while start > 0 and text[start - 1] in " \t":
+                start -= 1
+            k = end
+            while k < len(text) and text[k] in _CLOSING:
+                k += 1
+            at.append(k)
+        cuts.append((start, end))
+
+    def moved(off: int) -> int:
+        return off - sum(min(e, off) - a for a, e in cuts if a < off)
+
+    placed = [(moved(off), r) for off, r in placed] + [(moved(k), _render_typed(opts, d.tag))
+                                                        for k, d in zip(at, found, strict=True)]
+    kept, at = [], 0
+    for a, e in cuts:
+        kept.append(text[at:a])
+        at = e
+    kept.append(text[at:])
+    return "".join(kept), sorted(placed, key=lambda p: p[0])
+
+
+def _with_inline(text: str, placed: list[tuple[int, str]], inline: dict[str, str]) -> str:
     """``text`` with a placeholder character for each inline tag the engine takes, in front of the word after it
-    (spaces and dialogue dashes at the mark are skipped, so the tag never parts from its word)."""
-    for off, tag in sorted(marks, reverse=True):
-        rendered = _render_tag(ctx, tag)
+    (spaces and dialogue dashes at the mark are skipped, so the tag never parts from its word). Tags at one place
+    keep their order."""
+    for _, (off, rendered) in sorted(enumerate(placed), key=lambda e: (e[1][0], e[0]), reverse=True):
         if not rendered:
             continue
         while off < len(text) and (text[off].isspace() or text[off] in "—–―"):
@@ -319,6 +369,7 @@ def _resolve_inline(tts: str, source: str, inline: dict[str, str]) -> tuple[str,
     strong_marks = "".join(ch for ch, tag in inline.items() if tag == STRONG)
     if strong_marks:
         tts = re.sub(f"[{strong_marks}]" + r"(\w[\w'’-]*)", strong, tts)
+    tts = re.sub(f"(?<=[.!?…,;:])(?={_INLINE.pattern})", " ", tts)  # a tag after a sentence's end: "room. [laughs]"
     tts = re.sub(r" {2,}", " ", _INLINE.sub(put, tts)).strip()
     source = re.sub(r" {2,}", " ", _INLINE.sub("", source)).strip()
     return tts, source, "".join(written)
@@ -335,7 +386,8 @@ def _plan_segments(raw, segs, ctx, end_pause, opts, normalize, dialogue, p, inli
 
     pieces, carry = [], ""
     for seg in segs:
-        seg_text = _with_inline(seg.text, seg.marks, ctx, inline) if seg.marks else seg.text
+        seg_text, placed = _placed(seg, ctx, opts)
+        seg_text = _with_inline(seg_text, placed, inline) if placed else seg_text
         if has_speech(seg_text):
             edge_trimmed = seg_text.strip().strip("—–―").strip()  # dialogue dashes at the edges are not read
             pieces.append((seg, edge_trimmed, carry + tag_text(seg), fragment_lang(seg, opts)))
@@ -576,10 +628,12 @@ def _plan_block(i, b, blocks, raw, opts, ctx, p, normalize, dialogue, inline) ->
 
         here = ctx or MarkupContext(Markup(), 0, False)  # no markup: only the script check can split a block
         segs = here.markup.segments(here.chapter, i, b.text, opts.lang if opts.mixed else "", inline_marks=True)
-    if segs and (len(segs) > 1 or segs[0].speaker or segs[0].tags or segs[0].lang or segs[0].marks):
+    if segs and (len(segs) > 1 or segs[0].speaker or segs[0].tags or segs[0].lang or segs[0].marks
+                 or directions(b.text)):
         _plan_segments(raw, segs, here, end_pause, opts, normalize, dialogue, p, inline)
         return
-    text = dialogue(normalize(_poem_text(b.text) if b.kind == BlockKind.POEM else b.text))
+    # a direction typed into a poem is left out: a stanza is read as lines, with no inline tags
+    text = dialogue(normalize(_poem_text(drop_directions(b.text)) if b.kind == BlockKind.POEM else b.text))
     parts = pack(sentences(text, opts.lang), opts.max_chars, opts.min_chars)
     for j, part in enumerate(parts):
         raw.append((dialogue(part), end_pause if j == len(parts) - 1 else p.sentence, b.kind.value, 0, "", ""))
