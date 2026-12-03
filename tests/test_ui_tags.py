@@ -235,7 +235,8 @@ def test_a_guest_runs_the_model_on_their_own_book(mstudio):
     r = ann.get(f"/api/v2/books/{bid}/tags/model?chapter=0")
     assert r.status_code == 200, r.text
     got = r.json()
-    assert got["label"] == "Claude Sonnet 5.5" and got["why"] is None
+    assert got["label"] is None and got["why"] is None  # no model's name for a guest
+    assert "Claude" not in r.text
     assert got["usd"] > 0 and got["left"] == pytest.approx(1.0)
     r = ann.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0})
     assert r.status_code == 202 and r.json() == {"state": "running"}, r.text
@@ -284,6 +285,7 @@ def test_the_owner_runs_the_model_on_their_own_book_with_no_allowance(mstudio):
     bid = mstudio.book(mstudio.owner, headers=v2jobs.OWNER, text=V2_TALE)
     got = mstudio.owner.get(f"/api/v2/books/{bid}/tags/model?chapter=0", headers=v2jobs.OWNER).json()
     assert got["left"] is None and got["usd"] > 0
+    assert got["label"] == "Claude Sonnet 5.5"  # the owner reads which model it is
     r = mstudio.owner.post(f"/api/v2/books/{bid}/tags/model", json={"chapter": 0}, headers=v2jobs.OWNER)
     assert r.status_code == 202, r.text
     assert model_state(mstudio.owner, bid, v2jobs.OWNER)["state"] == "done"

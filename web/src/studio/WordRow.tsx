@@ -5,6 +5,7 @@ import { ApiFailure, useApi } from "../api/client";
 import type { Remake, WordItem, WordSaved } from "../api/types";
 import { copy } from "../copy";
 import { input } from "../shell/fields";
+import { PlayButton } from "../shell/PlayButton";
 import { EAR_SMALL } from "./Marked";
 import { RemakeStrip } from "./RemakeStrip";
 import { useClip, type Clip } from "./useClip";
@@ -40,25 +41,10 @@ export function ClipButton({ clip, label, stopLabel, onStart, disabled, reason }
 }) {
   const on = clip.phase === "playing";
   const busy = clip.phase === "making" || clip.phase === "waiting";
-  const hint = useId();
   return (
     <>
-      <button type="button" aria-label={on ? stopLabel : label} aria-pressed={on} aria-busy={busy || undefined}
-        aria-disabled={disabled || undefined} aria-describedby={disabled ? hint : undefined} title={disabled ? reason : undefined}
-        onClick={() => { if (disabled) return; if (on || busy) clip.stop(); else onStart(); }}
-        className={`flex size-11 flex-none cursor-pointer items-center justify-center rounded-full border border-border font-sans text-sm font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-(--disabled-opacity) aria-disabled:text-(--ui-disabled-foreground) ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-primary"}`}>
-        {busy ? (
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none motion-safe:animate-spin" fill="none" stroke="currentColor" strokeWidth="3">
-            <circle cx="12" cy="12" r="9" opacity="0.25" />
-            <path d="M21 12a9 9 0 0 0-9-9" strokeLinecap="round" />
-          </svg>
-        ) : (
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="currentColor">
-            {on ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 5.5v13l11-6.5z" />}
-          </svg>
-        )}
-      </button>
-      {disabled && reason ? <span id={hint} className="sr-only">{reason}</span> : null}
+      <PlayButton on={on} busy={busy} label={label} stopLabel={stopLabel} disabled={disabled} reason={reason}
+        onPress={() => { if (on || busy) clip.stop(); else onStart(); }} />
       <ClipAudio clip={clip} />
     </>
   );
@@ -213,7 +199,7 @@ export function WordRow({ item, bookId, engine, voice, pollMs, onSaved, announce
         {item.count > 0 ? <span className="flex-none text-sm text-muted-foreground">{copy.words.count(item.count)}</span> : null}
         {places > 0 && onListen && !onOpen ? (
           <button type="button" aria-label={copy.listen.pillLabel(item.word, places)} onClick={() => onListen(first!.entry!, first!.title ?? "")}
-            className="inline-flex min-h-8 flex-none cursor-pointer items-center gap-1.5 rounded-full border border-primary bg-transparent px-3 font-sans text-[0.8125rem] font-medium text-primary max-sm:min-h-11">
+            className="inline-flex min-h-8 flex-none cursor-pointer items-center gap-1.5 rounded-full border border-primary bg-transparent px-3 font-sans text-small font-medium text-primary max-sm:min-h-11">
             {EAR_SMALL}{copy.listen.pill(places)}
           </button>
         ) : null}

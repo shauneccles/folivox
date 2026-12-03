@@ -179,6 +179,20 @@ describe("Tones", () => {
       expect(api.tonesModelState).not.toHaveBeenCalled();
     });
 
+    it("a guest who owns the book reads no model's name: the server sends none (batch 1 re-check)", async () => {
+      const api = fake([tag({ by: "model", why: "half thrilled", b: 1 })]);
+      api.tonesModel.mockImplementation(async () => ({ ...MODEL, label: null }));
+      let state: ToneModelState = { state: "running", message: "", stats: {} };
+      api.tonesModelState.mockImplementation(async () => state);
+      await open(api, 1);
+      expect(await screen.findByText("Suggested by the book's model: half thrilled")).toBeTruthy();
+      expect(screen.getByText(/^The book's model reads this chapter's lines of speech\. About \$0\.01/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Suggest with the book's model" }));
+      expect(await screen.findByRole("button", { name: "Asking the book's model…" })).toBeTruthy();
+      expect(document.body.textContent).not.toContain("Claude");
+      state = { state: "done", message: "", stats: { suggested: 0 } };
+    });
+
     it("a model suggestion says who suggested it", async () => {
       await open(fake([tag({ by: "model", why: "half thrilled", b: 1 }), tag({ by: "rules", why: "“to itself”", b: 2, tag: "sad", word: "Oh" })]), 2);
       expect(await screen.findByText("Suggested by Claude: half thrilled")).toBeTruthy();

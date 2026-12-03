@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useApi, words } from "../api/client";
-import type { ClipState, EngineCaps, Me, ReaderPick } from "../api/types";
+import type { ClipState, Me, ReaderPick } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { readerName } from "../shell/readers";

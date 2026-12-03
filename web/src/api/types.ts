@@ -584,7 +584,8 @@ export interface ToneList {
 /** The book's markup model, as its owner may ask it for a chapter's tags: its name, the price of one chapter (null:
  *  not known), what is left of the person's allowance (null: the studio's owner, who has none) and why it can't run. */
 export interface ToneModel {
-  label: string;
+  /** The model's name, for the owner; null for a guest, who reads "the book's model". */
+  label: string | null;
   usd: number | null;
   left: number | null;
   why: string | null;

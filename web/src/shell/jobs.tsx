@@ -24,7 +24,7 @@ export function libraryOrder(entries: Entry[]): Entry[] {
 }
 
 /** A small line under a card's title. */
-export const LINE = "text-[0.8125rem] text-muted-foreground";
+export const LINE = "text-small text-muted-foreground";
 
 /**
  * One job as a card: its name and lines, the one status word (a pill, red only when it failed), the progress while it

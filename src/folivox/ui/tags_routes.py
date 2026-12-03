@@ -302,7 +302,9 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
     async def model_get(request: Request):
         bid, person = own(request)
         p = await asyncio.to_thread(plan_of, bid, chapter_q(request), person)
-        return JSONResponse({k: p[k] for k in ("label", "usd", "left", "why")})
+        # a guest sees no model's name outside Details (review, batch 1 re-check): the page says "the book's model"
+        label = p["label"] if person.role == "owner" else None
+        return JSONResponse({"label": label, **{k: p[k] for k in ("usd", "left", "why")}})
 
     async def model_start(request: Request):
         from folivox import markup_cost as mc

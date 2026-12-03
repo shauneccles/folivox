@@ -238,10 +238,44 @@ def routes(ApiError, state) -> list[Route]:
         person = guest_of(request)
         return JSONResponse({"link": link_to(request, state.people.reissue(person.id))})
 
+    def start_engines() -> dict[str, str]:
+        """Each guest's start reader now, and the template's (under ""), to compare after a change."""
+        return {"": state.people.template()["default_engine"],
+                **{p.id: p.default_engine for p in state.people.list() if p.role != "owner"}}
+
+    def recheck_start_voices(before: dict[str, str]) -> None:
+        """A start reader that moved (the reader order, or a guest's readers) keeps the start voice only when the new
+        reader can use it; else the voice goes, and the studio picks one as it does for a new guest (batch 1 re-check:
+        Gwen's bundled voice stayed when the order moved her to Fish S2, which can't read it)."""
+        env = preflight.studio_env(state)
+
+        def fits(voice: str, engine: str) -> bool:
+            try:
+                if not engine_caps(engine).local:
+                    return True  # an online reader reads with its own voices
+                entry = env.voice(state.people.owner(), voice)
+                return entry is not None and env.voice_reason(entry, engine) is None
+            except Exception:  # noqa: BLE001 — a reader that can't say keeps nothing it may not read
+                return False
+
+        t = state.people.template()
+        moved = before.get("") != t["default_engine"]
+        if t["default_voice"] and moved and not fits(t["default_voice"], t["default_engine"]):
+            state.people.set_template(default_voice="")
+        for p in state.people.list():
+            if p.role == "owner" or not p.default_voice or before.get(p.id) in (None, p.default_engine):
+                continue
+            if not fits(p.default_voice, p.default_engine):
+                state.people.update(p.id, default_voice="")
+
     async def change_person(request: Request):
         person = guest_of(request)
         changes = settings(await json_object(request), PERSON_FIELDS, asdict(person))
-        return JSONResponse(person_row(state.people.update(person.id, **changes)))
+        before = start_engines()
+        changed = state.people.update(person.id, **changes)
+        if "default_voice" not in changes:  # a voice the owner sends with new readers is the one they chose for them
+            recheck_start_voices(before)
+        return JSONResponse(person_row(state.people.get(changed.id) or changed))
 
     async def revoke_person(request: Request):
         person = guest_of(request)
@@ -257,7 +291,11 @@ def routes(ApiError, state) -> list[Route]:
 
     async def put_template(request: Request):
         changes = settings(await json_object(request), tuple(DEFAULT_TEMPLATE), state.people.template(), template=True)
-        return JSONResponse(state.people.set_template(**changes))
+        before = start_engines()
+        state.people.set_template(**changes)
+        if "default_voice" not in changes:
+            recheck_start_voices(before)
+        return JSONResponse(state.people.template())
 
     # ---- the order the studio picks a guest's reader in (reader choice, owner decision 2026-12-03) -----------------
     async def get_reader_order(request: Request):
@@ -271,7 +309,10 @@ def routes(ApiError, state) -> list[Route]:
         if (not isinstance(order, list) or not all(isinstance(x, str) and x in local for x in order)
                 or len(set(order)) != len(order)):
             raise ApiError(READER_ORDER_BAD, 400)
-        return JSONResponse({"order": state.people.set_reader_order(order)})
+        before = start_engines()
+        saved = state.people.set_reader_order(order)
+        recheck_start_voices(before)
+        return JSONResponse({"order": saved})
 
     # ---- a reader's licence, as a guest accepts it once before their first book with it --------------------------
     def terms_of(request: Request) -> tuple[Person, object]:

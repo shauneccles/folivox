@@ -43,7 +43,7 @@ export function ListenNote({ children }: { children: ReactNode }) {
   return (
     <div role="note" className="flex items-start gap-2.5 rounded-xl bg-accent-soft px-3 py-2.5 text-sm text-foreground">
       {EAR}
-      <p className="m-0">{children}</p>
+      <div className="m-0 min-w-0 grow">{children}</div>
     </div>
   );
 }

@@ -1,22 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Blocked, useApi, words } from "../api/client";
 import type { Me, TagVocabulary, ToneList, ToneModel, ToneTag } from "../api/types";
 import { amount, copy, price } from "../copy";
+import { useAnnounce } from "../shell/useAnnounce";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
 import { usePoll } from "../shell/usePoll";
 import { readerInSentence } from "../shell/readers";
 import { AddTag } from "./AddTag";
+import { ListenNote } from "./Marked";
 import { ClipAudio, ClipButton } from "./WordRow";
 import { useClip } from "./useClip";
-
-const EAR = (
-  <svg aria-hidden="true" viewBox="0 0 24 24" className="mt-0.5 size-5 flex-none text-primary" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M4 15v-3a8 8 0 0 1 16 0v3" /><rect x="3" y="14" width="4.5" height="6.5" rx="1.5" /><rect x="16.5" y="14" width="4.5" height="6.5" rx="1.5" />
-  </svg>
-);
 
 const placeOf = (t: ToneTag) => ({ chapter: t.chapter, b: t.b, at: t.at, tag: t.tag });
 
@@ -68,14 +64,14 @@ function ToneRow({ item, bookId, engine, voice, reader, pollMs, modelLabel, onAc
       <p className="m-0 text-sm">
         {item.before}{item.before ? " " : null}
         <span aria-label={copy.tones.chip(item.tag)}
-          className={`mx-0.5 inline-flex items-center rounded-full border px-2 text-xs font-medium ${!item.used_here ? "border-input text-muted-foreground line-through" : suggested ? "border-dashed border-primary/60 text-primary" : "border-primary bg-primary text-primary-foreground"}`}>
+          className={`mx-0.5 inline-flex items-center rounded-full border px-2 text-small font-medium ${!item.used_here ? "border-input text-muted-foreground line-through" : suggested ? "border-dashed border-primary/60 text-primary" : "border-primary bg-primary text-primary-foreground"}`}>
           {item.tag}
         </span>{" "}
         {item.after}
       </p>
-      {suggested ? <p className="m-0 mt-1 text-xs text-muted-foreground">{suggestedBy(item, modelLabel)}</p> : null}
-      {!item.used_here ? <p className="m-0 mt-1 text-xs text-muted-foreground">{copy.tones.notUsed(reader)}</p> : null}
-      {item.used_here && item.own_sound ? <p className="m-0 mt-1 text-xs text-muted-foreground">{copy.tones.ownSound(reader, item.own_sound)}</p> : null}
+      {suggested ? <p className="m-0 mt-1 text-small text-muted-foreground">{suggestedBy(item, modelLabel)}</p> : null}
+      {!item.used_here ? <p className="m-0 mt-1 text-small text-muted-foreground">{copy.tones.notUsed(reader)}</p> : null}
+      {item.used_here && item.own_sound ? <p className="m-0 mt-1 text-small text-muted-foreground">{copy.tones.ownSound(reader, item.own_sound)}</p> : null}
       {/* at most three controls a row (owner ruling, 2026-12-02): a suggestion's "without" and Not this one are in More */}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <ClipButton clip={withTag} label={copy.tones.hearWith(item.tag)} stopLabel={copy.tones.stop} onStart={() => withTag.start(null)} />
@@ -121,14 +117,7 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
-  const [announced, setAnnounced] = useState("");
-  const speak = useRef<number | undefined>(undefined);
-  const announce = useCallback((text: string) => {
-    clearTimeout(speak.current);
-    setAnnounced("");
-    speak.current = window.setTimeout(() => setAnnounced(text), 50);
-  }, []);
-  useEffect(() => () => clearTimeout(speak.current), []);
+  const [announced, announce] = useAnnounce();
   useEffect(() => { setChapter(0); setList(null); }, [bookId]);
   useEffect(() => {
     let live = true;
@@ -267,10 +256,11 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
         </ul>
         {/* a reader that takes any words as a tag (vocab.free, tts/tags.py) gets no note about what it acts on */}
         {vocab && !vocab.free && items.some((t) => !t.used_here) ? (
-          <div role="note" className="mt-3 flex items-start gap-2.5 rounded-xl bg-accent-soft px-3 py-2.5 text-sm text-foreground">
-            {EAR}
-            <p className="m-0">{!owner ? copy.tones.readerNoteGuest(vocab.groups.flatMap((g) => g.tags))
-              : engine === "cosyvoice3" ? copy.tones.readerNoteCosy : copy.tones.readerNote(reader, vocab.groups.flatMap((g) => g.tags))}</p>
+          <div className="mt-3">
+            <ListenNote>
+              <p className="m-0">{!owner ? copy.tones.readerNoteGuest(vocab.groups.flatMap((g) => g.tags))
+                : engine === "cosyvoice3" ? copy.tones.readerNoteCosy : copy.tones.readerNote(reader, vocab.groups.flatMap((g) => g.tags))}</p>
+            </ListenNote>
           </div>
         ) : null}
         <p aria-live="polite" className="sr-only">{announced}</p>

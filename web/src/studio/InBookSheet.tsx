@@ -250,15 +250,15 @@ export function InBookSheet({ bookId, item, engine, voice, pollMs, onSaved, anno
           <div className="flex items-center gap-3 border-b border-border pb-3">
             <div className="flex flex-none flex-col items-center">
               <Hear clip={alone} label={copy.words.hear(word)} stopLabel={copy.words.stop(word)} onStart={() => alone.start(null)} announce={announce} />
-              <span aria-hidden="true" className="text-xs text-muted-foreground">{copy.words.inBook.asWritten}</span>
+              <span aria-hidden="true" className="text-small text-muted-foreground">{copy.words.inBook.asWritten}</span>
             </div>
             <div className="min-w-0 flex-1">
               <DialogTitle className="break-words font-serif">{word}</DialogTitle>
-              <p className="m-0 mt-0.5 text-[0.8125rem] text-muted-foreground">{copy.words.inBook.heading}</p>
+              <p className="m-0 mt-0.5 text-small text-muted-foreground">{copy.words.inBook.heading}</p>
             </div>
             {listen ? (
               <button type="button" aria-label={copy.listen.pillLabel(word, listen.places)} onClick={listen.open}
-                className="inline-flex min-h-8 flex-none cursor-pointer items-center gap-1.5 rounded-full border border-primary bg-transparent px-3 font-sans text-[0.8125rem] font-medium text-primary max-sm:min-h-11">
+                className="inline-flex min-h-8 flex-none cursor-pointer items-center gap-1.5 rounded-full border border-primary bg-transparent px-3 font-sans text-small font-medium text-primary max-sm:min-h-11">
                 {EAR_SMALL}{copy.listen.pill(listen.places)}
               </button>
             ) : null}

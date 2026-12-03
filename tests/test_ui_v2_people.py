@@ -141,6 +141,27 @@ def test_the_start_reader_is_the_first_of_theirs_in_the_reader_order(studio, own
     assert made["default_engine"] == "fish-s2"
 
 
+def test_a_start_reader_that_moves_keeps_only_a_voice_it_can_read(studio, owner):
+    """Batch 1 re-check: the order moved Gwen's start reader to Fish S2 and her start voice, a bundled one Fish S2
+    can't read, stayed. A moved start reader keeps the voice only when it can read it."""
+    pid, guest = invite(studio, owner, "Gwen", engines=["cosyvoice3", "fish-s2"], default_voice="russlib")
+    me = guest.get("/api/v2/me").json()
+    assert (me["default_engine"], me["default_voice"]) == ("cosyvoice3", "russlib")
+    assert owner.put("/api/v2/readers/order", json={"order": ["cosyvoice3", "fish-s2"]}).status_code == 200
+    assert guest.get("/api/v2/me").json()["default_voice"] == "russlib"  # the same start reader: nothing to re-check
+    assert owner.put("/api/v2/readers/order", json={"order": ["fish-s2", "cosyvoice3"]}).status_code == 200
+    me = guest.get("/api/v2/me").json()
+    assert (me["default_engine"], me["default_voice"]) == ("fish-s2", "")
+    # new readers move it too; a voice the owner sends with them is the one they chose
+    owner.patch(f"/api/v2/people/{pid}", json={"engines": ["cosyvoice3"], "default_voice": "russlib"})
+    r = owner.patch(f"/api/v2/people/{pid}", json={"engines": ["fish-s2"]})
+    assert r.status_code == 200 and (r.json()["default_engine"], r.json()["default_voice"]) == ("fish-s2", "")
+    t = owner.put("/api/v2/people/template", json={"engines": ["cosyvoice3"], "default_voice": "russlib"}).json()
+    assert t["default_voice"] == "russlib"
+    t = owner.put("/api/v2/people/template", json={"engines": ["fish-s2"]}).json()
+    assert (t["default_engine"], t["default_voice"]) == ("fish-s2", "")
+
+
 @pytest.mark.parametrize("body", [{"role": "owner"}, {"id": "x"}, {"revoked": True}, {"created": 1}, {"bogus": 1},
                                   {"allowance_usd": -1}, {"allowance_usd": True}, {"allowance_usd": "5"},
                                   {"allowance_period": "week"}, {"may_design": "yes"}, {"name": ""},

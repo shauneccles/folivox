@@ -28,6 +28,8 @@
 
 @theme {
   --font-serif: "Literata Variable", Georgia, serif;
+  /* the smallest text on the page: roadmap Wave 1's 13 px floor (review M14) */
+  --text-small: 0.8125rem;
   --animate-shimmer: shimmer 2.4s ease-in-out infinite alternate;
   @keyframes shimmer {
     from { transform: translateX(-20%); }

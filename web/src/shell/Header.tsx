@@ -11,7 +11,8 @@ const HASHES: Record<Page, string> = { studio: "", people: PEOPLE, queue: QUEUE,
 const PAGES: Page[] = ["studio", "people", "queue", "voices"];
 const SCHEMES = ["system", "light", "dark"] as const;
 
-const Tick = () => (
+/** The ✓ beside the chosen menu item (not the Tick checkbox). */
+const Chosen = () => (
   <MenuItemIndicator>
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>
   </MenuItemIndicator>
@@ -30,7 +31,7 @@ function OwnerMenu({ name, page }: { name: string; page: Page }) {
       <MenuContent align="end">
         <MenuRadioGroup value={page} onValueChange={(next) => { window.location.hash = HASHES[next as Page]; }}>
           {PAGES.map((p) => (
-            <MenuRadioItem key={p} value={p} closeOnSelect><Tick />{copy.menu[p]}</MenuRadioItem>
+            <MenuRadioItem key={p} value={p} closeOnSelect><Chosen />{copy.menu[p]}</MenuRadioItem>
           ))}
         </MenuRadioGroup>
         <MenuSeparator />
@@ -38,7 +39,7 @@ function OwnerMenu({ name, page }: { name: string; page: Page }) {
           <MenuGroupLabel>{copy.menu.appearance}</MenuGroupLabel>
           <MenuRadioGroup value={scheme} onValueChange={(next, details) => colorScheme.set(next as (typeof SCHEMES)[number], { reason: "press", event: details.event })}>
             {SCHEMES.map((s) => (
-              <MenuRadioItem key={s} value={s}><Tick />{copy.scheme[s]}</MenuRadioItem>
+              <MenuRadioItem key={s} value={s}><Chosen />{copy.scheme[s]}</MenuRadioItem>
             ))}
           </MenuRadioGroup>
         </MenuGroup>

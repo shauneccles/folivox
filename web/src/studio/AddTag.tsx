@@ -188,11 +188,11 @@ export function AddTag({ bookId, chapter, engine, voice, onAdded, disabled, poll
             {vocab?.free ? (
               <div className="mt-3">
                 <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                  <span>{copy.tones.ownWords} <span className="ml-1 rounded-full border border-border px-2 text-xs">{guest ? copy.tones.fishOnlyGuest : copy.tones.fishOnly}</span></span>
+                  <span>{copy.tones.ownWords} <span className="ml-1 rounded-full border border-border px-2 text-small">{guest ? copy.tones.fishOnlyGuest : copy.tones.fishOnly}</span></span>
                   <span className="flex items-center gap-2">
                     <input className={`${input} grow`} value={own} maxLength={MAX_TAG_CHARS} placeholder={copy.tones.ownPlaceholder}
                       aria-describedby={countId} onChange={(e) => { setOwn(e.currentTarget.value); setChip(null); }} />
-                    <span id={countId} className="flex-none text-xs">{copy.tones.ownCount(own.length, MAX_TAG_CHARS)}</span>
+                    <span id={countId} className="flex-none text-small">{copy.tones.ownCount(own.length, MAX_TAG_CHARS)}</span>
                   </span>
                 </label>
               </div>

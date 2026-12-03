@@ -57,7 +57,7 @@ export function VoiceCheck({ pollMs = 3000 }: { pollMs?: number }) {
   const results = (lights: Record<string, Light> | null) => (
     <div className="grid gap-0.5">
       {(["transcript", "sound", "likeness"] as const).map((k) => (
-        <span key={k} className="flex items-center gap-1 whitespace-nowrap text-[0.8125rem]">
+        <span key={k} className="flex items-center gap-1 whitespace-nowrap text-small">
           <StatusIcon shape={lights ? shapeOf(lights[k] ?? "unknown") : "maybe"} className="size-4" />
           {k === "transcript" ? copy.check.words : k === "sound" ? copy.check.sound : copy.check.likenessThem}
         </span>
@@ -91,7 +91,7 @@ export function VoiceCheck({ pollMs = 3000 }: { pollMs?: number }) {
                     <Avatar name={row.person.name} />
                     <div className="min-w-0">
                       <b>{who}</b> · {row.name}
-                      <br /><span className="text-[0.8125rem] text-muted-foreground">{line(row, s)}</span>
+                      <br /><span className="text-small text-muted-foreground">{line(row, s)}</span>
                     </div>
                   </td>
                   <td role="cell">{results(row.lights as Record<string, Light> | null)}</td>

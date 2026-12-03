@@ -25,7 +25,7 @@ interface Props extends StepView {
 
 export const OPEN_STEP: StepView = { state: "open", onOpen: () => {} };
 
-const MARK = "grid size-7 flex-none place-items-center rounded-full text-[0.8125rem] font-semibold";
+const MARK = "grid size-7 flex-none place-items-center rounded-full text-small font-semibold";
 
 /**
  * One step of the studio. Open: an elevated card with its number and heading. Folded: one button, its summary, that
@@ -64,7 +64,7 @@ export function StepCard({ id, n, title, state, summary, onOpen, headingRef, chi
               <span id={heading} className="flex-none font-serif text-[1.0625rem] font-medium">{title}</span>
               <span className={`min-w-0 font-sans text-sm text-muted-foreground ${id === "voice" ? "line-clamp-2 sm:line-clamp-none sm:truncate" : "truncate"}`}>{summary}</span>
             </span>
-            <span className="flex flex-none items-center gap-1 font-sans text-[0.8125rem] font-medium text-muted-foreground">
+            <span className="flex flex-none items-center gap-1 font-sans text-small font-medium text-muted-foreground">
               {onward ? copy.step.next : copy.step.change}
               {onward ? (
                 <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 flex-none" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
