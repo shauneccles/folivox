@@ -61,6 +61,15 @@ describe("Chapters look wrong?", () => {
     await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 1 }));
   });
 
+  it("a book split deeper on the classic page shows no choice, and More, shorter moves it to 3 (review m3)", async () => {
+    const putBookSettings = vi.fn(async () => answer({ depth: 3, chapters: chaptersOf(5) }));
+    open({ putBookSettings, chapters: async () => answer({ depth: 5 }) } as Partial<Api>);
+    await unfold();
+    expect(screen.getAllByRole("radio").map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "false", "false"]);
+    fireEvent.click(radio(copy.book.splits[3]));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { depth: 3 }));
+  });
+
   it("a split with nothing stale saves at once", async () => {
     const putBookSettings = vi.fn(async () => answer({ depth: 1, chapters: chaptersOf(2) }));
     open({ putBookSettings, chapters: async () => answer({ marked_stale: { "1": 0, "2": 0, "3": 0 } }) } as Partial<Api>);

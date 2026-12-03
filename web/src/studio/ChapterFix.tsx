@@ -28,8 +28,9 @@ export function ChapterFix({ bookId, info, onChanged }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const panel = useId();
-  // an answer from before the server kept a split has none of these: the book's own, nothing stale, no notes
-  const current = Math.min(info.depth ?? 2, 3);
+  // an answer from before the server kept a split has none of these: the book's own, nothing stale, no notes. A split
+  // deeper than 3 (set on the classic page) shows no choice, so any of the three moves it (review m3).
+  const current = info.depth ?? 2;
   const stale = (depth: number) => info.marked_stale?.[String(depth)] ?? 0;
 
   async function save(changes: { depth?: number; lang?: string }) {

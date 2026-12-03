@@ -66,7 +66,7 @@ export const copy = {
     coverEmpty: "No cover",
     moreDetails: "More details",
     narrator: "Narrator",
-    narratorBlank: "Blank: the voice's name",
+    narratorBlank: "Blank: the chosen voice",
     series: "Series",
     seriesPart: "Number",
     year: "Year",
