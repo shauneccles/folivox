@@ -1167,6 +1167,20 @@ def test_the_cast_copy_goes_with_its_entry_and_its_book(studio):
     assert not copy.exists()
 
 
+def test_a_cast_make_whose_markup_cant_be_read_fails_and_never_reads_one_voice(studio):
+    """Re-check n3: the cast removed or spoiled after the click fails the render with the one failure wording."""
+    studio.busy()
+    ann, _ = studio.guest()
+    bid = cast_book(studio, ann)
+    e = studio.queued(ann, book=bid, voices="cast")
+    (studio.ui.data_dir / "markup" / f"{bid}.json").write_text("{not json")
+    seen = len(studio.renders.seen)
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, e["id"]) == "error")
+    assert len(studio.renders.seen) == seen  # nothing was read in one voice
+    assert studio.entry(ann, e["id"])["cause"] == "failed"
+
+
 def test_everyone_else_reads_who_has_no_voice_it_can_use(studio):
     """Owner decision 7: the characters without a voice of their own, and those whose voice can't be read, are read by
     Everyone else's voice; a book with none set reads them in the narrator's."""

@@ -175,9 +175,11 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 "kept_voices": person.role == "owner" or saved_voice_shared(p["engine"], p["voice"], state.owners)}
         book_entry = state.book(entry.book_id)
         opts = state.core.build_options(body, book_entry, entry.kind)
-        if preflight.voices_of(p) == "cast" and opts.markup is not None:  # the cast as this render can read it now
+        if preflight.voices_of(p) == "cast":  # the cast as this render can read it now, or no render at all
             opts.markup = preflight.cast_markup(state, person, entry.book_id, p,
                                                 preflight.cast_copy(state.data_dir, entry.book_id, entry.id))
+            if opts.markup is None:  # removed or spoiled since the click (re-check n3)
+                raise ValueError(preflight.CAST_UNREADABLE)
         opts.outbox = delivered
         if person.role != "owner":
             if delivered:

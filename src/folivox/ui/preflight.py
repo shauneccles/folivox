@@ -445,6 +445,9 @@ def licence_gate(person: Person | None, engine: str, env: Env | None = None) -> 
     return None
 
 
+CAST_UNREADABLE = "The book's cast couldn't be read, so it wasn't made: one voice never stands in for it."
+
+
 def cast_copy(data_dir: Path, book_id: str, entry_id: str) -> Path:
     """Where a cast render's copy of the cast is kept: deleted with its entry and with its book."""
     return Path(data_dir) / "markup-cast" / f"{Path(book_id).name}.{Path(entry_id).name}.json"
