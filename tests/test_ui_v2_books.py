@@ -1,6 +1,8 @@
 """People's books on /api/v2: the same file is a book per person, and nobody sees another person's."""
 from __future__ import annotations
 
+import base64
+
 import pytest
 
 pytest.importorskip("starlette")
@@ -111,9 +113,7 @@ NOTHING_YET = ("/audio", "/audio", "/tags/accept", "/tags/dismiss", "/tags/remov
 MODEL = "/tags/model"  # the book's own model: tests/test_ui_tags.py runs it with a fake, never the real one
 
 
-@pytest.mark.parametrize("method,suffix", [
-    pytest.param(*r, marks=pytest.mark.xfail(strict=True, reason="PUT /cover on v2 comes next"))
-    if r == ("PUT", "/cover") else r for r in ROUTES])
+@pytest.mark.parametrize("method,suffix", ROUTES)
 def test_route_matrix_hides_other_peoples_books(tmp_path, method, suffix):
     app, owner = make(tmp_path)
     ann, _ = guest_client(app, "Ann")
@@ -339,3 +339,39 @@ def test_an_entered_narrator_wins(tmp_path):
     bid = upload(owner, OWNER)["book_id"]
     assert owner.put(f"/api/v2/books/{bid}/meta", json={"narrator": "Anna"}, headers=OWNER).status_code == 200
     assert narrator_tag(tmp_path, app, bid) == "Anna"
+
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGA"
+                       "hKmMIQAAAABJRU5ErkJggg==")  # 1x1
+
+
+def test_a_guest_sets_their_own_books_cover(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/cover", files={"file": ("c.png", PNG, "image/png")})
+    assert r.status_code == 200 and r.json() == {"cover": "custom"}, r.text
+    got = ann.get(f"/api/v2/books/{bid}/cover")
+    assert got.status_code == 200 and got.headers["content-type"] == "image/png"
+    ui = app.state.ui
+    opts = ui.core.build_options({"book_id": bid, "voice": "en-kalynda", "options": {}}, ui.book(bid), "render")
+    assert opts.cover is not None and opts.cover.read_bytes() == PNG
+    assert ann.put(f"/api/v2/books/{bid}/cover", json={"mode": "none"}).json() == {"cover": "none"}
+    assert ann.get(f"/api/v2/books/{bid}/cover").status_code == 404
+    assert ann.put(f"/api/v2/books/{bid}/cover", json={"mode": "book"}).json() == {"cover": ""}
+
+
+def test_a_cover_must_be_an_image(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/cover", files={"file": ("c.png", b"not an image", "image/png")})
+    assert r.status_code == 415 and r.json() == {"error": "Use a JPEG, PNG, WebP or GIF image"}
+
+
+def test_a_cover_body_must_be_an_object(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/cover", json=[])
+    assert r.status_code == 400 and r.json() == {"error": "mode must be book or none"}

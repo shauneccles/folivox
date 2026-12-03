@@ -80,9 +80,9 @@ LANG_CACHE_BOOKS = 8  # language_use answers kept: the preflight asks on every c
 NO_SPEECH = "We couldn't hear any speech in this recording. Try again somewhere quieter, or type what you said."
 # The classic handlers that routes built on state.core call after their own checks; each is called with a Request
 # carrying the path_params of its classic route.
-CORE_HANDLERS = ("get_meta", "put_meta", "get_pronounce", "put_pronounce", "get_cover", "book_audio", "book_chapters",
-                 "chapter_text", "job_events", "job_chapter", "voice_sample", "tts_estimate", "gen_estimate",
-                 "gen_start", "gen_take", "gen_add", "gen_voices", "remove_book")
+CORE_HANDLERS = ("get_meta", "put_meta", "get_pronounce", "put_pronounce", "get_cover", "put_cover", "book_audio",
+                 "book_chapters", "chapter_text", "job_events", "job_chapter", "voice_sample", "tts_estimate",
+                 "gen_estimate", "gen_start", "gen_take", "gen_add", "gen_voices", "remove_book")
 
 
 class ApiError(Exception):
@@ -960,7 +960,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 old.unlink()
             (folder / f"{key}.{kind[0]}").write_bytes(data)
         else:  # {"mode": "book"} back to the book's own cover, {"mode": "none"} no cover
-            mode = (await request.json()).get("mode")
+            body = await request.json()
+            mode = body.get("mode") if isinstance(body, dict) else None
             if mode not in ("book", "none"):
                 raise ApiError("mode must be book or none")
             for old in folder.glob(f"{key}.*"):

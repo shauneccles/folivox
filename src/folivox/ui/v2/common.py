@@ -10,7 +10,7 @@ from folivox.ui.people import DEFAULT_TEMPLATE, OWNER_ID
 
 BOOK_HANDLERS = (("/meta", "GET", "get_meta"), ("/meta", "PUT", "put_meta"),
                  ("/pronounce", "GET", "get_pronounce"), ("/pronounce", "PUT", "put_pronounce"),
-                 ("/cover", "GET", "get_cover"), ("/audio", "GET", "book_audio"))
+                 ("/cover", "GET", "get_cover"), ("/cover", "PUT", "put_cover"), ("/audio", "GET", "book_audio"))
 CONSENT = "Please confirm this is your voice, or the voice of someone who agreed."
 PUBLIC_IS_THE_OWNERS = "Only the studio's owner can add a public figure's voice."
 NAME_TAKEN = "That name is taken"
