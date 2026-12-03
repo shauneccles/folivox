@@ -725,6 +725,14 @@ def test_a_speaker_voice_the_reader_cant_use_warns_and_falls_to_everyone_else(ow
     assert cast_found(p, env) == [("cast_voice", message, False, OPEN_CAST)]
 
 
+def test_a_speaker_voice_warning_names_the_character_for_its_fix(owners):
+    """open_cast opens the Characters panel at the character a warning names (Characters phase 3, Task 16)."""
+    env = fake_env(owners, cast=cast_of(("Anna", "gone"), ("Bob", "")))
+    [voice] = [x for x in problems(plan(voices="cast"), env) if x.code == "cast_voice"]
+    assert voice.speaker == 1
+    assert all(x.speaker is None for x in problems(plan(voices="cast"), env) if x.code != "cast_voice")
+
+
 def test_everyone_else_reads_the_characters_without_a_voice_it_can_use(owners):
     """Owner decision 7: Everyone else's voice reads the characters without a voice of their own, and those whose
     voice this reader can't use."""

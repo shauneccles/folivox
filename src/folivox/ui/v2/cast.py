@@ -234,7 +234,15 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             keep += ("message",)  # a guest reads no model's words (they may name it)
         return {k: snap[k] for k in keep if k in snap}
 
-    def cast_of(bid: str, person: Person) -> dict:
+    def warning_of(person: Person, engine: str, name: str, voice: str) -> str | None:
+        """Why ``engine`` can't read this voice for this person (the preflight's warning), or None."""
+        try:
+            return preflight.speaker_voice_why(person, engine, name, voice, preflight.studio_env(state))
+        except Exception:  # noqa: BLE001 — an engine the studio doesn't have: no reader to warn about
+            return None
+
+    def cast_of(bid: str, person: Person, engine: str | None = None) -> dict:
+        engine = engine or person.default_engine
         saved_now = book_settings.load(state.data_dir, bid)
         chapters = state.book(bid)["book"].chapters(saved_now.depth)
         bp, mp, _ = markup_routes.book_files(state, bid)
@@ -249,6 +257,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 lines[s.speaker] = lines.get(s.speaker, 0) + 1
         bible = bible_of(bid)
         people = {c.id: c for c in bible.characters if c.id and not c.shared}
+        groups = {c.id for c in bible.characters if c.id and c.shared}  # Other men, Other women: one voice each
         rows = []
         for sp in markup.speakers:
             if not sp.id:
@@ -257,11 +266,13 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             n = lines.get(sp.id, 0)
             rows.append({"id": sp.id, "name": sp.name, "aliases": list(c.aliases) if c else list(sp.aliases),
                          "gender": (c.gender if c else sp.gender) or "", "age": c.age if c else "",
-                         "unsure": c.unsure() if c else ["gender", "age"], "shared": bool(c and c.shared),
-                         "voice": sp.voice, "voice_name": voice_name(sp.voice), "lines": n, "minor": n < MINOR_LINES})
+                         "unsure": c.unsure() if c else ["gender", "age"], "shared": sp.id in groups,
+                         "voice": sp.voice, "voice_name": voice_name(sp.voice), "lines": n, "minor": n < MINOR_LINES,
+                         "warning": warning_of(person, engine, sp.name, sp.voice)})
         rows.sort(key=lambda r: (-r["lines"], r["id"]))
         ee = saved_now.everyone_else
-        return {"everyone_else": {"voice": ee, "voice_name": voice_name(ee), "narrator": not ee},
+        return {"everyone_else": {"voice": ee, "voice_name": voice_name(ee), "narrator": not ee,
+                                  "warning": warning_of(person, engine, preflight.EVERYONE_ELSE, ee)},
                 "characters": rows, "unassigned": len(bible.unassigned()),
                 "voices_needed": bible.voices_needed() if bible.characters else 0,
                 "doubts": sum(len(cm.review) for cm in bound.chapters.values()),
@@ -270,7 +281,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
 
     async def get_cast(request: Request):
         bid, person = seen(request)
-        return JSONResponse(await asyncio.to_thread(cast_of, bid, person))
+        engine = request.query_params.get("engine") or None
+        return JSONResponse(await asyncio.to_thread(cast_of, bid, person, engine))
 
     def checked_voice(person: Person, body: dict) -> str | None:
         if "voice" not in body:
@@ -433,7 +445,16 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         prefill = None if top is None else float(max(1, math.ceil(top)))
         if prefill is not None and left is not None:
             prefill = min(prefill, left)
+        # seconds as the classic page counts them for a hosted model: 20 tokens a second, a short call a quarter of a
+        # reading window (index.html mkModeSecs)
+        mark = (est["window_chars"] / 2.5 + 300) / 20
+        read = 1000 * (est["read_chars"] or 5000) / 5000 / 20
+        secs = {k: round((m["analyse"] + m.get("extra", 0) / 4) * read + m["annotate"] * mark)
+                for k, m in est["modes"].items()}
+        if batch:
+            secs["best_batch"] = est["modes"]["best"]["batch"]["secs"]
         return {"usd": usd, "usd_max": upper, "batch": batch, "batch_secs": est["modes"]["best"]["batch"]["secs"],
+                "secs": secs,
                 "calls": est["modes"], "cap_prefill": prefill, "left": left,
                 "spent": spent_on(bid, ask_of(mode, chapters, depth)), "stale": len(est["stale_chapters"]),
                 "label": label if person.id == OWNER_ID else None}
@@ -553,7 +574,10 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         snap = run_snapshot(bid, person)
         rec = load_run(state.data_dir, bid)
         cap, spent = rec.get("cap"), float(rec.get("spent") or 0.0)
-        return JSONResponse({**snap, "cap": cap, "spent_total": spent, "spend_line": spend_line(rec),
+        t = getattr(state, "markup_tasks", {}).get(bid)
+        going = (t.budget.usd or 0.0) if snap.get("state") == "running" and getattr(t, "budget", None) else 0.0
+        return JSONResponse({**snap, "cap": cap, "spent_total": spent, "spent_now": round(spent + going, 6),
+                             "spend_line": spend_line(rec),
                              "cap_reached": cap is not None and spent >= cap - 1e-9})
 
     async def cancel_run(request: Request):

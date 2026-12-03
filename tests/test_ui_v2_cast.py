@@ -96,7 +96,7 @@ def test_the_cast_lists_each_character_with_lines_and_voice(studio):  # noqa: F8
     ann, _ = studio.guest()
     bid = cast_tale(studio, ann)
     got = ann.get(f"/api/v2/books/{bid}/cast").json()
-    assert got["everyone_else"] == {"voice": "", "voice_name": "", "narrator": True}
+    assert got["everyone_else"] == {"voice": "", "voice_name": "", "narrator": True, "warning": None}
     rows = [(c["id"], c["name"], c["lines"], c["minor"], c["voice"], c["gender"]) for c in got["characters"]]
     assert rows == [(1, "Anna", 3, False, EN_VOICE, "f"), (2, "Bob", 1, True, "", "m")]
     assert got["characters"][0]["voice_name"] == catalog.find(EN_VOICE).name
@@ -143,6 +143,37 @@ def test_a_voice_the_person_cant_use_is_refused_and_one_the_reader_cant_is_saved
     assert ann.patch(f"/api/v2/books/{bid}/cast/2?engine=cosyvoice3", json={"voice": ""}).json()["warning"] is None
 
 
+def test_the_cast_says_beside_each_voice_what_the_chosen_reader_cant_read(studio):  # noqa: F811
+    """The panel's inline warning (Characters phase 3, Task 15): GET /cast?engine= says, for each character and for
+    Everyone else, why that reader can't read their voice; nothing for a voice it can."""
+    built_in = next(x.id for x in catalog.bundled() if x.lang == "en")
+    ann, _ = studio.guest()
+    bid = cast_tale(studio, ann, anna=built_in)
+    assert ann.patch(f"/api/v2/books/{bid}/cast/everyone-else", json={"voice": built_in}).status_code == 200
+    fish = ann.get(f"/api/v2/books/{bid}/cast?engine=fish-s2").json()
+    anna = next(c for c in fish["characters"] if c["name"] == "Anna")
+    assert anna["warning"].startswith("Anna: ") and fish["everyone_else"]["warning"]
+    assert next(c for c in fish["characters"] if c["name"] == "Bob")["warning"] is None  # no voice: Everyone else's
+    cosy = ann.get(f"/api/v2/books/{bid}/cast?engine=cosyvoice3").json()
+    assert all(c["warning"] is None for c in cosy["characters"]) and cosy["everyone_else"]["warning"] is None
+
+
+def test_the_other_men_and_women_are_listed_as_groups(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = cast_tale(studio, ann)
+    data = studio.ui.data_dir
+    m = mk.Markup.load(data / "markup" / f"{bid}.json")
+    m.ensure_speaker(14, "Other men")
+    m.assign(0, 0, 0, 3, 14)
+    m.save(data / "markup" / f"{bid}.json")
+    bible = ml.Bible.load(data / "characters" / f"{bid}.json")
+    bible.characters += [ml.Character("Guard", gender="m", id=14, shared=True, lines=1),
+                         ml.Character("Porter", gender="m", id=14, shared=True, lines=1)]
+    bible.save(data / "characters" / f"{bid}.json")
+    rows = {c["name"]: c for c in ann.get(f"/api/v2/books/{bid}/cast").json()["characters"]}
+    assert rows["Other men"]["shared"] is True and rows["Anna"]["shared"] is False
+
+
 def test_everyone_else_is_the_narrator_until_a_voice_is_chosen(studio):  # noqa: F811
     ann, _ = studio.guest()
     bid = cast_tale(studio, ann)
@@ -150,7 +181,8 @@ def test_everyone_else_is_the_narrator_until_a_voice_is_chosen(studio):  # noqa:
     assert r.status_code == 200, r.text
     assert book_settings.load(studio.ui.data_dir, bid).everyone_else == OTHER_VOICE
     got = ann.get(f"/api/v2/books/{bid}/cast").json()["everyone_else"]
-    assert got == {"voice": OTHER_VOICE, "voice_name": catalog.find(OTHER_VOICE).name, "narrator": False}
+    assert got == {"voice": OTHER_VOICE, "voice_name": catalog.find(OTHER_VOICE).name, "narrator": False,
+                   "warning": None}
     assert ann.patch(f"/api/v2/books/{bid}/cast/everyone-else", json={"voice": "nope"}).status_code == 400
     assert ann.patch(f"/api/v2/books/{bid}/cast/everyone-else", json={"voice": ""}).status_code == 200
     assert book_settings.load(studio.ui.data_dir, bid).everyone_else == ""
@@ -474,6 +506,34 @@ def test_the_owner_can_stop_a_guests_run(rstudio):
     gate.set()
     assert run_state(ann, bid)["state"] == "cancelled"
     assert rstudio.ui.ledger.open_reservations() == []
+
+
+def test_the_run_state_says_what_the_run_has_spent_so_far(rstudio):
+    """The panel's status line, "Reading the book… 40% · $1.12 of $4.00" (Task 13): spent_now counts the run going."""
+    calls, spent, _ = whole_run(rstudio)
+    rstudio.fresh()
+    ann, p = rstudio.guest("Cleo", allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    gate = threading.Event()
+    llm = rstudio.holder["llm"]
+    real = llm.complete_json
+    asked = []
+    llm.complete_json = lambda *a, **k: (asked.append(1), gate.wait(5) if len(asked) > 2 else None, real(*a, **k))[2]
+    assert start(ann, bid, 2.0).status_code == 202
+    until(lambda: len(asked) > 2)
+    st = ann.get(f"/api/v2/books/{bid}/cast/run/state").json()
+    assert st["state"] == "running" and st["spent_now"] > 0 and st["spent_total"] == 0
+    gate.set()
+    st = run_state(ann, bid)
+    assert st["spent_now"] == pytest.approx(st["spent_total"]) == pytest.approx(rstudio.ui.ledger.spent(p))
+
+
+def test_the_estimate_says_how_long_each_way_takes(rstudio):
+    ann, _ = rstudio.guest(allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    got = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()
+    assert got["secs"]["preview"] > 0 and got["secs"]["best"] >= got["secs"]["preview"]
+    assert ("best_batch" in got["secs"]) == got["batch"]
 
 
 def test_two_starts_at_the_same_moment_make_one_run(rstudio):
