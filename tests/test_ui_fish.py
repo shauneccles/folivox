@@ -140,7 +140,7 @@ def test_job_is_refused_with_a_reason_before_it_starts(client, monkeypatch, tmp_
     mine = tmp_path / "mine.flac"
     mine.write_bytes(b"x")
     monkeypatch.setattr("folivox.voices.find", lambda vid: type("V", (), {
-        "path": mine, "transcript": "t", "id": "mine", "lang": "en"})() if vid == "mine" else None)
+        "path": mine, "transcript": "t", "id": "mine", "name": "Mine", "lang": "en"})() if vid == "mine" else None)
     r = start(client, bid, tts="fish-s2", voice="mine")
     assert r.status_code == 202, r.text
 

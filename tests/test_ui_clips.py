@@ -484,7 +484,7 @@ def test_paid_clips_spend_from_the_allowance_up_to_the_month_cap(clips):
     r = post(ann, bid, "Brand", engine="openai", voice="alloy")
     assert r.status_code == 422
     assert r.json() == {"problems": [{"code": "clip_cap", "message": words_routes.CLIP_CAP_REACHED, "blocking": True,
-                                      "fix": None}]}
+                                      "fix": None, "lang": None}]}
     assert words_routes.CLIP_CAP_REACHED == "You've used this month's $0.25 for hearing words with paid readers."
     assert post(ann, bid, "Brand").status_code == 200  # a local reader is not capped
     owner = clips.ui.people.owner()

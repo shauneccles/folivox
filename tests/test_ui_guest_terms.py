@@ -99,7 +99,7 @@ def test_an_existing_grant_of_an_owner_only_reader_stays_but_its_render_is_refus
     assert r.status_code == 422
     owner_only = next(x for x in r.json()["problems"] if x["code"] == "owner_only")
     assert owner_only == {"code": "owner_only", "message": "This reader is kept for the studio's owner. Pick another "
-                          "reader.", "blocking": True, "fix": "pick_engine"}
+                          "reader.", "blocking": True, "fix": "pick_engine", "lang": None}
     # once taken away, it can't be given back
     taken = studio.owner.patch(f"/api/v2/people/{p.id}", json={"engines": ["cosyvoice3"]}, headers=OWNER)
     assert taken.status_code == 200
