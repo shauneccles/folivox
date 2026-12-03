@@ -732,6 +732,11 @@ export const copy = {
   },
   menu: { studio: "Studio", people: "People", queue: "Queue", voices: "Voice check", appearance: "Appearance", classic: "Classic studio" },
   people: {
+    orderHeading: "Order the studio picks readers in",
+    orderNote: "For guests, the studio picks the first reader here that reads the book in their voice. Fish Drama 3 is picked only for a book with lots of dialogue, once the guest has accepted its terms.",
+    moveUp: (name: string) => `Move ${name} up`,
+    moveDown: (name: string) => `Move ${name} down`,
+    orderSaved: "Saved.",
     name: "Name",
     readers: "Readers",
     canDescribe: "Can describe voices",

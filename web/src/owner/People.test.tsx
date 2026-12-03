@@ -804,3 +804,34 @@ describe("Queue", () => {
     await waitFor(() => expect(queue.mock.calls.length).toBeGreaterThan(1));
   });
 });
+
+
+describe("People: the reader order (reader choice, 2026-12-03)", () => {
+  const VOX: EngineCaps = { ...COSY, name: "voxcpm2", label: "VoxCPM2 — free, on the studio's computer" };
+  const ONLINE: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online", local: false, paid: true };
+  const me: Me = { ...OWNER_ME, engines: [COSY, FISH, VOX, ONLINE] };
+
+  it("the owner orders the readers by name and saves", async () => {
+    const putReaderOrder = vi.fn(async (order: string[]) => order);
+    page(fake({ readerOrder: vi.fn(async () => ["voxcpm2", "cosyvoice3"]), putReaderOrder } as Partial<Api>), <People />, me);
+    const section = await screen.findByRole("region", { name: copy.people.orderHeading });
+    const names = within(section).getAllByRole("listitem").map((li) => li.querySelector("[data-name]")?.textContent);
+    expect(names).toEqual(["VoxCPM2", "CosyVoice 3", "Fish S2 Pro"]); // local readers only, the rest after the order
+    expect(section.textContent).toContain("Closest to your voice");
+    fireEvent.click(within(section).getByRole("button", { name: copy.people.moveUp("CosyVoice 3") }));
+    await waitFor(() => expect(putReaderOrder).toHaveBeenCalledWith(["cosyvoice3", "voxcpm2", "fish-s2"]));
+    expect(await within(section).findByText(copy.people.orderSaved)).toBeTruthy();
+    expect(within(section).getAllByRole("listitem")[0]!.querySelector("[data-name]")?.textContent).toBe("CosyVoice 3");
+  });
+
+  it("a move keeps the focus on the moved reader's button", async () => {
+    page(fake({ readerOrder: vi.fn(async () => ["voxcpm2", "cosyvoice3", "fish-s2"]), putReaderOrder: vi.fn(async (o: string[]) => o) } as Partial<Api>), <People />, me);
+    const section = await screen.findByRole("region", { name: copy.people.orderHeading });
+    const down = within(section).getByRole("button", { name: copy.people.moveDown("CosyVoice 3") });
+    down.focus();
+    fireEvent.click(down);
+    // last now: its Move down can't be pressed, so the focus goes to its Move up
+    await waitFor(() => expect(document.activeElement).toBe(within(section).getByRole("button", { name: copy.people.moveUp("CosyVoice 3") })));
+    expect(within(section).getAllByRole("listitem")[2]!.querySelector("[data-name]")?.textContent).toBe("CosyVoice 3");
+  });
+});
