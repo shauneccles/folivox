@@ -104,7 +104,7 @@ ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/meta"), ("PUT", "/meta"), ("GET
           ("POST", "/tags/remove"), ("GET", "/tags/lines"), ("GET", "/tags/model"), ("POST", "/tags/model"),
           ("GET", "/tags/model/state"), ("POST", "/tags/model/cancel"), ("GET", "/words/Zarathustra/uses"),
           ("GET", "/words/Zarathustra/choices"), ("POST", "/words/Zarathustra/more"),
-          ("POST", "/words/Zarathustra/chips"), ("POST", "/words/Zarathustra/build")]
+          ("POST", "/words/Zarathustra/chips"), ("POST", "/words/Zarathustra/build"), ("GET", "/readers")]
 BY_EAR = ("/choices", "/more", "/chips", "/build")  # need espeak-ng: tests/test_ui_inbook.py runs them with its output
 NOTHING_YET = ("/cover", "/audio", "/tags/accept", "/tags/dismiss", "/tags/remove")  # a 404 of their own until made
 MODEL = "/tags/model"  # the book's own model: tests/test_ui_tags.py runs it with a fake, never the real one
