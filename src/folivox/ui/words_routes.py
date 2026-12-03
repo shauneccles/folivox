@@ -43,6 +43,8 @@ def too_many(seconds: int) -> str:
     minutes = math.ceil(seconds / 60)
     return f"That's a lot of clips. Try again in {'a minute' if minutes <= 1 else f'{minutes} minutes'}."
 USE_GONE = "That sentence isn't in the book any more."
+SAMPLE_BAD = "A reader's sample is the book's own line: it takes no sentence and no tag."
+NO_LINE = "This book has no text to read."
 CLIP_CAP_REACHED = "You've used this month's $0.25 for hearing words with paid readers."
 clock = time.monotonic  # tests move it
 
@@ -303,6 +305,10 @@ def routes(ApiError, state) -> list[Route]:
 
     def checked(person: Person, body: dict):
         """Everything a clip asks for, checked: the word, say, reader and voice. Raises ApiError."""
+        if body.get("sample") is not None:  # a reader's sample of the book's line (Try another reader): no word, no say
+            if body["sample"] is not True or body.get("use") is not None or body.get("tone") is not None:
+                raise ApiError(SAMPLE_BAD, 400)
+            return ("", None, *reader_of(person, body))
         tone = body.get("tone")
         if tone is not None:  # a sentence with an expression tag, or without it: no word, no say
             return (f"tone:{tone.get('b', '')}:{tone.get('at', '')}" if isinstance(tone, dict) else "", None,
@@ -363,7 +369,13 @@ def routes(ApiError, state) -> list[Route]:
         opts, voice_id, stamp = clip_options(person, bid, engine, voice)
         tone = tags_routes.tone_of(state, bid, body.get("tone"), ApiError) if body.get("tone") is not None else None
         context = None
-        if body.get("use") is not None:  # a sentence of the book, named by id: the browser never sends book text
+        if body.get("sample") is True:  # the line the readers are compared on, read as the book would read it
+            from folivox.ui.reader_pick import sample_line
+
+            context = sample_line(entry["book"])
+            if not context:
+                raise ApiError(NO_LINE, 400)
+        elif body.get("use") is not None:  # a sentence of the book, named by id: the browser never sends book text
             if tone is not None or not isinstance(body["use"], str):
                 raise ApiError("use must be a sentence id", 400)
             if body["use"] == SAY_IT:  # no sentence of the book takes the entry: a short one built to say it in
