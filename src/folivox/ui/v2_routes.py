@@ -11,7 +11,7 @@ from starlette.routing import Route
 from folivox import diag
 from folivox.providers import ProviderError
 from folivox.tts import ENGINES
-from folivox.ui import preflight, voice_checks
+from folivox.ui import book_settings, preflight, voice_checks
 from folivox.ui.capabilities import (
     EngineCaps,
     engine_caps,
@@ -45,9 +45,22 @@ def routes(ApiError, state) -> list[Route]:
         p = state.people.get(pid)
         return {"id": pid, "name": p.name if p else pid}
 
+    def summary_of(book_id: str, base: dict) -> dict:
+        """A book as v2 answers it: ``base`` (its library entry or summary) with whose it is, its saved split and
+        language, and the title and author a person gave it over the book's own."""
+        saved = book_settings.load(state.data_dir, book_id)
+        details = state.core.saved_details(book_id)
+        out = {"book_id": book_id, **{k: v for k, v in base.items() if k != "output"}, "depth": saved.depth,
+               "person": named(state.owners.owner_of("book", book_id))}
+        if saved.lang:
+            out["lang"] = saved.lang
+        for k in ("title", "author"):
+            if details.get(k):
+                out[k] = details[k]
+        return out
+
     def listed(book_id: str, info: dict) -> dict:
-        return {"book_id": book_id, **{k: v for k, v in info.items() if k != "output"},
-                "person": named(state.owners.owner_of("book", book_id))}
+        return summary_of(book_id, info)
 
     def reader_states(p: Person, env: preflight.Env) -> list[tuple[EngineCaps, str | None]]:
         """The person's readers, each with why it can't run now (None: it can), the one loop /me and the reader pick
@@ -95,7 +108,8 @@ def routes(ApiError, state) -> list[Route]:
         return handler
 
     v2 = SimpleNamespace(ApiError=ApiError, state=state, for_guest=for_guest, salt_of=salt_of, named=named,
-                         listed=listed, reader_states=reader_states, owners=owners, json_object=json_object)
+                         listed=listed, summary_of=summary_of, reader_states=reader_states, owners=owners,
+                         json_object=json_object)
     jobs = v2_jobs.build(v2)  # first: the queue's hooks, and what the others use of a job
     vars(v2).update({k: v for k, v in vars(jobs).items() if k != "routes"})
     people, books, voices = v2_people.build(v2), v2_books.build(v2), v2_voices.build(v2)

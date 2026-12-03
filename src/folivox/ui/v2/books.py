@@ -10,19 +10,20 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from folivox.tts import builds
-from folivox.ui import media, plain, preflight
+from folivox.ui import book_settings, media, plain, preflight
 from folivox.ui.capabilities import (
     terms_due,
 )
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import OWNER_ID, Person
 from folivox.ui.sessions import person_of
+from folivox.ui.v2.common import DEPTH_BAD, LANGUAGE_UNKNOWN
 
 
 def build(v2: SimpleNamespace) -> SimpleNamespace:
     """This subject's routes (in v2_routes' order) and what the others use of it."""
     ApiError, state, for_guest = v2.ApiError, v2.state, v2.for_guest
-    salt_of, named, listed = v2.salt_of, v2.named, v2.listed
+    salt_of, listed, summary_of = v2.salt_of, v2.listed, v2.summary_of
     reader_states = v2.reader_states
 
     async def list_books(request: Request):
@@ -34,7 +35,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
 
     def own(request: Request, summary: dict) -> JSONResponse:
         state.owners.set("book", summary["book_id"], person_of(request).id)
-        return JSONResponse({**summary, "person": named(person_of(request).id)})
+        return JSONResponse(summary_of(summary["book_id"], summary))
 
     async def upload_book(request: Request):
         form = await request.form()
@@ -71,7 +72,64 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         info = state.core.library_read().get(bid)
         if not isinstance(info, dict):
             raise ApiError("Unknown book", 404)
-        return JSONResponse(listed(bid, info))
+
+        def read() -> dict:
+            book = state.book(bid)["book"]
+            return {**listed(bid, info), "cover": state.core.cover_kind(bid), "has_cover": bool(book.cover)}
+
+        return JSONResponse(await asyncio.to_thread(read))
+
+    def depth_of(value) -> int:
+        if type(value) is not int or value not in book_settings.DEPTHS:
+            raise ApiError(DEPTH_BAD)
+        return value
+
+    def chapters_at(bid: str, depth: int) -> dict:
+        """The book as the Book step shows it: its chapters at this split, its cover, and what the split and language
+        controls need (filled in as they come: the language the text reads as, the marked chapters a split leaves
+        stale)."""
+        from folivox.ui.app import _book_summary
+
+        book = state.book(bid)["book"]
+        summary = _book_summary(bid, book, depth, state.core.cover_kind(bid))
+        return {**summary_of(bid, summary), "depth": depth, "detected": None, "marked_stale": {}}
+
+    async def get_chapters(request: Request):
+        bid = request.path_params["book_id"]
+        require(request, "book", bid)
+        asked = request.query_params.get("depth")
+        try:
+            depth = depth_of(int(asked)) if asked else book_settings.load(state.data_dir, bid).depth
+        except ValueError:
+            raise ApiError(DEPTH_BAD) from None
+        return JSONResponse(await asyncio.to_thread(chapters_at, bid, depth))
+
+    async def put_settings(request: Request):
+        """The book's split and language, saved for it: the preflight and the render read them from here on."""
+        from folivox import lang as languages
+
+        bid = request.path_params["book_id"]
+        require(request, "book", bid)
+        body = await v2.json_object(request)
+        now = book_settings.load(state.data_dir, bid)
+        depth = depth_of(body["depth"]) if "depth" in body else now.depth
+        lang = now.lang
+        if "lang" in body:
+            try:
+                lang = languages.get(body["lang"]).code if isinstance(body["lang"], str) else None
+            except ValueError:
+                lang = None
+            if lang is None:
+                raise ApiError(LANGUAGE_UNKNOWN)
+
+        def save() -> dict:
+            book = state.book(bid)["book"]
+            book_settings.save(state.data_dir, bid, book_settings.BookSettings(depth, lang))
+            if lang:
+                book.lang = lang
+            return chapters_at(bid, depth)
+
+        return JSONResponse(await asyncio.to_thread(save))
 
     book_facts_kept: dict[str, tuple[int, float, str]] = {}  # book id -> (file mtime, dialogue share, line)
 
@@ -132,5 +190,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         Route("/api/v2/books/text", paste_text, methods=["POST"]),
         Route("/api/v2/books/{book_id}", get_book),
         Route("/api/v2/books/{book_id}/readers", get_book_readers),
+        Route("/api/v2/books/{book_id}/chapters", get_chapters),
+        Route("/api/v2/books/{book_id}/settings", put_settings, methods=["PUT"]),
         Route("/api/v2/books/{book_id}", remove_book, methods=["DELETE"]),
     ])

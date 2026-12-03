@@ -697,12 +697,18 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
                 "series_part": "", "year": str(book.year or ""), "description": book.annotation or "",
                 "genre": "Audiobook"}
 
-    def book_meta(book_id: str, book) -> dict:
+    def saved_details(book_id: str) -> dict:
+        """The details a person saved for the book (no defaults: the book is not read)."""
         try:
             saved = json.loads(meta_file(book_id).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            saved = {}
-        return {**meta_defaults(book), **{k: v for k, v in saved.items() if k in META_FIELDS and isinstance(v, str)}}
+            return {}
+        if not isinstance(saved, dict):
+            return {}
+        return {k: v for k, v in saved.items() if k in META_FIELDS and isinstance(v, str)}
+
+    def book_meta(book_id: str, book) -> dict:
+        return {**meta_defaults(book), **saved_details(book_id)}
 
     async def get_meta(request: Request):
         bid = request.path_params["book_id"]
@@ -2208,7 +2214,8 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         handlers={name: scope[name] for name in CORE_HANDLERS},
         build_options=build_options, store_book=store_book, store_text=store_text, library_read=library_read,
         language_use=language_use, save_voice=save_voice, gen_params=gen_params, gen_cost=gen_cost,
-        gen_launch=gen_launch, gen_keep=gen_keep, on_done=extra_done)
+        gen_launch=gen_launch, gen_keep=gen_keep, on_done=extra_done,
+        cover_kind=lambda bid: cover_kind(bid, state.book(bid)["book"]), saved_details=saved_details)
     app.state.request_exit = None  # set by `folivox ui`: asks uvicorn to stop
     app.state.watchdog = lifecycle.Watchdog(state, presence)
     app.state.batch_sweeper = markup_routes.BatchSweeper(state, services)  # started with the server (`folivox ui`)

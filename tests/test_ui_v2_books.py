@@ -104,26 +104,30 @@ ROUTES = [("GET", ""), ("DELETE", ""), ("GET", "/meta"), ("PUT", "/meta"), ("GET
           ("POST", "/tags/remove"), ("GET", "/tags/lines"), ("GET", "/tags/model"), ("POST", "/tags/model"),
           ("GET", "/tags/model/state"), ("POST", "/tags/model/cancel"), ("GET", "/words/Zarathustra/uses"),
           ("GET", "/words/Zarathustra/choices"), ("POST", "/words/Zarathustra/more"),
-          ("POST", "/words/Zarathustra/chips"), ("POST", "/words/Zarathustra/build"), ("GET", "/readers")]
+          ("POST", "/words/Zarathustra/chips"), ("POST", "/words/Zarathustra/build"), ("GET", "/readers"),
+          ("PUT", "/settings"), ("PUT", "/cover")]
 BY_EAR = ("/choices", "/more", "/chips", "/build")  # need espeak-ng: tests/test_ui_inbook.py runs them with its output
-NOTHING_YET = ("/cover", "/audio", "/tags/accept", "/tags/dismiss", "/tags/remove")  # a 404 of their own until made
+NOTHING_YET = ("/audio", "/audio", "/tags/accept", "/tags/dismiss", "/tags/remove")  # a 404 of their own until made
 MODEL = "/tags/model"  # the book's own model: tests/test_ui_tags.py runs it with a fake, never the real one
 
 
-@pytest.mark.parametrize("method,suffix", ROUTES)
+@pytest.mark.parametrize("method,suffix", [
+    pytest.param(*r, marks=pytest.mark.xfail(strict=True, reason="PUT /cover on v2 comes next"))
+    if r == ("PUT", "/cover") else r for r in ROUTES])
 def test_route_matrix_hides_other_peoples_books(tmp_path, method, suffix):
     app, owner = make(tmp_path)
     ann, _ = guest_client(app, "Ann")
     bob, _ = guest_client(app, "Bob")
     theirs, owners = upload(bob)["book_id"], upload(owner, OWNER)["book_id"]
     body = {"text": ""} if suffix == "/pronounce" else {"say": "", "scope": "yours"} if "/words" in suffix else \
-        {"chapter": 0, "b": 0, "at": 0, "tag": "whisper"} if "/tags/" in suffix else {}
+        {"chapter": 0, "b": 0, "at": 0, "tag": "whisper"} if "/tags/" in suffix else \
+        {"depth": 1} if suffix == "/settings" else {"mode": "none"} if suffix == "/cover" else {}
     send = {"json": body} if method in ("PUT", "POST") else {}
     for bid in (theirs, owners):
         r = ann.request(method, f"/api/v2/books/{bid}{suffix}", **send)
         assert r.status_code == 404 and r.json() == {"error": "Not found"}, (bid, r.text)
-    if suffix not in NOTHING_YET and "/takes/" not in suffix and not suffix.startswith(MODEL) \
-            and not suffix.endswith(BY_EAR):  # a 404 of their own
+    if suffix not in NOTHING_YET and (method, suffix) != ("GET", "/cover") and "/takes/" not in suffix \
+            and not suffix.startswith(MODEL) and not suffix.endswith(BY_EAR):  # a 404 of their own
         own = upload(ann)["book_id"]
         r = ann.request(method, f"/api/v2/books/{own}{suffix}", **send)
         assert r.status_code == 200, r.text
@@ -144,3 +148,56 @@ def test_delete_drops_ownership(tmp_path):
     assert ann.delete(f"/api/v2/books/{bid}").status_code == 200
     assert ids(ann) == set() and app.state.ui.owners.ids_of("book", ann_p.id) == set()
     assert ann.get(f"/api/v2/books/{bid}").status_code == 404
+
+
+def test_settings_save_the_split_and_the_language(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1})
+    assert r.status_code == 200, r.text
+    book = app.state.ui.book(bid)["book"]
+    assert r.json()["depth"] == 1 and len(r.json()["chapters"]) == len(book.chapters(1))
+    assert ann.get(f"/api/v2/books/{bid}/chapters").json()["depth"] == 1
+    assert ann.get(f"/api/v2/books/{bid}").json()["depth"] == 1
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"lang": "de"}).json()["lang"] == "de"
+    assert {b["book_id"]: b for b in ann.get("/api/v2/books").json()["books"]}[bid]["lang"] == "de"
+    assert book.lang == "de"
+
+
+@pytest.mark.parametrize("body,words", [
+    ({"depth": 0}, "depth must be a whole number from 1 to 6"),
+    ({"depth": 7}, "depth must be a whole number from 1 to 6"),
+    ({"depth": "2"}, "depth must be a whole number from 1 to 6"),
+    ({"depth": True}, "depth must be a whole number from 1 to 6"),
+    ({"lang": "xx"}, "Unknown language"),
+    ({"lang": 5}, "Unknown language"),
+    ([], "The request body must be a JSON object"),
+])
+def test_settings_refuse_bad_values(tmp_path, body, words):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/settings", json=body)
+    assert r.status_code == 400 and r.json() == {"error": words}
+
+
+def test_the_summary_shows_edited_details(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    assert ann.put(f"/api/v2/books/{bid}/meta", json={"title": "Better"}).status_code == 200
+    listed = {b["book_id"]: b for b in ann.get("/api/v2/books").json()["books"]}[bid]
+    assert listed["title"] == "Better"
+    assert ann.get(f"/api/v2/books/{bid}").json()["title"] == "Better"
+    assert ann.get(f"/api/v2/books/{bid}/chapters").json()["title"] == "Better"
+    ann.put(f"/api/v2/books/{bid}/meta", json={"reset": True})
+    assert ann.get(f"/api/v2/books/{bid}").json()["title"] == "Tale"
+
+
+def test_a_single_book_says_its_cover(tmp_path):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    got = ann.get(f"/api/v2/books/{bid}").json()
+    assert got["cover"] == "" and got["has_cover"] is False

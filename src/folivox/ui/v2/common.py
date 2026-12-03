@@ -10,8 +10,7 @@ from folivox.ui.people import DEFAULT_TEMPLATE, OWNER_ID
 
 BOOK_HANDLERS = (("/meta", "GET", "get_meta"), ("/meta", "PUT", "put_meta"),
                  ("/pronounce", "GET", "get_pronounce"), ("/pronounce", "PUT", "put_pronounce"),
-                 ("/cover", "GET", "get_cover"), ("/audio", "GET", "book_audio"),
-                 ("/chapters", "GET", "book_chapters"))
+                 ("/cover", "GET", "get_cover"), ("/audio", "GET", "book_audio"))
 CONSENT = "Please confirm this is your voice, or the voice of someone who agreed."
 PUBLIC_IS_THE_OWNERS = "Only the studio's owner can add a public figure's voice."
 NAME_TAKEN = "That name is taken"
@@ -28,6 +27,8 @@ TERMS_MISMATCH = "The terms can't be shown right now. Ask the studio's owner."
 TERMS_NOT_YOURS = "None of your readers needs these terms."
 TERMS_CHANGED = "These terms have changed. Read them again."
 OWNER_ACCEPTS_CLASSIC = "The owner accepts licences in the classic studio."
+DEPTH_BAD = "depth must be a whole number from 1 to 6"
+LANGUAGE_UNKNOWN = "Unknown language"
 
 
 def owner_only_grant(engine: str) -> str:

@@ -32,4 +32,6 @@ class StudioCore:
     # (checked params, book_id, plain: error -> what the job says instead); RuntimeError while another job runs
     gen_launch: Callable[..., GenJob]
     gen_keep: Callable[..., VoiceEntry]  # (job, take name, voice id, *, name, gender, lang), blocking
+    cover_kind: Callable[[str], str]  # book_id -> custom | none | book | "" (reads the book)
+    saved_details: Callable[[str], dict]  # book_id -> the details saved for it, {} when none (reads no book)
     on_done: list[Callable[[Job], None]] = field(default_factory=list)  # run after the library's own recorder
