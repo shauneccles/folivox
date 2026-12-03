@@ -6,7 +6,7 @@ import { button } from "../shell/buttons";
 import { Avatar, PILL } from "../shell/status";
 import { useMe } from "../shell/useMe";
 import { usePoll } from "../shell/usePoll";
-import { StatusIcon, shapeOf } from "../studio/ClipCheck";
+import { StatusIcon, shapeOf } from "../studio/checkParts";
 
 type Standing = keyof typeof copy.check.pills;
 
