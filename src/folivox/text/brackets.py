@@ -44,8 +44,8 @@ def direction(inner: str) -> str:
     return tag if tag and inner == inner.lower() and known(tag) else ""
 
 
-# a paired tag around words: lowercase name, closed by the same name, no angle bracket inside
-PAIRED = re.compile(r"<([a-z]+)>([^<>]*[^\s<>][^<>]*)</\1>")
+# one tag of a pair: "<whisper>" or "</whisper>", a lowercase name
+PAIR_TAG = re.compile(r"<(/?)([a-z]+)>")
 
 
 class Paired(NamedTuple):
@@ -57,21 +57,40 @@ class Paired(NamedTuple):
 
 
 def paired(text: str) -> list[Paired]:
-    """The paired tags typed into ``text`` (not nested), in order."""
+    """The paired tags typed into ``text``, nested ones included, in the order they open. A pair is closed by the
+    same name and holds words; an opening tag never closed, or a closing tag with no opening, is not one."""
     if "</" not in text:
         return []
     from folivox.tts.tags import PAIRED as NAMES
     from folivox.tts.tags import paired as shown
 
-    return [Paired(m.start(), m.start(2), m.end(2), m.end(), shown(m.group(1))) for m in PAIRED.finditer(text)
-            if m.group(1) in NAMES]
+    out, open_ = [], []  # open_: (name, start, inner) of the tags still open
+    for m in PAIR_TAG.finditer(text):
+        closing, name = m.group(1), m.group(2)
+        if name not in NAMES:
+            continue
+        if not closing:
+            open_.append((name, m.start(), m.end()))
+            continue
+        k = next((k for k in range(len(open_) - 1, -1, -1) if open_[k][0] == name), None)
+        if k is None:
+            continue
+        _, start, inner = open_[k]
+        del open_[k:]  # a tag opened inside it and never closed is not a pair
+        if PAIR_TAG.sub("", text[inner:m.start()]).strip():
+            out.append(Paired(start, inner, m.start(), m.end(), shown(name)))
+    return sorted(out)
+
+
+def pair_tags(found: list[Paired]) -> list[tuple[int, int]]:
+    """Where the two tags of each pair stand in the text, (start, end), in order."""
+    return sorted(c for p in found for c in ((p.start, p.inner), (p.close, p.end)))
 
 
 def drop_paired(text: str) -> str:
     """``text`` with its paired tags taken off and their words kept (nested ones too)."""
-    while found := paired(text):
-        for p in reversed(found):
-            text = text[:p.start] + text[p.inner:p.close] + text[p.end:]
+    for a, e in reversed(pair_tags(paired(text))):
+        text = text[:a] + text[e:]
     return text
 
 
