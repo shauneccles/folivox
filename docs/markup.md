@@ -110,24 +110,28 @@ effect, pause), with the model they were seen for and the source page (the S2 Pr
 card and Fish Audio's emotion documentation, retrieved 2026-10-15). It holds only the short tag names. The
 models take **free-form** tags, so a tag that is not in the list is kept (and flagged by `markup check`);
 the list feeds the editor's picker and the prompts of the automatic markup. Fish advises at most three tags
-per sentence, emotions at the start of a sentence, `[emphasis]` right before the word. Drama 3 is given only the
-tags the database marks for it: `[sighs]` and `[laughs]` (its card and audio.cpp's notes) and `[whisper]` and
-`[pause]` (a listening test, 2026-12-01). A word that means one of them, or a close variant, is given in its spelling
-(`laughing` → `[laughs]`, `whispering` → `[whisper]`); any other tag is left out on Drama 3, never read aloud.
+per sentence, emotions at the start of a sentence, `[emphasis]` right before the word. Drama 3 is given every tag
+as written, free-form included, like Fish S2: Fish's emotion reference says Drama 3 accepts the same bracket cues, and
+in a listening test (2026-12-04) all 25 tags tried worked and none was read aloud. The tags heard on it are marked
+`drama3` in the database.
 
 The database's `readers` section says where each reader's list came from: a token of the model (CosyVoice 3's
 `[laughter]`, `[sigh]`, `[breath]` and `<strong>`, which audio.cpp adds to its tokenizer), the model's card and docs,
-or a listening test. No Fish or VoxCPM2 tokenizer has a bracketed text tag. Rebuild it from the GGUFs with
-`python tools/reader_tags.py --weights DIR --audiocpp SRC`.
+or a listening test, and why a reader takes free words. No Fish or VoxCPM2 tokenizer has a bracketed text tag.
+Rebuild it from the GGUFs with `python tools/reader_tags.py --weights DIR --audiocpp SRC [--listening FILE]`; it
+reads audio.cpp at the commit pinned in the script.
 
 ### Directions typed into the book
 
 A stage direction written in the book's own text, such as `[whispering]`, `[soft tone]` or `[pause]`, is read by the
 same rule as a tag at that spot: each reader gets it in its own spelling or not at all, and quality control does
-not expect to hear it. A bracket is a direction only when its words are a known tag or a close variant of one (the
-database's tags and the readers' own words: `[whispers]`, `[sighed]`). Anything else in brackets is book text, read
-without its brackets on every reader: `[Paris]`, `[sic]`, `[the king]`, `[To be continued]`, a play's `[Exit]`,
-an insertion in another language. To have a reader act on a direction it doesn't know, use a tag word. Notes about the
+not expect to hear it. A bracket is a direction only when it is written in lowercase and its whole content is exactly
+a known tag: the database's tags, the synonyms listed in `tts/tags.py` (`[whispers]`, `[sighed]`) and the tags a
+reader has (`[cough]`, `[pitch up]`). No variants are guessed, so `[pants]` is never taken for panting. Anything else
+in brackets is book text, read without its brackets on every reader: `[Paris]`, `[sic]`, `[the king]`,
+`[To be continued]`, a play's `[Exit]`, a name such as `[Echo]` or `[Happy]`, a heading `[Pause]`, an insertion in
+another language. The tags are English, so a Russian direction such as `[шёпотом]` is read as words. To have a reader
+act on a direction, write a tag word in lowercase. Notes about the
 page (`[Illustration: …]`, `[Figure 3]`) and footnote numbers (`[1]`) are not read. A direction in a poem, or in
 a book whose tags are off, is left out. Tone tags in the studio lists each direction of a chapter with what the chosen
 reader does with it, and a render's log names the ones its reader leaves out.

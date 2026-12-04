@@ -24,12 +24,12 @@ def test_each_reader_lists_its_own_tags():
                               {"name": "sounds", "tags": ["sigh", "laughing", "chuckle"]}]
     assert tags.vocabulary("cosyvoice3") == {"groups": [{"name": "sounds", "tags": ["laugh", "sigh", "breath",
                                                                                   "stress"]}], "free": False}
-    drama = tags.vocabulary("fish-drama3")
-    assert drama["free"] is False and drama["groups"][1] == {"name": "sounds", "tags": ["sighs", "laughs"]}
+    assert tags.vocabulary("fish-drama3") == fish  # Drama 3 takes free words too (owner decision 2026-12-04)
     assert tags.vocabulary("openai") == {"groups": [], "free": False}
 
 
 def test_a_reader_takes_a_tag_it_acts_on_and_free_words_only_on_fish():
     assert tags.takes("cosyvoice3", "deep breath") and not tags.takes("cosyvoice3", "speaking slowly, half asleep")
     assert tags.takes("fish-s2", "speaking slowly, half asleep") and tags.takes("fish", "anything at all")
+    assert tags.takes("fish-drama3", "speaking slowly, half asleep")
     assert not tags.takes("openai", "whisper")

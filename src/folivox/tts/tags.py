@@ -3,16 +3,15 @@
 Design: docs/superpowers/specs/2026-12-01-expressive-tags-design.md.
 
 Measured on audio.cpp v0.9.4 (2026-12-01): Fish S2 acts on any bracketed direction and never read a whole one aloud;
-Drama 3 acts strongly on its own ``[laughs]`` and ``[sighs]`` and on the short tags measured on it; CosyVoice 3 reads
-aloud every tag that is not one of its tokens. So a tag is written in the engine's own spelling, or not at all: nothing
-that would be read aloud reaches an engine. Owner decision: CosyVoice 3 gets only laughter, sigh, breath and emphasis.
+CosyVoice 3 reads aloud every tag that is not one of its tokens. So a tag is written in the engine's own spelling, or
+not at all: nothing that would be read aloud reaches an engine. Owner decision: CosyVoice 3 gets only laughter, sigh,
+breath and emphasis. Drama 3 takes free-form directions as written, like Fish S2 (owner decision 2026-12-04, after a
+listening test of 26 tags in which all worked and none was read aloud; Fish's emotion reference: "S3 Pro and Drama 3
+accept the same [bracket] cues").
 
-Each reader's own list comes from the tag database (expression_tags.json), and the database's "readers" section says
-where each list came from: the model's tokenizer (CosyVoice 3's tokens, in audio.cpp's tokenizer code), the model's
-card and docs (Drama 3's ``[sighs]`` and ``[laughs]``), or a listening test (Drama 3's ``[whisper]`` and
-``[pause]``). tools/reader_tags.py rebuilds it from the GGUFs. Drama 3 gets the tags the database marks for it
-("drama3"), each from its synonyms and close variants (``[whispering]`` is given as ``[whisper]``); Fish S2's other
-tags are left out on Drama 3 until a listening test adds them (owner decision 2026-12-04).
+The tag database (expression_tags.json) says in its "readers" section where each reader's tags came from: the model's
+tokenizer (CosyVoice 3's tokens, which audio.cpp adds to its tokenizer), the model's card and Fish's docs, or a
+listening test. tools/reader_tags.py rebuilds it from the GGUFs.
 
 The same rule covers a direction typed into the book's own text (folivox.text.brackets).
 """
@@ -24,56 +23,35 @@ from folivox.markup import known_tags, norm_tag, tag_database
 
 STRONG = "<strong>"  # CosyVoice 3's emphasis: the planner wraps the next word in <strong>…</strong>
 
-LAUGH = frozenset({"laugh", "laughs", "laughing", "laughter", "chuckle", "chuckles", "chuckling", "giggle", "giggles",
-                   "giggling"})
-SIGH = frozenset({"sigh", "sighs", "sighing"})
-BREATH = frozenset({"breath", "breathe", "breathing", "inhale", "inhales", "exhale", "exhales", "deep breath"})
+# Each reader's words and their synonyms, listed in full: a tag matches one exactly or not at all (no stemming, so a
+# word such as "pants" or "scar" never meets "panting" or "scared"; owner ruling 2026-12-04, re-review).
+LAUGH = frozenset({"laugh", "laughs", "laughing", "laughed", "laughter", "chuckle", "chuckles", "chuckling",
+                   "chuckled", "giggle", "giggles", "giggling", "giggled"})
+SIGH = frozenset({"sigh", "sighs", "sighing", "sighed"})
+BREATH = frozenset({"breath", "breathe", "breathing", "inhale", "inhales", "inhaled", "exhale", "exhales", "exhaled",
+                    "deep breath"})
 EMPHASIS = frozenset({"emphasis", "emphasise", "emphasize", "stress", "stressed"})
 WHISPER = frozenset({"whisper", "whispers", "whispering", "whispered", "in a whisper", "whispering softly",
                      "soft whisper"})
 PAUSE = frozenset({"pause", "pauses", "pausing", "paused", "a pause", "short pause", "long pause", "break",
                    "long-break", "long break", "beat", "a beat"})
 
-FISH_FREE = ("fish-s2", "fish")  # Fish S2 and Fish Audio online: any direction, free-form included
-
-
-def _stem(phrase: str) -> str:
-    """``phrase`` with each word's ending taken off, so close variants meet: whispers, whispered, whispering →
-    whisper; paused, pausing → paus."""
-    def word(w: str) -> str:
-        for end in ("ing", "ed", "es", "s", "ly"):
-            if w.endswith(end) and len(w) - len(end) >= 3:
-                w = w[: -len(end)]
-                break
-        return w[:-1] if w.endswith("e") and len(w) > 3 else w
-
-    return " ".join(word(w) for w in phrase.split())
-
-
-def _means(tag: str, words) -> bool:
-    """Whether ``tag`` is one of ``words`` or a close variant of one."""
-    return tag in words or _stem(tag) in {_stem(w) for w in words}
+# Fish S2, Fish Audio online and Drama 3: any direction, free-form included, as written. Drama 3 joined 2026-12-04: the
+# owner heard all 26 candidates of a listening test work (none read aloud, some with little effect), and Fish's docs say
+# S3 Pro and Drama 3 accept the same bracket cues, "not limited to a fixed set of tags"
+FISH_FREE = ("fish-s2", "fish", "fish-drama3")
 
 
 def _cosyvoice3(tag: str) -> str:
-    if _means(tag, LAUGH):
+    if tag in LAUGH:
         return "[laughter]"
-    if _means(tag, SIGH):
+    if tag in SIGH:
         return "[sigh]"
-    if _means(tag, BREATH):
+    if tag in BREATH:
         return "[breath]"
-    if _means(tag, EMPHASIS):
+    if tag in EMPHASIS:
         return STRONG
     return ""
-
-
-_SAID_AS = {"whisper": WHISPER, "pause": PAUSE, "sighs": SIGH, "laughs": LAUGH}  # a reader's tag: the words it means
-
-
-def _drama3(tag: str) -> str:
-    """Drama 3's own tag for ``tag`` (a tag the database marks "drama3"), or "" (left out)."""
-    own = [t["tag"] for t in tag_database()["tags"] if "drama3" in t["models"]]
-    return next((f"[{t}]" for t in own if _means(tag, {t, *_SAID_AS.get(t, ())})), "")
 
 
 def render(engine: str, tag: str) -> str:
@@ -83,8 +61,6 @@ def render(engine: str, tag: str) -> str:
         return ""
     if engine in FISH_FREE:
         return f"[{tag}]"
-    if engine == "fish-drama3":
-        return _drama3(tag)
     if engine == "cosyvoice3":
         return _cosyvoice3(tag)
     return ""
@@ -92,35 +68,27 @@ def render(engine: str, tag: str) -> str:
 
 def takes_any(engine: str) -> bool:
     """Whether the engine acts on any expression tag at all (cloud engines other than Fish read the text plain)."""
-    return engine in (*FISH_FREE, "fish-drama3", "cosyvoice3")
+    return engine in (*FISH_FREE, "cosyvoice3")
 
 
 # Each reader's own list, as Add a tag offers it (Wave 2, owner decision Q5): "said" (how a line is said) and "sounds".
-# Drama 3's is the database's (the tags marked "drama3"), so a listening test that adds one adds it here too.
+# Drama 3 and Fish online show Fish S2's (all three take free words).
 _VOCABULARY: dict[str, list[tuple[str, tuple[str, ...]]]] = {
     "fish-s2": [("said", ("whisper", "excited", "shouting", "sad")), ("sounds", ("sigh", "laughing", "chuckle"))],
     "cosyvoice3": [("sounds", ("laugh", "sigh", "breath", "stress"))],
 }
 
 
-def _drama3_groups() -> list[tuple[str, tuple[str, ...]]]:
-    own = [t for t in tag_database()["tags"] if "drama3" in t["models"]]
-    said = tuple(t["tag"] for t in own if t["category"] != "sound")
-    sounds = tuple(t["tag"] for t in own if t["category"] == "sound")
-    return [(name, tags) for name, tags in (("said", said), ("sounds", sounds)) if tags]
-
-
 def vocabulary(engine: str) -> dict:
-    """The tags ``engine`` acts on, grouped as Add a tag shows them, and whether it also takes free words (Fish S2
-    and Fish online only): ``{"groups": [{"name": "said" | "sounds", "tags": [...]}], "free": bool}``."""
+    """The tags ``engine`` acts on, grouped as Add a tag shows them, and whether it also takes free words (the Fish
+    readers): ``{"groups": [{"name": "said" | "sounds", "tags": [...]}], "free": bool}``."""
     key = "fish-s2" if engine in FISH_FREE else engine
-    listed = _drama3_groups() if key == "fish-drama3" else _VOCABULARY.get(key, [])
-    groups = [{"name": name, "tags": list(tags)} for name, tags in listed]
+    groups = [{"name": name, "tags": list(tags)} for name, tags in _VOCABULARY.get(key, [])]
     return {"groups": groups, "free": engine in FISH_FREE}
 
 
 def takes(engine: str, tag: str) -> bool:
-    """Whether a person may put ``tag`` in for ``engine``: any words on Fish S2 and Fish online, else a tag the
+    """Whether a person may put ``tag`` in for ``engine``: any words on the Fish readers, else a tag the
     reader acts on (its list, or a word it reads the same way, such as "deep breath" for CosyVoice 3)."""
     return engine in FISH_FREE or bool(render(engine, tag))
 
@@ -131,13 +99,17 @@ def dropped(engine: str, used: set[str]) -> set[str]:
 
 
 def known(tag: str) -> bool:
-    """Whether ``tag`` is a known tag or a close variant of one (whispering, whispers → whisper): the tag database's
-    97 or a reader's own words. Only such words in brackets count as a direction typed into a book."""
-    tag = norm_tag(tag)
-    return bool(tag) and _stem(tag) in _known_stems()
+    """Whether ``tag`` is exactly a known tag: one of the tag database's, a synonym listed above, or a tag a reader
+    has (a CosyVoice 3 token such as ``cough``, a tag on the Fish S2 card such as ``pitch up``). Only such words
+    in brackets count as a direction typed into a book (folivox.text.brackets)."""
+    return norm_tag(tag) in _known_words()
 
 
 @lru_cache(maxsize=1)
-def _known_stems() -> frozenset[str]:
+def _known_words() -> frozenset[str]:
     words = set(known_tags()).union(LAUGH, SIGH, BREATH, EMPHASIS, WHISPER, PAUSE)
-    return frozenset(_stem(w) for w in words)
+    for reader in tag_database().get("readers", {}).values():
+        if isinstance(reader, dict):  # its bracketed tokens if the model has any (not <strong>), else its recorded tags
+            toks = [x[1:-1] for x in reader.get("tokenizer_tags", []) if x.startswith("[")]
+            words.update(toks or reader.get("tags", {}))
+    return frozenset(w for w in words if w)

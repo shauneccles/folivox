@@ -549,7 +549,7 @@ export const copy = {
     howSound: "3. How should it sound?",
     groups: { said: "How it’s said", sounds: "Sounds" } as Record<string, string>,
     ownWords: "Your own words",
-    fishOnly: "Fish S2 Pro only",
+    fishOnly: "Fish readers only",
     ownPlaceholder: "e.g. speaking slowly, half asleep",
     ownCount: (n: number, max: number) => `${n} / ${max}`,
     noTagsHere: "This reader doesn't act on tone tags. Fish S2 Pro does.",

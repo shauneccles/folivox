@@ -1,8 +1,9 @@
 """Stage directions typed into a book's own text, such as "[whispering]" (the owner's Drama 3 book, 2026-12-04).
 
-A bracket whose words are a known tag (or a close variant of one) is a direction: each reader gets it in its own
-spelling, or not at all, by the same rule as a markup tag (folivox.tts.tags), and quality control never expects to hear
-it. Any other bracket is book text, read as words on every reader (owner decision 2026-12-04, review H1).
+A bracket written in lowercase whose whole content is exactly a known tag is a direction: each reader gets it in its
+own spelling, or not at all, by the same rule as a markup tag (folivox.tts.tags), and quality control never expects to
+hear it. Any other bracket is book text, read as words on every reader (owner rulings 2026-12-04: review H1 and the
+re-review). Drama 3 takes directions as written, like Fish S2 (owner decision 2026-12-04, after the listening test).
 """
 from __future__ import annotations
 
@@ -24,13 +25,12 @@ OWNER = ("[whispering] And here... creeping through the bedroom undergrowth, [so
          "into the laundry.")
 PLAIN = ("And here… creeping through the bedroom undergrowth, our hunter finally spots the elusive pair of pants. "
          "Gently now… one sudden move, and they'll bolt straight back into the laundry.")
+AS_WRITTEN = ("[whispering] And here… creeping through the bedroom undergrowth, [soft tone] our hunter finally spots "
+              "the elusive pair of pants. [pause] [whispering] Gently now… one sudden move, and they'll bolt straight "
+              "back into the laundry.")
 EXPECTED = {
-    "fish-drama3": ("[whisper] And here… creeping through the bedroom undergrowth, our hunter finally spots the "
-                    "elusive pair of pants. [pause] [whisper] Gently now… one sudden move, and they'll bolt straight "
-                    "back into the laundry."),
-    "fish-s2": ("[whispering] And here… creeping through the bedroom undergrowth, [soft tone] our hunter finally "
-                "spots the elusive pair of pants. [pause] [whispering] Gently now… one sudden move, and they'll bolt "
-                "straight back into the laundry."),
+    "fish-drama3": AS_WRITTEN,  # owner decision 2026-12-04: Drama 3 takes directions as written, like Fish S2
+    "fish-s2": AS_WRITTEN,
     "cosyvoice3": PLAIN,
     "voxcpm2": PLAIN,
 }
@@ -44,7 +44,7 @@ def plan(engine: str, text: str, markup: bool, **over):
 
 
 def own_spellings(engine: str) -> set[str]:
-    """The bracketed words this reader may be given: its list, or any words on Fish S2."""
+    """The bracketed words this reader may be given: its list, or any words on the Fish readers."""
     return {f"[{t}]" for g in tags.vocabulary(engine)["groups"] for t in g["tags"]}
 
 
@@ -56,7 +56,7 @@ def test_the_owners_text_gives_each_reader_its_own_tags_and_reads_none_aloud(eng
     assert text == EXPECTED[engine]
     outside = re.sub(r"\[[^\]]*\]", "", text).lower()
     assert not re.search(r"\b(whispering|soft tone|pause)\b", outside), outside  # no direction read as words
-    if engine != "fish-s2":  # Fish S2 takes any words as a direction
+    if not tags.vocabulary(engine)["free"]:  # the Fish readers take any words as a direction
         assert set(re.findall(r"\[[^\]]*\]", text)) <= own_spellings(engine)
 
 
@@ -92,8 +92,8 @@ def test_a_known_direction_on_its_own_line_or_in_a_poem_is_not_read():
 @pytest.mark.parametrize("typed,given,heard", [
     ("She left the room [laughs].", "She left the room. [laughs]", "She left the room."),
     ("She left the room. [sighs]", "She left the room. [sighs]", "She left the room."),
-    ('"Come here," [whispering] she said.', '"Come here," [whisper] she said.', '"Come here," she said.'),
-    ("\u2014 [whispering] Go away.", "[whisper] Go away.", "Go away."),
+    ('"Come here," [whispering] she said.', '"Come here," [whispering] she said.', '"Come here," she said.'),
+    ("\u2014 [whispering] Go away.", "[whispering] Go away.", "Go away."),
     # before a comma it stays with the word before it, not with the next clause (review, minor)
     ("Hello [laughs], he said.", "Hello [laughs], he said.", "Hello, he said."),
 ])
@@ -126,9 +126,8 @@ def test_a_render_says_which_typed_directions_its_reader_leaves_out(tmp_path):
                                       qa=False, expression_tags=tags_on), j, "v", ev)
         j.close()
         seen[engine, tags_on] = ev.warnings
-    drama = seen["fish-drama3", True]
-    assert "fish-drama3 does not use these expression tags, so they are left out: soft tone" in drama
-    assert not any("expression tags" in w.lower() for w in seen["fish-s2", True])
+    for engine in ("fish-drama3", "fish-s2"):  # both take every direction as written
+        assert not any("expression tags" in w.lower() for w in seen[engine, True]), engine
     assert ("Expression tags are off, so the directions written in the book are left out, not read: pause, soft tone, "
             "whispering") in seen["fish-s2", False]
     # a reader with no tags names the directions it leaves out too (review M3)
@@ -136,42 +135,54 @@ def test_a_render_says_which_typed_directions_its_reader_leaves_out(tmp_path):
             "out: pause, soft tone, whispering") in seen["voxcpm2", True]
 
 
-def test_drama3_is_given_its_own_spelling_or_nothing():
-    assert tags.render("fish-drama3", "whispering") == "[whisper]"
-    assert tags.render("fish-drama3", "whispered") == "[whisper]"
-    assert tags.render("fish-drama3", "in a whisper") == "[whisper]"
-    assert tags.render("fish-drama3", "short pause") == "[pause]"
-    assert tags.render("fish-drama3", "laughing") == "[laughs]"
-    assert tags.render("fish-drama3", "sighed") == "[sighs]"
-    # the tags the database marks for Drama 3 (its card and audio.cpp's docs, and the 2026-12-01 listening test), not
-    # Fish S2's other tags until a listening test adds them (owner decision 2026-12-04)
-    assert tags.render("fish-drama3", "soft tone") == ""
-    assert tags.render("fish-drama3", "excited") == ""
-    own = {t for g in tags.vocabulary("fish-drama3")["groups"] for t in g["tags"]}
-    assert own == {"whisper", "pause", "sighs", "laughs"} == known_tags("drama3")
+def test_drama3_is_given_any_direction_as_written_like_fish_s2():
+    # owner decision 2026-12-04: all 26 takes of the listening test worked, so no mapping helps (as written,
+    # [laughing] and [sighing] worked as well as the card's [laughs] and [sighs])
+    for tag in ("whispering", "soft tone", "pause", "laughing", "sighed", "excited", "speaking slowly, half asleep"):
+        assert tags.render("fish-drama3", tag) == tags.render("fish-s2", tag) == f"[{tag}]"
+    assert tags.vocabulary("fish-drama3") == tags.vocabulary("fish-s2")
+    assert tags.vocabulary("fish-drama3")["free"] is True
+
+
+LISTENED = {"sighs", "laughs", "whisper", "pause", "whispering", "soft tone", "laughing", "chuckling", "sighing",
+            "short pause", "break", "excited", "shouting", "sad", "angry", "happy", "surprised", "scared", "sobbing",
+            "low voice", "emphasis", "gasping", "clear throat", "inhale", "nervous"}
 
 
 def test_each_readers_list_says_where_it_came_from():
-    readers = tag_database()["readers"]
+    db = tag_database()
+    readers, sources = db["readers"], {s["id"]: s for s in db["sources"]}
     # CosyVoice 3's tags are tokens of the model; Folivox gives it four of them (owner decision)
     tokens = set(readers["cosyvoice3"]["tokenizer_tags"])
     assert {"[laughter]", "[sigh]", "[breath]", "<strong>", "</strong>"} <= tokens
     for word in ("laugh", "sigh", "breath", "stress"):
         given = tags.render("cosyvoice3", word)
         assert given in tokens, (word, given)
-    # Fish models have no text tags in their tokenizers: Drama 3's list comes from its card, docs and listening
+    # Fish models have no text tags in their tokenizers; Drama 3 takes free words on Fish's docs and the owner's
+    # listening test (2026-12-04: all 25 tags worked)
     assert readers["fish-drama3"]["tokenizer_tags"] == [] and readers["fish-s2"]["tokenizer_tags"] == []
-    assert readers["fish-drama3"]["tags"] == {"laughs": ["audiocpp-d3", "d3card"], "pause": ["listen-2026-12-01"],
-                                              "sighs": ["audiocpp-d3", "d3card"], "whisper": ["listen-2026-12-01"]}
-    ids = {s["id"] for s in tag_database()["sources"]}
-    assert all(set(v) <= ids for r in ("fish-drama3", "fish-s2") for v in readers[r]["tags"].values())
+    d3 = readers["fish-drama3"]
+    assert d3["free"] is True and d3["free_sources"] == ["fish-emotion-reference", "fish-drama3-page",
+                                                         "listen-2026-12-04"]
+    assert sources["fish-emotion-reference"]["url"] == "https://docs.fish.audio/api-reference/emotion-reference"
+    assert sources["fish-drama3-page"]["url"] == "https://fish.audio/drama-3/"
+    assert "all work" in sources["listen-2026-12-04"]["note"]
+    assert {t for t, srcs in d3["tags"].items() if "listen-2026-12-04" in srcs} == LISTENED
+    assert LISTENED <= known_tags("drama3")
+    # audio.cpp is read at one commit, not main (re-review)
+    for sid in ("audiocpp-d3", "cv3-tokenizer"):
+        assert re.search(r"/blob/[0-9a-f]{40}/", sources[sid]["url"]), sources[sid]
+    assert all(set(v) <= set(sources) for r in ("fish-drama3", "fish-s2") for v in readers[r]["tags"].values())
+    assert all(set(r.get("free_sources", [])) <= set(sources) for k, r in readers.items() if k != "note")
 
 
-@pytest.mark.parametrize("typed,tag", [("[whispering]", "whispering"), ("[Soft Tone]", "soft tone"),
-                                       ("[long-break]", "long-break"), ("[LAUGHS]", "laughs"),
+@pytest.mark.parametrize("typed,tag", [("[whispering]", "whispering"), ("[soft tone]", "soft tone"),
+                                       ("[long-break]", "long-break"), ("[ pause ]", "pause"),
                                        ("[whispers]", "whispers"), ("[sighed]", "sighed"), ("[a beat]", "a beat"),
-                                       ("[in a whisper]", "in a whisper"), ("[excited]", "excited")])
-def test_a_known_tag_or_a_close_variant_in_brackets_is_a_direction(typed, tag):
+                                       ("[in a whisper]", "in a whisper"), ("[excited]", "excited"),
+                                       # a tag a reader has: a CosyVoice 3 token, a tag on the Fish S2 card
+                                       ("[cough]", "cough"), ("[pitch up]", "pitch up")])
+def test_a_lowercase_known_tag_in_brackets_is_a_direction(typed, tag):
     assert [d.tag for d in directions(f"She said {typed} hello.")] == [tag]
 
 
@@ -196,6 +207,23 @@ LOST = [
     ("He paused [sic] and went on.", "He paused sic and went on."),
     ("The [the king] left.", "The the king left."),
 ]
+# The re-review's cases (2026-12-04): on 8c4d85e close-variant matching dropped each of these; now a direction must be
+# a lowercase exact tag, so each is read (owner ruling 2026-12-04).
+REREVIEW = [
+    ("She pulled on her [pants] and left.", "She pulled on her pants and left."),  # not "panting"
+    ("Simba saw [Scar] at the rock.", "Simba saw Scar at the rock."),  # not "scared"
+    ("Sir [Bors] rode on.", "Sir Bors rode on."),  # not "bored"
+    ("To [Move] or not.", "To Move or not."),  # not "moved"
+    ("The nymph [Echo] answered.", "The nymph Echo answered."),  # a tag, but with a capital
+    ("The dog [Happy] barked.", "The dog Happy barked."),
+    ("[Pause]", "Pause"),  # alone on a line, with a capital
+    ("Intermission [Break]", "Intermission Break"),
+    ("[Sighs] and [Whispers] were sold out.", "Sighs and Whispers were sold out."),
+    ("[Soft Tone] is a song.", "Soft Tone is a song."),
+    ("[LAUGHS]", "LAUGHS"),
+    ("The [scar] healed.", "The scar healed."),
+    ("Don't [move] it.", "Don't move it."),
+]
 LOST_RU = [
     ("Он [Иван] сказал это.", "Иван"),
     ("Она [его мать] ушла.", "его мать"),
@@ -204,7 +232,7 @@ LOST_RU = [
 
 
 @pytest.mark.parametrize("engine", READERS)
-@pytest.mark.parametrize("typed,read", LOST)
+@pytest.mark.parametrize("typed,read", LOST + REREVIEW)
 def test_a_bracket_that_is_not_a_known_tag_is_read_as_words_on_every_reader(engine, typed, read):
     for markup in (False, True):
         chunks = plan(engine, typed, markup)
@@ -229,6 +257,26 @@ def test_a_russian_insertion_is_read_as_words(engine, typed, words):
                                    "[speaking slowly, half asleep]", "[one two three four five]", "[Иван]"])
 def test_other_brackets_are_not_directions(typed):
     assert directions(f"He said {typed} it.") == []
+
+
+@pytest.mark.parametrize("engine", READERS)
+@pytest.mark.parametrize("heading", ["[Pause]", "[Break]", "Intermission [Break]", "[Echo]"])
+def test_a_bracketed_heading_is_read(engine, heading):
+    ch = Chapter(heading, [Block(BlockKind.PARAGRAPH, "It began.")], headings=[heading])
+    chunks = plan_chapter(ch, ChunkOptions(lang="en", speak_headings=True, local_engine=False, engine=engine))
+    assert chunks[0].kind == "heading", chunks
+    want = heading.replace("[", "").replace("]", "").lower().split()
+    assert chunks[0].source.lower().strip(".").split() == want and chunks[0].text.lower().strip(".").split() == want
+
+
+@pytest.mark.parametrize("engine", READERS)
+def test_a_tag_a_reader_has_is_never_read_aloud(engine):
+    # [cough] is a CosyVoice 3 token and a word Fish acts on; on 8c4d85e it was read as words on every reader
+    chunks = plan(engine, "He stopped. [cough] Then he went on.", markup=True)
+    text, heard = " ".join(c.text for c in chunks), " ".join(c.source for c in chunks)
+    assert heard == "He stopped. Then he went on."
+    assert "cough" not in re.sub(r"\[[^\]]*\]", "", text)
+    assert ("[cough]" in text) is tags.vocabulary(engine)["free"]
 
 
 def test_editorial_brackets_keep_their_earlier_rules():
