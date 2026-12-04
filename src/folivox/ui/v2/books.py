@@ -94,7 +94,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         chosen = book_settings.load(state.data_dir, bid).lang is not None  # the person's own choice stands
         detected = None if chosen else preflight.other_language(book.lang, seen, letters)
         return {**summary_of(bid, summary), "depth": depth, "detected": detected,
-                "marked_stale": tags_routes.stale_by_split(state, bid, book)}
+                "marked_stale": tags_routes.stale_by_split(state, bid, book),
+                "marked_stale_names": tags_routes.stale_names_by_split(state, bid, book)}
 
     async def get_chapters(request: Request):
         bid = request.path_params["book_id"]

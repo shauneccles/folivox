@@ -60,6 +60,20 @@ def stale_by_split(state, book_id: str, book, depths=(1, 2, 3)) -> dict[str, int
     return {str(d): len(mk.stale_chapters(m, book.chapters(d))) for d in depths}
 
 
+def stale_names_by_split(state, book_id: str, book, depths=(1, 2, 3)) -> dict[str, list[str]]:
+    """For each split, the names of the marked chapters it would leave without their markup ({} with no markup): the
+    names they had where they were marked."""
+    f = markup_file(state, book_id)
+    if not f.is_file():
+        return {}
+    try:
+        m = mk.Markup.load(f)
+    except (mk.MarkupError, OSError, ValueError):
+        return {}
+    return {str(d): [m.chapters[i].title or f"Chapter {i + 1}" for i in mk.stale_chapters(m, book.chapters(d))]
+            for d in depths}
+
+
 def follow_split(state, book_id: str, depth: int) -> None:
     """The markup follows the book's split: its depth changes, its chapters stay (going back finds them again)."""
     f = markup_file(state, book_id)
