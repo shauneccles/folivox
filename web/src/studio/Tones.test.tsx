@@ -229,8 +229,17 @@ describe("Tones", () => {
       expect(within(soft).getByLabelText(copy.tones.chip("soft tone")).className).toContain("line-through");
       expect(within(row("whispering", "our")).getByText("Written in the book. This reader acts on it as “whisper”.")).toBeTruthy();
       expect(within(row("pause", "Gently")).getByText("Written in the book. This reader acts on it.")).toBeTruthy();
+      cleanup();
+      render(ui3(fake([{ ...typed("whispering", false), left_out: "poem" }, { ...typed("pause", false), left_out: "off" }], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(2) }));
+      // a reader that has the tag says why it is left out all the same (review M3)
+      expect(within(row("whispering", "our")).getByText(copy.tones.typedInPoem)).toBeTruthy();
+      expect(within(row("pause", "Gently")).getByText(copy.tones.typedTagsOff)).toBeTruthy();
+      cleanup();
+      render(ui3(fake([typed("soft tone", false), typed("whispering", true, "whisper")], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(2) }));
       // the book's own text: nothing to use, turn down or remove
-      for (const r of [soft, row("whispering", "our")]) expect(within(r).queryByRole("button")).toBeNull();
+      for (const r of [row("soft tone", "our"), row("whispering", "our")]) expect(within(r).queryByRole("button")).toBeNull();
       expect(document.body.textContent).not.toMatch(/CosyVoice|Drama|Fish/);
     });
 
