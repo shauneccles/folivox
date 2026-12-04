@@ -17,6 +17,7 @@ The same rule covers a direction typed into the book's own text (folivox.text.br
 """
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 
 from folivox.markup import known_tags, norm_tag, tag_database
@@ -41,6 +42,28 @@ PAUSE = frozenset({"pause", "pauses", "pausing", "paused", "a pause", "short pau
 # S3 Pro and Drama 3 accept the same bracket cues, "not limited to a fixed set of tags"
 FISH_FREE = ("fish-s2", "fish", "fish-drama3")
 
+# Paired tags that change only the words they wrap, as Fish documents them for Drama 3 (https://fish.audio/drama-3/,
+# https://docs.fish.audio/api-reference/emotion-reference): typed in a book as ``<whisper>Gently now</whisper>``.
+# Every reader leaves them out for now and reads the words (controller ruling 2026-12-04); a listening test decides
+# whether Drama 3 gets them as written.
+PAIRED = ("whisper", "emphasis", "soft", "slow", "slower", "faster", "stress", "forceful")
+# True: Drama 3 is given paired tags as written (after the owner's paired-tags listening test). The server's tag_aware
+# chunking keeps each "<whisper>" whole but not the pair, so a pair stays whole only in one generation (the windowed
+# codec, folivox.tts.native.fish_options); an upstream proposal is in folivox-notes (upstream-issue-text-chunks).
+DRAMA3_PAIRED = False
+_PAIRED_TAG = re.compile(r"<([a-z]+)>…</\1>")
+
+
+def paired(name: str) -> str:
+    """How a paired tag is written in a tag list: ``<whisper>…</whisper>``."""
+    return f"<{name}>…</{name}>"
+
+
+def paired_parts(tag: str) -> tuple[str, str]:
+    """The opening and closing text a paired tag (``<whisper>…</whisper>``) gives, as :func:`render` gave it."""
+    a, _, b = tag.partition("…")
+    return a, b
+
 
 def _cosyvoice3(tag: str) -> str:
     if tag in LAUGH:
@@ -55,7 +78,11 @@ def _cosyvoice3(tag: str) -> str:
 
 
 def render(engine: str, tag: str) -> str:
-    """The text ``engine`` is given for ``tag``: ``[tag]`` in its spelling, :data:`STRONG`, or "" (dropped)."""
+    """The text ``engine`` is given for ``tag``: ``[tag]`` in its spelling, :data:`STRONG`, or "" (dropped). A paired
+    tag (``<whisper>…</whisper>``) is given as written to Drama 3 when :data:`DRAMA3_PAIRED` is on, else dropped."""
+    if tag.startswith("<"):
+        m = _PAIRED_TAG.fullmatch(tag)
+        return tag if m and m.group(1) in PAIRED and DRAMA3_PAIRED and engine == "fish-drama3" else ""
     tag = norm_tag(tag)
     if not tag:
         return ""

@@ -144,6 +144,17 @@ def test_directions_typed_into_the_book_are_listed_with_what_the_reader_does_wit
     assert soft["after"].startswith("our hunter finally spots")
 
 
+@pytest.mark.parametrize("engine", ["fish-drama3", "fish-s2", "cosyvoice3", "voxcpm2"])
+def test_a_paired_tag_typed_into_the_book_is_listed_as_left_out(studio, engine):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text="Chapter 1\n\n<whisper>Gently now</whisper>, one sudden move.\n")
+    [item] = tags_of(ann, bid, engine)["items"]
+    assert (item["state"], item["tag"], item["word"]) == ("typed", "<whisper>…</whisper>", "Gently")
+    assert item["paired"] is True
+    assert (item["used_here"], item["left_out"], item["given"]) == (False, "reader", None)
+    assert item["after"].startswith("Gently now")
+
+
 def test_a_typed_direction_says_it_is_left_out_in_a_poem_or_with_tags_off(studio):  # noqa: F811
     ann, _ = studio.guest()
     bid = studio.book(ann, text="Chapter 1\n\n" + TYPED + "\n")

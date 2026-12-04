@@ -14,6 +14,10 @@ listed in tags.py and the readers' own tags). No stemming, no prefixes, no fuzzy
 in a heading is read too, unless it is a lowercase exact tag. Anything else stays book text, so a name, an editor's
 insertion or a word in another language is never lost: a word read aloud can be heard and fixed, a word silently left
 out can't. The tags are English, so a Russian direction such as ``[шёпотом]`` is read as words.
+
+A paired tag typed around words (``<whisper>Gently now</whisper>``) is a direction too when it is all lowercase,
+its name is one Fish documents for Drama 3 (folivox.tts.tags.PAIRED) and it is closed: the tags are left out and
+the words read (controller ruling 2026-12-04). Anything else in angle brackets is read as text.
 """
 from __future__ import annotations
 
@@ -40,6 +44,37 @@ def direction(inner: str) -> str:
     return tag if tag and inner == inner.lower() and known(tag) else ""
 
 
+# a paired tag around words: lowercase name, closed by the same name, no angle bracket inside
+PAIRED = re.compile(r"<([a-z]+)>([^<>]*[^\s<>][^<>]*)</\1>")
+
+
+class Paired(NamedTuple):
+    start: int  # of the opening tag
+    inner: int  # where its words start (after the opening tag)
+    close: int  # where the closing tag starts
+    end: int  # after the closing tag
+    tag: str  # as a tag list shows it: "<whisper>…</whisper>"
+
+
+def paired(text: str) -> list[Paired]:
+    """The paired tags typed into ``text`` (not nested), in order."""
+    if "</" not in text:
+        return []
+    from folivox.tts.tags import PAIRED as NAMES
+    from folivox.tts.tags import paired as shown
+
+    return [Paired(m.start(), m.start(2), m.end(2), m.end(), shown(m.group(1))) for m in PAIRED.finditer(text)
+            if m.group(1) in NAMES]
+
+
+def drop_paired(text: str) -> str:
+    """``text`` with its paired tags taken off and their words kept (nested ones too)."""
+    while found := paired(text):
+        for p in reversed(found):
+            text = text[:p.start] + text[p.inner:p.close] + text[p.end:]
+    return text
+
+
 def directions(text: str) -> list[Direction]:
     """The stage directions typed into ``text``, in order."""
     if "[" not in text:
@@ -61,4 +96,5 @@ def brackets(text: str) -> str:
     text = NOTE.sub("", text)
     text = NUMBER.sub("", text)
     text = drop_directions(text)  # a direction that reached the normaliser is left out, never read
+    text = drop_paired(text)  # a paired tag too; its words are read
     return OTHER.sub(lambda m: m.group(1).strip(), text)

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from folivox import lang as languages
 from folivox.book import Block, BlockKind, Chapter
 from folivox.lang import has_speech
-from folivox.text.brackets import directions, drop_directions
+from folivox.text.brackets import directions, drop_directions, paired
 from folivox.text.pronounce import Lexicon
 from folivox.text.stress import strip_marks
 
@@ -304,8 +304,8 @@ def _placed(seg, ctx: MarkupContext, opts: ChunkOptions) -> tuple[str, list[tupl
     engine's text for it, "" when it is left out), in reading order: a typed direction is an inline tag where it
     stood, so it is read by the same rule as a person's tag and never as words."""
     placed = [(off, _render_tag(ctx, tag)) for off, tag in seg.marks]
-    found = directions(seg.text)
-    if not found:
+    found, pairs = directions(seg.text), paired(seg.text)
+    if not found and not pairs:
         return seg.text, placed
     text, cuts, at = seg.text, [], []  # cuts: (start, end) of each direction and a space by it; at: where it goes
     for d in found:
@@ -326,12 +326,20 @@ def _placed(seg, ctx: MarkupContext, opts: ChunkOptions) -> tuple[str, list[tupl
                     k += 1
                 at.append(k)
         cuts.append((start, end))
+    for p in pairs:  # a paired tag: its two tags are cut, its words stay (folivox.tts.tags.PAIRED)
+        cuts += [(p.start, p.inner), (p.close, p.end)]
+    cuts.sort()
 
     def moved(off: int) -> int:
         return off - sum(min(e, off) - a for a, e in cuts if a < off)
 
     placed = [(moved(off), r) for off, r in placed] + [(moved(k), _render_typed(opts, ctx, d.tag))
                                                         for k, d in zip(at, found, strict=True)]
+    from folivox.tts.tags import paired_parts
+
+    for p in pairs:
+        opening, closing = paired_parts(_render_typed(opts, ctx, p.tag))
+        placed += [(moved(p.start), opening), (moved(p.close), closing)]
     kept, at = [], 0
     for a, e in cuts:
         kept.append(text[at:a])
@@ -347,7 +355,7 @@ def _with_inline(text: str, placed: list[tuple[int, str]], inline: dict[str, str
     for _, (off, rendered) in sorted(enumerate(placed), key=lambda e: (e[1][0], e[0]), reverse=True):
         if not rendered:
             continue
-        while off < len(text) and (text[off].isspace() or text[off] in "—–―"):
+        while not rendered.startswith("</") and off < len(text) and (text[off].isspace() or text[off] in "—–―"):
             off += 1
         ch = chr(_INLINE_FIRST + len(inline) % (_INLINE_LAST - _INLINE_FIRST + 1))
         inline[ch] = rendered
@@ -379,6 +387,10 @@ def _resolve_inline(tts: str, source: str, inline: dict[str, str]) -> tuple[str,
         s, i, j = m.string, m.start(), m.end()
         lead = " " if i and not s[i - 1].isspace() and not _INLINE.match(s[i - 1]) and not opens(s, i - 1) else ""
         trail = "" if j < len(s) and s[j] in ",;:.!?…" else " "  # "room. [laughs]", "Hello [laughs], he said"
+        if tag.startswith("</"):  # a paired tag hugs its words: "<whisper>Gently now</whisper>,"
+            lead = ""
+        elif tag.startswith("<") and tag != STRONG:
+            trail = ""
         return f"{lead}{tag}{trail}"
 
     strong_marks = "".join(ch for ch, tag in inline.items() if tag == STRONG)
@@ -643,7 +655,7 @@ def _plan_block(i, b, blocks, raw, opts, ctx, p, normalize, dialogue, inline) ->
         here = ctx or MarkupContext(Markup(), 0, False)  # no markup: only the script check can split a block
         segs = here.markup.segments(here.chapter, i, b.text, opts.lang if opts.mixed else "", inline_marks=True)
     if segs and (len(segs) > 1 or segs[0].speaker or segs[0].tags or segs[0].lang or segs[0].marks
-                 or directions(b.text)):
+                 or directions(b.text) or paired(b.text)):
         _plan_segments(raw, segs, here, end_pause, opts, normalize, dialogue, p, inline)
         return
     # a direction typed into a poem is left out: a stanza is read as lines, with no inline tags

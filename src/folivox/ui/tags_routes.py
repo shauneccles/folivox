@@ -152,12 +152,23 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
         (no tag for it), "poem" (a stanza takes no tags) or "off" (the book's tags are turned off), as the render
         does (text/chunk.py)."""
         from folivox.book import BlockKind
-        from folivox.text.brackets import directions
+        from folivox.text.brackets import directions, paired
         from folivox.tts import tags
 
         out = []
         for b, block in enumerate(ch.blocks):
             text = block.text
+            for p in paired(text):  # "<whisper>Gently now</whisper>": its words are read, the tags left out for now
+                a, e = ts.sentence_of(text, p.start)
+                words = text[p.inner:p.close].strip()
+                given = tags.render(engine, p.tag) if engine else ""
+                left_out = ("poem" if block.kind == BlockKind.POEM else "off" if not tags_on
+                            else "reader" if engine and not given else None)
+                out.append({"chapter": n, "b": b, "at": p.start, "tag": p.tag, "state": "typed", "by": "", "why": "",
+                            "before": text[a:p.start].strip(), "after": text[p.inner:e].strip(),
+                            "word": words.split(maxsplit=1)[0].strip(".,;:!?\"“”‘’()") if words else "",
+                            "used_here": left_out is None, "left_out": left_out, "given": None, "own_sound": None,
+                            "paired": True})
             for d in directions(text):
                 a, e = ts.sentence_of(text, d.start)
                 rest = text[d.end:e].strip()
