@@ -1457,3 +1457,20 @@ def test_reading_aids_are_dropped_for_an_online_reader(studio):
     ann.put(f"/api/v2/books/{bid}/settings", json={"stress": "all"})
     online = studio.queued(ann, book=bid, **paid())
     assert "stress" not in studio.ui.queue.get(online["id"]).payload["options"]
+
+
+def test_a_remake_leaves_the_books_saved_reader_voice_and_speed(studio):
+    """Re-makes keep the book's values: Try again uses the plan the audiobook was made with, and changes nothing the
+    book has saved."""
+    ann, _ = studio.guest()
+    bid = studio.book(ann)
+    saved = {"engine": "cosyvoice3", "voice": EN_VOICE, "speed": 1.1}
+    assert ann.put(f"/api/v2/books/{bid}/settings", json=saved).status_code == 200
+    studio.busy()
+    a = studio.queued(ann, book=bid, options={"speed": 1.1})
+    assert ann.post(f"/api/v2/jobs/{a['id']}/cancel").json()["state"] == "cancelled"
+    again = ann.post(f"/api/v2/jobs/{a['id']}/again").json()
+    assert again["plan"]["options"] == {"speed": 1.1} and again["plan"]["voice"] == EN_VOICE
+    got = ann.get(f"/api/v2/books/{bid}").json()
+    assert {k: got[k] for k in saved} == saved
+    studio.renders.go.set()

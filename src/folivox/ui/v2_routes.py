@@ -52,7 +52,9 @@ def routes(ApiError, state) -> list[Route]:
         saved = book_settings.load(state.data_dir, book_id)
         details = state.core.saved_details(book_id)
         out = {"book_id": book_id, **{k: v for k, v in base.items() if k != "output"}, "depth": saved.depth,
-               "voices": saved.voices, "stress": saved.stress, "person": named(state.owners.owner_of("book", book_id))}
+               "voices": saved.voices, "stress": saved.stress,
+               "engine": saved.engine, "voice": saved.voice, "speed": saved.speed,
+               "person": named(state.owners.owner_of("book", book_id))}
         if saved.lang:
             out["lang"] = saved.lang
         for k in ("title", "author"):

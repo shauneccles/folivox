@@ -9,7 +9,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from folivox.tts import builds
+from folivox.tts import ENGINES, builds
 from folivox.ui import book_settings, book_summary, media, plain, preflight, tags_routes
 from folivox.ui.capabilities import (
     terms_due,
@@ -21,10 +21,13 @@ from folivox.ui.v2.common import (
     BOOK_BUSY,
     CHOSEN_BAD,
     DEPTH_BAD,
+    ENGINE_NOT_YOURS,
     LANGUAGE_UNKNOWN,
     MARKUP_RUNNING,
     OWNERS_ONLY,
+    SPEED_BAD,
     STRESS_BAD,
+    VOICE_BAD,
     VOICES_BAD,
 )
 from folivox.ui.v2.jobs import owner_options
@@ -124,6 +127,28 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             raise ApiError(DEPTH_BAD) from None
         return JSONResponse({**await asyncio.to_thread(chapters_at, bid, depth), **checks_of(request, bid)})
 
+    def reader_of(request: Request, body: dict) -> dict:
+        """The reader, voice and speed in a settings body, checked: only those it names (null clears one). A reader must
+        be one of the person's (any known one for the owner)."""
+        out = {}
+        if "engine" in body:
+            engine, p = body["engine"], person_of(request)
+            if engine is not None and (not isinstance(engine, str) or engine not in ENGINES.names()
+                                       or (p.id != OWNER_ID and engine not in p.engines)):
+                raise ApiError(ENGINE_NOT_YOURS)
+            out["engine"] = engine
+        if "voice" in body:
+            voice = body["voice"]
+            if voice is not None and (not isinstance(voice, str) or not voice.strip()):
+                raise ApiError(VOICE_BAD)
+            out["voice"] = voice
+        if "speed" in body:
+            speed = body["speed"]
+            if speed is not None and not book_settings.is_speed(speed):
+                raise ApiError(SPEED_BAD)
+            out["speed"] = None if speed is None else float(speed)
+        return out
+
     async def put_settings(request: Request):
         """The book's split, language and voices, saved for it: the preflight and the render read them from here on."""
         from folivox import lang as languages
@@ -154,6 +179,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         stress = body.get("stress", now.stress)  # Russian reading aids, anyone's on their own book
         if stress is not None and (not isinstance(stress, str) or stress not in book_settings.STRESS):
             raise ApiError(STRESS_BAD)
+        reading = reader_of(request, body)  # the reader, voice and speed, anyone's on their own book
         chosen = body.get("chosen")  # the chapters chosen at the old split, carried to the new one
         if chosen is not None and (not isinstance(chosen, list) or any(type(n) is not int for n in chosen)):
             raise ApiError(CHOSEN_BAD)
@@ -168,7 +194,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             if depth != now.depth:
                 tags_routes.follow_split(state, bid, depth)
             book_settings.save(state.data_dir, bid, replace(now, depth=depth, lang=lang, voices=voices, stress=stress,
-                                                                       **checks))
+                                                                       **checks, **reading))
             if lang:
                 book.lang = lang
             out = {**chapters_at(bid, depth), **checks_of(request, bid)}

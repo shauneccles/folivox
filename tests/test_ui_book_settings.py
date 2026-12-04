@@ -117,3 +117,18 @@ def test_stress_round_trip(tmp_path):
         book_settings.settings_file(tmp_path, "bad").parent.mkdir(parents=True, exist_ok=True)
         book_settings.settings_file(tmp_path, "bad").write_text(json.dumps(raw), encoding="utf-8")
         assert book_settings.load(tmp_path, "bad").stress is None, raw
+
+
+def test_reader_voice_and_speed_round_trip(tmp_path):
+    """The reader, voice and speed saved with the book (the settings rule, approved 2026-12-04); anything else reads as
+    nothing saved."""
+    book_settings.save(tmp_path, "abc", BookSettings(engine="cosyvoice3", voice="en-kalynda", speed=1.1))
+    got = book_settings.load(tmp_path, "abc")
+    assert (got.engine, got.voice, got.speed) == ("cosyvoice3", "en-kalynda", 1.1)
+    for raw in ({"engine": ""}, {"engine": 3}, {"voice": ""}, {"voice": ["x"]}, {"speed": 1.15}, {"speed": "1.1"},
+                {"speed": True}):
+        book_settings.settings_file(tmp_path, "bad").parent.mkdir(parents=True, exist_ok=True)
+        book_settings.settings_file(tmp_path, "bad").write_text(json.dumps(raw), encoding="utf-8")
+        got = book_settings.load(tmp_path, "bad")
+        assert (got.engine, got.voice, got.speed) == (None, None, None), raw
+    assert book_settings.load(tmp_path, "none").speed is None  # nothing saved: the page's 1.0

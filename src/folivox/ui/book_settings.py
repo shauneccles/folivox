@@ -19,6 +19,7 @@ TAKES = range(1, 11)  # tries per fragment the owner may save for a book (the cl
 QA_LEVELS = ("low", "standard", "high")  # pipeline.QA_LEVELS, in the order the page offers them
 STRESS = MODES  # Russian reading aids (folivox.text.stress: none, yo, all)
 VOICES = ("one", "cast")  # one voice reads the book, or its cast does (several voices)
+SPEEDS = (0.8, 0.9, 1.0, 1.1, 1.2)  # the speeds the page offers (web copy.make.speeds)
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,11 @@ class BookSettings:
     takes: int | None = None  # tries per fragment, 1-10
     qa_level: str | None = None  # low, standard or high
     stress: str | None = None  # Russian reading aids (text.stress.MODES); None: the render's own, yo
+    # the reader, voice and speed it is read with (the settings rule, approved 2026-12-04); None: nothing saved, the
+    # page's own ways (the browser's last reader, the voice it picks, speed 1.0)
+    engine: str | None = None
+    voice: str | None = None
+    speed: float | None = None
 
 
 def settings_file(data_dir: Path, book_id: str) -> Path:
@@ -49,13 +55,22 @@ def load(data_dir: Path, book_id: str) -> BookSettings:
     voices = raw.get("voices")
     everyone_else = raw.get("everyone_else")
     takes, qa_level, stress = raw.get("takes"), raw.get("qa_level"), raw.get("stress")
+    engine, voice, speed = raw.get("engine"), raw.get("voice"), raw.get("speed")
     return BookSettings(depth if type(depth) is int and depth in DEPTHS else 2,
                         lang if isinstance(lang, str) and lang else None,
                         voices if voices in VOICES else "one",
                         everyone_else if isinstance(everyone_else, str) else "",
                         takes if type(takes) is int and takes in TAKES else None,
                         qa_level if qa_level in QA_LEVELS else None,
-                        stress if stress in STRESS else None)
+                        stress if stress in STRESS else None,
+                        engine if isinstance(engine, str) and engine else None,
+                        voice if isinstance(voice, str) and voice else None,
+                        float(speed) if is_speed(speed) else None)
+
+
+def is_speed(value) -> bool:
+    """One of the speeds the page offers, as a JSON number (not a string or a boolean)."""
+    return type(value) in (int, float) and value in SPEEDS
 
 
 def save(data_dir: Path, book_id: str, settings: BookSettings) -> None:

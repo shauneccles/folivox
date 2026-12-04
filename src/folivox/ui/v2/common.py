@@ -36,6 +36,9 @@ LANGUAGE_UNKNOWN = "Unknown language"
 CHOSEN_BAD = "chosen must be a list of chapter numbers"
 VOICES_BAD = "voices must be one or cast"
 STRESS_BAD = "stress must be one of none, yo, all"
+ENGINE_NOT_YOURS = "engine must be one of your readers"
+VOICE_BAD = "voice must be a voice's id"
+SPEED_BAD = "speed must be one of 0.8, 0.9, 1, 1.1, 1.2"
 
 
 def owner_only_grant(engine: str) -> str:

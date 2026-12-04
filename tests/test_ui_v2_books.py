@@ -558,3 +558,60 @@ def test_reading_aids_refuse_bad_values(tmp_path, bad):
     bid = upload(ann)["book_id"]
     r = ann.put(f"/api/v2/books/{bid}/settings", json={"stress": bad})
     assert r.status_code == 400 and r.json() == {"error": "stress must be one of none, yo, all"}
+
+
+# ---- the reader, voice and speed saved with the book (the settings rule, approved 2026-12-04) ---------------------
+def test_a_guest_saves_reader_voice_and_speed_on_their_own_book(tmp_path):
+    app, _ = make(tmp_path)
+    ann, person = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    before = ann.get(f"/api/v2/books/{bid}").json()
+    assert (before["engine"], before["voice"], before["speed"]) == (None, None, None)  # nothing saved: today's ways
+    engine = person.engines[0]
+    r = ann.put(f"/api/v2/books/{bid}/settings", json={"engine": engine, "voice": "en-kalynda", "speed": 1.1})
+    assert r.status_code == 200, r.text
+    assert (r.json()["engine"], r.json()["voice"], r.json()["speed"]) == (engine, "en-kalynda", 1.1)
+    got = ann.get(f"/api/v2/books/{bid}").json()
+    assert (got["engine"], got["voice"], got["speed"]) == (engine, "en-kalynda", 1.1)
+    listed = {b["book_id"]: b for b in ann.get("/api/v2/books").json()["books"]}[bid]
+    assert (listed["engine"], listed["voice"], listed["speed"]) == (engine, "en-kalynda", 1.1)
+    # one at a time: the others stay; null clears
+    r = ann.put(f"/api/v2/books/{bid}/settings", json={"speed": None})
+    assert (r.json()["engine"], r.json()["voice"], r.json()["speed"]) == (engine, "en-kalynda", None)
+    bob, _ = guest_client(app, "Bob")
+    assert bob.put(f"/api/v2/books/{bid}/settings", json={"speed": 0.9}).status_code == 404
+
+
+def test_a_guest_cannot_save_a_reader_they_dont_have(tmp_path):
+    from folivox.tts import ENGINES
+
+    app, _ = make(tmp_path)
+    ann, person = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    other = next(n for n in ENGINES.names() if n not in person.engines)
+    r = ann.put(f"/api/v2/books/{bid}/settings", json={"engine": other})
+    assert r.status_code == 400 and r.json() == {"error": "engine must be one of your readers"}
+
+
+def test_the_owner_saves_any_known_reader(tmp_path):
+    app, owner = make(tmp_path)
+    bid = upload(owner, OWNER)["book_id"]
+    r = owner.put(f"/api/v2/books/{bid}/settings", json={"engine": "openai"}, headers=OWNER)
+    assert r.json()["engine"] == "openai"
+    r = owner.put(f"/api/v2/books/{bid}/settings", json={"engine": "no-such-reader"}, headers=OWNER)
+    assert r.status_code == 400 and r.json() == {"error": "engine must be one of your readers"}
+
+
+@pytest.mark.parametrize("body,words", [
+    ({"speed": 1.15}, "speed must be one of 0.8, 0.9, 1, 1.1, 1.2"),
+    ({"speed": "1.1"}, "speed must be one of 0.8, 0.9, 1, 1.1, 1.2"),
+    ({"speed": True}, "speed must be one of 0.8, 0.9, 1, 1.1, 1.2"),
+    ({"voice": ""}, "voice must be a voice's id"),
+    ({"voice": 3}, "voice must be a voice's id"),
+])
+def test_book_reader_settings_refuse_bad_values(tmp_path, body, words):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/settings", json=body)
+    assert r.status_code == 400 and r.json() == {"error": words}
