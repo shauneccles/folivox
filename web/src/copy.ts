@@ -790,7 +790,6 @@ export const copy = {
     // the run
     findHeading: "Find who speaks",
     sample: "Try on a sample",
-    sampleHelp: "A few pages from across the book: cheap, and it shows who the model finds.",
     markChosen: "Mark the chosen chapters",
     /** Ruling 13: "about 2 h · $3.40 (up to $4.50)". */
     estimate: (secs: number, usd: number | null, max: number | null) => [
@@ -849,7 +848,6 @@ export const copy = {
     groupsLine: "Other men and Other women share one voice each.",
     noCast: "No one has been found yet. Find who speaks first.",
     readOnly: "This is a guest's book: you can see its cast, not change it.",
-    tooMany: "This book has more speakers than the 16 a cast can have: the rest share Other men and Other women.",
     close: "Close",
     failedLoad: "The cast couldn't be loaded. Please try again.",
     saveFailed: "That couldn't be saved. Please try again.",
