@@ -240,3 +240,21 @@ def test_a_name_place_starts_from_the_saved_entry_and_its_list(studio):  # noqa:
     [name, _] = places(ann, eid)["places"]
     assert name["stored"] == "/T EH0 L EH1 M AH0 K AH0 S/ | tel-em-uh-kus"
     assert (name["stored_plain"], name["from"]) == ("tel-em-uh-kus", "book")
+
+
+def test_a_part_made_again_keeps_the_jobs_own_reading_aids(studio):  # noqa: F811
+    """A part made again reads as the rest of the book: the job's own options, not what the book saves now."""
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=TALE)
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"stress": "all"}).status_code == 200
+    studio.renders.go.set()
+    e = studio.queued(ann, book=bid)
+    until(lambda: studio.entry(ann, e["id"])["state"] == "done")
+    assert studio.ui.queue.get(e["id"]).payload["options"]["stress"] == "all"
+    _, kb = journaled(studio.ui.queue.get(e["id"]).payload["work_dir"])
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"stress": "none"}).status_code == 200
+    studio.renders.go.clear()
+    r = ann.post(f"/api/v2/jobs/{e['id']}/retake", json={"keys": [kb]})
+    assert r.status_code == 202, r.text
+    assert studio.ui.queue.get(r.json()["id"]).payload["options"]["stress"] == "all"
+    studio.renders.go.set()

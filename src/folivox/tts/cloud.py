@@ -37,6 +37,12 @@ PARALLEL = {"elevenlabs": 3, "openai": 3, "gemini": 1, "cartesia": 3, "fish": 3}
 # gently and the limiter slows down further whenever a 429 arrives.
 DEFAULT_RPM = {"gemini": 10.0}
 CHARS_PER_SECOND = 14  # narration pace used for audio-duration estimates
+
+
+def price_an_hour(cls, model: str) -> float | None:
+    """What an hour of narration costs with this provider class and model (its preset voices), or None when its price
+    isn't listed: the classic page's and the new studio's one figure."""
+    return cls.estimate_for(CHARS_PER_SECOND * 3600, 1, "preset", model).get("usd")
 SPEED_NOTE = "Reading speed is not applied by cloud engines; the provider's own pace is used."
 
 

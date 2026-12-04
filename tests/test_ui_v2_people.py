@@ -397,3 +397,11 @@ def test_guest_readers_carry_no_models(studio, owner):
     _, guest = invite(studio, owner, "Ann", engines=["cosyvoice3", "gemini"])
     for e in guest.get("/api/v2/me").json()["engines"]:
         assert not {"fragment_chars", "max_chars", "model_max_chars", "models"} & set(e), e["name"]
+
+
+def test_the_owners_prices_an_hour_are_the_classic_pages(owner):
+    """/me and the classic page price an online model an hour by one helper (review L3)."""
+    classic = {e["name"]: e for e in owner.get("/api/tts/engines").json()["engines"] if e.get("cloud")}
+    mine = {e["name"]: e for e in owner.get("/api/v2/me").json()["engines"]}
+    for name in ("openai", "fish", "elevenlabs"):
+        assert {m["id"]: m["per_hour"] for m in mine[name]["models"]} == classic[name]["prices"], name

@@ -273,6 +273,10 @@ def pronunciation_input(name: str, engine=None) -> str:
     return value if value in ("phonemes", "phoneme_tags") else "respelling"
 
 
+LOCAL_FRAGMENT_CHARS = 300  # a local reader's fragment length when none is asked for
+LOCAL_MAX_CHARS = 600  # the longest fragment the studio lets the owner ask a local reader for (ui/v2/jobs.plan_of)
+
+
 def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOptions:
     """How the text is cut and read for this engine. `engine` is None for a local reader. Emits nothing."""
     cloud = engine is not None and not engine.local
@@ -280,7 +284,7 @@ def chunk_options(opts: RenderOptions, engine, book_lang: str | None) -> ChunkOp
     if cloud:  # never above the provider's request limit
         max_chars = min(opts.max_chars or engine.fragment_chars, engine.max_chars)
     else:
-        max_chars = opts.max_chars or 300
+        max_chars = opts.max_chars or LOCAL_FRAGMENT_CHARS
     if is_fish(opts.tts):  # one fragment, one generation on the server (see native.speech_request)
         from folivox.tts.native import FISH_TEXT_CHUNK
 

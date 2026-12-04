@@ -31,23 +31,19 @@ from folivox.ui.v2.common import (
     owner_only_grant,
 )
 
-LOCAL_FRAGMENT_CHARS = 300  # a local reader's own fragment length (pipeline.chunk_options)
-LOCAL_MAX_CHARS = 600  # the longest the owner may ask a local reader for (pipeline caps local Fish there too)
-
 
 def owner_reader_facts(name: str) -> dict:
     """What the owner's More options needs of a reader: its own fragment length, its limits (per model, for an online
     reader) and an online reader's models with their price an hour, as the classic page lists them."""
-    from folivox.pipeline import is_cloud
-    from folivox.tts.cloud import CHARS_PER_SECOND, generator_class
+    from folivox.pipeline import LOCAL_FRAGMENT_CHARS, LOCAL_MAX_CHARS, is_cloud
+    from folivox.tts.cloud import generator_class, price_an_hour
 
     if not is_cloud(name):
         return {"fragment_chars": LOCAL_FRAGMENT_CHARS, "max_chars": LOCAL_MAX_CHARS, "model_max_chars": {},
                 "models": []}
     cls = generator_class(name)
-    hour = CHARS_PER_SECOND * 3600
-    models = [{"id": m["id"], "label": m["label"], "note": m.get("note", ""),
-               "per_hour": cls.estimate_for(hour, 1, "preset", m["id"]).get("usd")} for m in cls.models]
+    models = [{"id": m["id"], "label": m["label"], "note": m.get("note", ""), "per_hour": price_an_hour(cls, m["id"])}
+              for m in cls.models]
     return {"fragment_chars": min(cls.fragment_chars, cls.max_chars), "max_chars": cls.max_chars,
             "model_max_chars": dict(getattr(cls, "LIMITS", None) or {}), "models": models}
 
