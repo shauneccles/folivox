@@ -42,6 +42,8 @@ interface Props {
   onPicked?: (voice: string) => void;
   /** The voice saved with the open book (null: none): kept when the book opens, while the reader can use it. */
   bookVoice?: string | null;
+  /** The reader saved with the open book (null: none): until it is the reader in use, its voice waits for its list. */
+  bookEngine?: string | null;
   /** The chosen voice's name as the list shows it, reported as it becomes known; empty while it isn't, or while the
    *  reader can't use it. */
   onVoiceName?: (name: string) => void;
@@ -104,7 +106,7 @@ interface Failure {
   status: number | null;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onPicked, bookVoice = null, onVoiceName, onShown, onNoVoices, lang, bookId, lastLang, card = OPEN_STEP,
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onPicked, bookVoice = null, bookEngine = null, onVoiceName, onShown, onNoVoices, lang, bookId, lastLang, card = OPEN_STEP,
   pick = null, studioPicked = true, onChosen, onTermsAccepted, compareVoice, chapters = [], ownBook = true, bookVoices = "one",
   onBookVoices = () => {}, onCastVoices = () => {} }: Props) {
   const api = useApi();
@@ -159,6 +161,10 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onPicked, boo
   // is replaced whoever chose it, and the live line says so.
   useEffect(() => {
     if (voices === null || listFor.current !== engine) return; // the last reader's list: wait for this one's
+    // the book's saved voice waits for the book's saved reader (a guest's comes once the studio's readers answer):
+    // another reader's list must not replace a voice only the saved reader reads (review H1)
+    const savedReaderComing = bookEngine !== null && bookEngine !== engine && !!me?.engines.some((e) => e.name === bookEngine);
+    if (bookVoice && voice === bookVoice && savedReaderComing && !voices.find((v) => v.id === voice)?.usable) return;
     const bookChanged = lang !== pickedFor.current;
     const before = pickedFor.current;
     pickedFor.current = lang;

@@ -439,6 +439,20 @@ describe("App: the reader, voice and speed saved with the book (settings rule, a
     expect(putBookSettings).not.toHaveBeenCalled(); // opening saves nothing
   });
 
+  it("a guest's saved voice that only the saved reader can use is kept on every visit (review H1)", async () => {
+    // Adam reads on VoxCPM2 only; the guest starts on CosyVoice 3
+    const voices = async (engine: string) => engine === "voxcpm2" ? [voice("bella", "Bella"), voice("adam", "Adam")]
+      : [voice("bella", "Bella"), { ...voice("adam", "Adam"), usable: false, reason: "Needs VoxCPM2." }];
+    const { api, putBookSettings } = withBook(saved({ engine: "voxcpm2", voice: "adam" }), TWO, { voices } as Partial<Api>);
+    await openMoby(api);
+    expect(await screen.findByText(copy.readers.reader("Closest to the chosen voice"))).toBeTruthy();
+    await waitFor(() => expect(checked(/Adam/)).toBe(true));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(checked(/Adam/)).toBe(true);
+    expect((api.readers as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1])).toEqual(["adam"]);
+    expect(putBookSettings).not.toHaveBeenCalled();
+  });
+
   it("a book with nothing saved opens as today: the studio's pick and the default voice, and saves nothing", async () => {
     const { api, putBookSettings } = withBook(BOOK);
     await openMoby(api);
