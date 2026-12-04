@@ -286,7 +286,8 @@ def test_editorial_brackets_keep_their_earlier_rules():
 
 # ---- paired tags typed around words (controller ruling 2026-12-04): "<whisper>Gently now</whisper>" ------------------
 # On 1e163d9 they were read aloud as "whisper Gently now /whisper" on every reader. A lowercase, closed paired tag whose
-# name Fish documents for Drama 3 is a direction: every reader leaves the tags out for now and reads the words.
+# name Fish documents for Drama 3 is a direction: Drama 3 gets it as written (the owner's paired-tags listening test,
+# 2026-12-04), every other reader leaves the tags out and reads the words.
 PAIRED_TEXT = ("<whisper>Gently now</whisper>, one sudden move. He said <stress>this</stress> and "
                "<slow>left slowly</slow>.")
 PAIRED_WORDS = "Gently now, one sudden move. He said this and left slowly."
@@ -294,9 +295,9 @@ PAIRED_WORDS = "Gently now, one sudden move. He said this and left slowly."
 
 @pytest.mark.parametrize("markup", [False, True], ids=["no markup", "with markup"])
 @pytest.mark.parametrize("engine", READERS)
-def test_a_paired_tag_is_left_out_and_its_words_are_read(engine, markup):
+def test_drama3_gets_a_paired_tag_as_written_and_the_others_read_its_words(engine, markup):
     chunks = plan(engine, PAIRED_TEXT, markup)
-    assert " ".join(c.text for c in chunks) == PAIRED_WORDS
+    assert " ".join(c.text for c in chunks) == (PAIRED_TEXT if engine == "fish-drama3" else PAIRED_WORDS)
     assert " ".join(c.source for c in chunks) == PAIRED_WORDS  # QA expects the words only
 
 
@@ -305,7 +306,8 @@ def test_a_paired_tag_is_left_out_and_its_words_are_read(engine, markup):
 def test_each_documented_paired_tag_is_a_direction(engine, name):
     assert name in tags.PAIRED
     chunks = plan(engine, f"She said <{name}>hush now</{name}> and went.", markup=True)
-    assert [(c.text, c.source) for c in chunks] == [("She said hush now and went.",) * 2]
+    text = f"She said <{name}>hush now</{name}> and went." if engine == "fish-drama3" else "She said hush now and went."
+    assert [(c.text, c.source) for c in chunks] == [(text, "She said hush now and went.")]
 
 
 @pytest.mark.parametrize("engine", READERS)
@@ -330,13 +332,12 @@ def test_a_paired_tag_in_a_poem_or_a_heading_keeps_its_words(engine):
 
 
 @pytest.mark.parametrize("engine", READERS)
-def test_one_switch_gives_drama3_paired_tags_as_written(engine, monkeypatch):
-    # off until the owner's paired-tags listening test keeps them (controller ruling 2026-12-04)
-    assert tags.DRAMA3_PAIRED is False
-    monkeypatch.setattr(tags, "DRAMA3_PAIRED", True)
+def test_one_switch_takes_drama3_back_to_reading_the_words(engine, monkeypatch):
+    # on since the owner's paired-tags listening test (2026-12-04); off, every reader reads the words as before
+    assert tags.DRAMA3_PAIRED is True
+    monkeypatch.setattr(tags, "DRAMA3_PAIRED", False)
     chunks = plan(engine, PAIRED_TEXT, markup=True)
-    want = PAIRED_TEXT if engine == "fish-drama3" else PAIRED_WORDS
-    assert " ".join(c.text for c in chunks) == want
+    assert " ".join(c.text for c in chunks) == PAIRED_WORDS
     assert " ".join(c.source for c in chunks) == PAIRED_WORDS
 
 
@@ -349,9 +350,7 @@ def test_the_normaliser_takes_paired_tags_off_and_keeps_their_words():
 def test_nested_paired_tags_are_both_found_and_both_given_with_the_switch(engine, monkeypatch):
     nested = "<slow><whisper>Very slow</whisper></slow> then."
     assert [p.tag for p in paired(nested)] == ["<slow>…</slow>", "<whisper>…</whisper>"]
-    assert " ".join(c.text for c in plan(engine, nested, markup=True)) == "Very slow then."
-    monkeypatch.setattr(tags, "DRAMA3_PAIRED", True)  # review cdc65b0: the outer pair was lost
-    chunks = plan(engine, nested, markup=True)
+    chunks = plan(engine, nested, markup=True)  # review cdc65b0: the outer pair was lost
     assert " ".join(c.text for c in chunks) == (nested if engine == "fish-drama3" else "Very slow then.")
     assert " ".join(c.source for c in chunks) == "Very slow then."
 

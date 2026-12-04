@@ -169,7 +169,7 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
                         at = max(at, y)
                 return "".join(out) + text[at:e] if at < e else "".join(out)
 
-            for p in pairs:  # "<whisper>Gently now</whisper>": its words are read, the tags left out for now
+            for p in pairs:  # "<whisper>Gently now</whisper>": Drama 3 gets the tags, the others read the words only
                 a, e = ts.sentence_of(text, p.start)
                 words = shown(p.inner, p.close).strip()
                 given = tags.render(engine, p.tag) if engine else ""

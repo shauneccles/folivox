@@ -145,13 +145,14 @@ def test_directions_typed_into_the_book_are_listed_with_what_the_reader_does_wit
 
 
 @pytest.mark.parametrize("engine", ["fish-drama3", "fish-s2", "cosyvoice3", "voxcpm2"])
-def test_a_paired_tag_typed_into_the_book_is_listed_as_left_out(studio, engine):  # noqa: F811
+def test_a_paired_tag_typed_into_the_book_is_listed_as_given_to_drama3_and_left_out_elsewhere(studio, engine):  # noqa: F811
     ann, _ = studio.guest()
     bid = studio.book(ann, text="Chapter 1\n\n<whisper>Gently now</whisper>, one sudden move.\n")
     [item] = tags_of(ann, bid, engine)["items"]
     assert (item["state"], item["tag"], item["word"]) == ("typed", "<whisper>…</whisper>", "Gently")
     assert item["paired"] is True
-    assert (item["used_here"], item["left_out"], item["given"]) == (False, "reader", None)
+    want = (True, None, None) if engine == "fish-drama3" else (False, "reader", None)  # owner's listening test
+    assert (item["used_here"], item["left_out"], item["given"]) == want
     assert (item["before"], item["after"]) == ("", "Gently now, one sudden move.")  # no raw </whisper>
 
 

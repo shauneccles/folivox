@@ -44,13 +44,14 @@ FISH_FREE = ("fish-s2", "fish", "fish-drama3")
 
 # Paired tags that change only the words they wrap, as Fish documents them for Drama 3 (https://fish.audio/drama-3/,
 # https://docs.fish.audio/api-reference/emotion-reference): typed in a book as ``<whisper>Gently now</whisper>``.
-# Every reader leaves them out for now and reads the words (controller ruling 2026-12-04); a listening test decides
-# whether Drama 3 gets them as written.
+# Drama 3 gets them as written (the owner's paired-tags listening test, 2026-12-04); every other reader leaves them out
+# and reads the words.
 PAIRED = ("whisper", "emphasis", "soft", "slow", "slower", "faster", "stress", "forceful")
-# True: Drama 3 is given paired tags as written (after the owner's paired-tags listening test). The server's tag_aware
+# True: Drama 3 is given paired tags as written (on since the owner's paired-tags listening test, 2026-12-04; False takes
+# every reader back to reading the words only). The server's tag_aware
 # chunking keeps each "<whisper>" whole but not the pair, so a pair stays whole only in one generation (the windowed
 # codec, folivox.tts.native.fish_options); an upstream proposal is in folivox-notes (upstream-issue-text-chunks).
-DRAMA3_PAIRED = False
+DRAMA3_PAIRED = True
 _PAIRED_TAG = re.compile(r"<([a-z]+)>…</\1>")
 
 
