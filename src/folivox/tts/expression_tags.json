@@ -22,15 +22,29 @@
   },
   {
    "id": "audiocpp-d3",
-   "url": "https://github.com/0xShug0/audio.cpp/blob/main/docs/models/fish_drama3.md"
+   "url": "https://github.com/0xShug0/audio.cpp/blob/a694a70cf5c82a893bbac341e622898893baf56c/docs/models/fish_drama3.md"
   },
   {
    "id": "cv3-tokenizer",
-   "url": "https://github.com/0xShug0/audio.cpp/blob/main/src/models/cosyvoice3/tokenizer_text.cpp"
+   "url": "https://github.com/0xShug0/audio.cpp/blob/a694a70cf5c82a893bbac341e622898893baf56c/src/models/cosyvoice3/tokenizer_text.cpp"
   },
   {
    "id": "listen-2026-12-01",
    "note": "Folivox expressive-tags spike, 2026-12-01, audio.cpp v0.9.4, seeds 7 and 11: on Drama 3 [whisper] whispered (-13.4 dB) and [pause] made a 0.9-1.0 s gap; neither was read aloud"
+  },
+  {
+   "id": "fish-emotion-reference",
+   "url": "https://docs.fish.audio/api-reference/emotion-reference",
+   "note": "read 2026-12-04: \"S3 Pro and Drama 3 accept the same [bracket] cues, plus paired scoped tags that change only the words they wrap\"; \"Bracket cues can use natural language descriptions and are not limited to a fixed set of tags\""
+  },
+  {
+   "id": "fish-drama3-page",
+   "url": "https://fish.audio/drama-3/",
+   "note": "read 2026-12-04: \"Put a direction or a sound in square brackets where it should happen\"; \"Try natural-language directions, beyond the preset tags\"; paired tags <whisper>, <slow>, <stress> \"apply only to the words you select\""
+  },
+  {
+   "id": "listen-2026-12-04",
+   "note": "Folivox Drama 3 listening test, 2026-12-04, audio.cpp drama3-native-q3, seed 7, one line of Alice with each tag: the owner listened to all 26 takes (25 tags and a plain take) and says all work; Whisper heard no tag read aloud; [gasping] dropped the opening \"Why,\""
   }
  ],
  "categories": [
@@ -45,43 +59,51 @@
    "tag": "happy",
    "category": "emotion",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
    "tag": "sad",
    "category": "emotion",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
     "docs",
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
    "tag": "angry",
    "category": "emotion",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
     "docs",
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
    "tag": "excited",
    "category": "emotion",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
     "docs",
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -98,10 +120,12 @@
    "tag": "nervous",
    "category": "emotion",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -118,11 +142,13 @@
    "tag": "surprised",
    "category": "emotion",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
     "docs",
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -149,10 +175,12 @@
    "tag": "scared",
    "category": "emotion",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -549,11 +577,13 @@
    "tag": "shouting",
    "category": "tone",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
     "docs",
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -571,63 +601,75 @@
    "tag": "whispering",
    "category": "tone",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
    "tag": "soft tone",
    "category": "tone",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
    "tag": "emphasis",
    "category": "tone",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
     "docs",
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
    "tag": "laughing",
    "category": "sound",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
     "docs",
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
    "tag": "chuckling",
    "category": "sound",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
     "docs",
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
    "tag": "sobbing",
    "category": "sound",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -644,10 +686,12 @@
    "tag": "sighing",
    "category": "sound",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -675,10 +719,12 @@
    "tag": "gasping",
    "category": "sound",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -705,10 +751,12 @@
    "tag": "clear throat",
    "category": "sound",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -745,10 +793,12 @@
    "tag": "break",
    "category": "pause",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "docs"
+    "docs",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -770,17 +820,20 @@
    ],
    "sources": [
     "s2card",
-    "listen-2026-12-01"
+    "listen-2026-12-01",
+    "listen-2026-12-04"
    ]
   },
   {
    "tag": "short pause",
    "category": "pause",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -837,10 +890,12 @@
    "tag": "low voice",
    "category": "tone",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -852,7 +907,8 @@
    ],
    "sources": [
     "s2card",
-    "listen-2026-12-01"
+    "listen-2026-12-01",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -929,10 +985,12 @@
    "tag": "inhale",
    "category": "sound",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "s2card"
+    "s2card",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -1013,7 +1071,8 @@
    ],
    "sources": [
     "d3card",
-    "audiocpp-d3"
+    "audiocpp-d3",
+    "listen-2026-12-04"
    ]
   },
   {
@@ -1024,7 +1083,8 @@
    ],
    "sources": [
     "d3card",
-    "audiocpp-d3"
+    "audiocpp-d3",
+    "listen-2026-12-04"
    ]
   }
  ],
@@ -1098,21 +1158,94 @@
    "added_tokens": 4172,
    "tokenizer_tags": [],
    "tags": {
+    "angry": [
+     "listen-2026-12-04"
+    ],
+    "break": [
+     "listen-2026-12-04"
+    ],
+    "chuckling": [
+     "listen-2026-12-04"
+    ],
+    "clear throat": [
+     "listen-2026-12-04"
+    ],
+    "emphasis": [
+     "listen-2026-12-04"
+    ],
+    "excited": [
+     "listen-2026-12-04"
+    ],
+    "gasping": [
+     "listen-2026-12-04"
+    ],
+    "happy": [
+     "listen-2026-12-04"
+    ],
+    "inhale": [
+     "listen-2026-12-04"
+    ],
+    "laughing": [
+     "listen-2026-12-04"
+    ],
     "laughs": [
      "audiocpp-d3",
-     "d3card"
+     "d3card",
+     "listen-2026-12-04"
+    ],
+    "low voice": [
+     "listen-2026-12-04"
+    ],
+    "nervous": [
+     "listen-2026-12-04"
     ],
     "pause": [
-     "listen-2026-12-01"
+     "listen-2026-12-01",
+     "listen-2026-12-04"
+    ],
+    "sad": [
+     "listen-2026-12-04"
+    ],
+    "scared": [
+     "listen-2026-12-04"
+    ],
+    "short pause": [
+     "listen-2026-12-04"
+    ],
+    "shouting": [
+     "listen-2026-12-04"
+    ],
+    "sighing": [
+     "listen-2026-12-04"
     ],
     "sighs": [
      "audiocpp-d3",
-     "d3card"
+     "d3card",
+     "listen-2026-12-04"
+    ],
+    "sobbing": [
+     "listen-2026-12-04"
+    ],
+    "soft tone": [
+     "listen-2026-12-04"
+    ],
+    "surprised": [
+     "listen-2026-12-04"
     ],
     "whisper": [
-     "listen-2026-12-01"
+     "listen-2026-12-01",
+     "listen-2026-12-04"
+    ],
+    "whispering": [
+     "listen-2026-12-04"
     ]
-   }
+   },
+   "free": true,
+   "free_sources": [
+    "fish-emotion-reference",
+    "fish-drama3-page",
+    "listen-2026-12-04"
+   ]
   },
   "fish-s2": {
    "gguf": "fish-audio-s2-pro-q8_0.gguf",
@@ -1231,7 +1364,10 @@
      "s2card"
     ]
    },
-   "free": true
+   "free": true,
+   "free_sources": [
+    "s2card"
+   ]
   },
   "voxcpm2": {
    "gguf": "voxcpm2-q8_0.gguf",

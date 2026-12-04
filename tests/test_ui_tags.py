@@ -124,7 +124,7 @@ TYPED = ("[whispering] And here... creeping through the bedroom undergrowth, [so
 
 
 @pytest.mark.parametrize("engine,acts", [
-    ("fish-drama3", {"whispering": "whisper", "soft tone": False, "pause": None}),
+    ("fish-drama3", {"whispering": None, "soft tone": None, "pause": None}),  # as written, like Fish S2
     ("fish-s2", {"whispering": None, "soft tone": None, "pause": None}),
     ("cosyvoice3", {"whispering": False, "soft tone": False, "pause": False}),
     ("voxcpm2", {"whispering": False, "soft tone": False, "pause": False}),

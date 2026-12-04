@@ -6,11 +6,14 @@ A bracketed note about the printed page (an illustration, figure, plate or footn
 leaves it out (folivox.tts.tags), and this normaliser drops any it meets elsewhere (a poem, a heading). Any other
 bracketed text is read without its brackets, on every reader (``[sic]`` becomes "sic", ``[Paris]`` "Paris").
 
-Owner decision 2026-12-04: a bracket is a direction only when its words are a known tag, or a close variant of one
-(``whispering``, ``whispers`` → whisper; ``soft tones`` → soft tone): the tag database's 97 and the readers' own
-words (folivox.tts.tags.known). One to four words of letters, hyphens allowed. Anything else stays book text, so a
-name, an editor's insertion or a word in another language is never lost: a word read aloud can be heard and fixed, a
-word silently left out can't.
+Owner ruling 2026-12-04 (after review H1 and the re-review): a bracket is a direction only when it is written all in
+lowercase and its whole content is exactly a known tag (folivox.tts.tags.known: the tag database's tags, the synonyms
+listed in tags.py and the readers' own tags). No stemming, no prefixes, no fuzzy matching: ``[whispering]``,
+``[soft tone]`` and ``[pause]`` are directions; ``[pants]``, ``[scar]`` and ``[move]`` are words, and so are
+``[Pause]``, ``[Happy]`` and ``[Echo]`` with their capitals (a name, a heading). So a bracket alone on a line or
+in a heading is read too, unless it is a lowercase exact tag. Anything else stays book text, so a name, an editor's
+insertion or a word in another language is never lost: a word read aloud can be heard and fixed, a word silently left
+out can't. The tags are English, so a Russian direction such as ``[шёпотом]`` is read as words.
 """
 from __future__ import annotations
 
@@ -20,9 +23,6 @@ from typing import NamedTuple
 NOTE = re.compile(r"\[\s*(?:illustrations?|figures?|fig\.|plates?|footnotes?)\b[^\[\]]*\]\s*", re.IGNORECASE)
 NUMBER = re.compile(r"\[\d+\]|\{\d+\}")
 OTHER = re.compile(r"\[([^\[\]]*)\]")
-_WORD = r"[^\W\d_]+(?:-[^\W\d_]+)*"
-_WORDS = re.compile(rf"{_WORD}(?:\s+{_WORD}){{0,3}}")
-_PAGE = re.compile(r"(?:illustrations?|figures?|fig|plates?|footnotes?)\b", re.IGNORECASE)
 
 
 class Direction(NamedTuple):
@@ -34,14 +34,10 @@ class Direction(NamedTuple):
 def direction(inner: str) -> str:
     """``inner`` (the words between a pair of brackets) as a tag when it is a stage direction, else ""."""
     from folivox.markup import norm_tag
-
-    words = inner.split()
-    if not words or not _WORDS.fullmatch(" ".join(words)) or _PAGE.match(words[0]):
-        return ""
-    tag = norm_tag(inner)
     from folivox.tts.tags import known
 
-    return tag if known(tag) else ""
+    tag = norm_tag(inner)
+    return tag if tag and inner == inner.lower() and known(tag) else ""
 
 
 def directions(text: str) -> list[Direction]:

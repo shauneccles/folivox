@@ -3,7 +3,8 @@
 
     python tools/reader_tags.py --weights DIR --audiocpp SRC [--listening FILE]
 
---weights holds the readers' GGUFs (any depth); --audiocpp is an audio.cpp checkout. For each reader it records:
+--weights holds the readers' GGUFs (any depth); --audiocpp is an audio.cpp clone holding commit AUDIOCPP (the files are
+read at that commit with git show, so the record doesn't move with the clone). For each reader it records:
 
 - **tokenizer**: the added and special tokens of the tokenizer embedded in the GGUF (audio.cpp packs the model's
   tokenizer.json, tokenizer_config.json and special_tokens_map.json into ``audiocpp.embedded_files``), and the text tags
@@ -16,7 +17,8 @@
   ``[pause]`` (a 0.9-1.0 s gap) on Drama 3, never read aloud; --listening adds a later test's verdicts, a JSON object
   ``{"id": "listen-2026-12-04", "note": "...", "fish-drama3": {"tag": true | false}}`` (true: kept).
 
-Drama 3's list is the tags marked "drama3" in the database (docs plus listening), which folivox.tts.tags gives it.
+Drama 3 takes free words, like Fish S2 ("free": Fish's emotion reference and Drama 3 page, and the 2026-12-04 listening
+test, in which the owner heard all 25 tags work). The tags a listening test kept are marked "drama3" in the database.
 The header is read without the tensors, so a 20 GB GGUF takes seconds. Standard library only.
 """
 from __future__ import annotations
@@ -25,20 +27,34 @@ import argparse
 import json
 import re
 import struct
+import subprocess
 from pathlib import Path
 
 DB = Path(__file__).resolve().parents[1] / "src" / "folivox" / "tts" / "expression_tags.json"
 FAMILY = {"cosyvoice3": "cosyvoice3", "fish_audio": "fish-s2", "fish_drama3": "fish-drama3", "voxcpm2": "voxcpm2"}
+AUDIOCPP = "a694a70cf5c82a893bbac341e622898893baf56c"  # audio.cpp main, read 2026-12-04
+_BLOB = f"https://github.com/0xShug0/audio.cpp/blob/{AUDIOCPP}"
 SOURCES = {
-    "audiocpp-d3": {"url": "https://github.com/0xShug0/audio.cpp/blob/main/docs/models/fish_drama3.md"},
-    "cv3-tokenizer": {
-        "url": "https://github.com/0xShug0/audio.cpp/blob/main/src/models/cosyvoice3/tokenizer_text.cpp"},
+    "audiocpp-d3": {"url": f"{_BLOB}/docs/models/fish_drama3.md"},
+    "cv3-tokenizer": {"url": f"{_BLOB}/src/models/cosyvoice3/tokenizer_text.cpp"},
+    "fish-emotion-reference": {
+        "url": "https://docs.fish.audio/api-reference/emotion-reference",
+        "note": "read 2026-12-04: \"S3 Pro and Drama 3 accept the same [bracket] cues, plus paired scoped tags that "
+                "change only the words they wrap\"; \"Bracket cues can use natural language descriptions and are not "
+                "limited to a fixed set of tags\""},
+    "fish-drama3-page": {
+        "url": "https://fish.audio/drama-3/",
+        "note": "read 2026-12-04: \"Put a direction or a sound in square brackets where it should happen\"; \"Try "
+                "natural-language directions, beyond the preset tags\"; paired tags <whisper>, <slow>, <stress> "
+                "\"apply only to the words you select\""},
     "listen-2026-12-01": {
         "note": "Folivox expressive-tags spike, 2026-12-01, audio.cpp v0.9.4, seeds 7 and 11: on Drama 3 [whisper] "
                 "whispered (-13.4 dB) and [pause] made a 0.9-1.0 s gap; neither was read aloud"},
 }
 MEASURED = {"listen-2026-12-01": {"fish-drama3": {"whisper": True, "pause": True}}}
 CARD = {"fish-drama3": "d3card", "fish-s2": "s2card"}
+# why a reader takes free words: Fish S2's card, and for Drama 3 Fish's docs plus the owner's listening test
+FREE = {"fish-s2": ["s2card"], "fish-drama3": ["fish-emotion-reference", "fish-drama3-page", "listen-2026-12-04"]}
 _TYPES = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
 # a bracketed tag in prose or an example; not a Markdown link [text](url) or [ref]: url, not a pip extra .[extra]
 _TAG = re.compile(r"(?<![\w.])\[([a-z][a-z \-]{1,30})\](?![(\[:])")
@@ -100,10 +116,16 @@ def text_tags(tokens: list[str]) -> list[str]:
     return [t for t in tokens if re.fullmatch(r"\[[a-z][a-z_\-]*\]", t)]
 
 
+def at_commit(audiocpp: Path, path: str) -> str:
+    """``path`` in audio.cpp as it is at AUDIOCPP."""
+    return subprocess.run(["git", "-C", str(audiocpp), "show", f"{AUDIOCPP}:{path}"], check=True, capture_output=True,
+                          text=True, encoding="utf-8").stdout
+
+
 def cosyvoice3_tokens(audiocpp: Path) -> list[str]:
     """The text tags audio.cpp adds to CosyVoice 3's tokenizer: [breath], <strong>, … up to its phoneme tokens ([AA],
     then the pinyin initials and finals), which are pronunciation, not tags."""
-    src = (audiocpp / "src" / "models" / "cosyvoice3" / "tokenizer_text.cpp").read_text(encoding="utf-8")
+    src = at_commit(audiocpp, "src/models/cosyvoice3/tokenizer_text.cpp")
     out = []
     for tok in re.findall(r'emplace_back\("([^"]+)",\s*\d+\)', src):
         if re.fullmatch(r"\[[A-Z]+\d?\]", tok):
@@ -144,7 +166,7 @@ def main() -> None:
     for tok in cv["tokenizer_tags"]:
         cv["tags"].setdefault(tok.strip("[]<>/"), []).append("cv3-tokenizer")
     d3 = readers.setdefault("fish-drama3", {"tags": {}})
-    doc = (a.audiocpp / "docs" / "models" / "fish_drama3.md").read_text(encoding="utf-8")
+    doc = at_commit(a.audiocpp, "docs/models/fish_drama3.md")
     for tag in set(_TAG.findall(doc)):
         d3["tags"].setdefault(tag, []).append("audiocpp-d3")
     for sid, verdicts in measured.items():
@@ -152,12 +174,20 @@ def main() -> None:
             for tag, kept in tags.items():
                 if kept:
                     readers.setdefault(reader, {"tags": {}})["tags"].setdefault(tag, []).append(sid)
-    if "fish-s2" in readers:
-        readers["fish-s2"]["free"] = True  # any words in brackets (the S2 card's free-form tags)
-    known = {s["id"] for s in db["sources"]}
-    db["sources"] += [{"id": k, **v} for k, v in SOURCES.items() if k not in known]
+    by_id = {s["id"]: s for s in db["sources"]}
+    for k, v in SOURCES.items():  # a source already listed gets this record (a pinned URL replaces main)
+        if k in by_id:
+            by_id[k].clear()
+            by_id[k].update({"id": k, **v})
+        else:
+            db["sources"].append({"id": k, **v})
+            by_id[k] = db["sources"][-1]
+    for reader, why in FREE.items():  # any words in brackets
+        if reader in readers and all(s in by_id for s in why):
+            readers[reader]["free"] = True
+            readers[reader]["free_sources"] = why
     by_tag = {t["tag"]: t for t in db["tags"]}
-    for tag, srcs in readers["fish-drama3"]["tags"].items():  # Drama 3's list is the database's "drama3" tags
+    for tag, srcs in readers["fish-drama3"]["tags"].items():  # the tags heard or documented on Drama 3
         entry = by_tag.get(tag)
         if entry is None:
             entry = by_tag[tag] = {"tag": tag, "category": "sound", "models": [], "sources": []}
