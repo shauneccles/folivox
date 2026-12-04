@@ -52,7 +52,9 @@ describe("MakeStep, its audiobooks", () => {
     expect(await within(list).findByText(copy.make.stopped)).toBeTruthy();
     expect(copy.make.stopped.endsWith(".")).toBe(false); // a pill has no full stop
     expect(within(list).queryByText("Stopped.")).toBeNull();
-    expect(stop).toHaveBeenCalled();
+    // the stream is closed by the effect's cleanup, a passive effect React runs after the commit that shows the pill:
+    // read at once, under load it was not run yet (a flake, 2026-12-04)
+    await waitFor(() => expect(stop).toHaveBeenCalled());
     expect(within(list).queryByRole("button", { name: copy.make.cancel("Moby") })).toBeNull();
   });
 

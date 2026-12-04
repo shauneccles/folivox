@@ -125,7 +125,15 @@ export const copy = {
     split: "Split",
     /** The split choices by chapter depth (book_settings): 1, 2, 3. */
     splits: { 1: "Fewer, longer", 2: "Usual", 3: "More, shorter" } as Record<number, string>,
-    staleAsk: (n: number) => `${n === 1 ? "1 marked chapter" : `${n} marked chapters`} will be read without their cast and tags.`,
+    /** Decision 3: the split warning names the stale chapters (three at most, then how many more). */
+    staleAsk: (n: number, names: string[] = []) => {
+      const shown = names.slice(0, 3);
+      const rest = names.length - shown.length;
+      const who = !names.length ? (n === 1 ? "1 marked chapter" : `${n} marked chapters`)
+        : rest > 0 ? `${shown.join(", ")} and ${rest} more`
+        : shown.length === 1 ? shown[0]! : `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`;
+      return `${who} will be read without their cast and tags${names.length ? " until they're marked again" : ""}.`;
+    },
     staleYes: "Change the split",
     /** A coarser split took in more than was chosen: said on Make it, with how much more (review N1). */
     grewOne: (title: string, n: number, more: string) =>
@@ -908,6 +916,19 @@ export const copy = {
     groupsLine: "Other men and Other women share one voice each.",
     noCast: "No one has been found yet. Find who speaks first.",
     noneSoFar: "None found so far.",
+    // Mark them again (Task 20)
+    moved: (n: number) => `${n === 1 ? "1 chapter" : `${n} chapters`} moved with the new split. The narrator reads them until they're marked again.`,
+    markAgain: "Mark them again",
+    // places to check (Task 19)
+    places: (n: number) => (n === 1 ? "Places to check · 1" : `Places to check · ${n}`),
+    whoSays: "Who says this?",
+    placeOf: (i: number, n: number) => `Place ${i} of ${n}`,
+    inChapter: (n: number) => `Chapter ${n}`,
+    whoSaysPart: (n: number) => `Who says part ${n}`,
+    narrator: "The narrator",
+    soundsRight: "Sounds right",
+    next: "Next",
+    allChecked: "Every place is checked.",
     /** A cap no more than the run has spent can't go on. */
     capAboveSpent: (usd: number) => `This run has spent ${amount(usd)}: set a cap above that to go on.`,
     /** After a sample: the next step. */

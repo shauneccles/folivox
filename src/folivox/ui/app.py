@@ -799,7 +799,12 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
             raise ApiError("The markup does not fit the book: " + "; ".join(problems[:3]), 400, problems=problems)
         mk.stamp(clean, chapters)
         f = markup_file(bid)
-        if clean.is_empty() and len(clean.speakers) == 1:
+        try:  # the marks kept for other splits stay, whatever the page sent back
+            for sig, cm in (mk.Markup.load(f).kept.items() if f.is_file() else ()):
+                clean.kept.setdefault(sig, cm)
+        except mk.MarkupError:
+            pass
+        if clean.is_empty() and len(clean.speakers) == 1 and not clean.kept:
             f.unlink(missing_ok=True)
         else:
             f.parent.mkdir(parents=True, exist_ok=True)

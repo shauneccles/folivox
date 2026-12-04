@@ -1873,7 +1873,10 @@ def second_opinion(chapters: list, lang: str, bible: Bible, runner: Runner, mark
     """Ask again, with a few paragraphs of context on both sides, about every place the rule check doubted. A new
     answer is kept only if the rule check accepts it; otherwise the first one stays and the place stays on the list.
     Returns (settled, still doubtful)."""
-    todo = [(ci, dict(r)) for ci, cm in sorted(markup.chapters.items()) for r in cm.review]
+    def here(ci: int, cm: mk.ChapterMarkup) -> bool:  # a chapter marked at another split is on other text
+        return ci < len(chapters) and (not cm.sig or cm.sig == mk.chapter_sig(chapters[ci]))
+
+    todo = [(ci, dict(r)) for ci, cm in sorted(markup.chapters.items()) if here(ci, cm) for r in cm.review]
     others = other_languages(chapters, lang) if todo else []
     reading = f"{bible.done_windows}/{bible.total_windows}/{int(bible.sampled)}"
     settled = 0
@@ -1927,7 +1930,7 @@ def second_opinion(chapters: list, lang: str, bible: Bible, runner: Runner, mark
             save(markup, bible)
         if progress:
             progress("review", i + 1, len(todo), f"{settled} settled")
-    return settled, sum(len(c.review) for c in markup.chapters.values())
+    return settled, sum(len(cm.review) for ci, cm in markup.chapters.items() if here(ci, cm))
 
 
 def sync_speakers(markup: mk.Markup, bible: Bible) -> None:
@@ -2103,6 +2106,7 @@ def annotate(chapters: list, lang: str, bible: Bible, runner: Runner, markup: mk
         seen: set[int] = set()
         st.names = []
         cm = markup.chapter(w.chapter, chapters[w.chapter].title, mk.chapter_sig(chapters[w.chapter]))
+        cm.begun = cm.begun or not sampled  # until every window of it is through (finish); a sample marks none through
         for item in out["blocks"]:
             try:
                 b = int(str(item["b"]).lstrip("B"))
@@ -2178,7 +2182,8 @@ def annotate(chapters: list, lang: str, bible: Bible, runner: Runner, markup: mk
             return
         for ch, ns in by_chapter.items():
             if ns[-1] in answered and all(x in attempted for x in ns):
-                markup.chapter(ch).done = True
+                cm = markup.chapter(ch)
+                cm.done, cm.begun = True, False
 
     if not strands:  # one window at a time, each with the context of the one before
         st = _Strand(list(range(len(wins))))

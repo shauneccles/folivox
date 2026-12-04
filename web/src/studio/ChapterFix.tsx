@@ -4,6 +4,7 @@ import { useApi, words } from "../api/client";
 import type { BookChapters } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
+import { chapterTitle } from "../shell/format";
 import { LanguageField } from "./voiceFields";
 
 const SPLITS = [1, 2, 3] as const;
@@ -86,7 +87,7 @@ export function ChapterFix({ bookId, info, onChanged, chosen, ask = 0 }: Props) 
           </RadioGroup>
           {asking !== null ? (
             <div className="grid gap-2 rounded-lg border-l-[3px] border-input bg-muted p-3">
-              <p className="m-0">{copy.book.staleAsk(stale(asking))}</p>
+              <p className="m-0">{copy.book.staleAsk(stale(asking), (info.marked_stale_names?.[String(asking)] ?? []).map(chapterTitle))}</p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={button.secondarySmall} onClick={() => void save({ depth: asking })}>{copy.book.staleYes}</button>
                 <button type="button" className={button.quiet} onClick={() => setAsking(null)}>{copy.book.staleNo}</button>

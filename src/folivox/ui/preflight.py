@@ -728,7 +728,11 @@ def studio_env(state) -> Env:
         used = {s.speaker for cm in mine.values() for s in cm.spans} - {0}
         speakers = [CastSpeaker(sid, sp.name if sp else "", sp.voice if sp else "")
                     for sid in sorted(used) for sp in [bound.speaker(sid)]]
-        unmarked = [i for i in wanted - stale if not (i in mine and (mine[i].done or mine[i].spans))]
+        from folivox import markup_llm as ml
+
+        # a chapter with no speech has no one to find (Mark them again never offers it): it isn't flagged (review N2)
+        spoken = {i for i in wanted - stale if ml.windows([chapters[i]], ml.WINDOW_CHARS, only_speech=True)}
+        unmarked = [i for i in spoken if not (i in mine and (mine[i].done or mine[i].spans))]
         return Cast(speakers, len(stale), sum(len(cm.review) for cm in mine.values()), len(unmarked),
                     book_settings.load(state.data_dir, book_id).everyone_else)
 

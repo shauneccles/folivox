@@ -2,7 +2,7 @@ import { createContext, createElement, useContext, useMemo, useState, type React
 import type {
   Audit, Book, BookChapters, BookMeta, CheckReport, CoverKind, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
   Invited, JobEvent, KeptReader, Me, Person, ReaderPick, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
-  SayChips, SayChoice, Terms, Voice, WordList, WordSaved, WordUses, BookVoices, Cast, CastCharacter, CastEstimate, CastRunState, Gender, KeptVoice,
+  SayChips, SayChoice, Terms, Voice, WordList, WordSaved, WordUses, BookVoices, Cast, CastCharacter, CastEstimate, CastPlace, CastRunState, Gender, KeptVoice,
   QaLevel, StressMode,
 } from "./types";
 import { copy } from "../copy";
@@ -91,6 +91,10 @@ export interface Api {
   castState(bookId: string): Promise<CastRunState>;
   stopCast(bookId: string): Promise<void>;
   keptVoices(engine: string): Promise<KeptVoice[]>;
+  /** The book's places to check, in book order. */
+  castPlaces(bookId: string): Promise<CastPlace[]>;
+  /** Settles a place: it sounds right, or a part's speaker; answers the places left. */
+  settlePlace(bookId: string, body: { chapter: number; b: number; action: "fine" } | { chapter: number; b: number; speakers: number[] }): Promise<CastPlace[]>;
   getPronounce(bookId: string): Promise<Pronounce>;
   putPronounce(bookId: string, text: string): Promise<Pronounce>;
   /** The names the book needs the reader to get right; `all` lifts the cap on how many come. */
@@ -281,6 +285,8 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     startCast: async (bid, body) => { await call(`/books/${id(bid)}/cast/run`, send("POST", body)); },
     castState: (bid) => call(`/books/${id(bid)}/cast/run/state`),
     stopCast: async (bid) => { await call(`/books/${id(bid)}/cast/run/cancel`, send("POST")); },
+    castPlaces: async (bid) => (await call<{ places: CastPlace[] }>(`/books/${id(bid)}/cast/doubts`)).places,
+    settlePlace: async (bid, body) => (await call<{ places: CastPlace[] }>(`/books/${id(bid)}/cast/doubts`, send("POST", body))).places,
     keptVoices: async (engine) => (await call<{ voices: KeptVoice[] }>(`/kept-voices?engine=${id(engine)}`)).voices,
     getPronounce: (bid) => call(`/books/${id(bid)}/pronounce`),
     putPronounce: (bid, text) => call(`/books/${id(bid)}/pronounce`, send("PUT", { text })),

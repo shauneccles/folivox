@@ -1210,8 +1210,30 @@ def test_a_cast_make_is_checked_on_the_chosen_chapters_only(studio):
 
     assert found([1]) == []  # Bob's voice is gone, but Bob speaks in chapter 2 only
     assert found([2]) == [("cast_voice", "Bob's voice isn't available. The narrator reads Bob instead.")]
-    assert found([3]) == [("no_cast", preflight.NO_CAST_CHOSEN)]  # chapter 3 isn't marked: the narrator alone
-    assert found([1, 3]) == [("cast_unmarked", "1 of the chosen chapters isn't marked yet: the narrator reads it.")]
+    assert found([3]) == [("no_cast", preflight.NO_CAST_SPEECH)]  # narration only: no one to find (review N2)
+    assert found([1, 3]) == []  # chapter 3 is narration only: there is no one to find in it (review N2)
+
+
+SPOKEN_TEXT = ("CHAPTER 1\n\n\"Come here,\" said Anna by the river.\n\n"
+               "CHAPTER 2\n\n\"Not yet,\" said Bob from the boat.\n\n"
+               "CHAPTER 3\n\nAt the end the fox came home again and slept.\n")
+
+
+def test_only_a_chapter_with_speech_is_flagged_as_not_marked_yet(studio):
+    """Review N2: a narration-only chapter is never offered to mark, so Make doesn't flag it either; an unmarked
+    chapter with speech still is."""
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=SPOKEN_TEXT)
+    write_cast(studio, bid, [(0, 1, "Anna", EN_VOICE)])
+
+    def found(chapters):
+        r = ann.post("/api/v2/preflight", json={"book_id": bid, "chapters": chapters, "engine": "cosyvoice3",
+                                                "voice": EN_VOICE, "kind": "render", "options": {}, "voices": "cast"})
+        assert r.status_code == 200, r.text
+        return [(p["code"], p["message"]) for p in r.json()["problems"]]
+
+    assert found([1, 3]) == []
+    assert found([1, 2, 3]) == [("cast_unmarked", "1 of the chosen chapters isn't marked yet: the narrator reads it.")]
 
 
 def test_the_cast_is_read_at_the_saved_split(studio):

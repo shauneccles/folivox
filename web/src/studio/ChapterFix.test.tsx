@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiFailure, ApiProvider, type Api } from "../api/client";
 import type { Book, BookChapters, Chapter } from "../api/types";
 import { copy } from "../copy";
+import { chapterTitle } from "../shell/format";
 import { BookStep } from "./BookStep";
 
 const BOOK: Book = {
@@ -44,6 +45,28 @@ describe("Chapters look wrong?", () => {
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(7));
     expect(onChapters).toHaveBeenLastCalledWith([1, 2, 3, 4, 5, 6, 7]);
     expect(onBook).toHaveBeenCalledWith({ ...BOOK, depth: 3, lang: "en" });
+  });
+
+  it("the split warning names the chapters it leaves stale (decision 3)", async () => {
+    open({ chapters: async () => answer({ marked_stale: { "1": 2, "2": 0, "3": 0 }, marked_stale_names: { "1": ["Chapter 1", "Chapter 3"], "2": [], "3": [] } }) } as Partial<Api>);
+    await unfold();
+    fireEvent.click(radio(copy.book.splits[1]));
+    expect(await screen.findByText(copy.book.staleAsk(2, ["Chapter 1", "Chapter 3"]))).toBeTruthy();
+    expect(copy.book.staleAsk(2, ["Chapter 1", "Chapter 3"])).toBe("Chapter 1 and Chapter 3 will be read without their cast and tags until they're marked again.");
+    expect(copy.book.staleAsk(5, ["A", "B", "C", "D", "E"])).toBe("A, B, C and 2 more will be read without their cast and tags until they're marked again.");
+  });
+
+  it("names chapters in capitals as the chapter list shows them, in plain case (review L5)", async () => {
+    expect(chapterTitle("PART ONE. CHAPTER 1")).toBe("Part one. Chapter 1");
+    expect(chapterTitle("CHAPTER IV: THE MILL")).toBe("Chapter IV: The mill");
+    expect(chapterTitle("Chapter 1. The NATO summit")).toBe("Chapter 1. The NATO summit"); // not all capitals: as it is
+    const shouting = [1, 2].map((n) => ({ n, title: `PART ONE. CHAPTER ${n}`, chars: 100, seconds: 60 }));
+    open({ chapters: async () => answer({ chapters: shouting, marked_stale: { "1": 2, "2": 0, "3": 0 },
+      marked_stale_names: { "1": ["PART ONE. CHAPTER 1", "PART ONE. CHAPTER 2"], "2": [], "3": [] } }) } as Partial<Api>);
+    expect(await screen.findByText("1. Part one. Chapter 1")).toBeTruthy();
+    await unfold();
+    fireEvent.click(radio(copy.book.splits[1]));
+    expect(await screen.findByText(copy.book.staleAsk(2, ["Part one. Chapter 1", "Part one. Chapter 2"]))).toBeTruthy();
   });
 
   it("a split that leaves marked chapters stale asks first, naming how many; Keep it sends nothing", async () => {

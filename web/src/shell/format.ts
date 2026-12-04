@@ -75,3 +75,20 @@ export function price(usd: number): string {
 export function amount(usd: number): string {
   return `$${(Math.floor(cents(usd)) / 100).toFixed(2)}`;
 }
+
+/** A chapter's title as the book gives it, unless it is all in capitals ("PART ONE. CHAPTER 1"): then in plain
+ *  sentence case, Roman numerals kept ("Part one. Chapter 1", "Chapter IV"). Shown in the chapter list and wherever
+ *  a chapter is named (review L5). */
+export function chapterTitle(title: string): string {
+  const letters = title.replace(/[^\p{L}]/gu, "");
+  if (letters.length < 2 || title !== title.toUpperCase() || title === title.toLowerCase()) return title;
+  let start = true;
+  return title.split(/(\s+)/).map((word) => {
+    if (/^\s+$/.test(word)) return word;
+    const bare = word.replace(/[.:,;!?]+$/, "");
+    const roman = bare !== "" && /^M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/.test(bare);
+    const out = roman ? word : start ? word.charAt(0) + word.slice(1).toLowerCase() : word.toLowerCase();
+    start = /[.:!?]$/.test(word);
+    return out;
+  }).join("");
+}

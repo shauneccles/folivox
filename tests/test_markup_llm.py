@@ -318,6 +318,18 @@ def annotate(llm=None, bible=None, **kw):
     return markup, stats, bible
 
 
+def test_a_stopped_run_leaves_the_chapter_it_was_in_begun_not_done():
+    """Review N1: a Stop inside a chapter leaves it partly marked; it says so (begun), so Mark them again still
+    offers it. A run that goes through the chapter clears it."""
+    llm = FakeLLM()
+    markup, _, _ = annotate(llm, window_chars=60, cancelled=lambda: len(llm.calls) >= 1)
+    cm = markup.chapters[0]
+    assert cm.spans and (cm.begun, cm.done) == (True, False)
+    assert mk.Markup.from_dict(markup.to_dict()).chapters[0].begun  # saved with it
+    markup, _, _ = annotate(window_chars=60)
+    assert all((c.begun, c.done) == (False, True) for c in markup.chapters.values())
+
+
 def test_annotate_marks_speech_and_leaves_the_text_alone():
     markup, stats, bible = annotate()
     ids = {c.name: c.id for c in bible.characters}
@@ -708,6 +720,25 @@ def test_second_opinion_settles_a_doubtful_place_with_a_better_answer():
     anna = bible.find("Анна").id
     spans = [(s.block, s.speaker) for s in markup.chapters[0].spans]
     assert (1, anna) in spans  # "— Ты куда? — спросила Анна" belongs to Анна again
+
+
+def test_second_opinion_leaves_out_the_places_of_chapters_marked_at_another_split():
+    """Mark them again (Characters Task 20) after a split to fewer chapters: the markup still holds a chapter past the
+    end, kept for the old split, and its places are on other text. Seen in the sandbox: "list index out of range"."""
+    markup, _, bible = annotate(FakeLLM("swap"))
+    places = sum(len(c.review) for c in markup.chapters.values())
+    moved = mk.ChapterMarkup("Old", "another split's text", review=[{"b": 1, "code": "attribution"}])
+    markup.chapters[len(CH)] = moved
+    markup.chapters[len(CH) + 1] = mk.ChapterMarkup("Old", "", review=[{"b": 1, "code": "attribution"}])
+    llm = FakeLLM()
+    settled, left = ml.second_opinion(CH, "ru", bible, ml.Runner(llm, "fake-model", ml.Cache(None)), markup)
+    assert (settled, left) == (places, 0) and len(llm.calls) == places
+    assert moved.review == [{"b": 1, "code": "attribution"}]  # kept as it was, for the old split
+    markup, _, bible = annotate(FakeLLM("swap"))
+    markup.chapters[0].sig = "marked at another split"  # in range, but on other text
+    llm = FakeLLM()
+    assert ml.second_opinion(CH, "ru", bible, ml.Runner(llm, "fake-model", ml.Cache(None)), markup) == (0, 0)
+    assert llm.calls == []
 
 
 def test_a_place_asked_about_again_is_not_paid_for_again_when_its_context_changed():

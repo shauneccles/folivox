@@ -48,26 +48,45 @@ def markup_file(state, book_id: str) -> Path:
     return state.data_dir / "markup" / f"{Path(book_id).name}.json"
 
 
-def stale_by_split(state, book_id: str, book, depths=(1, 2, 3)) -> dict[str, int]:
-    """For each split, how many marked chapters it would leave without their markup ({} with no markup)."""
+def _saved(state, book_id: str) -> mk.Markup | None:
     f = markup_file(state, book_id)
     if not f.is_file():
-        return {}
+        return None
     try:
-        m = mk.Markup.load(f)
+        return mk.Markup.load(f)
     except (mk.MarkupError, OSError, ValueError):
+        return None
+
+
+def stale_by_split(state, book_id: str, book, depths=(1, 2, 3)) -> dict[str, int]:
+    """For each split, how many marked chapters read now it would leave unread ({} with no markup)."""
+    m = _saved(state, book_id)
+    if m is None:
         return {}
-    return {str(d): len(mk.stale_chapters(m, book.chapters(d))) for d in depths}
+    now = book.chapters(m.depth)
+    return {str(d): len(mk.lost_at(m, now, book.chapters(d))) for d in depths}
+
+
+def stale_names_by_split(state, book_id: str, book, depths=(1, 2, 3)) -> dict[str, list[str]]:
+    """For each split, the names of the marked chapters read now it would leave unread ({} with no markup)."""
+    m = _saved(state, book_id)
+    if m is None:
+        return {}
+    now = book.chapters(m.depth)
+    return {str(d): [m.chapters[i].title or f"Chapter {i + 1}" for i in mk.lost_at(m, now, book.chapters(d))]
+            for d in depths}
 
 
 def follow_split(state, book_id: str, depth: int) -> None:
-    """The markup follows the book's split: its depth changes, its chapters stay (going back finds them again)."""
+    """The markup follows the book's split: its depth changes, and its chapters are fitted to the new split's (marks
+    on text no chapter is now are kept by that text; going back finds them again, with nothing paid twice)."""
     f = markup_file(state, book_id)
     with _lock:
         if f.is_file():
             m = mk.Markup.load(f)
             if m.depth != depth:
                 m.depth = depth
+                mk.seat(m, state.book(book_id)["book"].chapters(depth))
                 m.save(f)
 
 
