@@ -168,8 +168,6 @@ export const copy = {
   },
   voice: {
     heading: "Voice",
-    /** The owner's line after a 412 (no key): the am5 play writes the keys, not the page. */
-    keysByPlay: "The am5 play writes the keys.",
     /** The owner's reader line, by the model's name. */
     reader: (label: string) => `Reader: ${label}`,
     readerField: "Reader",

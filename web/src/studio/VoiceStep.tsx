@@ -294,7 +294,6 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onPicked, boo
         {failed ? (
           <p role="alert" className="my-2 text-sm text-destructive">
             {failed.message}
-            {owner && failed.status === 412 ? <>{" "}{copy.voice.keysByPlay}</> : null}
           </p>
         ) : null}
         {none && lang !== undefined ? (

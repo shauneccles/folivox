@@ -349,13 +349,15 @@ describe("VoiceStep", () => {
     expect(screen.queryByText(/HTTP/)).toBeNull();
   });
 
-  it("the owner with no key for an online reader is told the am5 play writes the keys", async () => {
-    const said = "There's no key for this service on the server.";
+  it("the owner with no key for an online reader gets the server's words alone, which say whether the play writes it", async () => {
+    // the server says whether the am5 play writes this service's key (it writes only Fish's): a line of the page's own
+    // saying the play writes the keys would contradict it for every other service
+    const said = "There's no key for this service on the server, and the am5 play writes only the Fish key. "
+      + "Pick another reader, or add this service's key to the play in homelab first.";
     const owner: Me = { ...ME, id: "owner", role: "owner", engines: [COSY, ONLINE] };
     render(<Harness api={fake({ voices: async () => { throw new ApiFailure(said, 412); } }, owner)} />);
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain(said);
-    expect(alert.textContent).toContain(copy.voice.keysByPlay);
+    expect(alert.textContent).toBe(said);
     expect(within(alert).queryByRole("link")).toBeNull();
   });
 
