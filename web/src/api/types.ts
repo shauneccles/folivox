@@ -128,6 +128,8 @@ export interface BookChapters {
   grew?: boolean;
   /** For each split ("1", "2", "3"), the marked chapters it would leave without their cast and tags; {} with none. */
   marked_stale: Record<string, number>;
+  /** For each split, the names of the marked chapters it would leave stale (the warning names them). */
+  marked_stale_names?: Record<string, string[]>;
 }
 
 export interface Voice {
@@ -743,6 +745,18 @@ export interface Cast {
   first_run: boolean;
   /** The reader asked about reads voices kept in the Fish Audio account: they are offered only then. */
   reads_kept?: boolean;
+  /** Mark them again: the chapters of this split (1-based) holding text marked at another split. */
+  stale_chapters?: number[];
+}
+
+/** A place to check: a paragraph whose speaker is in doubt, in the parts each speaker reads. */
+export interface CastPlace {
+  chapter: number;
+  b: number;
+  code: string;
+  /** Why it is in doubt, in words. */
+  why: string;
+  parts: { text: string; speaker: number; name: string }[];
 }
 
 /** What finding who speaks would cost, per way ("preview", "best", "best_batch"). */
