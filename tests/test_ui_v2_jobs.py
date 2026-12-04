@@ -1467,17 +1467,20 @@ def test_reading_aids_are_dropped_for_an_online_reader(studio):
 def test_a_remake_leaves_the_books_saved_reader_voice_and_speed(studio):
     """Re-makes keep the book's values: Try again uses the plan the audiobook was made with, and changes nothing the
     book has saved."""
-    ann, _ = studio.guest()
+    ann, _ = studio.guest(engines=["cosyvoice3", "openai"], allowance_usd=5.0)
     bid = studio.book(ann)
     saved = {"engine": "cosyvoice3", "voice": EN_VOICE, "speed": 1.1}
     assert ann.put(f"/api/v2/books/{bid}/settings", json=saved).status_code == 200
     studio.busy()
     a = studio.queued(ann, book=bid, options={"speed": 1.1})
     assert ann.post(f"/api/v2/jobs/{a['id']}/cancel").json()["state"] == "cancelled"
+    now = {"engine": "openai", "voice": "alloy", "speed": 0.8}  # the book changed since it was made
+    assert ann.put(f"/api/v2/books/{bid}/settings", json=now).status_code == 200
     again = ann.post(f"/api/v2/jobs/{a['id']}/again").json()
     assert again["plan"]["options"] == {"speed": 1.1} and again["plan"]["voice"] == EN_VOICE
+    assert again["plan"]["engine"] == "cosyvoice3"
     got = ann.get(f"/api/v2/books/{bid}").json()
-    assert {k: got[k] for k in saved} == saved
+    assert {k: got[k] for k in now} == now  # and the re-make changed nothing saved
     studio.renders.go.set()
 
 

@@ -258,3 +258,24 @@ def test_a_part_made_again_keeps_the_jobs_own_reading_aids(studio):  # noqa: F81
     assert r.status_code == 202, r.text
     assert studio.ui.queue.get(r.json()["id"]).payload["options"]["stress"] == "all"
     studio.renders.go.set()
+
+
+def test_a_part_made_again_keeps_the_jobs_own_reader_voice_and_speed(studio):  # noqa: F811
+    """A part made again reads as the rest of the book: the reader, voice and speed it was made with, whatever the book
+    saves now; and it changes nothing the book saves."""
+    ann, _ = studio.guest(engines=["cosyvoice3", "openai"], allowance_usd=5.0)
+    bid = studio.book(ann, text=TALE)
+    studio.renders.go.set()
+    e = studio.queued(ann, book=bid, options={"speed": 1.1})
+    until(lambda: studio.entry(ann, e["id"])["state"] == "done")
+    _, kb = journaled(studio.ui.queue.get(e["id"]).payload["work_dir"])
+    now = {"engine": "openai", "voice": "alloy", "speed": 0.8}
+    assert ann.put(f"/api/v2/books/{bid}/settings", json=now).status_code == 200
+    studio.renders.go.clear()
+    r = ann.post(f"/api/v2/jobs/{e['id']}/retake", json={"keys": [kb]})
+    assert r.status_code == 202, r.text
+    p = studio.ui.queue.get(r.json()["id"]).payload
+    assert (p["engine"], p["options"]["speed"]) == ("cosyvoice3", 1.1) and p["voice"] != "alloy"
+    got = ann.get(f"/api/v2/books/{bid}").json()
+    assert {k: got[k] for k in now} == now
+    studio.renders.go.set()
