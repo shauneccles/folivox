@@ -85,6 +85,7 @@ class ChapterMarkup:
     # {"b": block, "at": offset, "tag": tag, "by": "rules" | "model", "why": what led to it}
     suggestions: list[dict] = field(default_factory=list)
     dismissed: list[dict] = field(default_factory=list)  # {"b", "at", "tag"} a person turned down
+    begun: bool = False  # a run started marking it and stopped before it was through (it is offered again)
 
 
 @dataclass(frozen=True)
@@ -286,7 +287,7 @@ class Markup:
                 "speakers": [{"id": s.id, "name": s.name, "voice": s.voice, "gender": s.gender,
                               "aliases": s.aliases, "notes": s.notes} for s in self.speakers],
                 "chapters": {str(i): _chapter_dict(c) for i, c in sorted(self.chapters.items())
-                             if c.spans or c.marks or c.done or c.suggestions or c.dismissed},
+                             if c.spans or c.marks or c.done or c.suggestions or c.dismissed or c.begun},
                 **({"kept": kept} if (kept := {sig: _chapter_dict(c) for sig, c in sorted(self.kept.items())
                                                if worth_keeping(c) and sig not in seated}) else {})}
 
@@ -334,7 +335,7 @@ def _is_place(r: object) -> bool:
 
 def worth_keeping(c: ChapterMarkup) -> bool:
     """Marks, hand fixes or the record that the model read it: anything that would cost to make again."""
-    return bool(c.spans or c.marks or c.done or c.review or c.suggestions or c.dismissed)
+    return bool(c.spans or c.marks or c.done or c.review or c.suggestions or c.dismissed or c.begun)
 
 
 def _chapter_dict(c: ChapterMarkup) -> dict:
@@ -344,7 +345,8 @@ def _chapter_dict(c: ChapterMarkup) -> dict:
             "marks": [{"b": m.block, "at": m.at, "tag": m.tag} for m in c.marks],
             "done": c.done, "review": c.review,
             **({"suggestions": c.suggestions} if c.suggestions else {}),
-            **({"dismissed": c.dismissed} if c.dismissed else {})}
+            **({"dismissed": c.dismissed} if c.dismissed else {}),
+            **({"begun": True} if c.begun else {})}
 
 
 def _chapter_of(c: dict) -> ChapterMarkup:
@@ -358,7 +360,8 @@ def _chapter_of(c: dict) -> ChapterMarkup:
         [{str(k): (int(v) if k == "b" else str(v)) for k, v in r.items()}
          for r in c.get("review", []) if isinstance(r, dict) and "b" in r],
         [_tag_place(r, ("by", "why")) for r in c.get("suggestions", []) if _is_place(r)],
-        [_tag_place(r, ()) for r in c.get("dismissed", []) if _is_place(r)])
+        [_tag_place(r, ()) for r in c.get("dismissed", []) if _is_place(r)],
+        bool(c.get("begun", False)))
 
 
 def _tag_place(r: dict, extra: tuple[str, ...]) -> dict:
@@ -417,7 +420,7 @@ def bind(markup: Markup, chapters: list) -> tuple[Markup, list[str]]:
                             "the text it was made for")
             out.keep(cm)
             continue
-        clean = ChapterMarkup(ch.title, chapter_sig(ch), done=cm.done)
+        clean = ChapterMarkup(ch.title, chapter_sig(ch), done=cm.done, begun=cm.begun)
         last_end: dict[int, int] = {}
         for s in sorted(cm.spans, key=lambda s: (s.block, s.start)):
             ok = 0 <= s.block < len(ch.blocks) and 0 <= s.start < s.end <= len(ch.blocks[s.block].text)
@@ -480,10 +483,10 @@ def marked_again(markup: Markup, splits: list[list], chapters: list) -> list[int
     their own. The old text is found by its signature among ``splits``, the book's chapters at each split. A
     stale chapter whose text is found nowhere (the book changed) is marked again where it sits, if it still exists."""
     here = [chapter_sig(c) for c in chapters]
-    # read with marks of its own at this split: marked through by a run, or marks found again on going back (a run
-    # stopped part way through a chapter goes on from there with Raise, which asks for the run's own chapters)
-    done = {j for j, cm in markup.chapters.items()
-            if 0 <= j < len(chapters) and cm.sig == here[j] and (cm.done or cm.spans or cm.marks)}
+    # read with marks of its own at this split: marked through by a run, or marks found again on going back; a chapter
+    # a run stopped in part way is offered still (review N1)
+    done = {j for j, cm in markup.chapters.items() if 0 <= j < len(chapters) and cm.sig == here[j]
+            and (cm.done or ((cm.spans or cm.marks) and not cm.begun))}
     moved = [(i, markup.chapters[i]) for i in stale_chapters(markup, chapters)]
     moved += [(None, cm) for cm in markup.kept.values() if (cm.spans or cm.marks) and cm.sig not in here]
     out: set[int] = set()
