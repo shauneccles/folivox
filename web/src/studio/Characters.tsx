@@ -352,7 +352,7 @@ function Places({ bookId, cast, setCast }: PanelProps & { cast: Cast }) {
 
   if (!open) {
     return cast.doubts > 0 ? (
-      <button type="button" className={`${button.secondarySmall} mt-3`} onClick={() => setOpen(true)}>{copy.cast.places(cast.doubts)}</button>
+      <button type="button" className={`${button.secondarySmall} mt-3 self-start`} onClick={() => setOpen(true)}>{copy.cast.places(cast.doubts)}</button>
     ) : null;
   }
 
