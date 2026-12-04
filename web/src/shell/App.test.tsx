@@ -453,6 +453,28 @@ describe("App: the reader, voice and speed saved with the book (settings rule, a
     expect(putBookSettings).not.toHaveBeenCalled();
   });
 
+  it("a saved voice the offered readers can't use is replaced for this visit and kept saved (re-review N1)", async () => {
+    // Adam reads on VoxCPM2 only, and the studio doesn't offer VoxCPM2 for this book now (its allowance, say)
+    const voices = async (engine: string) => engine === "voxcpm2" ? [voice("bella", "Bella"), voice("adam", "Adam")]
+      : [voice("bella", "Bella"), { ...voice("adam", "Adam"), usable: false, reason: "Needs VoxCPM2." }];
+    const cosyOnly = vi.fn(async (_b: string, _v: string): Promise<ReaderPick> => ({
+      pick: { engine: "cosyvoice3", why: "order" }, readers: [{ engine: "cosyvoice3", terms: "none" }], line: "" }));
+    const book = saved({ engine: "voxcpm2", voice: "adam" });
+    const first = withBook(book, TWO, { voices, readers: cosyOnly } as Partial<Api>);
+    const view = open(first.api);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    await waitFor(() => expect(checked(/Bella/)).toBe(true));
+    expect(screen.getByText(copy.voice.changedFor("Bella"))).toBeTruthy();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(first.putBookSettings).not.toHaveBeenCalled(); // the book keeps Adam and VoxCPM2
+    view.unmount();
+    // VoxCPM2 is offered again: the saved voice comes back with it
+    const again = withBook(book, TWO, { voices } as Partial<Api>);
+    open(again.api);
+    await waitFor(() => expect(checked(/Adam/)).toBe(true));
+    expect(await screen.findByText(copy.readers.reader("Closest to the chosen voice"))).toBeTruthy();
+  });
+
   it("a speed changed here is the book's when it is opened again from a list read before (review L4)", async () => {
     const emma: Book = { ...BOOK, book_id: "b2", title: "Emma", author: "Austen" };
     const moby = saved({ speed: 1.1 });

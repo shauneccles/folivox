@@ -147,7 +147,7 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     setBook((b) => (b ? { ...b, ...changes } : b));
     api.putBookSettings(bookId, changes).catch(() => { /* not kept: the book opens as before next time */ });
   }
-  const { pick, studioPicked, picking, compareVoice, chosen } = useReaderPick({ me, bookId, lang: book?.lang, engine, voice, setEngine,
+  const { pick, studioPicked, picking, compareVoice, chosen, settledFor } = useReaderPick({ me, bookId, lang: book?.lang, engine, voice, setEngine,
     bookEngine: book?.engine ?? null, onSave: (e) => saveBook({ engine: e }) });
 
   // The chapters arrive once per book opened: the first time a book has some chosen, Book folds and Voice opens.
@@ -188,7 +188,8 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     <div className="mx-auto grid max-w-[712px] grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-10">
       <BookStep ref={bookStep} book={book} onBook={open} onClose={closeBook} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
       <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={(e) => { setEngine(e); saveBook({ engine: e }); }} onVoice={voicePicked}
-        onPicked={(v) => saveBook({ voice: v })} bookVoice={book?.voice ?? null} bookEngine={book?.engine ?? null} onVoiceName={setVoiceName}
+        onPicked={(v) => saveBook({ voice: v })} bookVoice={book?.voice ?? null}
+        savedReaderComing={guest && !!book?.engine && book.engine !== engine && settledFor !== bookId} onVoiceName={setVoiceName}
         pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded} compareVoice={compareVoice}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")}
         chapters={chapters} ownBook={ownBook} bookVoices={book?.voices ?? "one"}

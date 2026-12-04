@@ -34,6 +34,8 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, book
   const [localVoice, setLocalVoice] = useState("");
   /** The pick is being asked for: Make waits for the reader it will use. */
   const [picking, setPicking] = useState(false);
+  /** The book whose readers have answered (or failed to): its saved reader was taken, or it isn't offered now. */
+  const [settledFor, setSettledFor] = useState<string | null>(null);
   const guest = me.role !== "owner";
   const local = me.engines.find((e) => e.name === engine)?.local !== false;
   useEffect(() => { if (local && voice) setLocalVoice(voice); }, [local, voice]);
@@ -62,6 +64,7 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, book
         if (!live) return;
         setPicking(false);
         setPick(p);
+        setSettledFor(bookId);
         // the book's saved reader, else the one this browser kept for it (a book from before readers were saved)
         const kept = [bookEngine, readerKept.get(me.id, bookId)].find((e) => e && p.readers.some((r) => r.engine === e)) ?? null;
         if (kept) {
@@ -72,7 +75,7 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, book
           setStudioPicked(true);
         } else setStudioPicked(true); // nothing chosen for this book: the next pick is the studio's
       },
-      () => { if (live) { setPick(null); setPicking(false); } },
+      () => { if (live) { setPick(null); setPicking(false); setSettledFor(bookId); } },
     );
     return () => { live = false; };
   }, [api, guest, bookId, compareVoice, me.id]);
@@ -85,5 +88,5 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, book
   }
 
 
-  return { pick, studioPicked, picking, compareVoice, chosen };
+  return { pick, studioPicked, picking, compareVoice, chosen, settledFor };
 }
