@@ -339,7 +339,8 @@ def test_the_estimate_prefills_a_cap_a_guest_can_pay(rstudio):
     ann, _ = rstudio.guest(allowance_usd=0.004)
     bid = rstudio.book(ann, text=RU_BOOK)
     got = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()
-    assert got["usd"]["best"] > 0 and got["label"] is None and "Claude" not in str(got)
+    # no model's name for a guest; the recipient of the text is named (review m5)
+    assert got["usd"]["best"] > 0 and got["label"] is None and "Sonnet" not in str(got)
     assert got["left"] == pytest.approx(0.004)
     assert got["cap_prefill"] == pytest.approx(0.004)  # the estimate rounded up to the dollar, no more than is left
     owner_bid = rstudio.book(rstudio.owner, OWNER, RU_BOOK)
@@ -545,6 +546,50 @@ def test_the_estimate_says_what_characters_cost_the_guest_so_far(rstudio):
     rstudio.ui.ledger.charge(p, 0.3, "render:x")  # not Characters
     got = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()
     assert got["cast_spent"] == pytest.approx(0.4) and got["left"] == pytest.approx(4.3)
+
+
+def stopped_at_three(rstudio):
+    """A guest's run stopped at its $3 cap with $3 spent, $2 of a $5 allowance left (review H1's probe)."""
+    ann, p = rstudio.guest(allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    depth = book_settings.load(rstudio.ui.data_dir, bid).depth
+    v2_cast.save_run(rstudio.ui.data_dir, bid, {"ask": ["best", [], depth], "pid": p.id, "cap": 3.0, "spent": 3.0})
+    rstudio.ui.ledger.charge(p, 3.0, v2_cast.CAST_SPEND + bid)
+    return ann, p, bid
+
+
+def test_a_raise_may_reach_what_the_run_spent_plus_what_is_left(rstudio):
+    """Review H1: a run's cap is its whole, so a raise may go up to what it spent plus what is left."""
+    ann, _, bid = stopped_at_three(rstudio)
+    got = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()
+    assert (got["spent"], got["left"], got["cap_max"]) == (pytest.approx(3), pytest.approx(2), pytest.approx(5))
+    assert 3 < got["cap_prefill"] <= 5  # a prefill a raise can go on with
+    r = start(ann, bid, 5.0)
+    assert r.status_code == 202, r.text
+    assert run_state(ann, bid)["state"] == "done"
+
+
+def test_the_ceiling_is_net_of_what_other_runs_hold(rstudio):
+    ann, p, bid = stopped_at_three(rstudio)
+    rstudio.ui.ledger.reserve(p, 1.5, "cast:another-book")
+    got = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()
+    assert got["cap_max"] == pytest.approx(3.5)
+    assert start(ann, bid, 3.6).status_code == 422
+    assert start(ann, bid, 3.5).status_code == 202
+    run_state(ann, bid)
+
+
+def test_the_owner_has_no_ceiling(rstudio):
+    bid = rstudio.book(rstudio.owner, OWNER, RU_BOOK)
+    assert rstudio.owner.get(f"/api/v2/books/{bid}/cast/run?mode=best", headers=OWNER).json()["cap_max"] is None
+
+
+def test_the_estimate_names_who_the_text_is_sent_to(rstudio):
+    """Review m5: a guest's privacy line names the recipient, not the model."""
+    ann, _ = rstudio.guest(allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    got = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()
+    assert got["sent_to"] == "Anthropic's Claude" and got["label"] is None
 
 
 def test_two_starts_at_the_same_moment_make_one_run(rstudio):

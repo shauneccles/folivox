@@ -36,6 +36,9 @@ CAST_SPEND = "cast:"  # a ledger entry's ``what`` for a cast run's spend (the Pe
 CAP_NEEDED = "Set a spending cap"
 OVER_LEFT = "A cap of {cap} is more than the {left} left of your allowance."
 SPEND_LINE = "Spent {spent} of a {cap} cap"
+# who a guest's privacy line says the book's text goes to, by markup provider (review m5): the company, not a model
+SENT_TO = {"anthropic": "Anthropic's Claude", "openai": "an OpenAI-compatible online service"}
+SENT_ELSEWHERE = "an online service"
 PAST_CAP = ": the last batch finished after the cap was reached"
 CAP_REACHED = "This run has spent its cap. Raise the cap to go on."
 NO_ALLOWANCE = "Finding who speaks is paid from an allowance, and you have none. Ask the studio's owner."
@@ -421,11 +424,15 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
     def ask_of(mode: str, chapters: list[int], depth: int) -> list:
         return [mode, chapters, depth]
 
-    def spent_on(bid: str, ask: list) -> float:
-        rec = load_run(state.data_dir, bid)
-        return float(rec.get("spent") or 0.0) if rec.get("ask") == ask else 0.0
+    def held_out(rec: dict, pid: str, ask: list) -> float:
+        """What this ask's batches still out hold: part of the run's cap, already held, so not in what is left."""
+        return sum(float(e.get("est") or 0.0) for e in (rec.get("batches") or {}).values()
+                   if isinstance(e, dict) and e.get("pid") == pid and e.get("ask") == ask and e.get("rid"))
 
     def estimate_of(bid: str, person: Person, mode: str, chapters: list[int]) -> dict:
+        from folivox import config
+        from folivox.llm import LLMS
+
         depth = book_settings.load(state.data_dir, bid).depth
         try:
             _, model, label, _ = model_of()
@@ -441,10 +448,16 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         batch = "best_batch" in modes
         key = "preview" if mode == "preview" else ("best_batch" if batch else "best")
         left = state.ledger.left(person)
+        ask = ask_of(mode, chapters, depth)
+        rec = load_run(state.data_dir, bid)
+        spent = float(rec.get("spent") or 0.0) if rec.get("ask") == ask else 0.0
+        # the cap is the run's whole: what it spent, what its batches still out hold, and what is left (review H1)
+        ceiling = None if left is None else round(spent + held_out(rec, person.id, ask) + left, 6)
         top = upper.get(key)
-        prefill = None if top is None else float(max(1, math.ceil(top)))
-        if prefill is not None and left is not None:
-            prefill = min(prefill, left)
+        prefill = None if top is None else float(max(1, math.ceil(top), math.floor(spent) + 1))
+        if prefill is not None and ceiling is not None:
+            prefill = min(prefill, ceiling)
+        provider = config.provider("llm") or LLMS.default
         # seconds as the classic page counts them for a hosted model: 20 tokens a second, a short call a quarter of a
         # reading window (index.html mkModeSecs)
         mark = (est["window_chars"] / 2.5 + 300) / 20
@@ -455,8 +468,9 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             secs["best_batch"] = est["modes"]["best"]["batch"]["secs"]
         return {"usd": usd, "usd_max": upper, "batch": batch, "batch_secs": est["modes"]["best"]["batch"]["secs"],
                 "secs": secs,
-                "calls": est["modes"], "cap_prefill": prefill, "left": left,
-                "spent": spent_on(bid, ask_of(mode, chapters, depth)), "stale": len(est["stale_chapters"]),
+                "calls": est["modes"], "cap_prefill": prefill, "left": left, "cap_max": ceiling,
+                "spent": spent, "stale": len(est["stale_chapters"]),
+                "sent_to": SENT_TO.get(provider, SENT_ELSEWHERE),
                 "label": label if person.id == OWNER_ID else None,
                 "cast_spent": state.ledger.spent_on(person, CAST_SPEND)}
 
@@ -511,8 +525,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 return JSONResponse({"problems": [{"code": "cap_reached", "message": CAP_REACHED}]}, status_code=422)
             # this ask's batches still out are held already, and this run collects them (counted on its cap): only
             # the rest of the cap is held now; what is left is net of every hold (review M1)
-            out = sum(float(e.get("est") or 0.0) for e in (rec.get("batches") or {}).values()
-                      if isinstance(e, dict) and e.get("pid") == person.id and e.get("ask") == ask and e.get("rid"))
+            out = held_out(rec, person.id, ask)
             hold = max(0.0, round(remaining - out, 6))
             left = state.ledger.left(person)
             if left is not None and hold > left + 1e-9:
