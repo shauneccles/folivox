@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Blocked, useApi, words } from "../api/client";
-import type { BookVoices, Entry, Estimate, Me, PlanBody, Problem } from "../api/types";
+import type { BookVoices, Entry, Estimate, Me, PlanBody, Problem, StressMode } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
 import { button } from "../shell/buttons";
@@ -39,6 +39,9 @@ interface Props {
   bookVoices?: BookVoices;
   /** The owner's checks saved with the book (tries and strictness). */
   bookChecks?: Checks;
+  /** The book's language and its saved Russian reading aids (null: restore ё). */
+  lang?: string;
+  bookStress?: StressMode | null;
   /** How many voices the book's cast reads with: a book read by its cast says "Make with N voices". */
   castVoices?: number;
   /** Said beside the length when a new split made the chosen chapters hold more than was chosen (review N1). */
@@ -89,7 +92,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", bookChecks = NO_CHECKS, castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", bookChecks = NO_CHECKS, lang, bookStress = null, castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
@@ -100,6 +103,9 @@ export function MakeStep({
   const [checks, setChecks] = useState<Checks>(bookChecks);
   const checksKey = JSON.stringify([bookId, bookChecks]);
   useEffect(() => { setChecks(bookChecks); }, [checksKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The book's Russian reading aids, as saved (and as changed here since). */
+  const [stress, setStress] = useState<StressMode | null>(bookStress);
+  useEffect(() => { setStress(bookStress); }, [bookId, bookStress]);
   /** What the last change of reader cleared (the owner's length and model are per reader), said where they were. */
   const [cleared, setCleared] = useState<Cleared>(NOTHING_CLEARED);
   const lastEngine = useRef(engine);
@@ -124,13 +130,24 @@ export function MakeStep({
   const [focusRow, setFocusRow] = useState<RowFocus | null>(null);
   const focusOn = (id: string) => setFocusRow((f) => ({ id, n: (f?.n ?? 0) + 1 }));
 
-  const options = caps ? optionsFor(caps, owner, choices, checks) : {};
+  const options = caps ? optionsFor(caps, owner, choices, checks, stress) : {};
 
   /** A change under More options: the owner's note about a cleared length or model goes once that field is set again. */
   function choose(next: Choices) {
     setCleared((c) => ({ length: next.maxChars !== choices.maxChars ? null : c.length,
       model: next.model !== choices.model ? null : c.model }));
     setChoices(next);
+  }
+
+  /** Anyone changed their book's reading aids: saved with the book at once, as its split is. */
+  async function saveStress(next: StressMode | null) {
+    if (!bookId) return;
+    setStress(next);
+    try {
+      await api.putBookSettings(bookId, { stress: next });
+    } catch (e) {
+      setError(words(e, copy.somethingWentWrong));
+    }
   }
 
   /** The owner changed the book's checks: saved with the book at once, as its split is. */
@@ -275,7 +292,8 @@ export function MakeStep({
         {chapterNote && plan !== null ? <p role="status">{chapterNote}</p> : null}
         {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
         <MoreOptions caps={caps} owner={owner} choices={choices} onChoices={choose} open={moreOpen}
-          onOpen={setMoreOpen} focusCap={focusCap} checks={checks} onChecks={(c) => void saveChecks(c)} cleared={cleared} />
+          onOpen={setMoreOpen} focusCap={focusCap} checks={checks} onChecks={(c) => void saveChecks(c)} cleared={cleared}
+          lang={lang} stress={stress} onStress={(s) => void saveStress(s)} />
         {caps?.paid && plan !== null ? (
           <>
             <Tick checked={confirm} onChange={setConfirm} label={copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)} />

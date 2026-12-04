@@ -4,7 +4,7 @@ import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import { selectTrigger } from "../shell/fields";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
-import type { EngineCaps, QaLevel } from "../api/types";
+import type { EngineCaps, QaLevel, StressMode } from "../api/types";
 import { copy } from "../copy";
 import { Tick } from "../Tick";
 
@@ -59,8 +59,10 @@ export function lengthOf(caps: EngineCaps, c: Choices): number | null {
 
 /** The render options for these choices: only the ones the engine allows and the person may set, and only changes. The
  *  owner's saved checks go too, as the server puts them in the job (so a job's plan matches the page's). */
-export function optionsFor(caps: EngineCaps, owner: boolean, c: Choices, checks: Checks = NO_CHECKS): Record<string, unknown> {
+export function optionsFor(caps: EngineCaps, owner: boolean, c: Choices, checks: Checks = NO_CHECKS,
+  stress: StressMode | null = null): Record<string, unknown> {
   const out: Record<string, unknown> = {};
+  if (caps.local && stress !== null) out.stress = stress; // the book's reading aids, as the server puts them in the job
   if (caps.speed && c.speed !== DEFAULT_CHOICES.speed) out.speed = Number(c.speed);
   if (caps.quality_check && !c.qa) out.qa = false;
   if (c.mp3) out.mp3 = true;
@@ -90,6 +92,11 @@ interface Props {
   onChecks?: (change: Partial<Checks>) => void;
   /** What the last change of reader cleared, said where the choice is. */
   cleared?: Cleared;
+  /** The book's language: a Russian book read on this computer offers its reading aids. */
+  lang?: string;
+  /** The reading aids saved with the book (null: restore ё), and saving a change to them. */
+  stress?: StressMode | null;
+  onStress?: (stress: StressMode | null) => void;
 }
 
 function Choice({ label, value, labels, onChange }: {
@@ -126,7 +133,8 @@ function Note({ id, children, status = false }: { id?: string; children: string;
  * owner's render controls: tries and strictness (saved with the book), the longest fragment and an online reader's
  * model (per job).
  */
-export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, focusCap, checks = NO_CHECKS, onChecks, cleared = NOTHING_CLEARED }: Props) {
+export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, focusCap, checks = NO_CHECKS, onChecks, cleared = NOTHING_CLEARED,
+  lang, stress = null, onStress }: Props) {
   const capInput = useRef<HTMLInputElement>(null);
   const lengthHint = useId();
   const set = (change: Partial<Choices>) => onChoices({ ...choices, ...change });
@@ -161,6 +169,10 @@ export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, foc
         {caps?.speed ? <Choice label={copy.make.speed} value={choices.speed} labels={copy.make.speeds} onChange={(speed) => set({ speed })} /> : null}
         {caps?.quality_check ? <Tick checked={choices.qa} onChange={(qa) => set({ qa })} label={copy.make.quality} /> : null}
         <Tick checked={choices.mp3} onChange={(mp3) => set({ mp3 })} label={copy.make.mp3} />
+        {caps?.local && lang === "ru" ? (
+          <Choice label={copy.make.stress} value={stress ?? "yo"} labels={copy.make.stressModes}
+            onChange={(v) => onStress?.(v === "yo" ? null : (v as StressMode))} />
+        ) : null}
         {showCap ? (
           <Field>
             <FieldLabel>{copy.make.cap}</FieldLabel>

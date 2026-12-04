@@ -534,3 +534,27 @@ def test_a_guest_cannot_save_checks(tmp_path):
         assert "takes" not in answer and "qa_level" not in answer
     # the owner reads them on a guest's book
     assert owner.get(f"/api/v2/books/{bid}", headers=OWNER).json()["takes"] is None
+
+
+# ---- Russian reading aids: with the book, for anyone on their own book (the settings rule) -----------------------
+def test_a_guest_saves_reading_aids_on_their_own_book(tmp_path):
+    app, owner = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/settings", json={"stress": "all"})
+    assert r.status_code == 200, r.text
+    assert r.json()["stress"] == "all"
+    assert ann.get(f"/api/v2/books/{bid}").json()["stress"] == "all"
+    assert {b["book_id"]: b for b in ann.get("/api/v2/books").json()["books"]}[bid]["stress"] == "all"
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"stress": None}).json()["stress"] is None
+    bob, _ = guest_client(app, "Bob")
+    assert bob.put(f"/api/v2/books/{bid}/settings", json={"stress": "all"}).status_code == 404
+
+
+@pytest.mark.parametrize("bad", ["marks", 1, True])
+def test_reading_aids_refuse_bad_values(tmp_path, bad):
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    r = ann.put(f"/api/v2/books/{bid}/settings", json={"stress": bad})
+    assert r.status_code == 400 and r.json() == {"error": "stress must be one of none, yo, all"}

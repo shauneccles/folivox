@@ -160,7 +160,8 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
         onBookVoices={(voices) => setBook((b) => (b ? { ...b, voices } : b))} onCastVoices={setCastVoices} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
         bookStamp={book ? `${book.lang}:${book.depth}:${book.voices}` : ""} bookVoices={book?.voices}
-        bookChecks={book ? { takes: book.takes ?? null, qa_level: book.qa_level ?? null } : undefined} castVoices={castVoices} chapterNote={chapterNote ?? undefined}
+        bookChecks={book ? { takes: book.takes ?? null, qa_level: book.qa_level ?? null } : undefined} castVoices={castVoices}
+        lang={book?.lang} bookStress={book?.stress ?? null} chapterNote={chapterNote ?? undefined}
         noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} onTermsAccepted={onJobEnded} card={card("make")}
         toCompare={guest ? pick?.readers.length ?? 0 : undefined} picking={guest && picking} />
     </div>

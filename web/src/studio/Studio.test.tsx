@@ -263,6 +263,17 @@ describe("Studio", () => {
     expect(names.length, names.join("\n")).toBeLessThanOrEqual(most as number);
   });
 
+  it("a guest with a Russian book open still has at most 10 controls: the reading aids wait under More options", async () => {
+    const api = studio(GUEST);
+    (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => [...VOICES, { ...voice("hans", "Hans"), lang: "de" }];
+    Object.assign(api, { words: readers(3), books: async () => [{ ...BOOK, lang: "ru" }] });
+    await openStudio(api);
+    await enabled();
+    const names = reachable();
+    expect(names.length, names.join("\n")).toBeLessThanOrEqual(10);
+    expect(names.some((n) => n.includes(copy.make.stress)), names.join("\n")).toBe(false);
+  });
+
   it("a guest with an allowance has Characters… once, and still at most 10 controls", async () => {
     await guestStudio();
     const names = reachable();

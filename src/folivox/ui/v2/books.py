@@ -24,6 +24,7 @@ from folivox.ui.v2.common import (
     LANGUAGE_UNKNOWN,
     MARKUP_RUNNING,
     OWNERS_ONLY,
+    STRESS_BAD,
     VOICES_BAD,
 )
 from folivox.ui.v2.jobs import owner_options
@@ -150,6 +151,9 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             owner_options({k: v for k, v in checks.items() if v is not None})
         except ValueError as e:
             raise ApiError(str(e)) from None
+        stress = body.get("stress", now.stress)  # Russian reading aids, anyone's on their own book
+        if stress is not None and (not isinstance(stress, str) or stress not in book_settings.STRESS):
+            raise ApiError(STRESS_BAD)
         chosen = body.get("chosen")  # the chapters chosen at the old split, carried to the new one
         if chosen is not None and (not isinstance(chosen, list) or any(type(n) is not int for n in chosen)):
             raise ApiError(CHOSEN_BAD)
@@ -163,7 +167,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             book = state.book(bid)["book"]
             if depth != now.depth:
                 tags_routes.follow_split(state, bid, depth)
-            book_settings.save(state.data_dir, bid, replace(now, depth=depth, lang=lang, voices=voices, **checks))
+            book_settings.save(state.data_dir, bid, replace(now, depth=depth, lang=lang, voices=voices, stress=stress,
+                                                                       **checks))
             if lang:
                 book.lang = lang
             out = {**chapters_at(bid, depth), **checks_of(request, bid)}

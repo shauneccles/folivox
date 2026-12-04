@@ -107,3 +107,13 @@ def test_checks_round_trip(tmp_path):
         book_settings.settings_file(tmp_path, "bad").write_text(json.dumps(raw), encoding="utf-8")
         got = book_settings.load(tmp_path, "bad")
         assert (got.takes, got.qa_level) == (None, None), raw
+
+
+def test_stress_round_trip(tmp_path):
+    """Russian reading aids saved with the book (the settings rule); anything but a stress mode reads as unset."""
+    book_settings.save(tmp_path, "abc", BookSettings(stress="all"))
+    assert book_settings.load(tmp_path, "abc").stress == "all"
+    for raw in ({"stress": "marks"}, {"stress": 1}, {"stress": None}):
+        book_settings.settings_file(tmp_path, "bad").parent.mkdir(parents=True, exist_ok=True)
+        book_settings.settings_file(tmp_path, "bad").write_text(json.dumps(raw), encoding="utf-8")
+        assert book_settings.load(tmp_path, "bad").stress is None, raw

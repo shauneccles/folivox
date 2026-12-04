@@ -752,6 +752,9 @@ export const copy = {
     /** The More options button, naming what this reader shows there: "More options: speed, spending cap". */
     more: (parts: string[]) => (parts.length ? `More options: ${parts.join(", ")}` : "More options"),
     moreParts: { speed: "speed", checks: "checks", model: "model", cap: "spending cap" },
+    /** Russian reading aids, for a book in Russian read on this computer; saved with the book. */
+    stress: "Russian reading aids",
+    stressModes: { yo: "Restore ё (usual)", none: "Leave the text as written", all: "ё and stress marks (experimental)" },
     speed: "Speed",
     speeds: { "0.8": "Slower", "0.9": "A little slower", "1": "Normal", "1.1": "A little faster", "1.2": "Faster" } as Record<string, string>,
     quality: "Check every sentence and redo unclear ones",

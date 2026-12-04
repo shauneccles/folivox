@@ -3,7 +3,7 @@ import type {
   Audit, Book, BookChapters, BookMeta, CheckReport, CoverKind, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
   Invited, JobEvent, KeptReader, Me, Person, ReaderPick, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
   SayChips, SayChoice, Terms, Voice, WordList, WordSaved, WordUses, BookVoices, Cast, CastCharacter, CastEstimate, CastRunState, Gender, KeptVoice,
-  QaLevel,
+  QaLevel, StressMode,
 } from "./types";
 import { copy } from "../copy";
 
@@ -79,7 +79,7 @@ export interface Api {
   /** `chosen`: the chapters chosen now, carried to the new split in the answer (`chosen`, `grew`). */
   /** `takes` and `qa_level`: the owner's checks for the book (null: the render's own). */
   putBookSettings(bookId: string, changes: { depth?: number; lang?: string; chosen?: number[]; voices?: BookVoices;
-    takes?: number | null; qa_level?: QaLevel | null }): Promise<BookChapters>;
+    takes?: number | null; qa_level?: QaLevel | null; stress?: StressMode | null }): Promise<BookChapters>;
   /** The book's cast; `engine`: the reader whose limits the warnings name. */
   cast(bookId: string, engine: string): Promise<Cast>;
   /** A character's voice, name, gender or age; the answer's warning is the reader's, as cast() says it. */

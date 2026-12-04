@@ -35,6 +35,7 @@ MARKUP_RUNNING = "This book's cast and tags are being made. Try again when they'
 LANGUAGE_UNKNOWN = "Unknown language"
 CHOSEN_BAD = "chosen must be a list of chapter numbers"
 VOICES_BAD = "voices must be one or cast"
+STRESS_BAD = "stress must be one of none, yo, all"
 
 
 def owner_only_grant(engine: str) -> str:

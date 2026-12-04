@@ -538,3 +538,40 @@ describe("MakeStep: the owner's render controls", () => {
     await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ takes: 5, qa_level: "high" })));
   });
 });
+
+
+// ---- Russian reading aids: with the book, for anyone, on a Russian book read by a local reader (the settings rule) ----
+describe("MakeStep: Russian reading aids", () => {
+  it("a guest sets Russian reading aids on a Russian book", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    const putBookSettings = vi.fn(async () => ({}));
+    make(fake({ preflight, putBookSettings } as unknown as Partial<Api>), { lang: "ru" });
+    fireEvent.click(moreButton());
+    await choose(copy.make.stress, copy.make.stressModes.all);
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { stress: "all" }));
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ stress: "all" })));
+    await choose(copy.make.stress, copy.make.stressModes.yo);
+    await waitFor(() => expect(putBookSettings).toHaveBeenLastCalledWith("b1", { stress: null }));
+  });
+
+  it("the saved aids are shown and go with the plan", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    make(fake({ preflight }), { lang: "ru", bookStress: "none" });
+    fireEvent.click(moreButton());
+    expect((await screen.findByRole("combobox", { name: copy.make.stress })).textContent).toContain(copy.make.stressModes.none);
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ stress: "none" })));
+  });
+
+  it("no reading aids on an English book or an online reader", async () => {
+    const view = make(fake(), { lang: "en" });
+    fireEvent.click(moreButton());
+    await screen.findByRole("checkbox", { name: copy.make.mp3 });
+    expect(screen.queryByRole("combobox", { name: copy.make.stress })).toBeNull();
+    view.unmount();
+    make(fake({ preflight: async () => ({ problems: [], estimate: { seconds: 60, usd: 0.2 } }) }),
+      { me: OWNER, engine: "openai", voice: "alloy", voiceName: "Alloy", lang: "ru" });
+    fireEvent.click(moreButton());
+    await screen.findByRole("checkbox", { name: copy.make.mp3 });
+    expect(screen.queryByRole("combobox", { name: copy.make.stress })).toBeNull();
+  });
+});

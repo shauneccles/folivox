@@ -83,8 +83,10 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         options = body.get("options") or {}
         if not isinstance(options, dict) or not isinstance(body.get("chapters") or [], list):
             raise ApiError("chapters must be a list and options an object")
-        # the book's saved split, whatever the request says: the preflight, the estimate and the render agree
-        options = {**options, "depth": book_settings.load(state.data_dir, book_id).depth}
+        # the book's saved split and reading aids, whatever the request says: the preflight, the estimate and the
+        # render agree (an online reader drops the aids, preflight.LOCAL_OPTIONS)
+        saved = book_settings.load(state.data_dir, book_id)
+        options = {**options, "depth": saved.depth, **({"stress": saved.stress} if saved.stress else {})}
         person = person_of(request)
         if person.id != OWNER_ID:  # the owner's render controls are the owner's alone
             options = {k: v for k, v in options.items() if k not in preflight.OWNER_OPTIONS}
@@ -94,7 +96,6 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             except ValueError as e:
                 raise ApiError(str(e)) from None
             # the book's saved checks, whatever the request says, as its split (Try again keeps the job's own)
-            saved = book_settings.load(state.data_dir, book_id)
             options = {**options, **{k: v for k, v in (("takes", saved.takes), ("qa_level", saved.qa_level))
                                      if v is not None}}
         if person.id != OWNER_ID and "preview_chars" in options:  # a guest's preview is the studio's at most

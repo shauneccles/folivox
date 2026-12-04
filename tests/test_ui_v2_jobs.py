@@ -1439,3 +1439,21 @@ def test_a_guests_log_flag_is_ignored(studio):
     plain_stream = ann.get(f"/api/v2/jobs/{a['id']}/events").text
     assert ann.get(f"/api/v2/jobs/{a['id']}/events?log=1").text == plain_stream
     assert '"warning"' not in plain_stream and '"progress"' in plain_stream
+
+
+def test_saved_reading_aids_go_into_a_guests_plan(studio):
+    ann, _ = studio.guest(engines=["cosyvoice3", "openai"], allowance_usd=5.0)
+    bid = studio.book(ann)
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"stress": "all"}).status_code == 200
+    local = studio.queued(ann, book=bid)
+    assert studio.ui.queue.get(local["id"]).payload["options"]["stress"] == "all"
+    until(lambda: len(studio.renders.seen) == 1)
+    assert studio.renders.seen[0].stress == "all"
+
+
+def test_reading_aids_are_dropped_for_an_online_reader(studio):
+    ann, _ = studio.guest(engines=["cosyvoice3", "openai"], allowance_usd=5.0)
+    bid = studio.book(ann)
+    ann.put(f"/api/v2/books/{bid}/settings", json={"stress": "all"})
+    online = studio.queued(ann, book=bid, **paid())
+    assert "stress" not in studio.ui.queue.get(online["id"]).payload["options"]

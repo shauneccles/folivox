@@ -38,6 +38,9 @@ export interface ReaderModel {
   per_hour: number | null;
 }
 
+/** Russian reading aids (folivox.text.stress): restore ё (the render's own), leave the text, or ё and stress marks. */
+export type StressMode = "yo" | "none" | "all";
+
 /** How strict the check of each fragment is (pipeline.QA_LEVELS). */
 export type QaLevel = "low" | "standard" | "high";
 
@@ -99,6 +102,8 @@ export interface Book {
   /** The owner's only: tries per fragment and check strictness saved with the book (null: the render's own). */
   takes?: number | null;
   qa_level?: QaLevel | null;
+  /** Russian reading aids saved with the book (null: the render's own, restore ё). */
+  stress?: StressMode | null;
   /** Only in answers that read the book (one book, an upload, a paste), not in the list. */
   cover?: CoverKind;
   has_cover?: boolean;
