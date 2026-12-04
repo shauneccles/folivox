@@ -224,8 +224,8 @@ class FasterWhisper(ASR):
     def transcribe(self, audio, sample_rate, prompt=None, language=None):
         # temperature 0 only: faster-whisper's default falls back to sampling at 0.2 ... 1.0 when a decode looks like
         # garbage (compression ratio, log-probability), up to six decodes of a take that fails QA anyway, with a
-        # transcript that changes run to run. On the 2026-12-01 take set (docs/perf/2026-12-01/perf-qa.md) every
-        # verdict stayed the same and a pass over the set took 25 % less time.
+        # transcript that changes run to run. On a set of 89 takes (good ones and deliberately broken ones) every
+        # verdict stayed the same and a pass over the set took about 25 % less time.
         return self._run(audio, sample_rate, prompt, language)[0]
 
     def transcribe_words(self, audio, sample_rate, language=None):

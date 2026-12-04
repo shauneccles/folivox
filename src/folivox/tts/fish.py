@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 WORKER = Path(__file__).with_name("fish_worker.py")
 LOAD_TIMEOUT = 900.0  # reading 20+ GB of weights and the kernel warm-up
 # Prepared references the S2 server keeps (audio.cpp's default is 1). A book read by several speakers otherwise
-# re-encodes a reference at every change of voice (about 0.3 s on an RTX 3080 Ti). The server keys an entry on the
+# re-encodes a reference at every change of voice (about 0.2-0.3 s on an RTX 3080 Ti). The server keys an entry on the
 # sample's content, so a voice never gets another's codes; an entry is a few kB.
 REFERENCE_SLOTS = 8
 

@@ -518,11 +518,11 @@ def markup_auto(book_path: Path = typer.Argument(...), depth: int = typer.Option
                   f"{stats.unanswered} left out of the answers and {stats.fell_back} failed (the answer changed the "
                   f"text or the call failed): the narrator reads them; {stats.unknown_speakers} unknown speakers and "
                   f"{stats.dropped_tags} unknown tags dropped.")
-    _print_id_overflow(bible)
     if stats.skipped:
         console.print(f"[yellow]The model left out {stats.skipped} paragraph(s) with speech[/] (asked again, "
                       f"{stats.short_windows} window(s) stayed short): the narrator reads them and they are on the "
                       "review list. Run the same command again to ask about them once more.")
+    _print_id_overflow(bible)
     console.print("Check and fix it with `folivox markup export` / `import`, assign voices with "
                   "`folivox markup speaker`.")
 

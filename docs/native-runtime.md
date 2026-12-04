@@ -76,6 +76,10 @@ are used instead of the installed files (a CUDA or HIP build from source, for ex
 With `FOLIVOX_NATIVE_SERVER`, `FOLIVOX_NATIVE_BACKEND` must say the build's backend (`cuda`, `vulkan`, `metal` or `cpu`):
 Folivox refuses to start that server without it (and the studio's `/healthz` answers 503), where it once guessed `cpu`.
 
+**CPU threads.** audio.cpp uses 4 CPU threads unless told otherwise, and only CosyVoice's `--threads` passes a
+count. `FOLIVOX_NATIVE_THREADS=12` gives every server Folivox starts `--threads 12` (an engine's own count still wins).
+It matters most for Drama 3 with expert layers on the CPU, where prefill runs on those threads.
+
 ## Which GPU it computes on
 
 With the Vulkan (and HIP) build the engine takes device 0, and on a laptop that is often the integrated GPU in front of

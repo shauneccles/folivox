@@ -162,6 +162,65 @@ def test_more_than_fifteen_speakers_share_the_last_ids():
     assert ids[:13] == list(range(1, 14)) and set(ids[13:]) <= {14, 15} and max(ids) <= 15
 
 
+class ShortLLM(FakeLLM):
+    """Answers the marking request for the first paragraph only and stops (seen with a small cloud model), for the
+    first ``times`` marking calls; the other passes answer as FakeLLM does."""
+
+    def __init__(self, times):
+        super().__init__()
+        self.times, self.marking = times, 0
+
+    def complete_json(self, prompt, system=None, temperature=0.2):
+        reply = super().complete_json(prompt, system, temperature)
+        if not system.startswith("You mark up books"):
+            return reply
+        self.marking += 1
+        if self.marking > self.times:
+            return reply
+        d = json.loads(reply)
+        d["blocks"] = d["blocks"][:1]
+        return json.dumps(d, ensure_ascii=False)
+
+
+def test_a_reply_that_leaves_out_paragraphs_with_speech_is_asked_again():
+    llm = ShortLLM(times=1)
+    markup, stats, bible = annotate(llm=llm)
+    spans = {(s.block, s.speaker) for s in markup.chapters[0].spans}
+    assert spans == {(1, bible.find("Анна").id), (2, bible.find("Борис").id)}  # P3 is marked after the retry
+    assert markup.chapters[0].review == [] and stats.short_windows == 0
+    assert llm.marking == 3  # two windows, one asked twice
+
+
+def test_a_reply_that_stays_short_keeps_what_it_answered_and_reports_the_rest(tmp_path):
+    cache = ml.Cache(tmp_path / "c.sqlite")
+    bible = run_analyse()[0]
+    runner = ml.Runner(ShortLLM(times=99), "fake-model", cache)
+    markup, stats = ml.annotate(CH, "ru", bible, runner)
+    assert {s.block for s in markup.chapters[0].spans} == {1}  # what it did answer is kept
+    assert markup.chapters[0].review == [{"b": 2, "code": "skipped"}]  # the rest is on the review list
+    assert stats.short_windows == 1 and stats.skipped == 1 and stats.failed_windows == 0
+    assert stats.unanswered == 1 and stats.narrated == 0  # a paragraph left out even after the retry is not narration
+    # the short reply was not cached: the next run asks again, and a full answer marks the paragraph
+    markup, stats = ml.annotate(CH, "ru", bible, ml.Runner(FakeLLM(), "fake-model", cache), markup)
+    assert {s.block for s in markup.chapters[0].spans} == {1, 2} and markup.chapters[0].review == []
+    assert stats.short_windows == 0 and stats.skipped == 0
+
+
+def test_cli_auto_reports_paragraphs_the_model_left_out(tmp_path, monkeypatch):
+    from folivox import cli_markup
+    from folivox.cli import app
+
+    book = tmp_path / "b.txt"
+    book.write_text("Глава 1\n\n" + "\n\n".join((P1, P2, P3, P4)) + "\n\nГлава 2\n\n" + P5 + "\n", encoding="utf-8")
+    monkeypatch.setattr(cli_markup, "_llm", lambda provider, model: (ShortLLM(times=99), "fake-model"))
+    r = CliRunner()
+    assert r.invoke(app, ["markup", "analyse", str(book)]).exit_code == 0
+    res = r.invoke(app, ["markup", "auto", str(book)])
+    assert res.exit_code == 0, res.output
+    out = " ".join(res.output.split())  # rich wraps long lines
+    assert "The model left out 1 paragraph(s) with speech (asked again, 1 window(s) stayed short)" in out
+
+
 def test_a_late_speaker_never_takes_an_id_one_character_already_holds():
     """15 speakers fill ids 1..15 one each; a 16th met later (while marking) must not be read in another
     character's voice (here a woman would land on id 15, held by a man): the narrator reads them instead."""
@@ -249,64 +308,6 @@ def test_a_narrator_listed_while_marking_never_lands_on_another_characters_voice
     assert not any(c.shared for c in bible.characters) and bible.unassigned() == []
     assert markup.speaker(14).name == bible.characters[[c.id for c in bible.characters].index(14)].name
     assert all(s.name != "Narrator" for s in markup.speakers if s.id)
-
-
-class ShortLLM(FakeLLM):
-    """Answers the marking request for the first paragraph only and stops (seen with a small cloud model), for the
-    first ``times`` marking calls; the other passes answer as FakeLLM does."""
-
-    def __init__(self, times):
-        super().__init__()
-        self.times, self.marking = times, 0
-
-    def complete_json(self, prompt, system=None, temperature=0.2):
-        reply = super().complete_json(prompt, system, temperature)
-        if not system.startswith("You mark up books"):
-            return reply
-        self.marking += 1
-        if self.marking > self.times:
-            return reply
-        d = json.loads(reply)
-        d["blocks"] = d["blocks"][:1]
-        return json.dumps(d, ensure_ascii=False)
-
-
-def test_a_reply_that_leaves_out_paragraphs_with_speech_is_asked_again():
-    llm = ShortLLM(times=1)
-    markup, stats, bible = annotate(llm=llm)
-    spans = {(s.block, s.speaker) for s in markup.chapters[0].spans}
-    assert spans == {(1, bible.find("Анна").id), (2, bible.find("Борис").id)}  # P3 is marked after the retry
-    assert markup.chapters[0].review == [] and stats.short_windows == 0
-    assert llm.marking == 3  # two windows, one asked twice
-
-
-def test_a_reply_that_stays_short_keeps_what_it_answered_and_reports_the_rest(tmp_path):
-    cache = ml.Cache(tmp_path / "c.sqlite")
-    bible = run_analyse()[0]
-    runner = ml.Runner(ShortLLM(times=99), "fake-model", cache)
-    markup, stats = ml.annotate(CH, "ru", bible, runner)
-    assert {s.block for s in markup.chapters[0].spans} == {1}  # what it did answer is kept
-    assert markup.chapters[0].review == [{"b": 2, "code": "skipped"}]  # the rest is on the review list
-    assert stats.short_windows == 1 and stats.skipped == 1 and stats.failed_windows == 0
-    # the short reply was not cached: the next run asks again, and a full answer marks the paragraph
-    markup, stats = ml.annotate(CH, "ru", bible, ml.Runner(FakeLLM(), "fake-model", cache), markup)
-    assert {s.block for s in markup.chapters[0].spans} == {1, 2} and markup.chapters[0].review == []
-    assert stats.short_windows == 0 and stats.skipped == 0
-
-
-def test_cli_auto_reports_paragraphs_the_model_left_out(tmp_path, monkeypatch):
-    from folivox import cli_markup
-    from folivox.cli import app
-
-    book = tmp_path / "b.txt"
-    book.write_text("Глава 1\n\n" + "\n\n".join((P1, P2, P3, P4)) + "\n\nГлава 2\n\n" + P5 + "\n", encoding="utf-8")
-    monkeypatch.setattr(cli_markup, "_llm", lambda provider, model: (ShortLLM(times=99), "fake-model"))
-    r = CliRunner()
-    assert r.invoke(app, ["markup", "analyse", str(book)]).exit_code == 0
-    res = r.invoke(app, ["markup", "auto", str(book)])
-    assert res.exit_code == 0, res.output
-    out = " ".join(res.output.split())  # rich wraps long lines
-    assert "The model left out 1 paragraph(s) with speech (asked again, 1 window(s) stayed short)" in out
 
 
 def annotate(llm=None, bible=None, **kw):
@@ -737,54 +738,6 @@ def test_a_preview_reads_a_sample_and_a_full_run_starts_over():
     assert not any(c.done for c in markup.chapters.values())  # a sample does not mark a chapter as processed
 
 
-class NarrationLLM(LLM):
-    """Answers a window as a careful model would: speech to its speaker, a "thought" in narration to nobody (every part
-    to the narrator), and leaves one paragraph out."""
-
-    name = "fake"
-
-    def complete(self, prompt, system=None, temperature=0.3):
-        return self.complete_json(prompt, system, temperature)
-
-    def complete_json(self, prompt, system=None, temperature=0.2):
-        blocks = []
-        for m in re.finditer(r"\[B(\d+)\]\n((?:  \d+\| .*\n?)+)", prompt):
-            text = m.group(2)
-            if "Come in" in text:
-                blocks.append({"b": int(m.group(1)), "who": {"1": 1}})
-            elif "thought no more" in text:
-                blocks.append({"b": int(m.group(1)), "who": {}})
-        return json.dumps({"blocks": blocks, "new_characters": [], "updates": []})
-
-
-NARRATION = [Chapter("One", [Block(BlockKind.PARAGRAPH, t) for t in (
-    '"Come in," said Ann.', "Ann thought no more of the matter.", '"Not now," said Ben.')])]
-
-
-def test_a_paragraph_answered_as_narration_is_not_counted_as_a_miss():
-    bible = ml.Bible("en", characters=[ml.Character("Ann", gender="f", lines=2, id=1),
-                                       ml.Character("Ben", gender="m", lines=1, id=2)])
-    markup, stats = ml.annotate(NARRATION, "en", bible, ml.Runner(NarrationLLM(), "m", ml.Cache(None)))
-    assert (stats.blocks, stats.marked, stats.narrated, stats.unanswered, stats.fell_back) == (3, 1, 1, 1, 0)
-
-
-def test_cli_summary_tells_narration_from_misses(tmp_path, monkeypatch):
-    from folivox import cli_markup
-    from folivox.cli import app
-
-    book = tmp_path / "b.txt"
-    book.write_text("One\n\n" + "\n\n".join(b.text for b in NARRATION[0].blocks) + "\n", encoding="utf-8")
-    bible = ml.Bible("en", characters=[ml.Character("Ann", gender="f", lines=2, id=1),
-                                       ml.Character("Ben", gender="m", lines=1, id=2)], done_windows=1, total_windows=1)
-    bible.save(ml.bible_path(book))
-    monkeypatch.setattr(cli_markup, "_llm", lambda provider, model: (NarrationLLM(), "fake-model"))
-    res = CliRunner().invoke(app, ["markup", "auto", str(book)])
-    assert res.exit_code == 0, res.output
-    out = " ".join(res.output.split())
-    assert "3 paragraphs that may hold speech: 1 marked, 1 answered as narration (no one speaks in them)" in out
-    assert "1 left out of the answers and 0 failed" in out
-
-
 def test_a_shared_first_name_does_not_join_two_people_with_different_full_names():
     bible = ml.Bible("en")
     for e in ({"name": "Robert Cohn", "aliases": ["Robert", "Cohn"], "gender": "m", "lines": 30},
@@ -852,3 +805,51 @@ def test_consolidate_joins_names_in_full_but_not_through_a_shared_first_name():
     b.characters[1].aliases.append("Robert")  # now "Robert" is both of theirs: it points at neither
     ml.consolidate([], "en", b, ml.Runner(CastLLM([["Robert", "Robert Prentiss"]]), "m", ml.Cache(None)), max_look=0)
     assert len(b.characters) == 5
+
+
+class NarrationLLM(LLM):
+    """Answers a window as a careful model would: speech to its speaker, a "thought" in narration to nobody (every part
+    to the narrator), and leaves one paragraph out."""
+
+    name = "fake"
+
+    def complete(self, prompt, system=None, temperature=0.3):
+        return self.complete_json(prompt, system, temperature)
+
+    def complete_json(self, prompt, system=None, temperature=0.2):
+        blocks = []
+        for m in re.finditer(r"\[B(\d+)\]\n((?:  \d+\| .*\n?)+)", prompt):
+            text = m.group(2)
+            if "Come in" in text:
+                blocks.append({"b": int(m.group(1)), "who": {"1": 1}})
+            elif "thought no more" in text:
+                blocks.append({"b": int(m.group(1)), "who": {}})
+        return json.dumps({"blocks": blocks, "new_characters": [], "updates": []})
+
+
+NARRATION = [Chapter("One", [Block(BlockKind.PARAGRAPH, t) for t in (
+    '"Come in," said Ann.', "Ann thought no more of the matter.", '"Not now," said Ben.')])]
+
+
+def test_a_paragraph_answered_as_narration_is_not_counted_as_a_miss():
+    bible = ml.Bible("en", characters=[ml.Character("Ann", gender="f", lines=2, id=1),
+                                       ml.Character("Ben", gender="m", lines=1, id=2)])
+    markup, stats = ml.annotate(NARRATION, "en", bible, ml.Runner(NarrationLLM(), "m", ml.Cache(None)))
+    assert (stats.blocks, stats.marked, stats.narrated, stats.unanswered, stats.fell_back) == (3, 1, 1, 1, 0)
+
+
+def test_cli_summary_tells_narration_from_misses(tmp_path, monkeypatch):
+    from folivox import cli_markup
+    from folivox.cli import app
+
+    book = tmp_path / "b.txt"
+    book.write_text("One\n\n" + "\n\n".join(b.text for b in NARRATION[0].blocks) + "\n", encoding="utf-8")
+    bible = ml.Bible("en", characters=[ml.Character("Ann", gender="f", lines=2, id=1),
+                                       ml.Character("Ben", gender="m", lines=1, id=2)], done_windows=1, total_windows=1)
+    bible.save(ml.bible_path(book))
+    monkeypatch.setattr(cli_markup, "_llm", lambda provider, model: (NarrationLLM(), "fake-model"))
+    res = CliRunner().invoke(app, ["markup", "auto", str(book)])
+    assert res.exit_code == 0, res.output
+    out = " ".join(res.output.split())
+    assert "3 paragraphs that may hold speech: 1 marked, 1 answered as narration (no one speaks in them)" in out
+    assert "1 left out of the answers and 0 failed" in out

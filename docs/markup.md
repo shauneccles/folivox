@@ -139,12 +139,14 @@ the result.
 `analyse --estimate`) shows the calls, tokens and approximate USD of the run and sends nothing; the studio shows the
 same next to the time of each button. The estimate builds the prompts this book would send and sizes the answers
 from its paragraphs with speech; models also reason before they answer, so it gives a likely figure and an "up to"
-one. Well-known models have list prices built in (`folivox/markup_cost.py`, with the date they were read); set
+one. With Claude through Anthropic's API (`--llm anthropic`) it counts the start of each prompt that the prompt
+cache keeps (below) at the cache's prices: written the first time, read at a tenth of the input price after that.
+Well-known models have list prices built in (`folivox/markup_cost.py`, with the date they were read); set
 `price_in` and `price_out` (USD per million tokens) in `[llm.openai]` for any other model, or the estimate shows
 tokens and says the price is not known. `--max-cost N` (the studio's *Spending cap, $* under Options) counts the
-tokens each reply reports and stops cleanly before the call that would pass N USD (each call is judged by its prompt
-and the longest reply so far); the replies already paid for are saved, so the same command with a higher cap
-carries on. There is no cap unless you set one, and a cap needs a
+tokens each reply reports (cache reads and writes at their own prices) and stops cleanly before the call that would
+pass N USD (each call is judged by its prompt and the longest reply so far); the replies already paid for are saved,
+so the same command with a higher cap carries on. There is no cap unless you set one, and a cap needs a
 known price.
 
 A small test on an Apple-silicon Mac with 36 GB (made-up texts of 20 paragraphs, 15 with speech, the same story in
@@ -158,7 +160,8 @@ English, Russian, German and Spanish; counted: paragraphs whose quoted speech we
 | `gemma4:12b-it-qat` | repeat text | 15/15 | 15/15 | 3/15 | 12/15 | 1.2-1.6 min |
 | `gemma4:12b-it-qat` | **parts** | 15/15 | 15/15 | 15/15 | 14/15 | 0.8-1.2 min |
 
-One run each, so read it as a rough picture. The "parts" method (the default now) is both more accurate and faster,
+One run each, so read it as a rough picture (a larger, repeatable measurement on English novels, with any provider:
+[tools/markup_eval](../tools/markup_eval/README.md)). The "parts" method (the default now) is both more accurate and faster,
 and it is what lets the 12B model handle German and Spanish. The first version, which asked for a list with one
 speaker per part, did badly with 12B (7/15 on English): it miscounted the parts and forgot that a speech continues
 after the attribution; asking for a map of part number to speaker, with one example, fixed that.
@@ -173,9 +176,42 @@ and Spanish (0/15); `e4b` handled all four languages (9-12/15) but the same Engl
 12/15 on the next run, and an unreliable result is worse than a slow one. A speaker tag with a missing bar
 (`<|speaker:1>`) is understood, and a paragraph that starts with a dialogue dash with no space after it (Spanish «—¿Vas?») counts as speech.
 
+**Which model, how accurate, what it costs.** The test above uses short made-up texts, which are easy. A harder one: three
+excerpts of real English novels (*Pride and Prejudice*, *The Sign of the Four*, *The Sun Also Rises*; 610 quotations that
+people labelled with their speaker, from the [PDNC corpus](https://github.com/Priya22/project-dialogism-novel-corpus)),
+two runs per model, scored by how many quotations went to the right character:
+
+| Model | Right speaker, mean (range between the two runs) | Cost of a 500,000-character book | Time per 10,000 characters |
+|---|---|---|---|
+| `claude-opus-5-5` | 97% (97-98) | about $7.00 | 37 s |
+| `claude-sonnet-5-5` | 94% (91-96) | about $3.00 | 22 s |
+| `gpt-6.2-astra` | 94% (89-99) | about $9.70 | 44 s |
+| `claude-haiku-5-5` | 91% (90-92) | about $0.30 | 41 s |
+| `gpt-6-luna` | 89% (85-94) | about $0.22 | 64 s |
+| `gpt-6.2-sol` | 85% (77-93) | about $2.60 | 51 s |
+| `gemma4:12b-it-qat` (local) | 75% (74-76) | free | 44 s |
+| `gemma4:26b-a4b-it-qat` (local) | 72% (68-76) | free | 91 s |
+
+Read it as a guide, not a promise: three excerpts of nineteenth- and early twentieth-century English prose, prices as
+of 20 November 2026 (they change; `--estimate` shows what your book would cost today), and the same model can score
+several points differently from one run to the next, most of all on a book told in the first person. `--best` adds
+about one point. With an API model the cheap ones (Haiku, Luna) are already good value; Opus is the most accurate
+and the most consistent; the local models are free and keep the book on your computer, at the price of mistakes in about
+one quotation in four on a hard text. The measuring tool is [tools/markup_eval](../tools/markup_eval/README.md).
+
+**Why is the larger local Gemma (`26b`) no better here, and what to pick for your language.** The table is for English
+only, where small models are at their best. For other languages the rule is the opposite: **the rarer the language, the
+larger the Gemma you want.** A small model has seen less of a less common language, so it follows dialogue worse and
+loses who is speaking; in our own tests above the 12B model marked English and Russian perfectly but fell to 3/15 on
+German, and the smallest builds worked only on English. So for Russian, German, Spanish and the rest, start from the
+largest Gemma your computer can run (`31b` on a Mac with enough memory). The `26b` row says only that on English prose
+it did not beat the 12B; its 91 seconds is a rough figure from one consumer graphics card while models were still
+downloading.
+
 **Claude through Anthropic's API** (`--llm anthropic`, `pip install 'folivox[anthropic]'`, key in
 `ANTHROPIC_API_KEY`, its `_FILE` form or the studio's keychain; `[llm.anthropic] model` and `effort` in
-`config.toml`, default `claude-opus-5-5`). The prompts are the same as for any other model, in another order: the
+`config.toml`, default `claude-opus-5-5` at effort `high`: on the markup benchmark `high` scored 0.7 lenient points
+above `medium` for about 7% more cost, so it is the default on models with adaptive thinking (older ones get none); set `effort = "medium"` to spend less). The prompts are the same as for any other model, in another order: the
 instructions first, then (when marking) every speaker by id, then the context and the paragraphs. The first two are
 marked for Anthropic's prompt cache, so each later window of a pass reads them at a tenth of the input price or
 less. Measured on 33,000 characters of *Pride and Prejudice* (14 calls): a third of the prompt tokens came from the

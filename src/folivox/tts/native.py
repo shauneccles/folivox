@@ -125,7 +125,7 @@ def _answers(port: int, probe: float) -> bool:
         return False
 
 
-THREADS_ENV = "FOLIVOX_NATIVE_THREADS"  # a local patch of the homelab repository (0004), not upstream Folivox
+THREADS_ENV = "FOLIVOX_NATIVE_THREADS"
 
 
 def env_threads() -> int | None:

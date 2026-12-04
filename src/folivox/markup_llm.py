@@ -62,10 +62,6 @@ class BatchGone(LLMError):
     """The provider no longer has this Message Batch or its results (it keeps them 29 days)."""
 
 
-class CostCapReached(LLMError):
-    """The next model call would pass the run's spending cap; what is done is saved and the run can be resumed."""
-
-
 class ShortReply(ValueError):
     """A usable reply that leaves out paragraphs with speech (a model that answers the first paragraphs and stops).
     It is asked again like any bad reply; when every try stays short, the most complete one is kept."""
@@ -78,6 +74,10 @@ class ShortReply(ValueError):
         shown = ", ".join(f"B{b}" for b in self.missing[:12]) + (", …" if len(self.missing) > 12 else "")
         return (f"\n\nYour previous answer left out paragraphs that contain speech ({shown}). Answer for every "
                 "paragraph, with the JSON object only.")
+
+
+class CostCapReached(LLMError):
+    """The next model call would pass the run's spending cap; what is done is saved and the run can be resumed."""
 
 
 # -- character bible ------------------------------------------------------------------------------------------
@@ -1197,6 +1197,8 @@ Excerpt:
 # cached (measured: writing them each time cost more than the rare reads saved).
 _ANALYSE = _cut(ANALYSE_PROMPT, "Characters already known", "Read the excerpt", "Excerpt:\n")
 _ANALYSE_ORDER = [([0, 2], True), ([1, 3], False)]
+
+
 def _obj(**props) -> dict:
     """A JSON-schema object with every property required and nothing else allowed (structured outputs)."""
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
@@ -1818,7 +1820,7 @@ class AnnotateStats:
     fell_back: int = 0  # answered unusably (or the window failed): the narrator reads them
     narrated: int = 0  # answered with every part to the narrator: the model found no speech there (a "thought" in
     # narration, an attribution clause), which is a correct answer, not a miss
-    unanswered: int = 0  # left out of the model's answer: the narrator reads them
+    unanswered: int = 0  # left out of the model's answer, even after the retry: the narrator reads them
     unknown_speakers: int = 0
     dropped_tags: int = 0
     failed_windows: int = 0
