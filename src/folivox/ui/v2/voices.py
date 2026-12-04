@@ -100,7 +100,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 if guest:  # the classic words name keys and settings
                     raise ApiError(plain.service_error(e), e.status) from None
                 if e.status == 412:  # no key: the classic words name a setting and a field the new page lacks
-                    raise ApiError(preflight.NO_KEY_OWNER, 412) from None
+                    raise ApiError(preflight.no_key_owner(engine), 412) from None
                 raise
             if guest:  # the account's own voices (clones, saved designs) are the owner's; guests get the library
                 rows = [{k: v for k, v in r.items() if not (k == "preview_url" and str(v).startswith("/"))}
@@ -272,7 +272,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             first = refusals[0]
             raise ApiError(plain.design_refusal(str(first)) if guest else str(first), first.status)
         if not offers:
-            raise ApiError(preflight.NO_KEY if guest else preflight.NO_KEY_OWNER, 412)
+            raise ApiError(preflight.NO_KEY if guest else preflight.no_key_owner(
+                *(c.name for c in cloud_providers().values() if "design" in c.modes)), 412)
         return min(offers, key=lambda o: (o[1] is None, o[1] or 0.0))
 
     async def design_estimate(request: Request):

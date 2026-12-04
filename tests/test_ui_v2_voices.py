@@ -220,7 +220,8 @@ def test_cloud_engine_lists_the_providers_voices(studio):
     assert r.status_code == 412 and r.json() == {"error": preflight.NO_KEY}
     # the owner is told where the key goes, never a setting's name
     r = studio.owner.get("/api/v2/voices?engine=openai")
-    assert r.status_code == 412 and r.json() == {"error": preflight.NO_KEY_OWNER}
+    # the am5 play writes no OpenAI key, so the owner isn't sent to run it
+    assert r.status_code == 412 and r.json() == {"error": preflight.NO_KEY_OWNER_ELSEWHERE}
 
 
 def test_a_reader_the_studio_no_longer_has_is_not_set_up(studio, monkeypatch):

@@ -42,6 +42,17 @@ MEMORY_BUSY = "The studio is busy right now. Try again in a few minutes."  # a g
 NO_KEY = "The online service isn't connected yet. Ask the studio's owner."
 NO_KEY_OWNER = ("There's no key for this service on the server. The am5 play writes the keys from Secret Manager: "
                 "run mise run apply:host am5 in homelab, then check again.")
+# The services whose key the am5 play writes (homelab ansible/tasks/am5.yml: FISH_API_KEY). Running it again adds no
+# other service's key, so the owner is not sent there for one.
+PLAY_KEYS = frozenset({"fish"})
+NO_KEY_OWNER_ELSEWHERE = ("There's no key for this service on the server, and the am5 play writes only the Fish key. "
+                          "Pick another reader, or add this service's key to the play in homelab first.")
+
+
+def no_key_owner(*engines: str) -> str:
+    """The owner's line for a missing key: run the play when it writes one of these services' keys, else say it
+    doesn't."""
+    return NO_KEY_OWNER if PLAY_KEYS & set(engines) else NO_KEY_OWNER_ELSEWHERE
 VOICE_UNKNOWN = "Pick a voice."
 OWNERS_CLOUD_VOICE = "This voice is kept for the studio's owner. Pick one of the service's voices."
 
@@ -249,7 +260,11 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
         if not env.licence_accepted(plan.engine):
             problem("licence_needed", *((LICENCE_NEEDED_OWNER, "check_again") if owner else (LICENCE_NEEDED, None)))
     elif not env.key_present(plan.engine):
-        problem("no_key", NO_KEY_OWNER if owner else NO_KEY, "check_again" if owner else None)
+        if owner:
+            fixable = plan.engine in PLAY_KEYS
+            problem("no_key", no_key_owner(plan.engine), "check_again" if fixable else "pick_engine")
+        else:
+            problem("no_key", NO_KEY, None)
 
     entry = env.voice(plan.person, plan.voice) if plan.voice else None
     reason = None
@@ -566,7 +581,7 @@ def readiness(person: Person, caps: EngineCaps, env: Env) -> str | None:
             return LICENCE_NEEDED_OWNER if owner else LICENCE_NEEDED
         return None
     if not env.key_present(caps.name):
-        return NO_KEY_OWNER if owner else NO_KEY
+        return no_key_owner(caps.name) if owner else NO_KEY
     if caps.paid and not owner and not env.price_known(caps.name):
         return PRICE_UNKNOWN
     return None

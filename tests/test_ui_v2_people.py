@@ -312,7 +312,7 @@ def test_me_says_which_readers_can_run_and_why_not(tmp_path, monkeypatch):
 
     assert ready(owner) == {"cosyvoice3": (True, None), "fish-s2": (False, preflight.ENGINE_NOT_INSTALLED_OWNER),
                             "openai": (True, None), "gemini": (True, None),  # the owner pays whatever it costs
-                            "elevenlabs": (False, preflight.NO_KEY_OWNER)}
+                            "elevenlabs": (False, preflight.NO_KEY_OWNER_ELSEWHERE)}
     assert ready(guest) == {"cosyvoice3": (True, None), "fish-s2": (False, preflight.ENGINE_NOT_INSTALLED),
                             "openai": (True, None), "gemini": (False, preflight.PRICE_UNKNOWN),
                             "elevenlabs": (False, preflight.NO_KEY)}

@@ -208,7 +208,7 @@ def test_guest_never_starts_a_model_download(owners):
     ({"installed": lambda e: False}, "fish-s2", preflight.ENGINE_NOT_INSTALLED, preflight.ENGINE_NOT_INSTALLED_OWNER),
     ({"weights_ready": lambda e: False}, "cosyvoice3", preflight.ENGINE_NOT_INSTALLED, None),  # the owner's downloads
     ({"licence_accepted": lambda e: False}, "fish-s2", preflight.LICENCE_NEEDED, preflight.LICENCE_NEEDED_OWNER),
-    ({"key_present": lambda e: False}, "gemini", preflight.NO_KEY, preflight.NO_KEY_OWNER),
+    ({"key_present": lambda e: False}, "fish", preflight.NO_KEY, preflight.NO_KEY_OWNER),
     ({"price_known": lambda e: False}, "gemini", preflight.PRICE_UNKNOWN, None),
 ])
 def test_readiness_says_why_a_reader_cannot_run(owners, over, engine, guest_why, owner_why):
@@ -228,8 +228,10 @@ def test_no_key(owners):
     assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == [
         Problem("no_key", "The online service isn't connected yet. Ask the studio's owner.", True)]
     assert problems(plan(OWNER, engine="gemini", voice="Kore", confirm_cost=True), env) == [
-        Problem("no_key", "There's no key for this service on the server. The am5 play writes the keys from Secret "
-                "Manager: run mise run apply:host am5 in homelab, then check again.", True, "check_again")]
+        Problem("no_key", "There's no key for this service on the server, and the am5 play writes only the Fish key. "
+                "Pick another reader, or add this service's key to the play in homelab first.", True, "pick_engine")]
+    assert preflight.NO_KEY_OWNER == ("There's no key for this service on the server. The am5 play writes the keys "
+                                      "from Secret Manager: run mise run apply:host am5 in homelab, then check again.")
 
 
 def test_voice_unusable(owners):
@@ -825,6 +827,20 @@ def test_owner_set_up_blockers_name_the_play():
         "mise run apply:host am5 in homelab, then check again.")
     for words in (preflight.ENGINE_NOT_INSTALLED_OWNER, preflight.LICENCE_NEEDED_OWNER, preflight.NO_KEY_OWNER):
         assert "mise run apply:host am5" in words and "classic" not in words
+
+
+@pytest.mark.parametrize("engine", ["elevenlabs", "openai", "gemini", "cartesia"])
+def test_an_owners_missing_key_the_play_does_not_write_is_not_sent_to_the_play(owners, engine):
+    # the am5 play writes only the Fish key (homelab ansible/tasks/am5.yml, FISH_API_KEY): running it again adds no
+    # other service's key, so the owner is not told it would
+    env = fake_env(owners, key_present=lambda e: False)
+    why = preflight.readiness(OWNER, engine_caps(engine), env)
+    assert why == preflight.no_key_owner(engine) == preflight.NO_KEY_OWNER_ELSEWHERE
+    assert "only the Fish key" in why and "check again" not in why
+    fish = preflight.readiness(OWNER, engine_caps("fish"), env)
+    assert fish == preflight.no_key_owner("fish") == preflight.NO_KEY_OWNER
+    [got] = problems(plan(OWNER, engine=engine, voice="x", confirm_cost=True), env)
+    assert (got.code, got.message, got.fix) == ("no_key", preflight.NO_KEY_OWNER_ELSEWHERE, "pick_engine")
 
 
 def test_guest_set_up_blockers_are_unchanged(owners):
