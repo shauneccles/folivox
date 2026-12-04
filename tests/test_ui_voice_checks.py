@@ -232,11 +232,16 @@ def test_a_rerender_reproduces_the_job_as_it_was_made(checks):
     e = checks.queued(ann, book=book, voice=v["id"], chapters=[1])
     until(lambda: checks.state_of(ann, e["id"]) == "done")
     assert ann.put(f"/api/v2/books/{book}/settings", json={"depth": 2}).status_code == 200
+    # held until its plan is read: a re-render is a re-make, folded into the original entry and gone from the queue
+    # as soon as it ends (remake_fold), which with renders let through raced this read (a flake, 2026-12-04)
+    checks.renders.go.clear()
     r = ann.post(f"/api/v2/voices/{v['id']}/rerender", json={"book_ids": [book], "confirm_cost": False})
     assert r.status_code == 202, r.text
     [job] = r.json()["jobs"]
     payload = checks.ui.queue.get(job["id"]).payload
     assert (payload["chapters"], payload["options"]["depth"]) == ([1], 1)
+    checks.renders.go.set()
+    until(lambda: checks.ui.queue.get(job["id"]) is None)  # it ends and folds into the original, as a re-make does
 
 
 def test_a_rerender_keeps_the_cast_and_swaps_only_the_narrator(checks):
