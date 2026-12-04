@@ -174,7 +174,7 @@ def torch_versions() -> tuple[str, str] | None:
 
 def driver_version() -> str | None:
     """The NVIDIA driver's version, without starting a process: /proc/driver/nvidia/version (native Linux), else NVML
-    loaded in this process (Windows, WSL). Never nvidia-smi."""
+    in this process (folivox.nvml: Windows, WSL). Never nvidia-smi."""
     try:
         text = DRIVER_FILE.read_text(encoding="utf-8", errors="replace")
         m = re.search(r"Kernel Module(?: for \S+)?\s+(\d+(?:\.\d+)+)", text)
@@ -186,31 +186,9 @@ def driver_version() -> str | None:
 
 
 def _nvml_driver() -> str | None:
-    import ctypes
+    from folivox import nvml
 
-    names = ["nvml.dll"] if os.name == "nt" else ["libnvidia-ml.so.1", "/usr/lib/wsl/lib/libnvidia-ml.so.1"]
-    lib = None
-    for name in names:
-        try:
-            lib = ctypes.CDLL(name)
-            break
-        except OSError:
-            continue
-    if lib is None:
-        return None
-    try:
-        init = getattr(lib, "nvmlInit_v2", None) or lib.nvmlInit
-        if init() != 0:
-            return None
-        try:
-            buf = ctypes.create_string_buffer(96)
-            if lib.nvmlSystemGetDriverVersion(buf, ctypes.c_uint(len(buf))) != 0:
-                return None
-            return buf.value.decode("ascii", "replace").strip() or None
-        finally:
-            lib.nvmlShutdown()
-    except (AttributeError, OSError):
-        return None
+    return nvml.read(lambda s: s.driver_version() or None)
 
 
 def gpu_uuid() -> str | None:

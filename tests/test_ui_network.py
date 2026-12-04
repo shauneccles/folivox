@@ -30,7 +30,7 @@ def test_lan_host_works_only_with_the_token(tmp_path):
     assert c.get("/api/voices", headers={"X-Folivox-Token": TOKEN}).status_code == 200
     assert "Enter your access token" in c.get("/").text  # login page, not the studio
     assert "Enter your access token" in c.get("/classic").text
-    assert c.get("/healthz").json() == {"ok": True}  # health check needs no token and tells nothing else
+    assert c.get("/healthz").json() == {"ok": True, "gpu": {"checked": False}}  # needs no token, tells nothing else
 
 
 def test_login_sets_a_cookie_and_opens_the_studio(tmp_path, monkeypatch):
@@ -275,7 +275,7 @@ def test_open_access_takes_private_clients_without_login(tmp_path, peer):
     page = c.get("/")
     assert page.status_code == 200 and "Enter your access token" not in page.text
     assert "set-cookie" not in page.headers
-    assert c.get("/healthz").json() == {"ok": True}
+    assert c.get("/healthz").json() == {"ok": True, "gpu": {"checked": False}}
 
 
 @pytest.mark.parametrize("peer", ["8.8.8.8", "100.64.0.1", "172.32.0.1", "2001:4860::1", "testclient", "",

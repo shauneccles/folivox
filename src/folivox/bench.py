@@ -46,14 +46,11 @@ def available_devices() -> list[str]:
 
 
 def nvidia_used_mb() -> int | None:
-    """Memory in use on all NVIDIA cards together (MiB), or None without ``nvidia-smi``."""
-    try:
-        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, timeout=10)  # noqa: S603, S607
-        vals = [int(x) for x in r.stdout.split() if x.strip().isdigit()]
-        return sum(vals) if r.returncode == 0 and vals else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+    """Memory in use on all NVIDIA cards together (MiB), or None without NVML; read on this process's NVML session
+    (folivox.nvml), so a sampler at 0.5 s starts no process and leaks nothing per reading."""
+    from folivox import nvml
+
+    return nvml.read(lambda s: sum(s.memory(i)[2] for i in range(s.count())) // 2**20 if s.count() else None)
 
 
 class GpuWatch(threading.Thread):
@@ -128,20 +125,13 @@ def peak_ram_gb(pid: int | None = None) -> float | None:
 
 
 def nvidia_cards() -> str | None:
-    """'NVIDIA GeForce RTX 3050 Laptop GPU 4.3 GB, driver 561.09' from nvidia-smi (works without PyTorch)."""
-    try:
-        r = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,driver_version",
-                            "--format=csv,noheader,nounits"], capture_output=True, text=True,
-                           timeout=10)  # noqa: S603, S607
-        if r.returncode != 0:
-            return None
-        out = []
-        for line in r.stdout.strip().splitlines():
-            name, mem, drv = [x.strip() for x in line.split(",")]
-            out.append(f"{name} {int(mem) / 1024:.1f} GB, driver {drv}")
-        return "; ".join(out) or None
-    except (OSError, ValueError, subprocess.SubprocessError):
+    """'NVIDIA GeForce RTX 3050 Laptop GPU 4.3 GB, driver 561.09' from NVML (works without PyTorch)."""
+    from folivox import nvml
+
+    cards, driver = nvml.cards(), nvml.read(lambda s: s.driver_version())
+    if not cards:
         return None
+    return "; ".join(f"{c['name']} {c['total_mib'] / 1024:.1f} GB, driver {driver or '?'}" for c in cards)
 
 
 def in_container() -> str | None:
@@ -313,7 +303,7 @@ def report_text(rows: list[dict], what: str, lang: str) -> str:
                      "(neither is in the speed)")
         mem = []
         if r.get("gpu_card_peak_gb") is not None:
-            mem.append(f"NVIDIA card +{r['gpu_card_peak_gb']:.1f} GB at peak (whole card, from nvidia-smi)")
+            mem.append(f"NVIDIA card +{r['gpu_card_peak_gb']:.1f} GB at peak (whole card, from NVML)")
         if r.get("peak_vram_gb") is not None:
             res = f", reserved {r['torch_reserved_gb']:.1f}" if r.get("torch_reserved_gb") is not None else ""
             tot = f" of {r['card_total_gb']:.1f} GB" if r.get("card_total_gb") else ""

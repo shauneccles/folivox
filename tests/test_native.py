@@ -1190,4 +1190,6 @@ def test_the_studio_health_check_fails_while_the_named_server_has_no_backend(tmp
     assert c.get("/healthz").status_code == 503
     assert "FOLIVOX_NATIVE_BACKEND" in capsys.readouterr().err  # said once, at startup
     monkeypatch.setenv(ns.BACKEND_ENV, "cuda")
-    assert TestClient(create_app(data_dir=tmp_path / "b")).get("/healthz").json() == {"ok": True}
+    monkeypatch.setenv("FOLIVOX_HEALTH_GPU", "0")  # the GPU half: tests/test_nvml.py
+    body = TestClient(create_app(data_dir=tmp_path / "b")).get("/healthz").json()
+    assert body == {"ok": True, "gpu": {"checked": False}}
