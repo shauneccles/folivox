@@ -45,8 +45,10 @@ export const copy = {
     /** Said where a choice was when a change of reader cleared it (rewrite spec: never silently). */
     cleared: {
       length: (reader: string) => `Cleared: ${reader} uses its own length.`,
-      model: (reader: string) => `Cleared: ${reader} has its own models.`,
+      model: (reader: string) => `Cleared: the model you chose for ${reader}.`,
     },
+    /** On another person's book: its saved checks and reading aids are used as they are (review M1). */
+    savedByOther: "Saved with this book by the person it belongs to. They're used as they are.",
     /** Under the folded More options, for the owner: the checks saved with this book. */
     bookChecks: (takes: number | null, level: "low" | "standard" | "high" | null) => `This book: ${[
       ...(takes === null ? [] : [`up to ${takes} ${takes === 1 ? "try" : "tries"}`]),

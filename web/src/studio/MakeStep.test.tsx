@@ -442,6 +442,9 @@ const MODELS = [
 const FISH_O: EngineCaps = { ...ONLINE, name: "fish", label: "Fish Audio online", fragment_chars: 300, max_chars: 3000,
   model_max_chars: {}, models: MODELS };
 const OWN: Me = { ...OWNER, engines: [COSY_O, FISH_O] };
+const OPENAI_O: EngineCaps = { ...ONLINE, fragment_chars: 2000, max_chars: 4096, model_max_chars: {},
+  models: [{ id: "gpt-4o-mini-tts", label: "GPT-4o mini TTS", note: "newest", per_hour: 0.9 }, { id: "tts-1", label: "TTS-1", note: "", per_hour: 0.76 }] };
+const OWN3: Me = { ...OWNER, engines: [COSY_O, FISH_O, OPENAI_O] };
 const lastOptions = (preflight: ReturnType<typeof vi.fn>) => (preflight.mock.calls.at(-1)![0] as PlanBody).options;
 async function choose(combobox: string, option: string) {
   fireEvent.click(await screen.findByRole("combobox", { name: combobox }));
@@ -501,22 +504,71 @@ describe("MakeStep: the owner's render controls", () => {
     await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ max_chars: 450 })));
   });
 
-  it("changing the reader clears the length and model, and says so", async () => {
+  it("changing the reader clears the length and model, and says so where each was", async () => {
     const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
-    const view = make(fake({ preflight }), { me: OWN, engine: "fish", voice: "alloy", voiceName: "Alloy" });
+    const view = make(fake({ preflight }), { me: OWN3, engine: "fish", voice: "alloy", voiceName: "Alloy" });
     fireEvent.click(moreButton());
     fireEvent.change(screen.getByRole("textbox", { name: copy.controls.length }), { target: { value: "2000" } });
     await choose(copy.controls.model, copy.controls.modelOption("S2.1 Pro", "stable", 0.81));
     await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ max_chars: 2000, tts_model: "s2.1-pro" })));
     view.again({ engine: "cosyvoice3", voice: "bella", voiceName: "Bella" });
     expect(await screen.findByText(copy.controls.cleared.length("CosyVoice 3"))).toBeTruthy();
-    expect(screen.getByText(copy.controls.cleared.model("CosyVoice 3"))).toBeTruthy();
+    // a local reader has no models: nothing is said about one there (review M2)
+    expect(screen.queryByText(copy.controls.cleared.model("Fish Audio online"))).toBeNull();
+    expect(screen.queryByText(/has its own models|the model you chose/)).toBeNull();
     expect((screen.getByRole("textbox", { name: copy.controls.length }) as HTMLInputElement).value).toBe("");
     await waitFor(() => expect(lastOptions(preflight)).not.toHaveProperty("max_chars"));
     expect(lastOptions(preflight)).not.toHaveProperty("tts_model");
-    // the note goes once the owner sets a length again
+    // the next online reader says which reader's model was cleared, where its models are
+    view.again({ engine: "openai", voice: "alloy", voiceName: "Alloy" });
+    expect(await screen.findByText(copy.controls.cleared.model("Fish Audio online"))).toBeTruthy();
+    // the notes go once the owner sets each again
     fireEvent.change(screen.getByRole("textbox", { name: copy.controls.length }), { target: { value: "250" } });
     await waitFor(() => expect(screen.queryByText(copy.controls.cleared.length("CosyVoice 3"))).toBeNull());
+    await choose(copy.controls.model, copy.controls.modelOption("TTS-1", "", 0.76));
+    await waitFor(() => expect(screen.queryByText(copy.controls.cleared.model("Fish Audio online"))).toBeNull());
+  });
+
+  it("another book on the same reader starts with no length or model, quietly (review L5)", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    const view = make(fake({ preflight }), { me: OWN, engine: "fish", voice: "alloy", voiceName: "Alloy" });
+    fireEvent.click(moreButton());
+    fireEvent.change(screen.getByRole("textbox", { name: copy.controls.length }), { target: { value: "2000" } });
+    await choose(copy.controls.model, copy.controls.modelOption("S2.1 Pro", "stable", 0.81));
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ max_chars: 2000 })));
+    view.again({ bookId: "b2" });
+    await waitFor(() => expect((screen.getByRole("textbox", { name: copy.controls.length }) as HTMLInputElement).value).toBe(""));
+    await waitFor(() => expect(lastOptions(preflight)).not.toHaveProperty("max_chars"));
+    expect(lastOptions(preflight)).not.toHaveProperty("tts_model");
+    expect(screen.queryByRole("status", { name: /Cleared/ })).toBeNull();
+    expect(screen.queryByText(/^Cleared:/)).toBeNull();
+  });
+
+  it("the longest fragment's limit is the one /me gives the reader (review L3)", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    make(fake({ preflight }), { me: { ...OWN, engines: [{ ...COSY_O, fragment_chars: 250, max_chars: 450 }] } });
+    fireEvent.click(moreButton());
+    const field = screen.getByRole("textbox", { name: copy.controls.length }) as HTMLInputElement;
+    expect(field.placeholder).toBe("250");
+    fireEvent.change(field, { target: { value: "500" } });
+    expect(await screen.findByText(copy.controls.lengthRange(450))).toBeTruthy();
+  });
+
+  it("on another person's book the owner reads its checks and reading aids, and can't change them (review M1)", async () => {
+    const putBookSettings = vi.fn(async () => ({}));
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    make(fake({ preflight, putBookSettings } as unknown as Partial<Api>), {
+      me: OWN, lang: "ru", ownBook: false, bookChecks: { takes: 5, qa_level: "high" }, bookStress: "all" });
+    fireEvent.click(moreButton());
+    expect(screen.getByText(copy.controls.savedByOther)).toBeTruthy();
+    for (const name of [copy.controls.tries, copy.controls.strictness, copy.make.stress]) {
+      const box = screen.getByRole("combobox", { name });
+      expect(box.hasAttribute("data-disabled") || (box as HTMLButtonElement).disabled, name).toBe(true);
+      fireEvent.click(box);
+    }
+    expect(screen.queryByRole("option", { hidden: true })).toBeNull();
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ takes: 5, qa_level: "high", stress: "all" })));
+    expect(putBookSettings).not.toHaveBeenCalled();
   });
 
   it("a guest's More options has none of the owner's controls", async () => {

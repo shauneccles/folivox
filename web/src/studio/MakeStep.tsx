@@ -39,6 +39,8 @@ interface Props {
   bookVoices?: BookVoices;
   /** The owner's checks saved with the book (tries and strictness). */
   bookChecks?: Checks;
+  /** The book is the person's own (false: another person's, the owner's All books): only then is a change saved. */
+  ownBook?: boolean;
   /** The book's language and its saved Russian reading aids (null: restore ё). */
   lang?: string;
   bookStress?: StressMode | null;
@@ -92,7 +94,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", bookChecks = NO_CHECKS, lang, bookStress = null, castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", bookChecks = NO_CHECKS, ownBook = true, lang, bookStress = null, castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
@@ -111,11 +113,22 @@ export function MakeStep({
   const lastEngine = useRef(engine);
   useEffect(() => {
     if (lastEngine.current === engine) return;
+    const before = me.engines.find((e) => e.name === lastEngine.current)?.label ?? lastEngine.current;
     lastEngine.current = engine;
-    const name = caps?.label ?? engine;
-    setCleared({ length: choices.maxChars.trim() ? name : null, model: choices.model !== DEFAULT_CHOICES.model ? name : null });
+    // the length note names the reader now in use (its own length); the model note the reader whose model it was,
+    // and shows where an online reader's models are (review M2)
+    setCleared((c) => ({ length: choices.maxChars.trim() ? caps?.label ?? engine : null,
+      model: choices.model !== DEFAULT_CHOICES.model ? before : c.model }));
     setChoices((c) => ({ ...c, maxChars: DEFAULT_CHOICES.maxChars, model: DEFAULT_CHOICES.model }));
   }, [engine]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the length and model are this job's: another book starts without them, quietly (review L5)
+  const lastBookId = useRef(bookId);
+  useEffect(() => {
+    if (lastBookId.current === bookId) return;
+    lastBookId.current = bookId;
+    setCleared(NOTHING_CLEARED);
+    setChoices((c) => ({ ...c, maxChars: DEFAULT_CHOICES.maxChars, model: DEFAULT_CHOICES.model }));
+  }, [bookId]);
   const [confirm, setConfirm] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
@@ -141,7 +154,7 @@ export function MakeStep({
 
   /** Anyone changed their book's reading aids: saved with the book at once, as its split is. */
   async function saveStress(next: StressMode | null) {
-    if (!bookId) return;
+    if (!bookId || !ownBook) return;
     setStress(next);
     try {
       await api.putBookSettings(bookId, { stress: next });
@@ -152,7 +165,7 @@ export function MakeStep({
 
   /** The owner changed the book's checks: saved with the book at once, as its split is. */
   async function saveChecks(change: Partial<Checks>) {
-    if (!bookId) return;
+    if (!bookId || !ownBook) return;
     setChecks((c) => ({ ...c, ...change }));
     try {
       await api.putBookSettings(bookId, change);
@@ -293,7 +306,7 @@ export function MakeStep({
         {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
         <MoreOptions caps={caps} owner={owner} choices={choices} onChoices={choose} open={moreOpen}
           onOpen={setMoreOpen} focusCap={focusCap} checks={checks} onChecks={(c) => void saveChecks(c)} cleared={cleared}
-          lang={lang} stress={stress} onStress={(s) => void saveStress(s)} />
+          lang={lang} stress={stress} onStress={(s) => void saveStress(s)} locked={!ownBook} />
         {caps?.paid && plan !== null ? (
           <>
             <Tick checked={confirm} onChange={setConfirm} label={copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)} />
