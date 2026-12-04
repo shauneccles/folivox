@@ -5,11 +5,11 @@ reader's voice; likeness test lines are the public-domain sentences of likeness_
 clip-quality sandbox (homelab/folivox:fork, this branch at /w, narrate-data read-only at /data, a writable dir at /sb,
 no network); every GPU step under both GPU locks, in turns under 10 minutes (--budget), resumable:
 
-    python /w/tools/perf/voices/clip_quality_calibrate.py make --out /sb/cal                 # CPU: copies and manifest
-    python /w/tools/perf/voices/clip_quality_calibrate.py sound --out /sb/cal                # CPU: the sound measures alone
-    python /w/tools/perf/voices/clip_quality_calibrate.py hear --out /sb/cal --budget 480    # GPU Whisper (or --device cpu)
+    python /w/tools/perf/voices/clip_quality_calibrate.py make --out /sb/cal          # CPU: copies and manifest
+    python /w/tools/perf/voices/clip_quality_calibrate.py sound --out /sb/cal         # CPU: the sound measures alone
+    python /w/tools/perf/voices/clip_quality_calibrate.py hear --out /sb/cal --budget 480  # GPU Whisper (or --device cpu)
     python /w/tools/perf/voices/clip_quality_calibrate.py likeness --out /sb/cal --budget 480  # GPU: CosyVoice 3 lines
-    python /w/tools/perf/voices/clip_quality_calibrate.py report --out /sb/cal               # CPU: distributions, edges
+    python /w/tools/perf/voices/clip_quality_calibrate.py report --out /sb/cal        # CPU: distributions, edges
 """
 from __future__ import annotations
 

@@ -171,10 +171,11 @@ def test_the_bench_holds_every_gpu_lock_in_order_and_gives_them_back(tmp_path):
     assert not held(first) and not held(second)
 
 
-def test_the_default_locks_put_homelabs_test_gate_first(monkeypatch, tmp_path):
+def test_the_default_lock_is_the_perf_folders(monkeypatch, tmp_path):
+    """tools/perf takes one lock unless --lock names more (a machine-wide one first, where other GPU users take it)."""
     bench = load()
     seen = {}
-    monkeypatch.setenv("BIG_SCRATCH", str(tmp_path))
+    monkeypatch.setenv("FOLIVOX_PERF_DIR", str(tmp_path))
     monkeypatch.setattr("sys.argv", ["bench", "--compare", "a", "b"])
     monkeypatch.setattr(bench, "compare", lambda *a: "")
     real = bench.argparse.ArgumentParser.parse_args
@@ -186,7 +187,7 @@ def test_the_default_locks_put_homelabs_test_gate_first(monkeypatch, tmp_path):
 
     monkeypatch.setattr(bench.argparse.ArgumentParser, "parse_args", capture)
     bench.main()
-    assert seen["lock"].split(",") == [str(bench.HOMELAB_LOCK), str(tmp_path / "perf-gpu.lock")]
+    assert seen["lock"].split(",") == [str(tmp_path / "perf-gpu.lock")]
 
 
 def test_py_spy_is_installed_from_the_host_since_the_image_has_no_pip(tmp_path, monkeypatch):
