@@ -428,8 +428,9 @@ def test_appendix_9_unsupported_options_dropped(monkeypatch):
     online = applicable_options("gemini", posted)
     assert online["max_cost"] == 2.0
     assert not {"speed", "device", "qa", "takes", "stress"} & set(online)
-    for out in (fish, cosy, online):  # never posted by the new studio: where files go, the engine, the fragment size
-        assert not {"output_dir", "tts", "max_chars"} & set(out)
+    for out in (fish, cosy, online):  # never posted by the new studio: where files go, the engine
+        assert not {"output_dir", "tts"} & set(out)
+        assert out["max_chars"] == 80  # the owner's longest fragment, for every reader (a guest's is dropped earlier)
 
 
 def test_appendix_14_cap_below_estimate(owners):

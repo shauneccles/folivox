@@ -43,7 +43,9 @@ OWNERS_CLOUD_VOICE = "This voice is kept for the studio's owner. Pick one of the
 
 # Options the new studio may send, by what they need from the engine (see EngineCaps). Anything else is dropped:
 # where files go, the engine itself, fragment sizes and the cloud voice modes are not the guest's to set.
-COMMON_OPTIONS = frozenset({"depth", "preview_chars", "mp3", "bitrate"})
+COMMON_OPTIONS = frozenset({"depth", "preview_chars", "mp3", "bitrate", "max_chars"})
+# The owner's render controls (owner render controls design, 2026-12-04): a guest's are dropped before the plan is made
+OWNER_OPTIONS = frozenset({"takes", "qa_level", "max_chars", "tts_model"})
 LOCAL_OPTIONS = frozenset({"stress"})  # stress marks are local-engine markup; a cloud voice would read them aloud
 SPEED_OPTIONS = frozenset({"speed"})
 DEVICE_OPTIONS = frozenset({"device"})

@@ -35,6 +35,25 @@ from folivox.ui.sessions import person_of
 from folivox.ui.v2.common import ADDED_OPTIONS, NOT_READY, NOT_STARTED, STOP_FIRST
 
 MISSING_TTL = 30.0  # seconds an entry's "its file is gone" answer is kept (read at call time)
+TAKES = range(1, 11)  # tries per fragment the owner may ask for, as the classic page's field (index.html:611)
+QA_LEVELS = ("low", "standard", "high")  # pipeline.QA_LEVELS, in the order the page offers them
+MAX_CHARS = range(50, 10001)  # the longest fragment the owner may ask for; the pipeline still caps it per reader
+
+
+def owner_options(options: dict) -> dict:
+    """The owner's render controls in ``options``, checked; raises ValueError with the words a 400 says."""
+    def whole(value) -> bool:
+        return type(value) is int
+
+    if "takes" in options and not (whole(options["takes"]) and options["takes"] in TAKES):
+        raise ValueError("takes must be a whole number from 1 to 10")
+    if "qa_level" in options and options["qa_level"] not in QA_LEVELS:
+        raise ValueError("qa_level must be low, standard or high")
+    if "max_chars" in options and not (whole(options["max_chars"]) and options["max_chars"] in MAX_CHARS):
+        raise ValueError("max_chars must be a whole number from 50 to 10000")
+    if "tts_model" in options and not (isinstance(options["tts_model"], str) and options["tts_model"].strip()):
+        raise ValueError("tts_model must be a model's id")
+    return options
 
 
 def build(v2: SimpleNamespace) -> SimpleNamespace:
@@ -57,6 +76,13 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         # the book's saved split, whatever the request says: the preflight, the estimate and the render agree
         options = {**options, "depth": book_settings.load(state.data_dir, book_id).depth}
         person = person_of(request)
+        if person.id != OWNER_ID:  # the owner's render controls are the owner's alone
+            options = {k: v for k, v in options.items() if k not in preflight.OWNER_OPTIONS}
+        else:
+            try:
+                owner_options(options)
+            except ValueError as e:
+                raise ApiError(str(e)) from None
         if person.id != OWNER_ID and "preview_chars" in options:  # a guest's preview is the studio's at most
             try:
                 options = {**options, "preview_chars": min(int(options["preview_chars"]), media.PREVIEW_CHARS)}

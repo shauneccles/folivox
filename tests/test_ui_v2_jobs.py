@@ -1317,3 +1317,51 @@ def test_an_audiobook_outlives_its_book(studio):
     assert e["id"] in {j["id"] for j in ann.get("/api/v2/jobs").json()["jobs"]}
     got = ann.get(f"/api/v2/jobs/{e['id']}/download")
     assert got.status_code == 200 and got.content == b"m4b"
+
+
+# ---- owner render controls: takes, qa_level, max_chars and tts_model are the owner's ------------------------------
+OWNER_ONLY_BODY = {"takes": 10, "qa_level": "high", "max_chars": 2000, "tts_model": "tts-1-hd"}
+
+
+def test_a_guests_owner_options_are_dropped(studio):
+    ann, _ = studio.guest(engines=["cosyvoice3", "openai"], allowance_usd=5.0)
+    local = studio.queued(ann, options=dict(OWNER_ONLY_BODY))
+    online = studio.queued(ann, **paid(options=dict(OWNER_ONLY_BODY)))
+    for e in (local, online):
+        options = studio.ui.queue.get(e["id"]).payload["options"]
+        assert not set(options) & set(OWNER_ONLY_BODY), options
+    until(lambda: len(studio.renders.seen) == 1)
+    opts = studio.renders.seen[0]
+    assert (opts.max_takes, opts.qa_level, opts.max_chars) == (3, "standard", None)
+
+
+def test_the_owner_sends_max_chars_takes_and_strictness_to_the_render(studio):
+    studio.queued(studio.owner, OWNER, options={"max_chars": 120, "takes": 5, "qa_level": "high"})
+    until(lambda: len(studio.renders.seen) == 1)
+    opts = studio.renders.seen[0]
+    assert (opts.max_chars, opts.max_takes, opts.qa_level) == (120, 5, "high")
+
+
+def test_the_owner_picks_an_online_model(studio):
+    studio.queued(studio.owner, OWNER, **paid(options={"tts_model": "tts-1-hd"}))
+    until(lambda: len(studio.renders.seen) == 1)
+    assert studio.renders.seen[0].tts_model == "tts-1-hd"
+
+
+@pytest.mark.parametrize("options, said", [
+    ({"takes": 0}, "takes must be a whole number from 1 to 10"),
+    ({"takes": 11}, "takes must be a whole number from 1 to 10"),
+    ({"takes": "3"}, "takes must be a whole number from 1 to 10"),
+    ({"takes": True}, "takes must be a whole number from 1 to 10"),
+    ({"qa_level": "max"}, "qa_level must be low, standard or high"),
+    ({"max_chars": 49}, "max_chars must be a whole number from 50 to 10000"),
+    ({"max_chars": 10001}, "max_chars must be a whole number from 50 to 10000"),
+    ({"max_chars": 300.5}, "max_chars must be a whole number from 50 to 10000"),
+    ({"tts_model": 5}, "tts_model must be a model's id"),
+])
+def test_owner_option_bounds(studio, options, said):
+    bid = studio.book(studio.owner, OWNER)
+    body = {"book_id": bid, "chapters": [1], "engine": "cosyvoice3", "voice": EN_VOICE, "kind": "render",
+            "options": options}
+    r = studio.owner.post("/api/v2/preflight", json=body, headers=OWNER)
+    assert r.status_code == 400 and r.json()["error"] == said
