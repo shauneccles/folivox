@@ -102,7 +102,8 @@ _CLAUSE_SPLIT = re.compile(r"(?<=[,;:])\s+|\s+(?=—\s)|(?<=[，；：、])")
 # tag text once the fragment is final.
 _INLINE_FIRST, _INLINE_LAST = 0xE100, 0xE8FF
 _INLINE = re.compile(f"[{chr(_INLINE_FIRST)}-{chr(_INLINE_LAST)}]")
-_CLOSING = ".,;:!?…\"'”’»)]"  # what can follow the last word of a sentence
+_ENDS = ".!?…\"'”’»)]"  # a sentence's end, and the closing quotes and brackets that can follow it
+_CLAUSE = ",;:"  # a clause's end: a direction before it stays with the word before it
 
 
 def sentences(text: str, lang: str = "ru") -> list[str]:
@@ -288,11 +289,14 @@ def _render_tag(ctx: MarkupContext, tag: str) -> str:
     return tags.render(ctx.engine, tag) if ctx.engine else f"[{norm_tag(tag)}]"
 
 
-def _render_typed(opts: ChunkOptions, tag: str) -> str:
-    """The text the reader is given for a direction typed into the book; "" when it is left out."""
+def _render_typed(opts: ChunkOptions, ctx: MarkupContext, tag: str) -> str:
+    """The text the reader is given for a direction typed into the book; "" when it is left out (no reader known, or
+    expression tags off for the render or in the book's markup)."""
     from folivox.tts import tags
 
-    return tags.render(opts.engine, tag) if opts.engine and opts.expression_tags else ""
+    if not (opts.engine and opts.expression_tags and ctx.markup.expression_tags):
+        return ""
+    return tags.render(opts.engine, tag)
 
 
 def _placed(seg, ctx: MarkupContext, opts: ChunkOptions) -> tuple[str, list[tuple[int, str]]]:
@@ -308,22 +312,25 @@ def _placed(seg, ctx: MarkupContext, opts: ChunkOptions) -> tuple[str, list[tupl
         start, end = d.start, d.end
         while end < len(text) and text[end] in " \t":
             end += 1
-        if end < len(text) and text[end] not in _CLOSING:  # a word comes next: the tag goes in front of it
+        if end < len(text) and text[end] not in _ENDS + _CLAUSE:  # a word comes next: the tag goes in front of it
             at.append(start)
-        else:  # the sentence or the text ends here ("the room [laughs]."): the tag goes after its punctuation
+        else:
             end = d.end
             while start > 0 and text[start - 1] in " \t":
                 start -= 1
             k = end
-            while k < len(text) and text[k] in _CLOSING:
-                k += 1
-            at.append(k)
+            if k < len(text) and text[k] in _CLAUSE:  # "Hello [laughs], he said.": it stays before the comma
+                at.append(k)
+            else:  # the sentence or the text ends here ("the room [laughs]."): the tag goes after its punctuation
+                while k < len(text) and text[k] in _ENDS:
+                    k += 1
+                at.append(k)
         cuts.append((start, end))
 
     def moved(off: int) -> int:
         return off - sum(min(e, off) - a for a, e in cuts if a < off)
 
-    placed = [(moved(off), r) for off, r in placed] + [(moved(k), _render_typed(opts, d.tag))
+    placed = [(moved(off), r) for off, r in placed] + [(moved(k), _render_typed(opts, ctx, d.tag))
                                                         for k, d in zip(at, found, strict=True)]
     kept, at = [], 0
     for a, e in cuts:
@@ -361,15 +368,22 @@ def _resolve_inline(tts: str, source: str, inline: dict[str, str]) -> tuple[str,
         written.append(STRONG)
         return f"<strong>{m.group(1)}</strong>"
 
+    def opens(s: str, k: int) -> bool:  # an opening quote or bracket at s[k]: a tag after it needs no space
+        return s[k] in "“‘«([" or (s[k] in "\"'" and (k == 0 or s[k - 1].isspace() or bool(_INLINE.match(s[k - 1]))))
+
     def put(m: re.Match) -> str:
         tag = inline.get(m.group(0), "")
         written.append(tag)
-        return f"{tag} " if tag else ""
+        if not tag:
+            return ""
+        s, i, j = m.string, m.start(), m.end()
+        lead = " " if i and not s[i - 1].isspace() and not _INLINE.match(s[i - 1]) and not opens(s, i - 1) else ""
+        trail = "" if j < len(s) and s[j] in ",;:.!?…" else " "  # "room. [laughs]", "Hello [laughs], he said"
+        return f"{lead}{tag}{trail}"
 
     strong_marks = "".join(ch for ch, tag in inline.items() if tag == STRONG)
     if strong_marks:
         tts = re.sub(f"[{strong_marks}]" + r"(\w[\w'’-]*)", strong, tts)
-    tts = re.sub(f"(?<=[.!?…,;:])(?={_INLINE.pattern})", " ", tts)  # a tag after a sentence's end: "room. [laughs]"
     tts = re.sub(r" {2,}", " ", _INLINE.sub(put, tts)).strip()
     source = re.sub(r" {2,}", " ", _INLINE.sub("", source)).strip()
     return tts, source, "".join(written)

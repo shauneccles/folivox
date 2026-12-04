@@ -359,7 +359,8 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
             used |= {t for c in markup.chapters.values() for s in c.spans for t in s.tags}
         left_out = tag_table.dropped(opts.tts, used)
         if left_out and not tag_table.takes_any(opts.tts):
-            events.warning("Expression tags are not used with this engine; it reads the text without them")
+            events.warning("Expression tags are not used with this engine; it reads the text without them, so these "
+                           f"are left out: {', '.join(sorted(left_out))}")
         elif left_out:
             events.warning(f"{opts.tts} does not use these expression tags, so they are left out: "
                            f"{', '.join(sorted(left_out))}")
