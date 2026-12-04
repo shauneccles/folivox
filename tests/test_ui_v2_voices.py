@@ -347,6 +347,36 @@ def test_rename_delete_own_only(studio):
     assert studio.ui.owners.ids_of("voice", ann_p.id) == set()
 
 
+def test_a_voice_deleted_while_its_check_writes_its_report_is_deleted(studio, monkeypatch):
+    """The flake of 2026-12-04 made certain: the voice's background check renamed check.json.part to check.json while
+    the delete's rmtree was removing the folder, and the delete failed (FileNotFoundError, a 500). The check writes
+    when it writes; the delete must not race it."""
+    import os
+
+    from folivox.voices import check as checking
+
+    ann, _ = studio.guest()
+    v = recorded(ann)
+    folder = catalog.user_voices_dir() / v["id"]
+    (folder / checking.CHECK_FILE).with_suffix(".json.part").write_text("{}", encoding="utf-8")
+    real = os.unlink
+
+    def unlink(path, *a, **kw):
+        if str(path).endswith(".json.part"):
+            try:  # the check's own replace lands first, on the path it holds
+                (folder / "check.json.part").replace(folder / checking.CHECK_FILE)
+            except FileNotFoundError:
+                pass  # the check's write fails: the voice is gone, which is the check's to shrug off
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    r = ann.delete(f"/api/v2/voices/{v['id']}")
+    monkeypatch.setattr(os, "unlink", real)
+    assert r.status_code == 200, r.text
+    assert v["id"] not in listed(ann) and not folder.exists()
+    assert [p.name for p in catalog.user_voices_dir().iterdir()] == []
+
+
 def test_design_off_by_default_403(studio):
     ann, _ = studio.guest(allowance_usd=5.0)
     off = {"error": "Making voices from a description isn't turned on for you."}

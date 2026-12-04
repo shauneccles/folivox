@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -67,6 +68,8 @@ def user() -> list[VoiceEntry]:
     root = user_voices_dir()
     if root.exists():
         for d in sorted(root.iterdir()):
+            if d.name.startswith("."):  # a voice being removed (remove), or nothing of ours
+                continue
             meta = d / "meta.json"
             if meta.exists():
                 try:
@@ -217,4 +220,9 @@ def remove(voice_id: str) -> None:
     target = user_voices_dir() / voice_id
     if not target.exists():
         raise FileNotFoundError(_("No user voice {id!r}", id=voice_id))
-    shutil.rmtree(target)
+    # Out of the catalog in one rename, then removed: the voice's background check may still be writing in its folder
+    # (check.json.part renamed to check.json, a test render), and it then writes to a path that is gone, which it
+    # shrugs off, instead of racing the removal (a delete failed with FileNotFoundError, 2026-12-04).
+    gone = target.with_name(f".removing-{voice_id}-{secrets.token_hex(4)}")
+    target.rename(gone)
+    shutil.rmtree(gone)
