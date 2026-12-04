@@ -376,3 +376,24 @@ def test_a_guest_cannot_see_or_set_the_reader_order(studio, owner):
     _, guest = invite(studio, owner)
     assert guest.get("/api/v2/readers/order").status_code == 403
     assert guest.put("/api/v2/readers/order", json={"order": ["cosyvoice3"]}).status_code == 403
+
+
+# ---- owner render controls: the owner's readers carry their fragment lengths and models --------------------------
+def test_owner_readers_carry_models_and_lengths(owner):
+    engines = {e["name"]: e for e in owner.get("/api/v2/me").json()["engines"]}
+    fish = engines["fish"]
+    assert fish["models"][0]["id"] == "drama-3" and fish["models"][0]["label"] == "Drama 3"
+    assert all(set(m) == {"id", "label", "note", "per_hour"} for m in fish["models"])
+    free = next(m for m in fish["models"] if m["id"] == "s2.1-pro-free")
+    assert free["per_hour"] == 0
+    assert all(m["per_hour"] is None or m["per_hour"] > 0 for m in fish["models"] if m["id"] != "s2.1-pro-free")
+    assert fish["fragment_chars"] <= fish["max_chars"] == 3000
+    assert engines["elevenlabs"]["model_max_chars"]["eleven_v3"] == 5000
+    cosy = engines["cosyvoice3"]
+    assert (cosy["fragment_chars"], cosy["max_chars"], cosy["model_max_chars"], cosy["models"]) == (300, 600, {}, [])
+
+
+def test_guest_readers_carry_no_models(studio, owner):
+    _, guest = invite(studio, owner, "Ann", engines=["cosyvoice3", "gemini"])
+    for e in guest.get("/api/v2/me").json()["engines"]:
+        assert not {"fragment_chars", "max_chars", "model_max_chars", "models"} & set(e), e["name"]
