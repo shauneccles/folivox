@@ -345,6 +345,8 @@ def test_marking_a_moved_chapter_starts_it_afresh():
     cm = m.chapter(0, one.title, mk.chapter_sig(one))
     assert (cm.spans, cm.sig) == ([], mk.chapter_sig(one))
     assert m.chapter(0, one.title, mk.chapter_sig(one)) is cm  # the same text: kept as it is
+    two = book.chapters(2)[0]
+    assert m.kept[mk.chapter_sig(two)].spans  # the old marks, kept by their text (review H1)
 
 
 def test_marked_again_keeps_a_chapter_whose_text_is_found_nowhere_where_it_sits():
@@ -354,3 +356,105 @@ def test_marked_again_keeps_a_chapter_whose_text_is_found_nowhere_where_it_sits(
     assert mk.marked_again(m, [book.chapters(d) for d in (1, 2, 3)], book.chapters(1)) == [0, 1]
     m.chapters[2].sig = "changed too"
     assert mk.marked_again(m, [book.chapters(d) for d in (1, 2, 3)], book.chapters(1)) == [0]  # index 2 is gone
+
+
+def two_parts_book() -> Book:
+    """Review H1's probe: Part One holds Chapters 1 and 2, Part Two Chapters 3 and 4; two chapters at depth 1, four
+    at depth 2."""
+    p = BlockKind.PARAGRAPH
+
+    def ch(n: int, who: str) -> Section:
+        return Section(f"Chapter {n}", [Block(p, f'"We go at dawn, chapter {n} says," {who} said by the river.')])
+
+    return Book(title="T", lang="en", sections=[Section("Part One", children=[ch(1, "Anna"), ch(2, "Boris")]),
+                                                Section("Part Two", children=[ch(3, "Clara"), ch(4, "Doyle")])])
+
+
+def marked_at_one(book: Book) -> mk.Markup:
+    """Both parts marked at "Fewer, longer", with a hand fix (a place to check settled) in Part Two."""
+    m = mk.Markup(depth=1)
+    m.ensure_speaker(1, "Anna")
+    m.ensure_speaker(2, "Clara")
+    ones = book.chapters(1)
+    for j, sid in ((0, 1), (1, 2)):
+        cm = m.chapter(j, ones[j].title, mk.chapter_sig(ones[j]))
+        cm.done = True
+        for b in (1, 3):  # the speech of both its chapters (0 and 2 are their headings)
+            m.assign(j, b, 0, 10, sid)
+    m.chapters[1].review = [{"b": 1, "code": "attribution"}]
+    mk.stamp(m, ones)
+    return m
+
+
+def mark_through(m: mk.Markup, chapters: list, j: int) -> None:
+    """What a run leaves on a chapter it marked through."""
+    cm = m.chapter(j, chapters[j].title, mk.chapter_sig(chapters[j]))
+    m.assign(j, 0, 0, 5, 1)
+    cm.done = True
+
+
+def test_a_stopped_run_at_a_new_split_keeps_the_marks_it_has_not_redone_and_still_offers_them():
+    """Review H1: a run at "Usual" that stops after the new chapter 1 must not drop Part One's or Part Two's marks."""
+    book = two_parts_book()
+    m = marked_at_one(book)
+    splits = [book.chapters(d) for d in (1, 2, 3)]
+    fours = book.chapters(2)
+    part_two = [(s.block, s.speaker) for s in m.chapters[1].spans]
+    m.depth = 2
+    mk.seat(m, fours)
+    assert mk.marked_again(m, splits, fours) == [0, 1, 2, 3]
+    mark_through(m, fours, 0)  # stopped at its cap here
+    assert mk.marked_again(m, splits, fours) == [1, 2, 3]
+    kept = {cm.title: cm for cm in m.kept.values()}
+    assert [(s.block, s.speaker) for s in kept["Part Two"].spans] == part_two
+    assert kept["Part Two"].review == [{"b": 1, "code": "attribution"}]  # the hand fix is kept too
+    mark_through(m, fours, 1)
+    assert mk.marked_again(m, splits, fours) == [2, 3]  # Part Two is still offered
+
+
+def test_going_back_to_the_old_split_finds_its_marks_with_nothing_to_pay():
+    book = two_parts_book()
+    m = marked_at_one(book)
+    before = {j: (cm.spans, cm.review) for j, cm in m.chapters.items()}
+    splits = [book.chapters(d) for d in (1, 2, 3)]
+    fours = book.chapters(2)
+    m.depth = 2
+    mk.seat(m, fours)
+    for j in range(4):
+        mark_through(m, fours, j)
+    assert mk.marked_again(m, splits, fours) == []
+    m = mk.Markup.from_dict(m.to_dict())  # saved and loaded on the way
+    m.depth = 1
+    mk.seat(m, book.chapters(1))
+    assert {j: (cm.spans, cm.review) for j, cm in m.chapters.items()} == before
+    assert mk.marked_again(m, splits, book.chapters(1)) == []
+    m.depth = 2
+    mk.seat(m, fours)  # and forth again: the four marked chapters come back too
+    assert sorted(m.chapters) == [0, 1, 2, 3] and all(cm.done for cm in m.chapters.values())
+
+
+def test_marks_saved_before_kept_marks_are_kept_by_their_text():
+    """Migration: a file from before (no "kept", a moved chapter stale at its number) loses nothing to a run."""
+    book = two_parts_book()
+    m = marked_at_one(book)
+    old = m.to_dict()
+    old["depth"] = 2  # the split changed under the old code: the chapters stayed at their numbers
+    assert "kept" not in old
+    m = mk.Markup.from_dict(old)
+    fours = book.chapters(2)
+    assert mk.marked_again(m, [book.chapters(d) for d in (1, 2, 3)], fours) == [0, 1, 2, 3]
+    mark_through(m, fours, 0)  # the stale Part One at number 0 gives way to the new chapter 1
+    mark_through(m, fours, 1)  # and Part Two at number 1
+    m.depth = 1
+    mk.seat(m, book.chapters(1))
+    assert [c.title for c in m.chapters.values()] == ["Part One", "Part Two"]
+    assert m.chapters[1].review == [{"b": 1, "code": "attribution"}]
+
+
+def test_bind_never_reads_kept_marks_and_keeps_them_for_a_save():
+    book = two_parts_book()
+    m = marked_at_one(book)
+    m.depth = 2
+    bound, _ = mk.bind(m, book.chapters(2))  # Part One and Two sit at numbers 0 and 1, on other text
+    assert bound.chapters == {}
+    assert sorted(c.title for c in bound.kept.values()) == ["Part One", "Part Two"]

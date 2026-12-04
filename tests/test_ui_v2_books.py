@@ -249,9 +249,11 @@ def test_a_split_change_moves_the_markup_depth(tmp_path):
     before = sorted(mk.Markup.load(path).chapters)
     assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).status_code == 200
     after = mk.Markup.load(path)
-    assert after.depth == 1 and sorted(after.chapters) == before
+    assert after.depth == 1 and after.chapters == {} and len(after.kept) == len(before)  # kept by their text
     back = ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 2}).json()
-    assert back["marked_stale"]["2"] == 0 and mk.Markup.load(path).depth == 2
+    again = mk.Markup.load(path)
+    assert back["marked_stale"]["2"] == 0 and again.depth == 2 and sorted(again.chapters) == before
+    assert again.kept == {}
 
 
 def test_chapters_name_the_marked_chapters_a_split_leaves_stale(tmp_path):
@@ -275,6 +277,49 @@ def test_mark_them_again_names_the_chapters_at_the_new_split_holding_the_old_mar
     assert ann.get(f"/api/v2/books/{bid}/cast").json()["stale_chapters"] == [1, 2]
     assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 2}).status_code == 200
     assert ann.get(f"/api/v2/books/{bid}/cast").json()["stale_chapters"] == []  # the old split finds its marks
+
+
+def test_a_run_at_the_new_split_loses_no_marks_of_the_old_one(tmp_path):
+    """Review H1, through the routes: the new chapter 1 marked at "Fewer, longer" (as a run leaves it), then back to
+    "Usual": both marked chapters come back as they were, and nothing is offered to mark again."""
+    from folivox import markup as mk
+    from folivox.ui import tags_routes
+
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid, path = marked_book(app, ann)
+    before = {i: cm.spans + [] for i, cm in mk.Markup.load(path).chapters.items()}
+    book = app.state.ui.book(bid)["book"]
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).status_code == 200
+    ones = book.chapters(1)
+
+    def run(m):
+        cm = m.chapter(0, ones[0].title, mk.chapter_sig(ones[0]))
+        m.assign(0, 0, 0, 4, 1)
+        cm.done = True
+        mk.stamp(m, ones)
+
+    tags_routes.change_markup(app.state.ui, bid, run)
+    assert ann.get(f"/api/v2/books/{bid}/cast").json()["stale_chapters"] == [2]  # Part Two's text, still offered
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 2}).status_code == 200
+    m = mk.Markup.load(path)
+    assert {i: cm.spans for i, cm in m.chapters.items()} == before
+    assert ann.get(f"/api/v2/books/{bid}/cast").json()["stale_chapters"] == []
+
+
+def test_a_save_from_the_classic_page_keeps_the_marks_of_other_splits(tmp_path):
+    """Review H1: the classic editor sends back only what it shows; the marks kept for another split stay."""
+    from folivox import markup as mk
+
+    app, owner = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid, path = marked_book(app, ann)
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).status_code == 200
+    body = owner.get(f"/api/books/{bid}/markup", headers=OWNER).json()
+    body.pop("kept", None)
+    r = owner.put(f"/api/books/{bid}/markup", json=body, headers=OWNER)
+    assert r.status_code == 200, r.text
+    assert len(mk.Markup.load(path).kept) == 2
 
 
 def test_chapters_say_how_many_marked_chapters_go_stale(tmp_path):
