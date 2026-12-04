@@ -453,6 +453,27 @@ describe("App: the reader, voice and speed saved with the book (settings rule, a
     expect(putBookSettings).not.toHaveBeenCalled();
   });
 
+  it("a speed changed here is the book's when it is opened again from a list read before (review L4)", async () => {
+    const emma: Book = { ...BOOK, book_id: "b2", title: "Emma", author: "Austen" };
+    const moby = saved({ speed: 1.1 });
+    const { api, putBookSettings } = withBook(moby, TWO, { books: async () => [moby, emma] } as Partial<Api>);
+    await openMoby(api);
+    fireEvent.click(await screen.findByRole("button", { name: /^Make it: .*\. Next$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^More options/ }));
+    fireEvent.click(await screen.findByRole("combobox", { name: copy.make.speed }));
+    fireEvent.click(await screen.findByRole("option", { name: copy.make.speeds["0.8"]!, hidden: true }));
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { speed: 0.8 }));
+    for (const title of ["Emma", "Moby"]) {
+      fireEvent.click(screen.getByRole("button", { name: copy.book.menu }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: copy.book.changeItem, hidden: true }));
+      fireEvent.click(await screen.findByRole("button", { name: title, hidden: true }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    }
+    fireEvent.click(await screen.findByRole("button", { name: /^Make it: .*\. Next$/ }));
+    const speed = await screen.findByRole("combobox", { name: copy.make.speed, hidden: true });
+    await waitFor(() => expect(speed.textContent).toContain(copy.make.speeds["0.8"]));
+  });
+
   it("a book with nothing saved opens as today: the studio's pick and the default voice, and saves nothing", async () => {
     const { api, putBookSettings } = withBook(BOOK);
     await openMoby(api);

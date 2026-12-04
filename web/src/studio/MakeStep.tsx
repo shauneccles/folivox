@@ -44,8 +44,10 @@ interface Props {
   /** The book's language and its saved Russian reading aids (null: restore ё). */
   lang?: string;
   bookStress?: StressMode | null;
-  /** The speed saved with the book (null: none, Normal). */
+  /** The speed saved with the book (null: none, Normal), and saving a change to it with the person's own book (App's
+   *  saveBook, which keeps the open book up to date). */
   bookSpeed?: number | null;
+  onSpeed?: (speed: number) => void;
   /** How many voices the book's cast reads with: a book read by its cast says "Make with N voices". */
   castVoices?: number;
   /** Said beside the length when a new split made the chosen chapters hold more than was chosen (review N1). */
@@ -96,7 +98,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", bookChecks = NO_CHECKS, lang, bookStress = null, bookSpeed = null, ownBook = true, castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", bookChecks = NO_CHECKS, lang, bookStress = null, bookSpeed = null, onSpeed, ownBook = true, castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
@@ -153,9 +155,7 @@ export function MakeStep({
 
   /** A change under More options: the owner's note about a cleared length or model goes once that field is set again. */
   function choose(next: Choices) {
-    if (next.speed !== choices.speed && ownBook && bookId) {
-      api.putBookSettings(bookId, { speed: Number(next.speed) }).catch((e: unknown) => setError(words(e, copy.somethingWentWrong)));
-    }
+    if (next.speed !== choices.speed && ownBook && bookId) onSpeed?.(Number(next.speed));
     setCleared((c) => ({ length: next.maxChars !== choices.maxChars ? null : c.length,
       model: next.model !== choices.model ? null : c.model }));
     setChoices(next);
