@@ -38,6 +38,18 @@ MISSING_TTL = 30.0  # seconds an entry's "its file is gone" answer is kept (read
 MAX_CHARS = range(50, 10001)  # the longest fragment the owner may ask for; the pipeline still caps it per reader
 
 
+# What the owner's Log shows (owner render controls): the event types the classic page's log writes a line for
+LOG_TYPES = frozenset({"stage", "warning", "plan", "chapter", "done", "cancelled", "error"})
+
+
+def is_log(ev: dict) -> bool:
+    """Whether the owner's Log shows this event: a log type, or a download that has finished."""
+    if ev.get("type") == "download":
+        total = ev.get("total")
+        return bool(total) and (ev.get("done") or 0) >= total
+    return ev.get("type") in LOG_TYPES
+
+
 def owner_options(options: dict) -> dict:
     """The owner's render controls in ``options``, checked; raises ValueError with the words a 400 says."""
     def whole(value) -> bool:
@@ -501,9 +513,16 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
 
     async def job_events(request: Request):
         """The job's events as the classic stream sends them; a guest's are seen through :func:`plain.event` (the
-        ids stay the classic ones, so a reconnect resumes where it left off)."""
-        if not for_guest(request):
-            return await to_job("job_events")(request)
+        ids stay the classic ones, so a reconnect resumes where it left off). The owner's ``?log=1`` sends only what
+        the Log shows (:func:`is_log`): a long book's fragments and progress stay off the wire."""
+        guest = for_guest(request)
+        log = not guest and request.query_params.get("log") == "1"
+
+        def view(ev: dict) -> dict | None:
+            if guest:
+                return plain.event(ev)
+            return ev if not log or is_log(ev) else None
+
         entry = entry_of(request)
         if entry.job_id is None:
             raise ApiError(NOT_STARTED, 409)
@@ -520,7 +539,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             while True:
                 new, finished = await asyncio.to_thread(job.wait_events, idx)
                 for ev in new:
-                    shown = plain.event(ev)
+                    shown = view(ev)
                     if shown is not None:
                         yield f"id: {idx}\ndata: {json.dumps(shown)}\n\n"
                     idx += 1

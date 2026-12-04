@@ -1387,3 +1387,55 @@ def test_try_again_keeps_the_jobs_own_checks(studio):
     r = studio.owner.post(f"/api/v2/jobs/{first['id']}/again", headers=OWNER)
     assert r.status_code == 202, r.text
     assert "takes" not in studio.ui.queue.get(r.json()["id"]).payload["options"]
+
+
+# ---- owner render controls: the owner's events stream can carry the log alone ------------------------------------
+def sse(text: str) -> list[tuple[int, dict]]:
+    """(id, event) for each message of an event stream."""
+    out, ident = [], None
+    for line in text.splitlines():
+        if line.startswith("id: "):
+            ident = int(line[4:])
+        elif line.startswith("data: "):
+            out.append((ident, json.loads(line[6:])))
+    return out
+
+
+def test_the_owners_log_stream_carries_only_log_lines(studio):
+    e = studio.busy()
+    job = studio.ui.manager.jobs[studio.entry(studio.owner, e["id"], OWNER)["job_id"]]
+    base = len(job.events)
+    for i in range(10):
+        job.emit("stage", name="synth", detail=f"Step {i}")
+    for i in range(2000):
+        job.emit("progress", chars=10, done_chars=i, total_chars=2000)
+    job.emit("download", name="model", done=5, total=10)
+    job.emit("download", name="model", done=10, total=10)
+    job.emit("warning", message="A take read its expression tag aloud ([laughs])")
+    studio.renders.go.set()
+    until(lambda: studio.state_of(studio.owner, e["id"], OWNER) == "done")
+    log = sse(studio.owner.get(f"/api/v2/jobs/{e['id']}/events?log=1", headers=OWNER).text)
+    types = [ev["type"] for _, ev in log]
+    assert not {"progress", "fragment", "step", "layout", "spend", "timings"} & set(types)
+    mine = [(i, ev) for i, ev in log if i >= base]
+    assert [ev["detail"] for _, ev in mine if ev["type"] == "stage"][:10] == [f"Step {i}" for i in range(10)]
+    assert mine[0][0] == base  # the classic ids, skipped events counted
+    assert [ev["done"] for _, ev in mine if ev["type"] == "download"] == [10]
+    assert [(i, ev["type"]) for i, ev in mine[10:12]] == [(base + 2011, "download"), (base + 2012, "warning")]
+    assert types[-1] == "done"
+    full = sse(studio.owner.get(f"/api/v2/jobs/{e['id']}/events", headers=OWNER).text)
+    assert sum(ev["type"] == "progress" for _, ev in full) >= 2000 and any(ev["type"] == "warning" for _, ev in full)
+
+
+def test_a_guests_log_flag_is_ignored(studio):
+    ann, _ = studio.guest()
+    a = studio.queued(ann)
+    until(lambda: studio.state_of(ann, a["id"]) == "running")
+    job = studio.ui.manager.jobs[studio.entry(ann, a["id"])["job_id"]]
+    job.emit("warning", message="Pronunciations: a note for the owner")
+    job.emit("progress", chars=10, done_chars=5, total_chars=10)
+    studio.renders.go.set()
+    until(lambda: studio.state_of(ann, a["id"]) == "done")
+    plain_stream = ann.get(f"/api/v2/jobs/{a['id']}/events").text
+    assert ann.get(f"/api/v2/jobs/{a['id']}/events?log=1").text == plain_stream
+    assert '"warning"' not in plain_stream and '"progress"' in plain_stream
