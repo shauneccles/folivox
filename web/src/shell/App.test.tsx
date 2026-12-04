@@ -475,6 +475,20 @@ describe("App: the reader, voice and speed saved with the book (settings rule, a
     expect(await screen.findByText(copy.readers.reader("Closest to the chosen voice"))).toBeTruthy();
   });
 
+  it("a guest with only online readers: a saved voice their reader lacks is replaced for this visit (re-review N4)", async () => {
+    const OPENAI: EngineCaps = { ...COSY, name: "openai", label: "OpenAI online", local: false, paid: true, voice_kinds: [], speed: false,
+      device: false, quality_check: false };
+    const ELEVEN: EngineCaps = { ...OPENAI, name: "elevenlabs", label: "ElevenLabs online" };
+    const online: Me = { ...READER, engines: [OPENAI, ELEVEN], default_engine: "openai", default_voice: "" };
+    const voices = async (engine: string) => engine === "elevenlabs" ? [voice("rachel", "Rachel")] : [voice("alloy", "Alloy")];
+    const { api, putBookSettings } = withBook(saved({ engine: "elevenlabs", voice: "rachel" }), online, { voices } as Partial<Api>);
+    open(api);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    await waitFor(() => expect(checked(/Alloy/)).toBe(true));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(putBookSettings).not.toHaveBeenCalled(); // the book keeps Rachel and ElevenLabs
+  });
+
   it("a speed changed here is the book's when it is opened again from a list read before (review L4)", async () => {
     const emma: Book = { ...BOOK, book_id: "b2", title: "Emma", author: "Austen" };
     const moby = saved({ speed: 1.1 });

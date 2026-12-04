@@ -40,12 +40,12 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, book
   const local = me.engines.find((e) => e.name === engine)?.local !== false;
   useEffect(() => { if (local && voice) setLocalVoice(voice); }, [local, voice]);
   const compareVoice = local ? voice : localVoice;
+  /** The first studio reader that is ready: a guest's readers are compared in its voices (none: no pick is asked). */
+  const studioReader = me.engines.find((e) => e.local !== false && e.ready) ?? null;
   // a guest who starts on an online reader has no studio voice yet: their readers are compared in their start voice
   // when it is a studio one, else the first studio voice that can be used for the book's language
   useEffect(() => {
-    if (!guest || !bookId || local || localVoice) return;
-    const studioReader = me.engines.find((e) => e.local !== false && e.ready);
-    if (!studioReader) return;
+    if (!guest || !bookId || local || localVoice || !studioReader) return;
     let live = true;
     api.voices(studioReader.name).then((list) => {
       if (!live) return;
@@ -54,9 +54,16 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, book
       if (first) setLocalVoice(first.id);
     }, () => {});
     return () => { live = false; };
-  }, [api, guest, bookId, local, localVoice, lang, me.engines, me.default_voice]);
+  }, [api, guest, bookId, local, localVoice, lang, studioReader, me.default_voice]);
   useEffect(() => {
-    if (!guest || !bookId || !compareVoice) { setPick(null); setPicking(false); return; }
+    if (!guest || !bookId || !compareVoice) {
+      setPick(null);
+      setPicking(false);
+      // a guest with no studio reader is never asked for a pick: nothing is coming, so the book's saved voice is
+      // settled as when the readers answer without its reader (re-review N4)
+      if (guest && bookId && !studioReader) setSettledFor(bookId);
+      return;
+    }
     let live = true;
     setPicking(true);
     Promise.resolve().then(() => api.readers(bookId, compareVoice)).then(
@@ -78,7 +85,7 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, book
       () => { if (live) { setPick(null); setPicking(false); setSettledFor(bookId); } },
     );
     return () => { live = false; };
-  }, [api, guest, bookId, compareVoice, me.id]);
+  }, [api, guest, bookId, compareVoice, studioReader, me.id]);
 
   function chosen(next: string) {
     setEngine(next);
