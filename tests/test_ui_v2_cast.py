@@ -158,6 +158,14 @@ def test_the_cast_says_beside_each_voice_what_the_chosen_reader_cant_read(studio
     assert all(c["warning"] is None for c in cosy["characters"]) and cosy["everyone_else"]["warning"] is None
 
 
+def test_the_cast_says_whether_the_reader_reads_kept_fish_voices(studio):  # noqa: F811
+    """Review m3: a voice kept in the Fish Audio account reads only with Fish Audio online, as the preflight says."""
+    ann, _ = studio.guest()
+    bid = cast_tale(studio, ann)
+    assert ann.get(f"/api/v2/books/{bid}/cast?engine=cosyvoice3").json()["reads_kept"] is False
+    assert ann.get(f"/api/v2/books/{bid}/cast?engine=fish").json()["reads_kept"] is True
+
+
 def test_the_other_men_and_women_are_listed_as_groups(studio):  # noqa: F811
     ann, _ = studio.guest()
     bid = cast_tale(studio, ann)
@@ -564,6 +572,8 @@ def test_a_raise_may_reach_what_the_run_spent_plus_what_is_left(rstudio):
     got = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()
     assert (got["spent"], got["left"], got["cap_max"]) == (pytest.approx(3), pytest.approx(2), pytest.approx(5))
     assert 3 < got["cap_prefill"] <= 5  # a prefill a raise can go on with
+    # each way's own ceiling: a sample is a new ask, with nothing spent on it yet
+    assert got["cap_max_by_mode"] == {"best": pytest.approx(5), "preview": pytest.approx(2)}
     r = start(ann, bid, 5.0)
     assert r.status_code == 202, r.text
     assert run_state(ann, bid)["state"] == "done"
