@@ -6,9 +6,9 @@ the target). A round is "as written" and three readings: the first round's, then
 when the pick scores at least --pass. Names: pron_tune_targets.json (public domain); targets in ARPAbet:
 tests/fixtures/pron_targets.json. Acceptance: at least 13 of 15 within three rounds on CosyVoice 3.
 
-    python /w/scripts/spikes/pron_tune_sim.py accept --engine cosyvoice3 --out /sb/runs/accept-cosyvoice3.json
-    python /w/scripts/spikes/pron_tune_sim.py report --out /sb/runs/accept-cosyvoice3.json --pass -0.75
-    python /w/scripts/spikes/pron_tune_sim.py tag --engine fish-s2 --out /sb/runs/tag-fish-s2.json
+    python /w/tools/perf/pron/pron_tune_sim.py accept --engine cosyvoice3 --out /sb/runs/accept-cosyvoice3.json
+    python /w/tools/perf/pron/pron_tune_sim.py report --out /sb/runs/accept-cosyvoice3.json --pass -0.75
+    python /w/tools/perf/pron/pron_tune_sim.py tag --engine fish-s2 --out /sb/runs/tag-fish-s2.json
 
 The tag mode (2026-12-02) checks that a reader follows Fish's phoneme tag as the studio sends it: each name said as
 written, as its respelling, and as a pick by ear is saved (`/phonemes/ | respelling`, which the built code gives Fish S2
@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-TARGETS = HERE.parent.parent / "tests" / "fixtures" / "pron_targets.json"
+TARGETS = HERE.parents[2] / "tests" / "fixtures" / "pron_targets.json"
 SERVER = "/data/share/folivox/native/bin/v0.9.4-ubuntu-x64-cuda12.8/audiocpp_server"
 MODELS = {"cosyvoice3": "/data/share/folivox/native/models/CosyVoice3-GGUF/cosyvoice3-q8_0.gguf",
           "fish-s2": "/data/share/folivox/engines/s2pro-native-q8/weights/Fish-Audio-S2-Pro-GGUF/"

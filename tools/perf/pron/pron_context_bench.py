@@ -6,9 +6,9 @@ real clip lane (ClipLane.prepare/submit, its own native server, its cache), and 
 span with Whisper. Public-domain text only (E. M. Berens, Myths and Legends of Ancient Greece and Rome, Project
 Gutenberg 22381); stock LibriVox voices. Run inside the spike's sandbox, under the GPU locks:
 
-    python /w/scripts/spikes/pron_context_bench.py --engine cosyvoice3 --book /sb/books/berens.txt \
+    python /w/tools/perf/pron/pron_context_bench.py --engine cosyvoice3 --book /sb/books/berens.txt \
         --out /sb/runs/lat-cosyvoice3.json
-    python /w/scripts/spikes/pron_context_bench.py --engine fish-s2 --book /sb/books/berens.txt \
+    python /w/tools/perf/pron/pron_context_bench.py --engine fish-s2 --book /sb/books/berens.txt \
         --out /sb/runs/lat-fish-s2.json
 
 Prints one JSON line per clip and writes them all to --out. The book's sentences are not printed (only their ids and

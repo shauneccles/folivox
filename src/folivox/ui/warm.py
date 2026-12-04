@@ -32,7 +32,7 @@ DEFAULT_IDLE = 600.0  # seconds a job's server stays warm after the job
 
 # Measured peaks of one server on the card, MiB (RTX 3080 Ti, audio.cpp v0.9.4; see folivox.ui.clip_facts). A family
 # not here (Drama 3, which takes the whole card, or one not measured) counts as the whole card.
-# VoxCPM2: measured 2026-12-03 as clip_facts measured the others (scripts/spikes/clip_queue_spike.py's measure(): the card's
+# VoxCPM2: measured 2026-12-03 as clip_facts measured the others (tools/perf/audiocpp/clip_queue_spike.py's measure(): the card's
 # used memory every 0.2 s through a load, clips, a fragment and clips during fragments), the desktop's 2,244 included; the
 # same turn measured CosyVoice 3 at 5,742. Its encoder room for a 30 s sample (tts.voxcpm2.CAPACITY) added 510 MiB to a read's
 # peak on 2026-12-04 (8,236 against 7,726 at audio.cpp's default, one sampler at 0.2 s), so 6,908 + 510.

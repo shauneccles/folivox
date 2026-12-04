@@ -6,7 +6,7 @@ folivox.qa.words). Must-hear words come from the take's lexicon (Words to check 
 capitalised in mid-sentence and never in lower case anywhere in the set, as folivox.text.names finds a book's), and
 the fragment itself.
 
-    python scripts/perf/qa_word_eval.py RESULTS.json[:VARIANT[:PASS]] ... [--json OUT] [--show]
+    python tools/perf/qa/qa_word_eval.py RESULTS.json[:VARIANT[:PASS]] ... [--json OUT] [--show]
 """
 from __future__ import annotations
 

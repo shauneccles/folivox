@@ -1,6 +1,6 @@
 """A clean recording made worse the way a reader's recording can be: background noise, a room's echo, clipping.
 
-Used by the clip check's tests and its calibration (scripts/perf/clip_quality_calibrate.py) on the bundled catalog
+Used by the clip check's tests and its calibration (tools/perf/voices/clip_quality_calibrate.py) on the bundled catalog
 voices; never on a reader's voice. Each result is renormalised to a 0.9 peak, as a stored voice is (voices.add).
 """
 from __future__ import annotations

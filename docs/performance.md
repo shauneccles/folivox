@@ -45,23 +45,24 @@ The cost is two clock reads and a list append per stage, and one SQLite row per 
 
 ## The regression bench
 
-`scripts/perf/bench_pipeline.py` renders a fixed public-domain mini-book (`scripts/perf/Aesop - Fables for the
-Bench.txt`: four of Townsend's Aesop fables, about 3,000 characters, 18 fragments) with each engine in a sandbox
+`tools/perf/bench/bench_pipeline.py` renders a fixed public-domain mini-book (`tools/perf/bench/Aesop - Fables for
+the Bench.txt`: four of Townsend's Aesop fables, about 3,000 characters, 18 fragments) with each engine in a sandbox
 container, three times by default, and prints the median of each stage and the RTF. Run it on the GPU host before and
 after a change that could affect speed:
 
 ```bash
-scripts/perf/bench_pipeline.py --engines cosyvoice3,fish-s2 --label after --jobs-header <curl header file>
-scripts/perf/bench_pipeline.py --src <checkout of the base> --label before --jobs-header <curl header file>
-scripts/perf/bench_pipeline.py --compare <sandbox>/results/before.json <sandbox>/results/after.json
-scripts/perf/bench_pipeline.py --engines fish-drama3 --chapters 1 --repeats 1    # Drama 3 is slow: one chapter
-scripts/perf/bench_pipeline.py --profile          # one more render under py-spy --nonblocking (speedscope JSON)
+tools/perf/bench/bench_pipeline.py --engines cosyvoice3,fish-s2 --label after --jobs-header <curl header file>
+tools/perf/bench/bench_pipeline.py --src <checkout of the base> --label before --jobs-header <curl header file>
+tools/perf/bench/bench_pipeline.py --compare <sandbox>/results/before.json <sandbox>/results/after.json
+tools/perf/bench/bench_pipeline.py --engines fish-drama3 --chapters 1 --repeats 1    # Drama 3 is slow: one chapter
+tools/perf/bench/bench_pipeline.py --profile          # one more render under py-spy --nonblocking (speedscope JSON)
 ```
 
 The sandbox is a container from the studio's image with the checkout's `src/` mounted over the installed package, the
-studio's data volume read-only, a writable folder (`--sandbox`, default `$BIG_SCRATCH/perf-observe-sandbox`),
+studio's data volume read-only, a writable folder (`--sandbox`, default `$FOLIVOX_PERF_DIR/perf-observe-sandbox`, `~/.cache/folivox-perf` unless set),
 the GPU and no published ports. It never writes to the studio's volumes. Before each engine it waits until the studio
-has no active job and no audio.cpp server, then holds the shared GPU locks (`--lock`: homelab's GPU test gate `~/.cache/homelab-tests/hs-decide-gpu.lock` first, then `$BIG_SCRATCH/perf-gpu.lock`, the order every GPU user takes them in) for one render at a time, and
+has no active job and no audio.cpp server, then holds the shared GPU locks (`--lock`, comma-separated and taken in that order, default
+`$FOLIVOX_PERF_DIR/perf-gpu.lock`; put a machine-wide lock first when other GPU users take one) for one render at a time, and
 gives it back with no server left running. Each render records the GPU memory in use when it started
 (`vram_used_at_start_mib` in the results), since another process on the card changes the numbers. Timings taken
 without the lock, or beside a studio job, are not comparable.

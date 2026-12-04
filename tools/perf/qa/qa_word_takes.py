@@ -3,8 +3,8 @@
 Runs inside the qa-word-check sandbox (homelab/folivox:fork, narrate-data read-only at /data, this branch at /w, a
 writable dir at /sb). One engine per call, so a GPU turn stays short:
 
-    python /w/scripts/perf/qa_word_takes.py --out /sb/wordset --engine cosyvoice3 [--part good|bad|all]
-    python /w/scripts/perf/qa_word_takes.py --out /sb/wordset --engine fish_audio --part good
+    python /w/tools/perf/qa/qa_word_takes.py --out /sb/wordset --engine cosyvoice3 [--part good|bad|all]
+    python /w/tools/perf/qa/qa_word_takes.py --out /sb/wordset --engine fish_audio --part good
 
 Voices are Folivox's stock LibriVox voices (public domain, src/folivox/voices). A fragment with a "lexicon" is read the
 way a render reads it with that Words to check entry: the engine gets the respelling, and QA compares the take with the
@@ -32,7 +32,7 @@ MODELS = {"cosyvoice3": "/data/share/folivox/native/models/CosyVoice3-GGUF/cosyv
           "fish_audio": "/data/share/folivox/engines/s2pro-native-q8/weights/Fish-Audio-S2-Pro-GGUF/"
                         "fish-audio-s2-pro-q8_0.gguf"}
 RATE = {"cosyvoice3": 24000, "fish_audio": 44100}
-VOICES = HERE.parent.parent / "src" / "folivox" / "voices"
+VOICES = HERE.parents[2] / "src" / "folivox" / "voices"
 
 
 def respelled(frag: dict) -> str:

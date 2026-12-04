@@ -7,9 +7,9 @@ apostrophe after the stressed vowel (the studio's form today, "per-se'h-fuh-nee"
 "Then {} came in.", each take scored by qa-word-check's phoneme scorer against the target phones (GOP, 0 = exactly the
 target). The word as written is scored too, as a baseline. Resumable: a voice's names already in --out are skipped.
 
-    python /w/scripts/spikes/pron_stress_check.py run --voice en-wayne-cooke --out /sb/runs/stress.json --budget 480
-    python /w/scripts/spikes/pron_stress_check.py run --voice en-anna-simon --out /sb/runs/stress.json --budget 480
-    python /w/scripts/spikes/pron_stress_check.py report --out /sb/runs/stress.json
+    python /w/tools/perf/pron/pron_stress_check.py run --voice en-wayne-cooke --out /sb/runs/stress.json --budget 480
+    python /w/tools/perf/pron/pron_stress_check.py run --voice en-anna-simon --out /sb/runs/stress.json --budget 480
+    python /w/tools/perf/pron/pron_stress_check.py report --out /sb/runs/stress.json
 
 Nothing is played.
 """

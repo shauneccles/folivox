@@ -11,7 +11,7 @@ renders (/sb/wordset, qa_word_takes.py). For every take, after Folivox's postpro
 live and wts run --repeats times, interleaved, for timing; prompt and window once. Writes <out>/results.json in
 qa_bench.py's shape (takes, variants -> passes -> rows) plus "words" (wts) and "windows".
 
-    python /w/scripts/perf/qa_word_bench.py --set /qa --set /sb/wordset --out /sb/runs/b1 [--repeats 2]
+    python /w/tools/perf/qa/qa_word_bench.py --set /qa --set /sb/wordset --out /sb/runs/b1 [--repeats 2]
 """
 from __future__ import annotations
 

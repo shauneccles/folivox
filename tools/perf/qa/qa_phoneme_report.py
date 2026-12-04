@@ -1,6 +1,6 @@
 """Catches and false flags of the phoneme check, alone and with the text check, from qa_phoneme_eval.py's output.
 
-    python scripts/perf/qa_phoneme_report.py /sb/runs/phon/cuda.json --sets /bs/wordset,/bs/eval
+    python tools/perf/qa/qa_phoneme_report.py /sb/runs/phon/cuda.json --sets /bs/wordset,/bs/eval
 """
 from __future__ import annotations
 

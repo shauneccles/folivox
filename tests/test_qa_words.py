@@ -123,7 +123,7 @@ def test_a_take_that_says_another_word_is_caught_even_when_labelled_good():
     assert W.check(ref, hyp, "en").errors == [("at least", "the cat")]
 
 
-# Real transcripts of the word set (scripts/perf/qa_word_evalset.json, Fish S2 and CosyVoice 3, LibriVox voices):
+# Real transcripts of the word set (tools/perf/qa/qa_word_evalset.json, Fish S2 and CosyVoice 3, LibriVox voices):
 # names given to the engine as a wrong respelling ("Lucky-fer"), Words to check entries, a native Russian voice.
 WORDSET = {
     "mname-n02-A": ("In the poem, Lucifer stands alone upon the burning lake and looks across the dark water toward "
@@ -311,7 +311,7 @@ def test_a_take_cut_at_the_generation_budget_fails_whatever_whisper_hears():
     from folivox.qa import CUT_AT_BUDGET
     from folivox.tts import native
 
-    ref = (  # Aesop (Townsend, 1867; public domain): fragments f02 and f05 of scripts/perf/aesop_fragments.json
+    ref = (  # Aesop (Townsend, 1867; public domain): fragments f02 and f05 of tools/perf/bench/aesop_fragments.json
            "The Hare one day ridiculed the short feet and slow pace of the Tortoise, who replied, laughing: "
            "\"Though you be swift as the wind, I will beat you in a race.\" The Hare, believing her assertion to "
            "be simply impossible, assented to the proposal. A Lion was awakened from sleep by a Mouse running "

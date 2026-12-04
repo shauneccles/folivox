@@ -1129,7 +1129,7 @@ def test_a_busy_fake_refuses_and_a_serial_one_queues(fake_engine, monkeypatch, s
         eng.close()
 
 
-# Aesop's Fables (Townsend, 1867; public domain): three fragments of scripts/perf/aesop_fragments.json joined
+# Aesop's Fables (Townsend, 1867; public domain): three fragments of tools/perf/bench/aesop_fragments.json joined
 AESOP_586 = (
     "In a field one summer's day a Grasshopper was hopping about, chirping and singing to its heart's "
     "content. An Ant passed by, bearing along with great toil an ear of corn he was taking to the nest. A "

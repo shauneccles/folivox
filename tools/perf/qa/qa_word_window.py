@@ -4,7 +4,7 @@ A second look at the names of qa_word_bench.py's results: the window of every mu
 pass, padded by PAD seconds) is transcribed alone, with no initial_prompt and so without the sentence around it,
 which is what lets Whisper's language model write "Persephone" for a reader's "Persy-phone".
 
-    python /w/scripts/perf/qa_word_window.py --results /sb/runs/b1/results.json --out /sb/runs/b1/windows-alone.json
+    python /w/tools/perf/qa/qa_word_window.py --results /sb/runs/b1/results.json --out /sb/runs/b1/windows-alone.json
 """
 from __future__ import annotations
 

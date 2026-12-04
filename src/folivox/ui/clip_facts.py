@@ -1,4 +1,4 @@
-"""What the clip lane knows about audio.cpp's server, measured by scripts/spikes/clip_queue_spike.py.
+"""What the clip lane knows about audio.cpp's server, measured by tools/perf/audiocpp/clip_queue_spike.py.
 
 Measured 2026-12-01 on audio.cpp v0.9.4, an RTX 3080 Ti with 12 GB of which about 2.9 GB was in use by the desktop
 during the run. Fish S2 and CosyVoice 3 queue a clip behind a running fragment, in order, and the server stays up;

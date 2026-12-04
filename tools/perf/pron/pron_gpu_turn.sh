@@ -1,7 +1,7 @@
 #!/bin/sh
 # Pronunciation in context spike (2026-12-01): one GPU turn in the sandbox, under the three GPU locks, in order.
-#   sh scripts/spikes/pron_gpu_turn.sh <log name> <python args...>
-#   sh scripts/spikes/pron_gpu_turn.sh lat-cv3 /w/scripts/spikes/pron_context_bench.py --engine cosyvoice3 --book /sb/books/berens.txt --out /sb/runs/lat-cosyvoice3.json
+#   sh tools/perf/pron/pron_gpu_turn.sh <log name> <python args...>
+#   sh tools/perf/pron/pron_gpu_turn.sh lat-cv3 /w/tools/perf/pron/pron_context_bench.py --engine cosyvoice3 --book /sb/books/berens.txt --out /sb/runs/lat-cosyvoice3.json
 # The three GPU locks are GPU_LOCK_1, GPU_LOCK_2 and GPU_LOCK_3 (required), taken in that order.
 # The dmesg health count must be 0 before the turn starts; the log goes to $SANDBOX/runs/<log name>.log.
 SANDBOX=${SANDBOX:-$HOME/.local/share/folivox-sandboxes/pron-in-context-sandbox}

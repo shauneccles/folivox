@@ -1,7 +1,7 @@
 """Record espeak-ng's readings of the spike's public-domain names and the hint words (folivox.text.readings.COMMON)
 for tests/fixtures/espeak_en.json, so the tests run without espeak-ng. Run where espeak-ng is installed (the sandbox):
 
-    python /w/scripts/spikes/pron_espeak_fixture.py --out /sb/espeak_en.json
+    python /w/tools/perf/pron/pron_espeak_fixture.py --out /sb/espeak_en.json
 
 The output is espeak-ng's ``--ipa --sep=" "`` text for each word, as folivox.text.readings.espeak_reading reads it.
 """
