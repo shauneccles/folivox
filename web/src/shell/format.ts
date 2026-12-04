@@ -54,6 +54,11 @@ export function modelName(label: string | null): string {
 /** Whole cents, from dollars that carry float dust (0.07 * 100 is 7.000000000000001). */
 const cents = (usd: number) => Math.round(usd * 1e6) / 1e4;
 
+/** Dollars for a number box, to the cent and never above `usd` (a cap's ceiling): 4.1, not 4.09 (review m1). */
+export function dollars(usd: number): string {
+  return String(Math.floor(cents(usd)) / 100);
+}
+
 /** A price, the one format (review I7): dollars to the cent, rounded up, so something that costs is never "$0.00". The
  *  server's messages say prices the same way (allowance.money). */
 export function price(usd: number): string {
