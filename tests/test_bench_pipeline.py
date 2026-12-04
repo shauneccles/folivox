@@ -1,4 +1,4 @@
-"""scripts/perf/bench_pipeline.py reads what a render records (folivox.timing) and sums up its repeats."""
+"""tools/perf/bench/bench_pipeline.py reads what a render records (folivox.timing) and sums up its repeats."""
 
 import importlib.util
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 from folivox import timing
 from folivox.journal import Journal, Take
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "perf" / "bench_pipeline.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "tools" / "perf" / "bench" / "bench_pipeline.py"
 
 
 def load():

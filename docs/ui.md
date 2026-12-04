@@ -138,7 +138,7 @@ book's owner): on a guest's book the owner saves, downloads and loads that guest
   reader that is busy says so ("The reader is busy; try again in a minute.").
 - **Export and import** write and read the person's own list (`<data>/pronounce/people/<pid>.txt`) as CSV or PLS;
   an import is capped at 100,000 characters of list and merges as described in the pronunciation guide.
-- **After an audio.cpp upgrade**, run `scripts/spikes/clip_queue_spike.py` against the new release: it measures
+- **After an audio.cpp upgrade**, run `tools/perf/audiocpp/clip_queue_spike.py` against the new release: it measures
   whether a server queues, refuses or breaks when a clip arrives during a render, and the load and clip times. Put its
   `SHARE_BY` and timings in `clip_facts.py`; until then the old ones stand. `--free-mib` raises the GPU memory the
   desktop may be using when the run starts (the default is 1500).

@@ -3,7 +3,7 @@
 Fixtures are real outputs: espeak-ng 1.52's IPA for a respelling, faster-whisper large-v3-turbo's word times for a
 word-set take (qa_word_evalset.json, CosyVoice 3, a stock LibriVox voice), and wav2vec2-xlsr-53-espeak-cv-ft's
 log-probabilities over word windows of four takes (tests/data/phoneme_windows.json, written by
-scripts/perf/qa_phoneme_eval.py --dump, reduced to the tokens the score reads).
+tools/perf/qa/qa_phoneme_eval.py --dump, reduced to the tokens the score reads).
 """
 import json
 import subprocess

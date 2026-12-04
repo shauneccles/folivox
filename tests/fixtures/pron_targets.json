@@ -1,5 +1,5 @@
 {
- "note": "The 15 public-domain names of the pronunciation spike (scripts/spikes/pron_tune_targets.json) with their target readings in ARPAbet: common English dictionary readings.",
+ "note": "The 15 public-domain names of the pronunciation spike (tools/perf/pron/pron_tune_targets.json) with their target readings in ARPAbet: common English dictionary readings.",
  "names": {
   "Persephone": "P ER0 S EH1 F AH0 N IY0",
   "Hephaestus": "HH IH0 F IY1 S T AH0 S",

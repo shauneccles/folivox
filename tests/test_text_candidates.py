@@ -1,6 +1,6 @@
 """The readings a round of "Which sounds right?" offers: the first round, then readings near the pick, widened (a
 syllable more or less, letter clusters, two changes at once), never one heard already. The last test is the CPU
-stand-in for the acceptance run (scripts/spikes/pron_tune_sim.py on the GPU): a listener who picks the offered
+stand-in for the acceptance run (tools/perf/pron/pron_tune_sim.py on the GPU): a listener who picks the offered
 reading nearest the target reaches 13 of the spike's 15 names within three rounds."""
 import json
 from pathlib import Path
