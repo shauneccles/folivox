@@ -849,6 +849,8 @@ export const copy = {
     groupsLine: "Other men and Other women share one voice each.",
     noCast: "No one has been found yet. Find who speaks first.",
     noneSoFar: "None found so far.",
+    /** A cap no more than the run has spent can't go on. */
+    capAboveSpent: (usd: number) => `This run has spent ${amount(usd)}: set a cap above that to go on.`,
     /** After a sample: the next step. */
     markNext: "Mark the chosen chapters…",
     notShared: "not shared",

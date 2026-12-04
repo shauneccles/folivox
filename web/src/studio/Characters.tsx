@@ -195,7 +195,8 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
   // (review H1). The page never works it out itself; null: no limit (the owner).
   const ceiling = (mode: "preview" | "best"): number | null => est?.cap_max_by_mode?.[mode] ?? est?.cap_max ?? null;
   const bound = ceiling(primary);
-  const spentHere = atCap ? run?.spent_total ?? 0 : 0;
+  // what the run this cap is for has spent already (the server's figure): a cap must be above it, finished or not
+  const spentHere = est?.spent ?? (atCap ? run?.spent_total ?? 0 : 0);
   const nothingLeft = est !== null && bound !== null && bound <= spentHere + 1e-9;
   const prefill = est === null || est.cap_prefill === null ? "" : dollars(est.cap_prefill);
   const [lowered, setLowered] = useState<number | null>(null);
@@ -289,7 +290,8 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
               aria-invalid={!capOk || undefined} aria-describedby={capHint}
               onChange={(e) => capChanged(e.currentTarget.value)} onBlur={() => { if (cap === "" || !(capUsd > 0)) setCap(prefill); }} />
             <p id={capHint} className={`m-0 text-small ${capOk ? "text-muted-foreground" : "text-destructive"}`}>
-              {cap === "" || !(capUsd > 0) ? copy.cast.capNeeded : lowered !== null ? copy.cast.capLowered(lowered) : ""}
+              {cap === "" || !(capUsd > 0) ? copy.cast.capNeeded : lowered !== null ? copy.cast.capLowered(lowered)
+                : !nothingLeft && capUsd <= spentHere ? copy.cast.capAboveSpent(spentHere) : ""}
             </p>
           </div>
           {nothingLeft ? <p className="m-0 mt-1 text-sm text-destructive">{copy.cast.nothingLeft}</p> : null}
