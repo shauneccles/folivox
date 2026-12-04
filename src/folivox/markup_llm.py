@@ -121,6 +121,7 @@ class Character:
     voice_prompts: dict = field(default_factory=dict)  # voice-design descriptions: simple / standard / detailed
     shared: bool = False  # the id is one of the two shared by the rarest speakers (SHARED_NAMES), not their own
     votes: dict = field(default_factory=dict)  # {"gender": {"f": 3, "m": 1}, "age": {...}}: what each window said
+    looked_at: int = -1  # the bible's done_windows when consolidate last looked again at this character
 
     def vote(self, what: str, value: str, weight: int = 1) -> None:
         """Count what a window (or a closer look) said about the gender or age; the answer is the majority, so one
@@ -181,6 +182,7 @@ class Bible:
     done_windows: int = 0
     total_windows: int = 0
     sampled: bool = False  # only a spread sample of the book was read (a preview), not every window
+    joined_at: int = -1  # done_windows when the names that are one person were last joined (consolidate)
 
     def find(self, name: str, gender: str = "") -> Character | None:
         name = (name or "").strip()
@@ -269,14 +271,14 @@ class Bible:
     def to_dict(self) -> dict:
         return {"version": 1, "lang": self.lang, "narration": self.narration, "model": self.model,
                 "done_windows": self.done_windows, "total_windows": self.total_windows,
-                "sampled": self.sampled, "voices_needed": self.voices_needed(),
+                "sampled": self.sampled, "joined_at": self.joined_at, "voices_needed": self.voices_needed(),
                 "characters": [{**c.__dict__, "unsure": c.unsure()} for c in self.characters]}
 
     @classmethod
     def from_dict(cls, d: dict) -> Bible:
         b = cls(str(d.get("lang", "")), str(d.get("narration", "")), model=str(d.get("model", "")),
                 done_windows=int(d.get("done_windows", 0)), total_windows=int(d.get("total_windows", 0)),
-                sampled=bool(d.get("sampled", False)))
+                sampled=bool(d.get("sampled", False)), joined_at=int(d.get("joined_at", -1)))
         for c in d.get("characters", []):
             known = {k: c[k] for k in Character.__dataclass_fields__ if k in c}
             if known.get("name"):
@@ -1447,11 +1449,16 @@ def consolidate(chapters: list, lang: str, bible: Bible, runner: Runner, *, max_
                 cancelled: Callable[[], bool] = lambda: False) -> Bible:
     """After the whole book is read: join the names that are one person, then look again, with passages from all
     over the book, at every character whose gender or age is still a guess."""
-    if not cancelled() and join_same_people(lang, bible, runner):
-        bible.assign_ids()
+    if not cancelled() and bible.joined_at != bible.done_windows:  # once per reading: a resume doesn't ask again
+        if join_same_people(lang, bible, runner):
+            bible.assign_ids()
+        bible.joined_at = bible.done_windows
         if save:
             save(bible)
-    todo = sorted((c for c in bible.characters if c.lines > 0 and c.unsure()), key=lambda c: -c.lines)[:max_look]
+    # once per reading: a run stopped part way through goes on with the ones not yet looked at (a resume pays for no
+    # question twice; a look changes the character, so its next prompt would not be the one the cache holds)
+    todo = sorted((c for c in bible.characters if c.lines > 0 and c.unsure() and c.looked_at != bible.done_windows),
+                  key=lambda c: -c.lines)[:max_look]
     for i, c in enumerate(todo):
         if cancelled():
             break
@@ -1465,7 +1472,9 @@ def consolidate(chapters: list, lang: str, bible: Bible, runner: Runner, *, max_
         try:
             out = runner.ask(CONSOLIDATE_SYSTEM, prompt, lambda d: d, schema=LOOK_SCHEMA)
         except ValueError:
+            c.looked_at = bible.done_windows
             continue
+        c.looked_at = bible.done_windows
         g = str(out.get("gender") or "").strip().lower()[:1]
         c.vote("gender", g if g in ("f", "m", "n") else "", 3)
         c.vote("age", str(out.get("age") or "").strip()[:30], 3)
