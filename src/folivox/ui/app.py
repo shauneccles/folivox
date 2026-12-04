@@ -1756,17 +1756,16 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
 
     async def tts_engines(request: Request):
         """Engines that can read the book: the local one and the paid cloud ones, with prices and limits."""
-        from folivox.tts.cloud import CHARS_PER_SECOND, voice_modes_of
+        from folivox.tts.cloud import price_an_hour, voice_modes_of
         from folivox.voicegen.cloud import COMMERCIAL_NOTICE, cloud_providers
         from folivox.voicegen.cloud_apis import LANGS, FishAudio
 
-        hour = CHARS_PER_SECOND * 3600
         out = [{"name": "cosyvoice3", "label": "CosyVoice 3 (0.5B)", "local": True, "cloud": False,
                 "blurb": "Free, private, works offline. Clones a voice from a short recording. Slower and "
                          "the quality depends on your hardware.", "models": [], "per_hour": 0,
                 "languages": list(LANGS)}]  # the nine with Folivox rules
         for cls in cloud_providers().values():
-            prices = {m["id"]: cls.estimate_for(hour, 1, "preset", m["id"]).get("usd") for m in cls.models}
+            prices = {m["id"]: price_an_hour(cls, m["id"]) for m in cls.models}
             out.append({**cls.capabilities(), **key_state(cls), "local": False, "cloud": True,
                         "voice_modes": list(voice_modes_of(cls)), "per_hour": prices.get(cls.models[0]["id"])
                         if cls.models else None, "prices": prices})

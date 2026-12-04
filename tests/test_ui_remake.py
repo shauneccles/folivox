@@ -1575,3 +1575,24 @@ def test_the_moved_folder_sweep_holds_a_remake_of_the_book_it_sweeps(studio, clo
     assert strip(ann, pending["id"])["state"] == "done"
     assert where.read_bytes() != b"old book"
     assert (studio.entry(ann, eid).get("last_remake") or {}).get("state") is None
+
+
+def test_the_automatic_remake_keeps_the_jobs_own_checks_and_aids(studio, clock):  # noqa: F811
+    """The automatic re-make reads as the rest of the book: the job's own tries, strictness and reading aids, not what
+    the book saves now."""
+    studio.renders.go.set()
+    r = studio.owner.post("/api/v2/books", files={"file": ("Tale.txt", TALE.encode())}, headers=OWNER)
+    bid = r.json()["book_id"]
+    studio.owner.put(f"/api/v2/books/{bid}/settings", json={"takes": 6, "qa_level": "high", "stress": "all"},
+                     headers=OWNER)
+    e = studio.queued(studio.owner, OWNER, book=bid)
+    until(lambda: studio.entry(studio.owner, e["id"], OWNER)["state"] == "done")
+    journaled(studio.ui.queue.get(e["id"]).payload["work_dir"], ODYSSEY)
+    studio.owner.put(f"/api/v2/books/{bid}/settings", json={"takes": 2, "qa_level": "low", "stress": "none"},
+                     headers=OWNER)
+    respell(studio.owner, bid, "tel-em-uh-kus", headers=OWNER)
+    clock.now += remake.SETTLE_SECONDS
+    studio.ui.remakes.tick()
+    [new] = remakes_of(studio, e["id"])
+    o = new.payload["options"]
+    assert (o["takes"], o["qa_level"], o["stress"]) == (6, "high", "all")

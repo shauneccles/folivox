@@ -41,13 +41,12 @@ export const NOTHING_CLEARED: Cleared = { length: null, model: null };
 
 /** The fewest characters the owner may ask a fragment to hold (the server's floor, ui/v2/jobs.MAX_CHARS). */
 export const LEAST_CHARS = 50;
-/** The longest a local reader's fragment may be when /me doesn't say (ui/v2/people.LOCAL_MAX_CHARS). */
-const LOCAL_LIMIT = 600;
 
-/** The longest fragment this reader takes with this model: an online model's own limit, else the reader's. */
+/** The longest fragment this reader takes with this model, as /me gives it: an online model's own limit, else the
+ *  reader's (none: no length can be asked for). */
 export function limit(caps: EngineCaps, model: string): number {
   const id = model === "auto" ? caps.models?.[0]?.id : model;
-  return (id ? caps.model_max_chars?.[id] : undefined) ?? caps.max_chars ?? LOCAL_LIMIT;
+  return (id ? caps.model_max_chars?.[id] : undefined) ?? caps.max_chars ?? 0;
 }
 
 /** The longest fragment as typed, when it is a whole number this reader takes; null: not one to send. */
@@ -92,6 +91,8 @@ interface Props {
   onChecks?: (change: Partial<Checks>) => void;
   /** What the last change of reader cleared, said where the choice is. */
   cleared?: Cleared;
+  /** Another person's book: its saved checks and reading aids are shown and used, and can't be changed here. */
+  locked?: boolean;
   /** The book's language: a Russian book read on this computer offers its reading aids. */
   lang?: string;
   /** The reading aids saved with the book (null: restore ё), and saving a change to them. */
@@ -99,14 +100,15 @@ interface Props {
   onStress?: (stress: StressMode | null) => void;
 }
 
-function Choice({ label, value, labels, onChange }: {
-  label: string; value: string; labels: Record<string, string>; onChange: (v: string) => void;
+function Choice({ label, value, labels, onChange, disabled = false }: {
+  label: string; value: string; labels: Record<string, string>; onChange: (v: string) => void; disabled?: boolean;
 }) {
   const entries = Object.entries(labels);
   return (
     <Field>
       <FieldLabel>{label}</FieldLabel>
-      <Select items={entries.map(([v, l]) => ({ value: v, label: l }))} value={value} onValueChange={(next) => { if (next) onChange(next); }}>
+      <Select items={entries.map(([v, l]) => ({ value: v, label: l }))} value={value} disabled={disabled}
+        onValueChange={(next) => { if (next) onChange(next); }}>
         <SelectTrigger className={selectTrigger}><SelectValue className="min-w-0 truncate" /></SelectTrigger>
         <SelectContent>
           {entries.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
@@ -134,7 +136,7 @@ function Note({ id, children, status = false, bad = false }: { id?: string; chil
  * model (per job).
  */
 export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, focusCap, checks = NO_CHECKS, onChecks, cleared = NOTHING_CLEARED,
-  lang, stress = null, onStress }: Props) {
+  lang, stress = null, onStress, locked = false }: Props) {
   const capInput = useRef<HTMLInputElement>(null);
   const lengthHint = useId();
   const set = (change: Partial<Choices>) => onChoices({ ...choices, ...change });
@@ -151,6 +153,8 @@ export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, foc
   const saved = owner && !!caps?.quality_check && (checks.takes !== null || checks.qa_level !== null);
   const typed = choices.maxChars.trim();
   const badLength = owner && caps !== null && typed !== "" && lengthOf(caps, choices) === null;
+  const aids = !!caps?.local && lang === "ru";
+  const lengths = owner && caps !== null && caps.fragment_chars !== undefined && caps.max_chars !== undefined;
 
   useEffect(() => {
     if (focusCap > 0 && open) capInput.current?.focus();
@@ -169,8 +173,8 @@ export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, foc
         {caps?.speed ? <Choice label={copy.make.speed} value={choices.speed} labels={copy.make.speeds} onChange={(speed) => set({ speed })} /> : null}
         {caps?.quality_check ? <Tick checked={choices.qa} onChange={(qa) => set({ qa })} label={copy.make.quality} /> : null}
         <Tick checked={choices.mp3} onChange={(mp3) => set({ mp3 })} label={copy.make.mp3} />
-        {caps?.local && lang === "ru" ? (
-          <Choice label={copy.make.stress} value={stress ?? "yo"} labels={copy.make.stressModes}
+        {aids ? (
+          <Choice label={copy.make.stress} value={stress ?? "yo"} labels={copy.make.stressModes} disabled={locked}
             onChange={(v) => onStress?.(v === "yo" ? null : (v as StressMode))} />
         ) : null}
         {showCap ? (
@@ -183,19 +187,20 @@ export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, foc
         {showChecks ? (
           <>
             <Choice label={copy.controls.tries} value={checks.takes === null ? USUAL : String(checks.takes)} labels={TRIES}
-              onChange={(v) => onChecks?.({ takes: v === USUAL ? null : Number(v) })} />
-            <Choice label={copy.controls.strictness} value={checks.qa_level ?? USUAL} labels={LEVELS}
+              disabled={locked} onChange={(v) => onChecks?.({ takes: v === USUAL ? null : Number(v) })} />
+            <Choice label={copy.controls.strictness} value={checks.qa_level ?? USUAL} labels={LEVELS} disabled={locked}
               onChange={(v) => onChecks?.({ qa_level: v === USUAL ? null : (v as QaLevel) })} />
             <Note>{copy.controls.checksHint}</Note>
           </>
         ) : null}
-        {owner && caps ? (
+        {locked && owner && (showChecks || aids) ? <Note>{copy.controls.savedByOther}</Note> : null}
+        {lengths && caps ? (
           <Field invalid={badLength}>
             <FieldLabel>{copy.controls.length}</FieldLabel>
-            <Input type="text" inputMode="numeric" value={choices.maxChars} placeholder={String(caps.fragment_chars ?? 300)}
+            <Input type="text" inputMode="numeric" value={choices.maxChars} placeholder={String(caps.fragment_chars)}
               aria-invalid={badLength || undefined} aria-describedby={lengthHint}
               onChange={(e) => set({ maxChars: e.currentTarget.value })} />
-            <Note id={lengthHint} bad={badLength}>{badLength ? copy.controls.lengthRange(limit(caps, choices.model)) : copy.controls.lengthHint(caps.fragment_chars ?? 300)}</Note>
+            <Note id={lengthHint} bad={badLength}>{badLength ? copy.controls.lengthRange(limit(caps, choices.model)) : copy.controls.lengthHint(caps.fragment_chars!)}</Note>
             {cleared.length ? <Note status>{copy.controls.cleared.length(cleared.length)}</Note> : null}
           </Field>
         ) : null}
@@ -205,7 +210,7 @@ export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, foc
               ...models.map((m) => [m.id, copy.controls.modelOption(m.label, m.note, m.per_hour)])])}
             onChange={(model) => set({ model })} />
         ) : null}
-        {owner && cleared.model ? <Note status>{copy.controls.cleared.model(cleared.model)}</Note> : null}
+        {models.length > 0 && cleared.model ? <Note status>{copy.controls.cleared.model(cleared.model)}</Note> : null}
       </CollapsiblePanel>
     </Collapsible>
   );

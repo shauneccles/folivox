@@ -1380,13 +1380,16 @@ def test_saved_checks_go_into_the_owners_plan(studio):
 
 def test_try_again_keeps_the_jobs_own_checks(studio):
     bid = studio.book(studio.owner, OWNER)
+    studio.owner.put(f"/api/v2/books/{bid}/settings", json={"takes": 6, "qa_level": "high"}, headers=OWNER)
     first = studio.queued(studio.owner, OWNER, book=bid)
+    assert (studio.ui.queue.get(first["id"]).payload["options"]["takes"], 6) == (6, 6)  # the book's, in the job
     studio.renders.go.set()
     until(lambda: studio.state_of(studio.owner, first["id"], OWNER) == "done")
-    studio.owner.put(f"/api/v2/books/{bid}/settings", json={"takes": 6}, headers=OWNER)
+    studio.owner.put(f"/api/v2/books/{bid}/settings", json={"takes": 2, "qa_level": None}, headers=OWNER)
     r = studio.owner.post(f"/api/v2/jobs/{first['id']}/again", headers=OWNER)
     assert r.status_code == 202, r.text
-    assert "takes" not in studio.ui.queue.get(r.json()["id"]).payload["options"]
+    options = studio.ui.queue.get(r.json()["id"]).payload["options"]
+    assert (options["takes"], options["qa_level"]) == (6, "high")  # the job's own, not the book's new ones
 
 
 # ---- owner render controls: the owner's events stream can carry the log alone ------------------------------------
@@ -1455,6 +1458,8 @@ def test_reading_aids_are_dropped_for_an_online_reader(studio):
     ann, _ = studio.guest(engines=["cosyvoice3", "openai"], allowance_usd=5.0)
     bid = studio.book(ann)
     ann.put(f"/api/v2/books/{bid}/settings", json={"stress": "all"})
+    local = studio.queued(ann, book=bid)
+    assert studio.ui.queue.get(local["id"]).payload["options"]["stress"] == "all"  # a local reader reads them
     online = studio.queued(ann, book=bid, **paid())
     assert "stress" not in studio.ui.queue.get(online["id"]).payload["options"]
 
@@ -1474,3 +1479,12 @@ def test_a_remake_leaves_the_books_saved_reader_voice_and_speed(studio):
     got = ann.get(f"/api/v2/books/{bid}").json()
     assert {k: got[k] for k in saved} == saved
     studio.renders.go.set()
+
+
+def test_a_local_readers_longest_fragment_stops_at_its_limit(studio):
+    """The pipeline caps an online reader at its provider's limit; a local reader's is checked here (review L2)."""
+    r = studio.submit(studio.owner, OWNER, options={"max_chars": 601})
+    words = "max_chars must be a whole number from 50 to 600 for a reader on this computer"
+    assert r.status_code == 400 and r.json() == {"error": words}
+    assert studio.submit(studio.owner, OWNER, options={"max_chars": 600}).status_code == 202
+    assert studio.submit(studio.owner, OWNER, **paid(options={"max_chars": 2000})).status_code == 202

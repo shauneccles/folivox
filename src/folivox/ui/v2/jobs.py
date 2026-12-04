@@ -19,7 +19,7 @@ from starlette.routing import Route
 from folivox import config
 from folivox.audio.assemble import safe_name
 from folivox.outbox import ENV as outbox_env
-from folivox.pipeline import RenderOptions
+from folivox.pipeline import LOCAL_MAX_CHARS, RenderOptions, is_cloud
 from folivox.ui import book_settings, listen, media, outputs, plain, preflight
 from folivox.ui.allowance import OverAllowance
 from folivox.ui.capabilities import (
@@ -35,7 +35,9 @@ from folivox.ui.sessions import person_of
 from folivox.ui.v2.common import ADDED_OPTIONS, NOT_READY, NOT_STARTED, STOP_FIRST
 
 MISSING_TTL = 30.0  # seconds an entry's "its file is gone" answer is kept (read at call time)
-MAX_CHARS = range(50, 10001)  # the longest fragment the owner may ask for; the pipeline still caps it per reader
+# the longest fragment the owner may ask for: the pipeline caps an online reader at its provider's limit, and plan_of
+# a local reader at pipeline.LOCAL_MAX_CHARS
+MAX_CHARS = range(50, 10001)
 
 
 # What the owner's Log shows (owner render controls): the event types the classic page's log writes a line for
@@ -95,6 +97,10 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 owner_options(options)
             except ValueError as e:
                 raise ApiError(str(e)) from None
+            if "max_chars" in options and not is_cloud(str(body.get("engine") or "")) \
+                    and options["max_chars"] > LOCAL_MAX_CHARS:
+                raise ApiError(f"max_chars must be a whole number from {MAX_CHARS.start} to {LOCAL_MAX_CHARS} for a "
+                               "reader on this computer")
             # the book's saved checks, whatever the request says, as its split (Try again keeps the job's own)
             options = {**options, **{k: v for k, v in (("takes", saved.takes), ("qa_level", saved.qa_level))
                                      if v is not None}}
