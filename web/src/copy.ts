@@ -799,9 +799,10 @@ export const copy = {
     batch: "Batch: half the price, slower",
     cap: "Spending cap in dollars",
     capNeeded: "Set a spending cap.",
-    capLeft: (left: number) => `Up to ${amount(left)}, what you have left.`,
-    privacyOwner: (model: string) => `To find who speaks, the book's text is sent to ${model}.`,
-    privacyGuest: "To find who speaks, the book's text is sent to an online service.",
+    /** Said when the cap was lowered to the most the server takes: what the run spent and what is left. */
+    capLowered: (usd: number) => `Lowered to ${price(usd)}, as far as your allowance goes.`,
+    anOnlineService: "an online service",
+    privacy: (to: string) => `To find who speaks, the book's text is sent to ${to}.`,
     keepsGoing: "You can close this page; it keeps going.",
     stop: "Stop",
     stopped: "Stopped. What it found is kept.",
@@ -824,7 +825,7 @@ export const copy = {
     everyoneElse: "Everyone else",
     everyoneElseLine: "Reads every character without a voice of their own",
     /** Everyone else's own voice: the narrator's (owner) or the chosen voice (a guest's words). */
-    narratorVoice: (owner: boolean) => (owner ? "The narrator's voice" : "The chosen voice"),
+    narratorVoice: "The narrator's voice",
     everyoneElseVoice: "Everyone else's voice",
     voiceFor: (name: string) => `Voice for ${name}`,
     yours: "Your voices",
@@ -847,6 +848,10 @@ export const copy = {
     minor: (n: number) => (n === 1 ? "1 more, with few lines" : `${n} more, with few lines`),
     groupsLine: "Other men and Other women share one voice each.",
     noCast: "No one has been found yet. Find who speaks first.",
+    noneSoFar: "None found so far.",
+    /** After a sample: the next step. */
+    markNext: "Mark the chosen chapters…",
+    notShared: "not shared",
     readOnly: "This is a guest's book: you can see its cast, not change it.",
     close: "Close",
     failedLoad: "The cast couldn't be loaded. Please try again.",

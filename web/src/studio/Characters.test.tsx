@@ -17,12 +17,13 @@ const CAST: Cast = {
   everyone_else: { voice: "", voice_name: "", narrator: true, warning: null },
   characters: [character(1, "Anna", { voice: "clara", voice_name: "Clara", lines: 12 }), character(2, "Bob", { gender: "m", lines: 4, unsure: ["gender"] }),
     character(3, "Cleo", { lines: 1, minor: true }), character(14, "Other men", { gender: "m", lines: 2, minor: true, shared: true })],
-  unassigned: 0, voices_needed: 0, doubts: 3, stale: 0, run: { state: "idle" }, first_run: false,
+  unassigned: 0, voices_needed: 0, doubts: 3, stale: 0, run: { state: "idle" }, first_run: false, reads_kept: false,
 };
 const EMPTY: Cast = { ...CAST, characters: [], doubts: 0, first_run: true };
 const EST: CastEstimate = {
   usd: { preview: 0.12, best: 3.4, best_batch: 1.7 }, usd_max: { preview: 0.2, best: 4.5, best_batch: 2.25 }, batch: true,
   secs: { preview: 240, best: 3600, best_batch: 7200 }, cap_prefill: 3, left: 5, spent: 0, stale: 0, label: null,
+  cap_max: 5, cap_max_by_mode: { preview: 5, best: 5 }, sent_to: "Anthropic's Claude", cast_spent: 0,
 };
 const VOICES: Voice[] = [
   voice("bella", "Bella"), { ...voice("mine", "My voice"), kind: "recorded", mine: true }, { ...voice("studio", "Studio voice"), kind: "recorded", shared: true },
@@ -99,16 +100,70 @@ describe("the run card (Task 14)", () => {
     expect(cap.value).toBe("3"); // put back: a run always has a cap
   });
 
-  it("clamps a guest's cap to what they have left, and starts with the cap and Batch", async () => {
-    const api = castApi({ cast: vi.fn(async () => EMPTY) });
-    show(api, { me: { ...GUEST, allowance: { usd: 5, period: "month", left: 4 } } });
+  it("clamps a guest's cap to the server's ceiling, says so, and starts with the cap and Batch", async () => {
+    const api = castApi({ cast: vi.fn(async () => EMPTY), castEstimate: vi.fn(async () => ({ ...EST, cap_max: 4.1, cap_max_by_mode: { preview: 4.1, best: 4.1 } })) });
+    show(api);
     const dialog = await openPanel();
     const cap = await within(dialog).findByRole("spinbutton", { hidden: true, name: copy.cast.cap }) as HTMLInputElement;
     await waitFor(() => expect(cap.value).toBe("3"));
+    expect(within(dialog).queryByText(copy.cast.capLowered(4.1))).toBeNull(); // said only when it was lowered (review m4)
     fireEvent.change(cap, { target: { value: "9" } });
-    expect(cap.value).toBe("4");
+    expect(cap.value).toBe("4.1"); // to the cent, the one money format (review m1)
+    expect(within(dialog).getByText(copy.cast.capLowered(4.1))).toBeTruthy();
+    fireEvent.change(cap, { target: { value: "4" } });
     fireEvent.click(within(dialog).getByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markChosen}`) }));
     await waitFor(() => expect(api.startCast).toHaveBeenCalledWith("b1", { mode: "best", chapters: [1, 2], batch: true, max_cost: 4 }));
+  });
+
+  it("a guest stopped at a $3 cap with $2 left may raise it to $5 (review H1)", async () => {
+    const api = castApi({
+      castEstimate: vi.fn(async () => ({ ...EST, spent: 3, left: 2, cap_max: 5, cap_max_by_mode: { preview: 2, best: 5 }, cap_prefill: 4 })),
+      castState: vi.fn(async () => ({ state: "cancelled", task: "best", reason: "cost_cap", cap: 3, spent_total: 3, cap_reached: true })),
+    });
+    show(api, { me: { ...GUEST, allowance: { usd: 5, period: "month", left: 2 } } });
+    const dialog = await openPanel();
+    const cap = await within(dialog).findByRole("spinbutton", { hidden: true, name: copy.cast.cap }) as HTMLInputElement;
+    await waitFor(() => expect(cap.value).toBe("4"));
+    fireEvent.change(cap, { target: { value: "3" } }); // no more than it spent: Raise waits
+    expect((within(dialog).getByRole("button", { hidden: true, name: copy.cast.raise }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(cap, { target: { value: "5" } });
+    expect(cap.value).toBe("5");
+    fireEvent.click(within(dialog).getByRole("button", { hidden: true, name: copy.cast.raise }));
+    await waitFor(() => expect(api.startCast).toHaveBeenCalledWith("b1", expect.objectContaining({ mode: "best", max_cost: 5 })));
+  });
+
+  it("lowers a cap it holds when the ceiling drops, and says so (review M1)", async () => {
+    let ceiling = 3;
+    let state: CastRunState = { state: "idle" };
+    let found = EMPTY;
+    const api = castApi({
+      cast: vi.fn(async () => found),
+      castEstimate: vi.fn(async () => ({ ...EST, cap_prefill: 3, cap_max: ceiling, cap_max_by_mode: { preview: ceiling, best: ceiling } })),
+      castState: vi.fn(async () => state),
+      startCast: vi.fn(async () => { state = { state: "done", task: "preview" }; ceiling = 2.8; found = { ...CAST, run: state }; }),
+    });
+    show(api);
+    const dialog = await openPanel();
+    const cap = await within(dialog).findByRole("spinbutton", { hidden: true, name: copy.cast.cap }) as HTMLInputElement;
+    await waitFor(() => expect(cap.value).toBe("3"));
+    fireEvent.click(within(dialog).getByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.sample}`) }));
+    // after a sample the next step is marking the chosen chapters (review m4)
+    fireEvent.click(await within(dialog).findByRole("button", { hidden: true, name: copy.cast.markNext }));
+    const held = await within(dialog).findByRole("spinbutton", { hidden: true, name: copy.cast.cap }) as HTMLInputElement;
+    await waitFor(() => expect(held.value).toBe("2.8"));
+    expect(within(dialog).getByText(copy.cast.capLowered(2.8))).toBeTruthy();
+    fireEvent.click(await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markChosen}`) }));
+    await waitFor(() => expect(api.startCast).toHaveBeenLastCalledWith("b1", expect.objectContaining({ mode: "best", max_cost: 2.8 })));
+  });
+
+  it("refuses a cap over the sample's own ceiling rather than send it", async () => {
+    const api = castApi({ cast: vi.fn(async () => EMPTY), castEstimate: vi.fn(async () => ({ ...EST, cap_max: 5, cap_max_by_mode: { preview: 2, best: 5 } })) });
+    show(api);
+    const dialog = await openPanel();
+    const cap = await within(dialog).findByRole("spinbutton", { hidden: true, name: copy.cast.cap }) as HTMLInputElement;
+    await waitFor(() => expect(cap.value).toBe("3"));
+    expect((within(dialog).getByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.sample}`) }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markChosen}`) }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("says the estimate in one price format, Batch's own time and price, and no model name for a guest", async () => {
@@ -117,22 +172,22 @@ describe("the run card (Task 14)", () => {
     expect(await within(dialog).findByText(copy.cast.estimate(7200, 1.7, 2.25))).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("checkbox", { hidden: true, name: copy.cast.batch }));
     expect(await within(dialog).findByText(copy.cast.estimate(3600, 3.4, 4.5))).toBeTruthy();
-    expect(within(dialog).getByText(copy.cast.privacyGuest)).toBeTruthy();
-    expect(dialog.textContent).not.toMatch(/Claude|Opus|Sonnet/);
+    expect(within(dialog).getByText(copy.cast.privacy("Anthropic's Claude"))).toBeTruthy(); // the recipient (review m5)
+    expect(dialog.textContent).not.toMatch(/Opus|Sonnet/);
   });
 
   it("names the model to the owner, in the privacy line before a book's first run only", async () => {
     const api = castApi({ cast: vi.fn(async () => EMPTY), castEstimate: vi.fn(async () => ({ ...EST, label: "Claude Opus 5.5", left: null })) });
     const view = show(api, { me: OWNER });
     let dialog = await openPanel();
-    expect(await within(dialog).findByText(copy.cast.privacyOwner("Claude"))).toBeTruthy();
+    expect(await within(dialog).findByText(copy.cast.privacy("Anthropic's Claude"))).toBeTruthy();
     view.unmount();
     show(castApi(), { me: OWNER });
     dialog = await openPanel();
     // a cast is found: the run's controls wait behind Find who speaks again…
     fireEvent.click(await within(dialog).findByRole("button", { hidden: true, name: copy.cast.again }));
     await within(dialog).findByRole("spinbutton", { hidden: true, name: copy.cast.cap });
-    expect(within(dialog).queryByText(copy.cast.privacyOwner("Claude"))).toBeNull();
+    expect(within(dialog).queryByText(copy.cast.privacy("Anthropic's Claude"))).toBeNull();
   });
 
   it("follows the run, Stop stops it, and at the cap Raise the cap and go on sends the new cap", async () => {
@@ -165,8 +220,17 @@ describe("the run card (Task 14)", () => {
     expect(await within(dialog).findByText(line)).toBeTruthy();
   });
 
+  it("after a stop at the cap with no one found yet, says none so far rather than to find them (review m4)", async () => {
+    show(castApi({ cast: vi.fn(async () => ({ ...EMPTY, run: { state: "cancelled", reason: "cost_cap" } })),
+      castState: vi.fn(async () => ({ state: "cancelled", task: "best", reason: "cost_cap", cap: 1, spent_total: 1, cap_reached: true })) }));
+    const dialog = await openPanel();
+    expect(await within(dialog).findByText(copy.cast.noneSoFar)).toBeTruthy();
+    expect(within(dialog).queryByText(copy.cast.noCast)).toBeNull();
+  });
+
   it("a guest with nothing left sees why the run can't start", async () => {
-    show(castApi({ cast: vi.fn(async () => EMPTY) }), { me: { ...GUEST, allowance: { usd: 5, period: "month", left: 0 } } });
+    show(castApi({ cast: vi.fn(async () => EMPTY), castEstimate: vi.fn(async () => ({ ...EST, left: 0, cap_max: 0, cap_max_by_mode: { preview: 0, best: 0 }, cap_prefill: 0 })) }),
+      { me: { ...GUEST, allowance: { usd: 5, period: "month", left: 0 } } });
     const dialog = await openPanel();
     expect(await within(dialog).findByText(copy.cast.nothingLeft)).toBeTruthy();
     expect((within(dialog).getByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markChosen}`) }) as HTMLButtonElement).disabled).toBe(true);
@@ -196,7 +260,7 @@ describe("the cast list (Task 15)", () => {
     show(castApi());
     const dialog = await openPanel();
     const ee = await within(dialog).findByRole("combobox", { hidden: true, name: copy.cast.voiceFor(copy.cast.everyoneElse) }) as HTMLSelectElement;
-    expect(ee.selectedOptions[0]!.textContent).toBe(copy.cast.narratorVoice(false));
+    expect(ee.selectedOptions[0]!.textContent).toBe(copy.cast.narratorVoice);
     expect(within(dialog).getByText(copy.cast.everyoneElseLine)).toBeTruthy();
     const selects = within(dialog).getAllByRole("combobox", { hidden: true }).filter((s) => s.getAttribute("aria-label")?.startsWith("Voice for") && !s.closest("[hidden]"));
     expect(selects.map((s) => s.getAttribute("aria-label"))).toEqual([copy.cast.voiceFor("Everyone else"), copy.cast.voiceFor("Anna"), copy.cast.voiceFor("Bob")]);
@@ -207,7 +271,7 @@ describe("the cast list (Task 15)", () => {
   });
 
   it("offers your voices first, then shared ones (the owner's kept Fish voices too), then built-in ones", async () => {
-    show(castApi({ keptVoices: vi.fn(async () => [{ id: "fv1", name: "Old sailor", shared: true }]) }));
+    show(castApi({ cast: vi.fn(async () => ({ ...CAST, reads_kept: true })), keptVoices: vi.fn(async () => [{ id: "fv1", name: "Old sailor", shared: true }]) }));
     const dialog = await openPanel();
     const anna = await within(dialog).findByRole("combobox", { hidden: true, name: copy.cast.voiceFor("Anna") }) as HTMLSelectElement;
     await waitFor(() => expect(anna.querySelectorAll("optgroup").length).toBe(3));
@@ -221,6 +285,32 @@ describe("the cast list (Task 15)", () => {
     const dialog = await openPanel();
     const anna = await within(dialog).findByRole("combobox", { hidden: true, name: copy.cast.voiceFor("Anna") }) as HTMLSelectElement;
     await waitFor(() => expect([...anna.options].map((o) => o.textContent)).toContain("Kalynda"));
+  });
+
+  it("offers kept Fish voices only to a reader that reads them, and the owner's as theirs (review m3)", async () => {
+    const kept = vi.fn(async () => [{ id: "fv1", name: "Old sailor", shared: false }]);
+    const view = show(castApi({ keptVoices: kept }), { me: OWNER });
+    let dialog = await openPanel();
+    let anna = await within(dialog).findByRole("combobox", { hidden: true, name: copy.cast.voiceFor("Anna") }) as HTMLSelectElement;
+    await waitFor(() => expect(anna.querySelector("optgroup")).toBeTruthy());
+    expect(kept).not.toHaveBeenCalled();
+    expect(anna.textContent).not.toMatch(/Old sailor/);
+    view.unmount();
+    show(castApi({ cast: vi.fn(async () => ({ ...CAST, reads_kept: true })), keptVoices: kept }), { me: OWNER, engine: "fish" });
+    dialog = await openPanel();
+    anna = await within(dialog).findByRole("combobox", { hidden: true, name: copy.cast.voiceFor("Anna") }) as HTMLSelectElement;
+    await waitFor(() => expect(anna.textContent).toMatch(/Old sailor/));
+    const yours = [...anna.querySelectorAll("optgroup")].find((g) => g.label === copy.cast.yours)!;
+    expect([...yours.querySelectorAll("option")].map((o) => o.textContent)).toContain(`Old sailor (${copy.cast.notShared})`);
+  });
+
+  it("marks built-in voices by the reader's caps, not its name (review m2)", async () => {
+    const allowed = { ...FISH, voice_kinds: [...FISH.voice_kinds, "bundled" as const] }; // [fish] allow_bundled_voices
+    show(castApi(), { engine: "fish-s2", me: { ...GUEST, engines: [COSY, allowed] } });
+    const dialog = await openPanel();
+    const anna = await within(dialog).findByRole("combobox", { hidden: true, name: copy.cast.voiceFor("Anna") }) as HTMLSelectElement;
+    await waitFor(() => expect(anna.querySelector("optgroup")).toBeTruthy());
+    expect(anna.textContent).not.toMatch(new RegExp(copy.cast.notForFish));
   });
 
   it("marks built-in voices not for Fish readers while a Fish reader is chosen", async () => {
@@ -278,6 +368,10 @@ describe("reading the book by its cast (Task 16)", () => {
   it("counts the cast's voices: the narrator, Everyone else and each character's own", () => {
     expect(castVoices(CAST, "bella")).toBe(2); // bella reads the narrator, Everyone else, Bob and Cleo; Anna is clara
     expect(castVoices({ ...CAST, everyone_else: { ...CAST.everyone_else, voice: "dora", narrator: false } }, "bella")).toBe(3);
+    // every character with a voice of their own: Everyone else reads no one, so isn't counted (review m6)
+    const voiced = { ...CAST, everyone_else: { ...CAST.everyone_else, voice: "dora", narrator: false },
+      characters: CAST.characters.map((c) => ({ ...c, voice: "clara" })) };
+    expect(castVoices(voiced, "bella")).toBe(2);
   });
 
   it("saves One voice or The cast for the book, and says how many voices", async () => {

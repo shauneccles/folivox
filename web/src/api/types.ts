@@ -733,6 +733,8 @@ export interface Cast {
   run: CastRunState;
   /** No run has read this book yet: the privacy line shows before the first. */
   first_run: boolean;
+  /** The reader asked about reads voices kept in the Fish Audio account: they are offered only then. */
+  reads_kept?: boolean;
 }
 
 /** What finding who speaks would cost, per way ("preview", "best", "best_batch"). */
@@ -752,6 +754,12 @@ export interface CastEstimate {
   label: string | null;
   /** What finding who speaks has cost this person this allowance period (a guest's spend line). */
   cast_spent?: number;
+  /** The highest cap the server takes for the asked way: what that run spent and holds plus what is left; null: none. */
+  cap_max?: number | null;
+  /** The same, for each way (a sample and marking the chosen chapters are each their own run). */
+  cap_max_by_mode?: Record<string, number | null>;
+  /** Who the book's text is sent to ("Anthropic's Claude"): the privacy line names it. */
+  sent_to?: string;
 }
 
 /** A voice the owner kept in a provider account (Fish), shared with every guest or not. */

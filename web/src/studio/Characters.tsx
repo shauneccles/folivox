@@ -6,7 +6,7 @@ import type { BookVoices, Cast, CastCharacter, CastEstimate, CastRunState, KeptV
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
-import { modelName } from "../shell/format";
+import { dollars } from "../shell/format";
 import { Progress } from "../shell/Progress";
 import { readerInSentence } from "../shell/readers";
 import { share } from "../shell/status";
@@ -42,8 +42,8 @@ export function castStatus(cast: Cast | null, run: CastRunState | null): string 
 
 /** How many voices read the book by its cast: the narrator's, Everyone else's and each character's own. */
 export function castVoices(cast: Cast, narrator: string): number {
-  const everyone = cast.everyone_else.voice || narrator;
-  return new Set([narrator, everyone, ...cast.characters.map((c) => c.voice || everyone)]).size;
+  const everyone = cast.everyone_else.voice || narrator; // counted only when it reads someone (review m6)
+  return new Set([narrator, ...cast.characters.map((c) => c.voice || everyone)]).size;
 }
 
 interface Props {
@@ -152,7 +152,8 @@ function Panel(p: PanelProps) {
           <DialogTitle className="font-serif">{copy.cast.heading}</DialogTitle>
           <RunCard {...p} />
           {cast === null ? <p role="status" className="text-sm text-muted-foreground">{copy.loading}</p>
-            : cast.characters.length === 0 ? (p.run?.state === "running" ? null : <p className="text-sm text-muted-foreground">{copy.cast.noCast}</p>)
+            : cast.characters.length === 0 ? (p.run?.state === "running" ? null
+              : <p className="text-sm text-muted-foreground">{p.run && p.run.state !== "idle" ? copy.cast.noneSoFar : copy.cast.noCast}</p>)
             : <CastList {...p} cast={cast} />}
           <DialogClose className={`${button.quiet} mt-3 w-full`}>{copy.cast.close}</DialogClose>
         </div>
@@ -162,8 +163,6 @@ function Panel(p: PanelProps) {
 }
 
 // ---- the run ---------------------------------------------------------------------------------------------------
-
-const money = (usd: number) => String(Math.floor(usd * 100) / 100);
 
 function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProps) {
   const api = useApi();
@@ -179,28 +178,47 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
   const running = run?.state === "running";
   const ended = run?.state === "done" || run?.state === "cancelled" || run?.state === "error";
 
+  const atCap = ended && (run?.cap_reached || run?.reason === "cost_cap");
+  // the way the cap box is for: going on at the cap goes on with that run's way, else marking the chosen chapters
+  const primary: "preview" | "best" = atCap && run?.task === "preview" ? "preview" : "best";
   useEffect(() => {
     if (!ownBook) return;
     let live = true;
-    api.castEstimate(bookId, "best", chapters).then(
+    api.castEstimate(bookId, primary, chapters).then(
       (e) => { if (live) setEst(e); },
       (e: unknown) => { if (live) setEstError(words(e, copy.somethingWentWrong)); },
     );
     return () => { live = false; };
-  }, [api, bookId, ownBook, chapters.join(","), run?.state]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, bookId, ownBook, chapters.join(","), run?.state, primary]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // a guest's cap is never more than they have left (the server says it net of what runs hold)
-  const left = owner ? null : [me.allowance.left, est?.left ?? null].filter((x): x is number => x !== null)
-    .reduce<number | null>((a, b) => (a === null ? b : Math.min(a, b)), null);
-  const nothingLeft = left !== null && left <= 0;
-  const prefill = est?.cap_prefill === null || est === null ? "" : money(left === null ? est.cap_prefill : Math.min(est.cap_prefill, left));
+  // the most the server takes for each way: what that run spent and holds plus what is left, net of other holds
+  // (review H1). The page never works it out itself; null: no limit (the owner).
+  const ceiling = (mode: "preview" | "best"): number | null => est?.cap_max_by_mode?.[mode] ?? est?.cap_max ?? null;
+  const bound = ceiling(primary);
+  const spentHere = atCap ? run?.spent_total ?? 0 : 0;
+  const nothingLeft = est !== null && bound !== null && bound <= spentHere + 1e-9;
+  const prefill = est === null || est.cap_prefill === null ? "" : dollars(est.cap_prefill);
+  const [lowered, setLowered] = useState<number | null>(null);
   useEffect(() => { setCap((c) => c || prefill); }, [prefill]);
+  // a cap held in the box follows a lower ceiling (a sample spent some of what was left), and says so (review M1)
+  useEffect(() => {
+    if (bound === null || cap === "" || !(Number(cap) > bound + 1e-9)) return;
+    setCap(dollars(Math.max(bound, 0)));
+    setLowered(bound);
+  }, [bound]); // eslint-disable-line react-hooks/exhaustive-deps
   const capUsd = Number(cap);
-  const capOk = cap !== "" && Number.isFinite(capUsd) && capUsd > 0;
+  const within = (mode: "preview" | "best") => { const b = ceiling(mode); return b === null || capUsd <= b + 1e-9; };
+  const capOk = cap !== "" && Number.isFinite(capUsd) && capUsd > 0 && within(primary) && capUsd > spentHere;
 
   function capChanged(text: string) {
     const n = Number(text);
-    setCap(text !== "" && left !== null && Number.isFinite(n) && n > left ? money(Math.max(left, 0)) : text);
+    if (text !== "" && bound !== null && Number.isFinite(n) && n > bound + 1e-9) {
+      setCap(dollars(Math.max(bound, 0)));
+      setLowered(bound);
+      return;
+    }
+    setCap(text);
+    setLowered(null);
   }
 
   async function start(mode: "preview" | "best") {
@@ -232,8 +250,8 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
     const secs = est?.secs[k];
     return secs === undefined ? "" : copy.cast.estimate(secs, est?.usd[k] ?? null, est?.usd_max[k] ?? null);
   };
-  const atCap = ended && (run?.cap_reached || run?.reason === "cost_cap");
   const off = busy || !capOk || nothingLeft || est === null;
+  const left = est?.left ?? null;
   const found = (cast?.characters.length ?? 0) > 0;
   const [again, setAgain] = useState(false);
   const endLine = !ended ? null : atCap ? copy.cast.capReached : run?.state === "done" ? copy.cast.done
@@ -257,11 +275,11 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
           {ended && run?.spend_line ? <p className="m-0 mt-1 text-sm font-medium">{run.spend_line}</p> : null}
           {owner && run?.state === "error" && run.message ? <p className="m-0 mt-1 text-sm text-muted-foreground">{run.message}</p> : null}
           {found && !atCap && !again ? (
-            <button type="button" className={`${button.secondarySmall} mt-2`} onClick={() => setAgain(true)}>{copy.cast.again}</button>
+            <button type="button" className={`${button.secondarySmall} mt-2`} onClick={() => setAgain(true)}>{run?.task === "preview" ? copy.cast.markNext : copy.cast.again}</button>
           ) : <>
           {estError ? <p role="alert" className="m-0 mt-2 text-sm text-destructive">{estError}</p> : null}
           {cast?.first_run && est ? (
-            <p className="m-0 mt-2 text-sm text-muted-foreground">{owner ? copy.cast.privacyOwner(modelName(est.label)) : copy.cast.privacyGuest}</p>
+            <p className="m-0 mt-2 text-sm text-muted-foreground">{copy.cast.privacy(est.sent_to ?? copy.cast.anOnlineService)}</p>
           ) : null}
           {owner && est?.label ? <p className="m-0 mt-1 text-small text-muted-foreground">{copy.cast.model(est.label)}</p> : null}
           {est?.batch && !atCap ? <div className="mt-2"><Tick checked={batch} onChange={setBatch} label={copy.cast.batch} /></div> : null}
@@ -269,9 +287,9 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
             <label htmlFor={capId} className="text-sm font-medium">{copy.cast.cap}</label>
             <input id={capId} type="number" inputMode="decimal" min={1} step={1} className={`${input} max-w-40`} value={cap}
               aria-invalid={!capOk || undefined} aria-describedby={capHint}
-              onChange={(e) => capChanged(e.currentTarget.value)} onBlur={() => { if (!capOk) setCap(prefill); }} />
+              onChange={(e) => capChanged(e.currentTarget.value)} onBlur={() => { if (cap === "" || !(capUsd > 0)) setCap(prefill); }} />
             <p id={capHint} className={`m-0 text-small ${capOk ? "text-muted-foreground" : "text-destructive"}`}>
-              {!capOk ? copy.cast.capNeeded : left !== null && !nothingLeft ? copy.cast.capLeft(left) : ""}
+              {cap === "" || !(capUsd > 0) ? copy.cast.capNeeded : lowered !== null ? copy.cast.capLowered(lowered) : ""}
             </p>
           </div>
           {nothingLeft ? <p className="m-0 mt-1 text-sm text-destructive">{copy.cast.nothingLeft}</p> : null}
@@ -282,7 +300,7 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
               <button type="button" className={`${button.primary} flex-1 basis-48`} disabled={off} onClick={() => start(run?.task ?? "best")}>{copy.cast.raise}</button>
             ) : (
               <>
-                <button type="button" className={`${button.secondary} h-auto min-h-11 flex-1 basis-48 flex-col py-1.5`} disabled={off} onClick={() => start("preview")}>
+                <button type="button" className={`${button.secondary} h-auto min-h-11 flex-1 basis-48 flex-col py-1.5`} disabled={off || !within("preview")} onClick={() => start("preview")}>
                   <span>{copy.cast.sample}</span>
                   {est ? <span className="text-small font-normal text-muted-foreground">{estimate("preview")}</span> : null}
                 </button>
@@ -304,14 +322,15 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
 
 interface Choice { id: string; name: string; builtIn: boolean }
 
-/** The voices to pick from: your own, then shared (the owner's kept Fish voices too), then built-in. */
-function choices(voices: Voice[], kept: KeptVoice[]): { label: string; items: Choice[] }[] {
+/** The voices to pick from: your own, then shared, then built-in. Voices kept in the Fish Audio account are the
+ *  owner's own (marked when not shared), and shared ones for a guest. */
+function choices(voices: Voice[], kept: KeptVoice[], owner: boolean): { label: string; items: Choice[] }[] {
   const names = voiceLabels(voices, undefined, "");
   const item = (v: Voice): Choice => ({ id: v.id, name: names.get(v.id) ?? v.name, builtIn: v.kind === "bundled" });
+  const keptItems = kept.map((k) => ({ id: `fish:${k.id}`, name: owner && !k.shared ? `${k.name} (${copy.cast.notShared})` : k.name, builtIn: false }));
   return [
-    { label: copy.cast.yours, items: voices.filter((v) => v.mine).map(item) },
-    { label: copy.cast.shared, items: [...voices.filter((v) => !v.mine && v.kind !== "bundled").map(item),
-      ...kept.map((k) => ({ id: `fish:${k.id}`, name: k.name, builtIn: false }))] },
+    { label: copy.cast.yours, items: [...voices.filter((v) => v.mine).map(item), ...(owner ? keptItems : [])] },
+    { label: copy.cast.shared, items: [...voices.filter((v) => !v.mine && v.kind !== "bundled").map(item), ...(owner ? [] : keptItems)] },
     { label: copy.cast.builtIn, items: voices.filter((v) => !v.mine && v.kind === "bundled").map(item) },
   ];
 }
@@ -343,16 +362,19 @@ function CastList({ me, bookId, ownBook, engine, voice, bookVoices, onBookVoices
   const [folded, setFolded] = useState(true);
   const pickers = useRef(new Map<number, HTMLSelectElement>());
   const heading = useId();
-  const fish = engine.startsWith("fish");
   const caps = me.engines.find((e) => e.name === engine);
+  // built-in voices this local reader can't read (its licence: the Fish readers, unless the owner allows them)
+  const fish = !!caps && caps.local && !caps.voice_kinds.includes("bundled");
+  const readsKept = !!cast.reads_kept;
 
   useEffect(() => {
     if (!ownBook) return;
     let live = true;
     api.voices(engine).then((v) => { if (live) setVoices(v); }, () => {});
-    api.keptVoices("fish").then((k) => { if (live) setKept(k); }, () => {});
+    if (readsKept) api.keptVoices("fish").then((k) => { if (live) setKept(k); }, () => {});
+    else setKept([]);
     return () => { live = false; };
-  }, [api, engine, ownBook]);
+  }, [api, engine, ownBook, readsKept]);
 
   const main = cast.characters.filter((c) => !c.minor && !c.shared);
   const minor = cast.characters.filter((c) => c.minor || c.shared);
@@ -372,7 +394,7 @@ function CastList({ me, bookId, ownBook, engine, voice, bookVoices, onBookVoices
     return () => clearInterval(timer);
   }, [focusOn, folded, cast]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const groups = choices(voices, kept);
+  const groups = choices(voices, kept, owner);
 
   async function change(c: CastCharacter, changes: { voice?: string; gender?: CastCharacter["gender"]; age?: string }) {
     setError(null);
@@ -438,8 +460,8 @@ function CastList({ me, bookId, ownBook, engine, voice, bookVoices, onBookVoices
           </div>
           {ownBook ? (
             <div className="mt-2"><VoicePicker label={copy.cast.voiceFor(copy.cast.everyoneElse)} value={ee.voice} valueName={ee.voice_name}
-              empty={copy.cast.narratorVoice(owner)} groups={groups} fish={fish} onChange={everyone} /></div>
-          ) : <span className="text-sm">{ee.voice_name || copy.cast.narratorVoice(owner)}</span>}
+              empty={copy.cast.narratorVoice} groups={groups} fish={fish} onChange={everyone} /></div>
+          ) : <span className="text-sm">{ee.voice_name || copy.cast.narratorVoice}</span>}
           {ee.warning ? <p role="status" className="m-0 mt-1 text-sm text-destructive">{ee.warning} {copy.cast.narratorReads}</p> : null}
         </li>
         {main.map(row)}
