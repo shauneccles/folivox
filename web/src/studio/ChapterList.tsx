@@ -1,6 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type Ref } from "react";
 import type { Chapter } from "../api/types";
 import { copy } from "../copy";
+import { chapterTitle } from "../shell/format";
 import { Tick } from "../Tick";
 
 const ROW = 36; // px, fixed so the window can be worked out without measuring
@@ -136,7 +137,7 @@ export function ChapterList({ chapters, selected, onChange, allRef }: Props) {
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" className="size-3"><path d="m5 12 5 5 9-10" /></svg>
                   ) : null}
                 </span>
-                <span className="min-w-0 truncate">{c.n}. {c.title}</span>
+                <span className="min-w-0 truncate">{c.n}. {chapterTitle(c.title)}</span>
               </div>
             );
           })}
