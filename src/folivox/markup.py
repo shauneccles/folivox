@@ -141,6 +141,9 @@ class Markup:
     chapters: dict[int, ChapterMarkup] = field(default_factory=dict)
     expression_tags: bool = True  # use tags at all (an engine without tag support strips them anyway)
     depth: int = 2
+    # marks kept by their text (its signature, as ``chapter_sig``) while no chapter at the book's split is that text:
+    # another split's chapters, never read, and put back when a chapter is that text again (see :func:`seat`)
+    kept: dict[str, ChapterMarkup] = field(default_factory=dict)
 
     # -- queries
     def speaker(self, sid: int) -> Speaker | None:
@@ -228,7 +231,10 @@ class Markup:
         another split, or before the book changed) starts afresh: none of its marks are read on this text."""
         cm = self.chapters.get(idx)
         if cm is not None and sig and cm.sig and cm.sig != sig:
-            del self.chapters[idx]
+            self.keep(self.chapters.pop(idx))  # kept by its text, for the split it was marked at (review H1)
+            cm = None
+        if cm is None and sig in self.kept:  # this text was marked before: its marks and fixes come back
+            self.chapters[idx] = self.kept.pop(sig)
         cm = self.chapters.setdefault(idx, ChapterMarkup(title, sig))
         cm.title, cm.sig = title or cm.title, sig or cm.sig
         return cm
@@ -267,21 +273,22 @@ class Markup:
             cm.marks.append(mark)
             cm.marks.sort(key=lambda m: (m.block, m.at))
 
+    def keep(self, cm: ChapterMarkup) -> None:
+        """Keep a chapter's marks by their text while no chapter at the split is that text. Unsigned or empty
+        markup has nothing to find again."""
+        if cm.sig and worth_keeping(cm):
+            self.kept[cm.sig] = cm
+
     # -- serialisation
     def to_dict(self) -> dict:
+        seated = {c.sig for c in self.chapters.values()}
         return {"version": VERSION, "depth": self.depth, "expression_tags": self.expression_tags,
                 "speakers": [{"id": s.id, "name": s.name, "voice": s.voice, "gender": s.gender,
                               "aliases": s.aliases, "notes": s.notes} for s in self.speakers],
-                "chapters": {str(i): {"title": c.title, "sig": c.sig,
-                                      "spans": [{"b": s.block, "s": s.start, "e": s.end, "sp": s.speaker,
-                                                 "tags": list(s.tags), **({"lang": s.lang} if s.lang else {})}
-                                                for s in c.spans],
-                                      "marks": [{"b": m.block, "at": m.at, "tag": m.tag} for m in c.marks],
-                                      "done": c.done, "review": c.review,
-                                      **({"suggestions": c.suggestions} if c.suggestions else {}),
-                                      **({"dismissed": c.dismissed} if c.dismissed else {})}
-                             for i, c in sorted(self.chapters.items())
-                             if c.spans or c.marks or c.done or c.suggestions or c.dismissed}}
+                "chapters": {str(i): _chapter_dict(c) for i, c in sorted(self.chapters.items())
+                             if c.spans or c.marks or c.done or c.suggestions or c.dismissed},
+                **({"kept": kept} if (kept := {sig: _chapter_dict(c) for sig, c in sorted(self.kept.items())
+                                               if worth_keeping(c) and sig not in seated}) else {})}
 
     @classmethod
     def from_dict(cls, d: dict) -> Markup:
@@ -298,17 +305,9 @@ class Markup:
                 if not 0 <= s.id < MAX_SPEAKERS:
                     raise MarkupError(f"Speaker id {s.id} is outside 0..{MAX_SPEAKERS - 1}")
             for k, c in d.get("chapters", {}).items():
-                m.chapters[int(k)] = ChapterMarkup(
-                    str(c.get("title", "")), str(c.get("sig", "")),
-                    [Span(int(s["b"]), int(s["s"]), int(s["e"]), int(s["sp"]),
-                          tuple(norm_tag(t) for t in s.get("tags", [])), valid_lang(s.get("lang", "")))
-                     for s in c.get("spans", [])],
-                    [Mark(int(x["b"]), int(x["at"]), norm_tag(x["tag"])) for x in c.get("marks", [])],
-                    bool(c.get("done", False)),
-                    [{str(k): (int(v) if k == "b" else str(v)) for k, v in r.items()}
-                     for r in c.get("review", []) if isinstance(r, dict) and "b" in r],
-                    [_tag_place(r, ("by", "why")) for r in c.get("suggestions", []) if _is_place(r)],
-                    [_tag_place(r, ()) for r in c.get("dismissed", []) if _is_place(r)])
+                m.chapters[int(k)] = _chapter_of(c)
+            for sig, c in (d.get("kept") or {}).items():  # a file from before kept marks has none: read as it is
+                m.kept[str(sig)] = _chapter_of({**c, "sig": str(sig)})
             return m
         except (AttributeError, KeyError, TypeError, ValueError) as e:  # AttributeError: a list where a dict goes
             if isinstance(e, MarkupError):
@@ -331,6 +330,35 @@ class Markup:
 
 def _is_place(r: object) -> bool:
     return isinstance(r, dict) and {"b", "at", "tag"} <= set(r)
+
+
+def worth_keeping(c: ChapterMarkup) -> bool:
+    """Marks, hand fixes or the record that the model read it: anything that would cost to make again."""
+    return bool(c.spans or c.marks or c.done or c.review or c.suggestions or c.dismissed)
+
+
+def _chapter_dict(c: ChapterMarkup) -> dict:
+    return {"title": c.title, "sig": c.sig,
+            "spans": [{"b": s.block, "s": s.start, "e": s.end, "sp": s.speaker,
+                       "tags": list(s.tags), **({"lang": s.lang} if s.lang else {})} for s in c.spans],
+            "marks": [{"b": m.block, "at": m.at, "tag": m.tag} for m in c.marks],
+            "done": c.done, "review": c.review,
+            **({"suggestions": c.suggestions} if c.suggestions else {}),
+            **({"dismissed": c.dismissed} if c.dismissed else {})}
+
+
+def _chapter_of(c: dict) -> ChapterMarkup:
+    return ChapterMarkup(
+        str(c.get("title", "")), str(c.get("sig", "")),
+        [Span(int(s["b"]), int(s["s"]), int(s["e"]), int(s["sp"]),
+              tuple(norm_tag(t) for t in s.get("tags", [])), valid_lang(s.get("lang", "")))
+         for s in c.get("spans", [])],
+        [Mark(int(x["b"]), int(x["at"]), norm_tag(x["tag"])) for x in c.get("marks", [])],
+        bool(c.get("done", False)),
+        [{str(k): (int(v) if k == "b" else str(v)) for k, v in r.items()}
+         for r in c.get("review", []) if isinstance(r, dict) and "b" in r],
+        [_tag_place(r, ("by", "why")) for r in c.get("suggestions", []) if _is_place(r)],
+        [_tag_place(r, ()) for r in c.get("dismissed", []) if _is_place(r)])
 
 
 def _tag_place(r: dict, extra: tuple[str, ...]) -> dict:
@@ -377,15 +405,17 @@ def bind(markup: Markup, chapters: list) -> tuple[Markup, list[str]]:
     copy and the problems found, as readable messages."""
     problems: list[str] = []
     out = Markup(speakers=[Speaker(**s.__dict__) for s in markup.speakers], expression_tags=markup.expression_tags,
-                 depth=markup.depth)
+                 depth=markup.depth, kept=dict(markup.kept))
     for idx, cm in sorted(markup.chapters.items()):
         if not 0 <= idx < len(chapters):  # a negative key would index chapters from the end
             problems.append(f"Markup for chapter {idx + 1} ignored: the book has {len(chapters)} chapters")
+            out.keep(cm)  # never read here, kept by its text (a save of this copy loses nothing)
             continue
         ch = chapters[idx]
         if cm.sig and cm.sig != chapter_sig(ch):
             problems.append(f"Markup for chapter {idx + 1} ({ch.title}) ignored: the text no longer matches "
                             "the text it was made for")
+            out.keep(cm)
             continue
         clean = ChapterMarkup(ch.title, chapter_sig(ch), done=cm.done)
         last_end: dict[int, int] = {}
@@ -420,22 +450,53 @@ def stale_chapters(markup: Markup, chapters: list) -> list[int]:
     return [i for i, cm in sorted(markup.chapters.items()) if (cm.spans or cm.marks) and moved(i, cm)]
 
 
+def seat(markup: Markup, chapters: list) -> None:
+    """Fit the stored marks to these chapters (the book's split, as it changes): a chapter's marks on other text are
+    kept by that text, and a chapter whose text was marked before, at another split, gets its marks and hand fixes
+    back with nothing paid again (decision 3; review H1). Unsigned markup, from before signatures, stays put."""
+    for i in sorted(markup.chapters):
+        cm = markup.chapters[i]
+        if cm.sig and not (0 <= i < len(chapters) and cm.sig == chapter_sig(chapters[i])):
+            markup.keep(markup.chapters.pop(i))
+    for j, ch in enumerate(chapters):
+        sig = chapter_sig(ch)
+        if j not in markup.chapters and sig in markup.kept:
+            markup.chapters[j] = markup.kept.pop(sig)
+    markup.kept = {s: c for s, c in markup.kept.items() if worth_keeping(c)}
+
+
+def lost_at(markup: Markup, now: list, then: list) -> list[int]:
+    """The marked chapters read at the split of ``now`` that a change to ``then``'s split leaves unread: no chapter
+    there is their text (by number, for unsigned markup). Kept by their text, they come back on going back."""
+    stale = set(stale_chapters(markup, now))
+    sigs = {chapter_sig(c) for c in then}
+    return [i for i, cm in sorted(markup.chapters.items()) if (cm.spans or cm.marks) and i not in stale
+            and (cm.sig not in sigs if cm.sig else not 0 <= i < len(then))]
+
+
 def marked_again(markup: Markup, splits: list[list], chapters: list) -> list[int]:
-    """The chapters of ``chapters`` to mark again: those holding text a stale chapter (:func:`stale_chapters`) was
-    marked on. The old text is found by its signature among ``splits``, the book's chapters at each split; a stale
-    chapter whose text is found nowhere (the book changed) is marked again where it sits, if it still exists."""
+    """The chapters of ``chapters`` to mark again: those holding text marked at another split and not read now
+    (kept by its text, or a stale chapter of a file from before kept marks), less the chapters read with marks of
+    their own. The old text is found by its signature among ``splits``, the book's chapters at each split. A
+    stale chapter whose text is found nowhere (the book changed) is marked again where it sits, if it still exists."""
+    here = [chapter_sig(c) for c in chapters]
+    # read with marks of its own at this split: marked through by a run, or marks found again on going back (a run
+    # stopped part way through a chapter goes on from there with Raise, which asks for the run's own chapters)
+    done = {j for j, cm in markup.chapters.items()
+            if 0 <= j < len(chapters) and cm.sig == here[j] and (cm.done or cm.spans or cm.marks)}
+    moved = [(i, markup.chapters[i]) for i in stale_chapters(markup, chapters)]
+    moved += [(None, cm) for cm in markup.kept.values() if (cm.spans or cm.marks) and cm.sig not in here]
     out: set[int] = set()
-    marked = {j for j, cm in markup.chapters.items()  # already marked on the text at their place
-              if j < len(chapters) and cm.sig and cm.sig == chapter_sig(chapters[j])}
-    for i in stale_chapters(markup, chapters):
-        sig = markup.chapters[i].sig
-        old = next((s[i] for s in splits if sig and i < len(s) and chapter_sig(s[i]) == sig), None)
+    for i, cm in moved:
+        old = next((c for s in splits for c in s if cm.sig and chapter_sig(c) == cm.sig), None)
         if old is None:
-            out |= {i} if i < len(chapters) else set()
+            out |= {i} if i is not None and 0 <= i < len(chapters) else set()
             continue
-        texts = {b.text for b in old.blocks if b.text.strip()}
+        marked = [old.blocks[b].text for b in sorted({s.block for s in cm.spans} | {x.block for x in cm.marks})
+                  if 0 <= b < len(old.blocks) and old.blocks[b].text.strip()]  # the text the marks are on
+        texts = {t for t in marked if len(t.strip()) >= 20} or set(marked)  # a short line may be in several
         out |= {j for j, ch in enumerate(chapters) if any(b.text in texts for b in ch.blocks)}
-    return sorted(out - marked)
+    return sorted(out - done)
 
 
 def stamp(markup: Markup, chapters: list) -> None:
