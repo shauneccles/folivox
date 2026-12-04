@@ -473,13 +473,18 @@ describe("places to check (Task 19)", () => {
     expect(screen.getByText(/1 place to check/)).toBeTruthy(); // the status line under Characters… follows
   });
 
-  it("choosing who says a part sends it, with the narrator and the cast to choose from", async () => {
+  it("every part can be given its speaker before Sounds right saves them together (review L2)", async () => {
     const { api, dialog } = await stepper();
     const first = within(dialog).getByRole("combobox", { hidden: true, name: copy.cast.whoSaysPart(1) }) as HTMLSelectElement;
     expect([...first.options].map((o) => o.textContent)).toEqual([copy.cast.narrator, "Anna", "Bob", "Cleo", "Other men"]);
     expect(first.value).toBe("2");
     fireEvent.change(first, { target: { value: "1" } });
-    await waitFor(() => expect(api.settlePlace).toHaveBeenCalledWith("b1", { chapter: 0, b: 3, part: 0, speaker: 1 }));
+    expect(api.settlePlace).not.toHaveBeenCalled(); // the place stays: its other part can be fixed too
+    expect(within(dialog).getByText(copy.cast.placeOf(1, 2))).toBeTruthy();
+    const second = within(dialog).getByRole("combobox", { hidden: true, name: copy.cast.whoSaysPart(2) }) as HTMLSelectElement;
+    fireEvent.change(second, { target: { value: "2" } });
+    fireEvent.click(within(dialog).getByRole("button", { hidden: true, name: copy.cast.soundsRight }));
+    await waitFor(() => expect(api.settlePlace).toHaveBeenCalledWith("b1", { chapter: 0, b: 3, speakers: [1, 2] }));
     expect(await within(dialog).findByText(copy.cast.placeOf(1, 1))).toBeTruthy();
   });
 
@@ -494,14 +499,17 @@ describe("places to check (Task 19)", () => {
 
 describe("Mark them again (Task 20)", () => {
   const MOVED: Cast = { ...CAST, stale: 2, stale_chapters: [2, 5] };
+  const STOPPED: CastRunState = { state: "cancelled", task: "best", reason: "cost_cap", cap: 3, spent_total: 3, cap_reached: true, chapters: [2, 5] };
 
   it("offers to mark the moved chapters again with its price, and marks only them, under the run's cap", async () => {
     const api = castApi({ cast: vi.fn(async () => MOVED) });
     show(api);
     const dialog = await openPanel();
-    const again = await within(dialog).findByRole("button", { hidden: true, name: copy.cast.markAgain(1.7) });
+    const again = await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markAgain}`) });
     expect(within(dialog).getByText(copy.cast.moved(2))).toBeTruthy();
     await waitFor(() => expect(api.castEstimate).toHaveBeenCalledWith("b1", "best", [2, 5]));
+    // the time, the price and its upper figure, as the other run buttons say them (review L1)
+    await waitFor(() => expect(within(again).getByText(copy.cast.estimate(7200, 1.7, 2.25))).toBeTruthy());
     fireEvent.click(again);
     await waitFor(() => expect(api.startCast).toHaveBeenCalledWith("b1", { mode: "best", chapters: [2, 5], batch: true, max_cost: 3 }));
   });
@@ -511,15 +519,45 @@ describe("Mark them again (Task 20)", () => {
       castEstimate: vi.fn(async () => ({ ...EST, left: 0, cap_max: 0, cap_max_by_mode: { preview: 0, best: 0 }, cap_prefill: 0 })) });
     show(api);
     const dialog = await openPanel();
-    const again = await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markAgainText}`) }) as HTMLButtonElement;
+    const again = await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markAgain}`) }) as HTMLButtonElement;
     await waitFor(() => expect(within(dialog).getByText(copy.cast.nothingLeft)).toBeTruthy());
     expect(again.disabled).toBe(true);
+  });
+
+  it("the chosen chapters can still be marked while moved ones wait (review L3)", async () => {
+    const api = castApi({ cast: vi.fn(async () => MOVED) });
+    show(api);
+    const dialog = await openPanel();
+    await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markAgain}`) });
+    fireEvent.click(within(dialog).getByRole("button", { hidden: true, name: copy.cast.again }));
+    const chosen = await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markChosen}`) });
+    expect(within(dialog).getByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.sample}`) })).toBeTruthy();
+    await waitFor(() => expect(api.castEstimate).toHaveBeenLastCalledWith("b1", "best", [1, 2]));
+    await waitFor(() => expect((chosen as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(chosen);
+    await waitFor(() => expect(api.startCast).toHaveBeenCalledWith("b1", { mode: "best", chapters: [1, 2], batch: true, max_cost: 3 }));
+  });
+
+  it("Raise goes on with the run that stopped, its own chapters, whatever is offered now (review M1)", async () => {
+    const api = castApi({
+      cast: vi.fn(async () => ({ ...MOVED, stale_chapters: [5], run: STOPPED })),
+      castState: vi.fn(async () => STOPPED),
+      castEstimate: vi.fn(async () => ({ ...EST, spent: 3, left: 2, cap_max: 5, cap_max_by_mode: { preview: 2, best: 5 }, cap_prefill: 4 })),
+    });
+    show(api, { me: { ...GUEST, allowance: { usd: 5, period: "month", left: 2 } } });
+    const dialog = await openPanel();
+    const raise = await within(dialog).findByRole("button", { hidden: true, name: copy.cast.raise }) as HTMLButtonElement;
+    await waitFor(() => expect(api.castEstimate).toHaveBeenLastCalledWith("b1", "best", [2, 5]));
+    const cap = within(dialog).getByRole("spinbutton", { hidden: true, name: copy.cast.cap }) as HTMLInputElement;
+    fireEvent.change(cap, { target: { value: "5" } });
+    fireEvent.click(raise);
+    await waitFor(() => expect(api.startCast).toHaveBeenCalledWith("b1", expect.objectContaining({ chapters: [2, 5], max_cost: 5 })));
   });
 
   it("no offer once nothing is stale (the old split found its marks again)", async () => {
     show(castApi({ cast: vi.fn(async () => ({ ...CAST, stale: 0, stale_chapters: [] })) }));
     const dialog = await openPanel();
     await within(dialog).findByRole("button", { hidden: true, name: copy.cast.again });
-    expect(within(dialog).queryByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markAgainText}`) })).toBeNull();
+    expect(within(dialog).queryByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markAgain}`) })).toBeNull();
   });
 });

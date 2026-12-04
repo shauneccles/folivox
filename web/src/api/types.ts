@@ -729,6 +729,8 @@ export interface CastRunState {
   /** "Spent $9.40 of a $9.00 cap: the last batch finished after the cap was reached". */
   spend_line?: string | null;
   cap_reached?: boolean;
+  /** The chapters (1-based) the run asked for, at the book's split now: a raise goes on with the same run. */
+  chapters?: number[];
 }
 
 export interface Cast {
