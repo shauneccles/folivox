@@ -1871,7 +1871,10 @@ def second_opinion(chapters: list, lang: str, bible: Bible, runner: Runner, mark
     """Ask again, with a few paragraphs of context on both sides, about every place the rule check doubted. A new
     answer is kept only if the rule check accepts it; otherwise the first one stays and the place stays on the list.
     Returns (settled, still doubtful)."""
-    todo = [(ci, dict(r)) for ci, cm in sorted(markup.chapters.items()) for r in cm.review]
+    def here(ci: int, cm: mk.ChapterMarkup) -> bool:  # a chapter marked at another split is on other text
+        return ci < len(chapters) and (not cm.sig or cm.sig == mk.chapter_sig(chapters[ci]))
+
+    todo = [(ci, dict(r)) for ci, cm in sorted(markup.chapters.items()) if here(ci, cm) for r in cm.review]
     others = other_languages(chapters, lang) if todo else []
     reading = f"{bible.done_windows}/{bible.total_windows}/{int(bible.sampled)}"
     settled = 0
@@ -1925,7 +1928,7 @@ def second_opinion(chapters: list, lang: str, bible: Bible, runner: Runner, mark
             save(markup, bible)
         if progress:
             progress("review", i + 1, len(todo), f"{settled} settled")
-    return settled, sum(len(c.review) for c in markup.chapters.values())
+    return settled, sum(len(cm.review) for ci, cm in markup.chapters.items() if here(ci, cm))
 
 
 def sync_speakers(markup: mk.Markup, bible: Bible) -> None:

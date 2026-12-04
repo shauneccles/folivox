@@ -709,6 +709,25 @@ def test_second_opinion_settles_a_doubtful_place_with_a_better_answer():
     assert (1, anna) in spans  # "— Ты куда? — спросила Анна" belongs to Анна again
 
 
+def test_second_opinion_leaves_out_the_places_of_chapters_marked_at_another_split():
+    """Mark them again (Characters Task 20) after a split to fewer chapters: the markup still holds a chapter past the
+    end, kept for the old split, and its places are on other text. Seen in the sandbox: "list index out of range"."""
+    markup, _, bible = annotate(FakeLLM("swap"))
+    places = sum(len(c.review) for c in markup.chapters.values())
+    moved = mk.ChapterMarkup("Old", "another split's text", review=[{"b": 1, "code": "attribution"}])
+    markup.chapters[len(CH)] = moved
+    markup.chapters[len(CH) + 1] = mk.ChapterMarkup("Old", "", review=[{"b": 1, "code": "attribution"}])
+    llm = FakeLLM()
+    settled, left = ml.second_opinion(CH, "ru", bible, ml.Runner(llm, "fake-model", ml.Cache(None)), markup)
+    assert (settled, left) == (places, 0) and len(llm.calls) == places
+    assert moved.review == [{"b": 1, "code": "attribution"}]  # kept as it was, for the old split
+    markup, _, bible = annotate(FakeLLM("swap"))
+    markup.chapters[0].sig = "marked at another split"  # in range, but on other text
+    llm = FakeLLM()
+    assert ml.second_opinion(CH, "ru", bible, ml.Runner(llm, "fake-model", ml.Cache(None)), markup) == (0, 0)
+    assert llm.calls == []
+
+
 def test_a_place_asked_about_again_is_not_paid_for_again_when_its_context_changed():
     """A resume asks a doubtful place with the prompt it was first asked with, though a neighbour settled since
     changed the context it shows (Characters phase 2 H2: every paid unit once per reading)."""
