@@ -98,6 +98,7 @@ export function studio(me: Me, preflight: Api["preflight"] = async () => ({ prob
   return fake({
     me: async () => me,
     books: async () => [BOOK],
+    book: async () => BOOK,
     chapters: async (id: string) => ({
       book_id: id, chapters: [{ n: 1, title: "One", chars: 500, seconds: 1000 }, { n: 2, title: "Two", chars: 500, seconds: 1040 }],
     }),

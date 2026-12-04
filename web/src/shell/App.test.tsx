@@ -492,3 +492,19 @@ describe("App: a guest never reads a model name outside Details (review 2026-12-
     expect(shown(view.container)).not.toMatch(NAMES);
   });
 });
+
+
+describe("App: a book's saved checks and reading aids, read again as it opens (re-review N2)", () => {
+  it("a book opened from a list read before its aids and checks changed opens with the saved ones", async () => {
+    const owner: Me = { ...OWNER, engines: [COSY] };
+    const listed: Book = { ...BOOK, lang: "ru", person: { id: "o1", name: "Olly" } }; // read before the change
+    const fresh: Book = { ...listed, stress: "all", takes: 5, qa_level: "high" };
+    const api = { ...studio({ books: async () => [listed], book: async () => fresh }), me: async () => owner } as unknown as Api;
+    open(api);
+    fireEvent.click(await screen.findByRole("button", { name: "Moby" }));
+    expect(await screen.findByText(copy.controls.bookChecks(5, "high"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^More options/, hidden: true }));
+    const aids = await screen.findByRole("combobox", { name: copy.make.stress, hidden: true });
+    await waitFor(() => expect(aids.textContent).toContain(copy.make.stressModes.all));
+  });
+});
