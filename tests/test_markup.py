@@ -306,3 +306,21 @@ def test_stale_chapters_names_marked_chapters_whose_text_moved():
     assert len(book.chapters(2)) == 3 and len(book.chapters(1)) == 2
     assert mk.stale_chapters(m, book.chapters(2)) == []
     assert mk.stale_chapters(m, book.chapters(1)) == [0, 2]  # Part One merged; index 2 is gone; 1 is unmarked
+
+
+def test_marked_again_finds_the_marked_text_at_the_new_split():
+    """Characters Task 20: Part Two holds the old chapter 3's text, though no chapter 3 is left at depth 1."""
+    book = parts_book()
+    m = marked_at_two(book)
+    splits = [book.chapters(d) for d in (1, 2, 3)]
+    assert mk.marked_again(m, splits, book.chapters(2)) == []
+    assert mk.marked_again(m, splits, book.chapters(1)) == [0, 1]
+
+
+def test_marked_again_keeps_a_chapter_whose_text_is_found_nowhere_where_it_sits():
+    book = parts_book()
+    m = marked_at_two(book)
+    m.chapters[0].sig = "changed since"  # the book's text changed: no split has it
+    assert mk.marked_again(m, [book.chapters(d) for d in (1, 2, 3)], book.chapters(1)) == [0, 1]
+    m.chapters[2].sig = "changed too"
+    assert mk.marked_again(m, [book.chapters(d) for d in (1, 2, 3)], book.chapters(1)) == [0]  # index 2 is gone

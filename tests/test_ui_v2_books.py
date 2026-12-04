@@ -254,6 +254,29 @@ def test_a_split_change_moves_the_markup_depth(tmp_path):
     assert back["marked_stale"]["2"] == 0 and mk.Markup.load(path).depth == 2
 
 
+def test_chapters_name_the_marked_chapters_a_split_leaves_stale(tmp_path):
+    """Spec decision 3: the split change's warning names the stale chapters (Characters phase 4, Task 20)."""
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid, _ = marked_book(app, ann)
+    titles = [c.title for c in app.state.ui.book(bid)["book"].chapters(2)]
+    got = ann.get(f"/api/v2/books/{bid}/chapters").json()["marked_stale_names"]
+    assert got == {"1": [titles[0], titles[2]], "2": [], "3": []}
+
+
+def test_mark_them_again_names_the_chapters_at_the_new_split_holding_the_old_marks(tmp_path):
+    """Task 20: after a split change, the chapters to mark again are those of the new split whose text was marked: the
+    old chapter 3 is in the new chapter 2, though no chapter 3 is left."""
+    app, _ = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid, _ = marked_book(app, ann)
+    assert ann.get(f"/api/v2/books/{bid}/cast").json()["stale_chapters"] == []
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).status_code == 200
+    assert ann.get(f"/api/v2/books/{bid}/cast").json()["stale_chapters"] == [1, 2]
+    assert ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 2}).status_code == 200
+    assert ann.get(f"/api/v2/books/{bid}/cast").json()["stale_chapters"] == []  # the old split finds its marks
+
+
 def test_chapters_say_how_many_marked_chapters_go_stale(tmp_path):
     app, _ = make(tmp_path)
     ann, _ = guest_client(app, "Ann")

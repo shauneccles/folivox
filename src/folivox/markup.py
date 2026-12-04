@@ -415,6 +415,22 @@ def stale_chapters(markup: Markup, chapters: list) -> list[int]:
     return [i for i, cm in sorted(markup.chapters.items()) if (cm.spans or cm.marks) and moved(i, cm)]
 
 
+def marked_again(markup: Markup, splits: list[list], chapters: list) -> list[int]:
+    """The chapters of ``chapters`` to mark again: those holding text a stale chapter (:func:`stale_chapters`) was
+    marked on. The old text is found by its signature among ``splits``, the book's chapters at each split; a stale
+    chapter whose text is found nowhere (the book changed) is marked again where it sits, if it still exists."""
+    out: set[int] = set()
+    for i in stale_chapters(markup, chapters):
+        sig = markup.chapters[i].sig
+        old = next((s[i] for s in splits if sig and i < len(s) and chapter_sig(s[i]) == sig), None)
+        if old is None:
+            out |= {i} if i < len(chapters) else set()
+            continue
+        texts = {b.text for b in old.blocks if b.text.strip()}
+        out |= {j for j, ch in enumerate(chapters) if any(b.text in texts for b in ch.blocks)}
+    return sorted(out)
+
+
 def stamp(markup: Markup, chapters: list) -> None:
     """Record the text signature of every chapter that has markup (call before saving)."""
     for idx, cm in markup.chapters.items():

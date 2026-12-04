@@ -281,6 +281,9 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                 "voices_needed": bible.voices_needed() if bible.characters else 0,
                 "doubts": sum(len(cm.review) for cm in bound.chapters.values()),
                 "stale": len(mk.stale_chapters(markup, chapters)), "run": run_snapshot(bid, person),
+                # Mark them again (Task 20): the chapters of this split holding text marked at another, 1-based
+                "stale_chapters": [j + 1 for j in mk.marked_again(
+                    markup, [state.book(bid)["book"].chapters(d) for d in (1, 2, 3)], chapters)],
                 "first_run": not bp.is_file()}
 
     async def get_cast(request: Request):
