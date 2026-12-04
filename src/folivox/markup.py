@@ -224,6 +224,11 @@ class Markup:
         return sp
 
     def chapter(self, idx: int, title: str = "", sig: str = "") -> ChapterMarkup:
+        """The chapter's markup, made if missing. Asked with the text's signature, a chapter marked on other text (of
+        another split, or before the book changed) starts afresh: none of its marks are read on this text."""
+        cm = self.chapters.get(idx)
+        if cm is not None and sig and cm.sig and cm.sig != sig:
+            del self.chapters[idx]
         cm = self.chapters.setdefault(idx, ChapterMarkup(title, sig))
         cm.title, cm.sig = title or cm.title, sig or cm.sig
         return cm
@@ -420,6 +425,8 @@ def marked_again(markup: Markup, splits: list[list], chapters: list) -> list[int
     marked on. The old text is found by its signature among ``splits``, the book's chapters at each split; a stale
     chapter whose text is found nowhere (the book changed) is marked again where it sits, if it still exists."""
     out: set[int] = set()
+    marked = {j for j, cm in markup.chapters.items()  # already marked on the text at their place
+              if j < len(chapters) and cm.sig and cm.sig == chapter_sig(chapters[j])}
     for i in stale_chapters(markup, chapters):
         sig = markup.chapters[i].sig
         old = next((s[i] for s in splits if sig and i < len(s) and chapter_sig(s[i]) == sig), None)
@@ -428,13 +435,15 @@ def marked_again(markup: Markup, splits: list[list], chapters: list) -> list[int
             continue
         texts = {b.text for b in old.blocks if b.text.strip()}
         out |= {j for j, ch in enumerate(chapters) if any(b.text in texts for b in ch.blocks)}
-    return sorted(out)
+    return sorted(out - marked)
 
 
 def stamp(markup: Markup, chapters: list) -> None:
-    """Record the text signature of every chapter that has markup (call before saving)."""
+    """Record the text signature of every chapter that has markup (call before saving). A chapter marked on other
+    text (another split, or before the book changed) keeps its own: it stays stale, and its marks are never read on
+    text they weren't made for."""
     for idx, cm in markup.chapters.items():
-        if idx < len(chapters):
+        if idx < len(chapters) and (not cm.sig or cm.sig == chapter_sig(chapters[idx])):
             cm.title, cm.sig = chapters[idx].title, chapter_sig(chapters[idx])
 
 

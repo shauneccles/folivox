@@ -317,6 +317,36 @@ def test_marked_again_finds_the_marked_text_at_the_new_split():
     assert mk.marked_again(m, splits, book.chapters(1)) == [0, 1]
 
 
+def test_marked_again_is_done_once_the_new_split_is_marked():
+    """Marking the moved text again ends the offer, though the old chapter 3 is still kept for the old split."""
+    book = parts_book()
+    m = marked_at_two(book)
+    ones = book.chapters(1)
+    for j in (0, 1):
+        m.chapter(j, ones[j].title, mk.chapter_sig(ones[j])).done = True
+    mk.stamp(m, ones)
+    assert mk.marked_again(m, [book.chapters(d) for d in (1, 2, 3)], ones) == []
+
+
+def test_stamp_keeps_a_moved_chapter_stale():
+    """Saving after a change elsewhere must not stamp a moved chapter's marks onto the text now at its place."""
+    book = parts_book()
+    m = marked_at_two(book)
+    mk.stamp(m, book.chapters(1))
+    assert mk.stale_chapters(m, book.chapters(1)) == [0, 2]
+    assert mk.stale_chapters(m, book.chapters(2)) == []  # the old split still finds them
+
+
+def test_marking_a_moved_chapter_starts_it_afresh():
+    """A chapter marked on other text is marked from nothing: no span of the old text is read on the new."""
+    book = parts_book()
+    m = marked_at_two(book)
+    one = book.chapters(1)[0]
+    cm = m.chapter(0, one.title, mk.chapter_sig(one))
+    assert (cm.spans, cm.sig) == ([], mk.chapter_sig(one))
+    assert m.chapter(0, one.title, mk.chapter_sig(one)) is cm  # the same text: kept as it is
+
+
 def test_marked_again_keeps_a_chapter_whose_text_is_found_nowhere_where_it_sits():
     book = parts_book()
     m = marked_at_two(book)
