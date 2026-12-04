@@ -90,7 +90,7 @@ export interface Api {
   /** The book's places to check, in book order. */
   castPlaces(bookId: string): Promise<CastPlace[]>;
   /** Settles a place: it sounds right, or a part's speaker; answers the places left. */
-  settlePlace(bookId: string, body: { chapter: number; b: number; action: "fine" } | { chapter: number; b: number; part: number; speaker: number }): Promise<CastPlace[]>;
+  settlePlace(bookId: string, body: { chapter: number; b: number; action: "fine" } | { chapter: number; b: number; speakers: number[] }): Promise<CastPlace[]>;
   getPronounce(bookId: string): Promise<Pronounce>;
   putPronounce(bookId: string, text: string): Promise<Pronounce>;
   /** The names the book needs the reader to get right; `all` lifts the cap on how many come. */

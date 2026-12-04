@@ -170,7 +170,9 @@ function RunCard({ me, bookId, ownBook, chapters: chosen, cast, run, setRun }: P
   // Mark them again (Task 20): after a split change the run is for the chapters holding the moved marks, under the
   // same cap and allowance rules as any run
   const moved = cast?.stale_chapters ?? [];
-  const chapters = moved.length ? moved : chosen;
+  /** "Find who speaks again…" was asked for: the chosen chapters, whatever else is offered (review L3). */
+  const [again, setAgain] = useState(false);
+  const offer = moved.length > 0 && !again;
   const owner = me.role === "owner";
   const [est, setEst] = useState<CastEstimate | null>(null);
   const [estError, setEstError] = useState<string | null>(null);
@@ -186,6 +188,8 @@ function RunCard({ me, bookId, ownBook, chapters: chosen, cast, run, setRun }: P
   const atCap = ended && (run?.cap_reached || run?.reason === "cost_cap");
   // the way the cap box is for: going on at the cap goes on with that run's way, else marking the chosen chapters
   const primary: "preview" | "best" = atCap && run?.task === "preview" ? "preview" : "best";
+  // a raise goes on with the run that stopped, its own chapters, so its spend counts against its cap (review M1)
+  const chapters = atCap && run?.chapters ? run.chapters : offer ? moved : chosen;
   useEffect(() => {
     if (!ownBook) return;
     let live = true;
@@ -259,7 +263,9 @@ function RunCard({ me, bookId, ownBook, chapters: chosen, cast, run, setRun }: P
   const off = busy || !capOk || nothingLeft || est === null;
   const left = est?.left ?? null;
   const found = (cast?.characters.length ?? 0) > 0;
-  const [again, setAgain] = useState(false);
+  const findAgain = (
+    <button type="button" className={`${button.secondarySmall} mt-2 self-start`} onClick={() => setAgain(true)}>{run?.task === "preview" ? copy.cast.markNext : copy.cast.again}</button>
+  );
   const endLine = !ended ? null : atCap ? copy.cast.capReached : run?.state === "done" ? copy.cast.done
     : run?.state === "error" ? copy.cast.failed : copy.cast.stopped;
 
@@ -280,10 +286,8 @@ function RunCard({ me, bookId, ownBook, chapters: chosen, cast, run, setRun }: P
           {endLine ? <p role="status" className="m-0 mt-2 text-sm">{endLine}</p> : null}
           {ended && run?.spend_line ? <p className="m-0 mt-1 text-sm font-medium">{run.spend_line}</p> : null}
           {owner && run?.state === "error" && run.message ? <p className="m-0 mt-1 text-sm text-muted-foreground">{run.message}</p> : null}
-          {moved.length && !atCap ? <p className="m-0 mt-2 text-sm">{copy.cast.moved(moved.length)}</p> : null}
-          {found && !atCap && !again && !moved.length ? (
-            <button type="button" className={`${button.secondarySmall} mt-2`} onClick={() => setAgain(true)}>{run?.task === "preview" ? copy.cast.markNext : copy.cast.again}</button>
-          ) : <>
+          {offer && !atCap ? <p className="m-0 mt-2 text-sm">{copy.cast.moved(moved.length)}</p> : null}
+          {found && !atCap && !again && !offer ? findAgain : <>
           {estError ? <p role="alert" className="m-0 mt-2 text-sm text-destructive">{estError}</p> : null}
           {cast?.first_run && est ? (
             <p className="m-0 mt-2 text-sm text-muted-foreground">{copy.cast.privacy(est.sent_to ?? copy.cast.anOnlineService)}</p>
@@ -306,9 +310,10 @@ function RunCard({ me, bookId, ownBook, chapters: chosen, cast, run, setRun }: P
           <div className="mt-3 flex flex-wrap gap-2.5">
             {atCap ? (
               <button type="button" className={`${button.primary} flex-1 basis-48`} disabled={off} onClick={() => start(run?.task ?? "best")}>{copy.cast.raise}</button>
-            ) : moved.length ? (
-              <button type="button" className={`${button.primary} flex-1 basis-48`} disabled={off} onClick={() => start("best")}>
-                {copy.cast.markAgain(est?.usd[key("best")] ?? null)}
+            ) : offer ? (
+              <button type="button" className={`${button.primary} h-auto min-h-11 flex-1 basis-48 flex-col py-1.5`} disabled={off} onClick={() => start("best")}>
+                <span>{copy.cast.markAgain}</span>
+                {est ? <span className="text-small font-normal">{estimate("best")}</span> : null}
               </button>
             ) : (
               <>
@@ -323,6 +328,7 @@ function RunCard({ me, bookId, ownBook, chapters: chosen, cast, run, setRun }: P
               </>
             )}
           </div>
+          {found && !atCap && offer ? findAgain : null}
           </>}
         </>
       )}
@@ -341,6 +347,7 @@ function Places({ bookId, cast, setCast }: PanelProps & { cast: Cast }) {
   const [at, setAt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [picks, setPicks] = useState<{ at: string; speakers: number[] }>({ at: "", speakers: [] });
   const heading = useId();
 
   useEffect(() => {
@@ -352,7 +359,7 @@ function Places({ bookId, cast, setCast }: PanelProps & { cast: Cast }) {
 
   if (!open) {
     return cast.doubts > 0 ? (
-      <button type="button" className={`${button.secondarySmall} mt-3 self-start`} onClick={() => setOpen(true)}>{copy.cast.places(cast.doubts)}</button>
+      <button type="button" className={`${button.secondarySmall} mt-3 min-h-11 self-start`} onClick={() => setOpen(true)}>{copy.cast.places(cast.doubts)}</button>
     ) : null;
   }
 
@@ -372,6 +379,10 @@ function Places({ bookId, cast, setCast }: PanelProps & { cast: Cast }) {
   }
 
   const place = places?.[at];
+  // each part's speaker as chosen here, saved together with Sounds right (review L2): a place often has two wrong
+  const here = place ? `${place.chapter}:${place.b}` : "";
+  const speakers = picks.at === here ? picks.speakers : place?.parts.map((p) => p.speaker) ?? [];
+  const changed = !!place && speakers.some((sp, i) => sp !== place.parts[i]?.speaker);
   return (
     <section aria-labelledby={heading} className="mt-3 rounded-lg border border-border bg-card p-3.5">
       {places === null ? <p role="status" className="m-0 text-sm text-muted-foreground">{error ?? copy.loading}</p>
@@ -384,8 +395,8 @@ function Places({ bookId, cast, setCast }: PanelProps & { cast: Cast }) {
             {place.parts.map((part, i) => (
               <li key={`${place.chapter}-${place.b}-${i}`} className="grid gap-1 sm:grid-cols-[1fr_14rem] sm:items-center">
                 <span className="font-serif">{part.text}</span>
-                <select aria-label={copy.cast.whoSaysPart(i + 1)} className={`${input} min-w-0`} value={String(part.speaker)} disabled={busy}
-                  onChange={(e) => void settle({ chapter: place.chapter, b: place.b, part: i, speaker: Number(e.currentTarget.value) })}>
+                <select aria-label={copy.cast.whoSaysPart(i + 1)} className={`${input} min-w-0`} value={String(speakers[i] ?? part.speaker)} disabled={busy}
+                  onChange={(e) => { const v = Number(e.currentTarget.value); setPicks({ at: here, speakers: speakers.map((sp, j) => (j === i ? v : sp)) }); }}>
                   <option value="0">{copy.cast.narrator}</option>
                   {cast.characters.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
                 </select>
@@ -394,7 +405,7 @@ function Places({ bookId, cast, setCast }: PanelProps & { cast: Cast }) {
           </ol>
           {error ? <p role="alert" className="m-0 mt-2 text-sm text-destructive">{error}</p> : null}
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" className={button.secondarySmall} disabled={busy} onClick={() => void settle({ chapter: place.chapter, b: place.b, action: "fine" })}>{copy.cast.soundsRight}</button>
+            <button type="button" className={button.secondarySmall} disabled={busy} onClick={() => void settle(changed ? { chapter: place.chapter, b: place.b, speakers } : { chapter: place.chapter, b: place.b, action: "fine" })}>{copy.cast.soundsRight}</button>
             <button type="button" className={button.quiet} disabled={busy || places.length < 2} onClick={() => setAt((i) => (i + 1) % places.length)}>{copy.cast.next}</button>
           </div>
         </>

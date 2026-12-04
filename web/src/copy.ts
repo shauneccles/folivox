@@ -867,8 +867,7 @@ export const copy = {
     noneSoFar: "None found so far.",
     // Mark them again (Task 20)
     moved: (n: number) => `${n === 1 ? "1 chapter" : `${n} chapters`} moved with the new split. The narrator reads them until they're marked again.`,
-    markAgainText: "Mark them again",
-    markAgain: (usd: number | null) => (usd === null ? "Mark them again" : `Mark them again (about ${price(usd)})`),
+    markAgain: "Mark them again",
     // places to check (Task 19)
     places: (n: number) => (n === 1 ? "Places to check · 1" : `Places to check · ${n}`),
     whoSays: "Who says this?",
