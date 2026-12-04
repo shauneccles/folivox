@@ -608,6 +608,9 @@ export interface ToneTag extends TonePlace {
   own_sound?: string | null;
   /** A typed direction the reader acts on in its own spelling ("whisper" for "whispering"); null or absent otherwise. */
   given?: string | null;
+  /** Why a typed direction is left out: "reader" (no tag for it), "poem" (a stanza takes no tags) or "off" (the
+   *  book's tags are off); null when the reader acts on it. Absent from an older server. */
+  left_out?: "reader" | "poem" | "off" | null;
 }
 
 export interface ToneList {

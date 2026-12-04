@@ -138,9 +138,35 @@ def test_directions_typed_into_the_book_are_listed_with_what_the_reader_does_wit
     for i in items:  # False: left out; None: given as written; else the reader's own spelling
         want = acts[i["tag"]]
         assert i["used_here"] is (want is not False) and i["given"] == (want or None), i
+        assert i["left_out"] == (None if want is not False else "reader")
     soft = items[1]
     assert (soft["before"], soft["word"]) == ("creeping through the bedroom undergrowth,", "our")
     assert soft["after"].startswith("our hunter finally spots")
+
+
+def test_a_typed_direction_says_it_is_left_out_in_a_poem_or_with_tags_off(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text="Chapter 1\n\n" + TYPED + "\n")
+    assert {i["left_out"] for i in tags_of(ann, bid, "fish-s2")["items"]} == {None}
+
+    def tags_off(m):
+        m.expression_tags = False
+
+    tags_routes.change_markup(studio.ui, bid, tags_off)
+    items = tags_of(ann, bid, "fish-s2")["items"]
+    assert [(i["used_here"], i["left_out"], i["given"]) for i in items] == [(False, "off", None)] * 4
+
+
+def test_a_typed_direction_in_a_poem_is_left_out(studio, monkeypatch):  # noqa: F811
+    from folivox.book import Block, BlockKind, Chapter
+    from folivox.ui import tags_routes
+
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=V2_TALE)
+    poem = Chapter("Verse", [Block(BlockKind.POEM, "[whispering] The owl and the pussycat\nwent to sea")])
+    monkeypatch.setattr(tags_routes, "_chapter", lambda state, b, m, n, E: ([poem], poem, False))
+    [item] = tags_of(ann, bid, "fish-drama3")["items"]
+    assert (item["tag"], item["used_here"], item["left_out"], item["given"]) == ("whispering", False, "poem", None)
 
 
 def test_dismissed_and_removed_tags_stay_gone(studio):  # noqa: F811
