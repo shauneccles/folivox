@@ -45,7 +45,7 @@ NO_ALLOWANCE = "Finding who speaks is paid from an allowance, and you have none.
 NO_PRICE = "The price of the book's model isn't known, so it can't be paid for from here."
 NO_MODEL = "The book's model can't be asked right now."
 BUSY = tags_routes.BUSY
-PLACE_BAD = "Name a place to check, and either Sounds right or who says the part"
+PLACE_BAD = "Name a place to check, and either Sounds right or who says each of its parts"
 CHANGED = "This chapter's text changed since it was marked. Find who speaks in it again first."
 WHY = {  # a place to check, in words: the classic page's (rv.*), with the reader's names
     "attribution": "The text names {named}, but this is marked as {marked}'s.",
@@ -604,7 +604,11 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         cap, spent = rec.get("cap"), float(rec.get("spent") or 0.0)
         t = getattr(state, "markup_tasks", {}).get(bid)
         going = (t.budget.usd or 0.0) if snap.get("state") == "running" and getattr(t, "budget", None) else 0.0
-        return JSONResponse({**snap, "cap": cap, "spent_total": spent, "spent_now": round(spent + going, 6),
+        ask = rec.get("ask")
+        depth = book_settings.load(state.data_dir, bid).depth
+        # the chapters the run asked for, so a raise goes on with the same run, whatever is offered now (review M1)
+        own = {"chapters": ask[1]} if isinstance(ask, list) and len(ask) == 3 and ask[2] == depth else {}
+        return JSONResponse({**snap, **own, "cap": cap, "spent_total": spent, "spent_now": round(spent + going, 6),
                              "spend_line": spend_line(rec),
                              "cap_reached": cap is not None and spent >= cap - 1e-9})
 
@@ -663,8 +667,9 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         fine = "action" in body
         if fine and body["action"] != "fine":
             raise ApiError(PLACE_BAD)
-        part, sid = body.get("part"), body.get("speaker")
-        if not fine and any(isinstance(x, bool) or not isinstance(x, int) for x in (part, sid)):
+        speakers = body.get("speakers")  # one for each part, in order (review L2)
+        if not fine and (not isinstance(speakers, list)
+                         or any(isinstance(x, bool) or not isinstance(x, int) for x in speakers)):
             raise ApiError(PLACE_BAD)
         if running(bid):
             raise ApiError(MARKUP_RUNNING, 409)
@@ -679,13 +684,14 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             if cm is not None and cm.sig and cm.sig != mk.chapter_sig(chapters[n]):
                 raise ApiError(CHANGED, 409)
             if not fine:
-                if sid != 0 and m.speaker(sid) is None:
-                    raise ApiError(PLACE_BAD)
                 parts = parts_of(m, n, b, text)
-                if not 0 <= part < len(parts):
+                if len(speakers) != len(parts) or any(sid != 0 and m.speaker(sid) is None for sid in speakers):
                     raise ApiError(PLACE_BAD)
-                start = sum(len(p["text"]) for p in parts[:part])
-                m.assign(n, b, start, start + len(parts[part]["text"]), sid)
+                start = 0
+                for p, sid in zip(parts, speakers, strict=True):
+                    if sid != p["speaker"]:
+                        m.assign(n, b, start, start + len(p["text"]), sid)
+                    start += len(p["text"])
             cm = m.chapter(n)
             cm.review = [r for r in cm.review if r.get("b") != b]
             mk.stamp(m, chapters)

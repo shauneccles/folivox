@@ -579,6 +579,22 @@ def test_a_raise_may_reach_what_the_run_spent_plus_what_is_left(rstudio):
     assert run_state(ann, bid)["state"] == "done"
 
 
+def test_a_stopped_run_says_its_chapters_so_a_raise_goes_on_with_the_same_run(rstudio):
+    """Review M1: a Mark them again stopped at its cap asked for chapters that are no longer the moved ones once some
+    are marked. The run's state names its own, and the same ask counts what it spent: a raise to $5 holds $2."""
+    ann, p = rstudio.guest(allowance_usd=5.0)
+    bid = rstudio.book(ann, text=RU_BOOK)
+    depth = book_settings.load(rstudio.ui.data_dir, bid).depth
+    v2_cast.save_run(rstudio.ui.data_dir, bid, {"ask": ["best", [1], depth], "pid": p.id, "cap": 3.0, "spent": 3.0})
+    rstudio.ui.ledger.charge(p, 3.0, v2_cast.CAST_SPEND + bid)
+    assert ann.get(f"/api/v2/books/{bid}/cast/run/state").json()["chapters"] == [1]
+    same = ann.get(f"/api/v2/books/{bid}/cast/run?mode=best&chapters=1").json()
+    assert (same["spent"], same["cap_max"]) == (pytest.approx(3), pytest.approx(5))  # $5 in all: $2 more
+    assert ann.get(f"/api/v2/books/{bid}/cast/run?mode=best").json()["spent"] == 0  # another ask: a new whole
+    v2_cast.save_run(rstudio.ui.data_dir, bid, {"ask": ["best", [1], depth + 1], "pid": p.id, "cap": 3.0, "spent": 3.0})
+    assert "chapters" not in ann.get(f"/api/v2/books/{bid}/cast/run/state").json()  # of another split: not this run
+
+
 def test_the_ceiling_is_net_of_what_other_runs_hold(rstudio):
     ann, p, bid = stopped_at_three(rstudio)
     rstudio.ui.ledger.reserve(p, 1.5, "cast:another-book")
@@ -835,15 +851,18 @@ def test_sounds_right_drops_the_place(studio):  # noqa: F811
     assert [s.speaker for s in m.chapters[0].spans if s.block == 3] == [2]  # who reads it is unchanged
 
 
-def test_choosing_who_says_a_part_changes_its_reader_and_drops_the_place(studio):  # noqa: F811
+def test_choosing_who_says_each_part_changes_their_readers_and_drops_the_place(studio):  # noqa: F811
+    """Review L2: a place's parts are given their speakers together, so both of two wrong parts can be put right."""
     ann, _ = studio.guest()
     bid = cast_tale(studio, ann)
-    r = ann.post(f"/api/v2/books/{bid}/cast/doubts", json={"chapter": 0, "b": 3, "part": 0, "speaker": 1})
+    quote = len(LINES[3][1][:LINES[3][1].index(" said")])
+    r = ann.post(f"/api/v2/books/{bid}/cast/doubts", json={"chapter": 0, "b": 3, "speakers": [1, 2]})
     assert r.status_code == 200, r.text
     m = mk.Markup.load(studio.ui.data_dir / "markup" / f"{bid}.json")
-    assert [(s.start, s.speaker) for s in m.chapters[0].spans if s.block == 3] == [(0, 1)]
+    assert [(s.start, s.speaker) for s in m.chapters[0].spans if s.block == 3] == [(0, 1), (quote, 2)]
     assert m.chapters[0].review == []
-    for bad in ({"chapter": 0, "b": 3, "part": 5, "speaker": 1}, {"chapter": 0, "b": 3, "part": 0, "speaker": 9},
+    for bad in ({"chapter": 0, "b": 3, "speakers": [1]}, {"chapter": 0, "b": 3, "speakers": [1, 9]},
+                {"chapter": 0, "b": 3, "speakers": [1, True]}, {"chapter": 0, "b": 3, "speakers": "1,2"},
                 {"chapter": 0, "b": 3, "action": "maybe"}, {"chapter": 0, "b": "3", "action": "fine"}):
         assert ann.post(f"/api/v2/books/{bid}/cast/doubts", json=bad).status_code == 400, bad
     assert ann.post(f"/api/v2/books/{bid}/cast/doubts", json={"chapter": 7, "b": 0, "action": "fine"}
