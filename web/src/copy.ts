@@ -1,6 +1,6 @@
 // Every word the page shows lives here, so a translation can replace this file later.
 
-import { amount, checkedWhen, day, duration, madeAt, modelName, ordinal, price } from "./shell/format";
+import { amount, checkedWhen, count, day, duration, madeAt, modelName, ordinal, price } from "./shell/format";
 
 export { amount, price };
 
@@ -52,6 +52,19 @@ export const copy = {
       ...(takes === null ? [] : [`up to ${takes} ${takes === 1 ? "try" : "tries"}`]),
       ...(level === null ? [] : [`${{ low: "lenient", standard: "usual", high: "strict" }[level]} check`]),
     ].join(", ")}`,
+  },
+  /** The Log on the owner's job cards (owner render controls design, 2026-12-04): owner-only words. */
+  log: {
+    heading: "Log",
+    warning: (message: string) => `Warning: ${message}`,
+    plan: (total: number, pending: number) => `${count(total)} fragments, ${count(pending)} to make`,
+    downloaded: (name: string) => `Downloaded ${name}`,
+    chapter: (title: string, length: string) => `Chapter done: ${title} (${length})`,
+    done: "Finished.",
+    stopped: "Stopped.",
+    failed: (message: string) => `Failed: ${message}`,
+    capped: (most: number) => `Showing the last ${count(most)} lines.`,
+    gone: "This job's log isn't kept after the studio restarts.",
   },
   failure: {
     details: "Details",

@@ -8,6 +8,11 @@ export function day(d: Date, today: Date): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
 }
 
+/** A whole count with thousands marked: "1,240". */
+export function count(n: number): string {
+  return Math.round(n).toLocaleString("en");
+}
+
 /** A time of day, 24-hour: "09:05". */
 export function hhmm(d: Date): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;

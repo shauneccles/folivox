@@ -5,6 +5,7 @@ import type { Entry } from "../api/types";
 import { copy } from "../copy";
 import { button } from "./buttons";
 import { Failure } from "./Failure";
+import { JobLog } from "./JobLog";
 import { Progress } from "./Progress";
 import { PILL, pillColours, share, statusWords } from "./status";
 
@@ -73,6 +74,7 @@ export function JobCard({ entry, made: shown, cardRef, title, lead, lines = [], 
             </div>
           ) : null}
           {entry.state === "error" ? <div className="mt-2.5"><Failure cause={entry.cause} raw={entry.error} owner={owner} /></div> : null}
+          {owner && entry.job_id && (entry.kind === "render" || entry.kind === "preview") ? <JobLog entryId={entry.id} /> : null}
           {actions ? <div className="mt-3 flex flex-wrap items-center gap-2">{actions}</div> : null}
           {children}
         </>

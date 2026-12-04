@@ -374,3 +374,28 @@ describe("Your audiobooks", () => {
     expect(within(list).getByText(copy.make.empty)).toBeTruthy();
   });
 });
+
+
+describe("MakeStep, its audiobooks: the owner's Log", () => {
+  const logButton = () => screen.queryByRole("button", { name: copy.log.heading });
+
+  it("an ended owner's entry with a job has a Log", async () => {
+    make(fake({ jobs: async () => [entry({ pid: "owner", state: "done", job_id: "j1" })] }), { me: OWNER });
+    await screen.findByRole("region", { name: copy.make.audiobooks });
+    await waitFor(() => expect(logButton()).toBeTruthy());
+  });
+
+  it("a guest's card has no Log", async () => {
+    make(fake({ jobs: async () => [entry({ state: "done", job_id: "j1" })] }));
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    await within(list).findByText("Moby");
+    expect(logButton()).toBeNull();
+  });
+
+  it("a waiting entry has no Log", async () => {
+    make(fake({ jobs: async () => [entry({ pid: "owner", state: "waiting", job_id: null, position: 1, status: "Next in line" })] }), { me: OWNER });
+    const list = await screen.findByRole("region", { name: copy.make.audiobooks });
+    await within(list).findByText("Next in line");
+    expect(logButton()).toBeNull();
+  });
+});
