@@ -7,7 +7,8 @@
 set -u
 bad=$(dmesg | grep -c -E 'create_process failed|iospace_region failed')
 [ "$bad" = 0 ] || { echo "GPU health check failed: $bad broken dxg errors; no GPU work"; exit 2; }
-wsl-gpu check | grep -q '^== wsl gpu check: ok ' || { echo "wsl-gpu check is not ok; no GPU work"; exit 2; }
+# no wsl-gpu check here (2026-12-04): it runs nvidia-smi, which leaks 13 host objects a call (nvrm-leak); the caller
+# compares dmesg's -512 / wait_for_completion / did-not-find-packet count before and after each turn instead
 inner() {
   while docker ps --format '{{.Names}}' | grep -q '^hs-decide'; do echo "$(date +%T) hs-decide running; waiting"; sleep 30; done
   while docker top narrate-folivox-1 -eo pid,args 2>/dev/null | grep -q audiocpp_server; do echo "$(date +%T) studio render; waiting"; sleep 30; done
