@@ -9,7 +9,7 @@ import { readerName } from "../shell/readers";
 import { UNDO_MS } from "../shell/jobs";
 import { Audiobooks, type RowFocus } from "./Audiobooks";
 import { otherChoices } from "./EngineChange";
-import { DEFAULT_CHOICES, MoreOptions, optionsFor, type Choices } from "./MoreOptions";
+import { DEFAULT_CHOICES, MoreOptions, NO_CHECKS, NOTHING_CLEARED, optionsFor, type Checks, type Choices, type Cleared } from "./MoreOptions";
 import { Player, type PreviewMade } from "./Player";
 import { Problems, type Fix } from "./Problems";
 import { OPEN_STEP, StepCard, type StepView } from "./StepCard";
@@ -37,6 +37,8 @@ interface Props {
   bookStamp?: string;
   /** The book's saved choice: read by one voice, or by its cast (several voices). */
   bookVoices?: BookVoices;
+  /** The owner's checks saved with the book (tries and strictness). */
+  bookChecks?: Checks;
   /** How many voices the book's cast reads with: a book read by its cast says "Make with N voices". */
   castVoices?: number;
   /** Said beside the length when a new split made the chosen chapters hold more than was chosen (review N1). */
@@ -87,13 +89,27 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", bookChecks = NO_CHECKS, castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
   const owner = me.role === "owner";
   const caps = me.engines.find((e) => e.name === engine) ?? null;
   const [choices, setChoices] = useState<Choices>(DEFAULT_CHOICES);
+  /** The owner's checks for this book, as saved (and as changed here since). */
+  const [checks, setChecks] = useState<Checks>(bookChecks);
+  const checksKey = JSON.stringify([bookId, bookChecks]);
+  useEffect(() => { setChecks(bookChecks); }, [checksKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** What the last change of reader cleared (the owner's length and model are per reader), said where they were. */
+  const [cleared, setCleared] = useState<Cleared>(NOTHING_CLEARED);
+  const lastEngine = useRef(engine);
+  useEffect(() => {
+    if (lastEngine.current === engine) return;
+    lastEngine.current = engine;
+    const name = caps?.label ?? engine;
+    setCleared({ length: choices.maxChars.trim() ? name : null, model: choices.model !== DEFAULT_CHOICES.model ? name : null });
+    setChoices((c) => ({ ...c, maxChars: DEFAULT_CHOICES.maxChars, model: DEFAULT_CHOICES.model }));
+  }, [engine]); // eslint-disable-line react-hooks/exhaustive-deps
   const [confirm, setConfirm] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
@@ -108,7 +124,25 @@ export function MakeStep({
   const [focusRow, setFocusRow] = useState<RowFocus | null>(null);
   const focusOn = (id: string) => setFocusRow((f) => ({ id, n: (f?.n ?? 0) + 1 }));
 
-  const options = caps ? optionsFor(caps, owner, choices) : {};
+  const options = caps ? optionsFor(caps, owner, choices, checks) : {};
+
+  /** A change under More options: the owner's note about a cleared length or model goes once that field is set again. */
+  function choose(next: Choices) {
+    setCleared((c) => ({ length: next.maxChars !== choices.maxChars ? null : c.length,
+      model: next.model !== choices.model ? null : c.model }));
+    setChoices(next);
+  }
+
+  /** The owner changed the book's checks: saved with the book at once, as its split is. */
+  async function saveChecks(change: Partial<Checks>) {
+    if (!bookId) return;
+    setChecks((c) => ({ ...c, ...change }));
+    try {
+      await api.putBookSettings(bookId, change);
+    } catch (e) {
+      setError(words(e, copy.somethingWentWrong));
+    }
+  }
   const plan: Omit<PlanBody, "kind"> | null = bookId
     ? { book_id: bookId, chapters, engine, voice, options, ...(caps?.paid ? { confirm_cost: confirm } : {}) }
     : null;
@@ -240,8 +274,8 @@ export function MakeStep({
         {line !== null ? <p>{line}</p> : null}
         {chapterNote && plan !== null ? <p role="status">{chapterNote}</p> : null}
         {plan !== null && renderCheck.pending && !estimate ? <p role="status">{copy.make.checking}</p> : null}
-        <MoreOptions caps={caps} owner={owner} choices={choices} onChoices={setChoices} open={moreOpen}
-          onOpen={setMoreOpen} focusCap={focusCap} />
+        <MoreOptions caps={caps} owner={owner} choices={choices} onChoices={choose} open={moreOpen}
+          onOpen={setMoreOpen} focusCap={focusCap} checks={checks} onChecks={(c) => void saveChecks(c)} cleared={cleared} />
         {caps?.paid && plan !== null ? (
           <>
             <Tick checked={confirm} onChange={setConfirm} label={copy.make.confirmCost(previewCheck.estimate?.usd, estimate?.usd)} />

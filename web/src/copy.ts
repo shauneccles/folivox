@@ -21,6 +21,38 @@ export const copy = {
   ownerOnly: "This page is for the studio's owner.",
   loading: "Loading...",
   somethingWentWrong: "Something went wrong. Please try again.",
+  /** The owner's render controls under More options (owner render controls design, 2026-12-04): owner-only words,
+   *  so they may name fragments and models. */
+  controls: {
+    tries: "Tries per fragment",
+    triesUsual: "3 (usual)",
+    strictness: "How strict the check is",
+    strictnessLevels: {
+      usual: "Usual",
+      low: "Lenient: fewer tries, faster",
+      high: "Strict: more tries, and listens for the names in Words to check",
+    },
+    checksHint: "For fragments not made yet. For ones already made, use Places to listen.",
+    length: "Longest fragment, in characters",
+    lengthHint: (own: number) => `Blank: the reader's own (${own}). A new length makes the whole book again.`,
+    lengthRange: (most: number) => `From 50 to ${most} characters, or blank for the reader's own.`,
+    model: "Model",
+    modelNewest: (label: string) => `Newest: ${label}`,
+    /** An online model with its note and its price an hour (null: not listed; 0: free). */
+    modelOption: (label: string, note: string, perHour: number | null) =>
+      [label + (note ? ` (${note})` : ""),
+        perHour === null ? "price not listed" : perHour === 0 ? "no cost" : `about ${price(perHour)} an hour`].join(" · "),
+    /** Said where a choice was when a change of reader cleared it (rewrite spec: never silently). */
+    cleared: {
+      length: (reader: string) => `Cleared: ${reader} uses its own length.`,
+      model: (reader: string) => `Cleared: ${reader} has its own models.`,
+    },
+    /** Under the folded More options, for the owner: the checks saved with this book. */
+    bookChecks: (takes: number | null, level: "low" | "standard" | "high" | null) => `This book: ${[
+      ...(takes === null ? [] : [`up to ${takes} ${takes === 1 ? "try" : "tries"}`]),
+      ...(level === null ? [] : [`${{ low: "lenient", standard: "usual", high: "strict" }[level]} check`]),
+    ].join(", ")}`,
+  },
   failure: {
     details: "Details",
     /** Why a job failed, by the server's cause code (folivox.ui.plain.CAUSES), for the guest and the owner alike; the
@@ -719,7 +751,7 @@ export const copy = {
     useLanguage: (name: string) => `Use ${name}`,
     /** The More options button, naming what this reader shows there: "More options: speed, spending cap". */
     more: (parts: string[]) => (parts.length ? `More options: ${parts.join(", ")}` : "More options"),
-    moreParts: { speed: "speed", cap: "spending cap" },
+    moreParts: { speed: "speed", checks: "checks", model: "model", cap: "spending cap" },
     speed: "Speed",
     speeds: { "0.8": "Slower", "0.9": "A little slower", "1": "Normal", "1.1": "A little faster", "1.2": "Faster" } as Record<string, string>,
     quality: "Check every sentence and redo unclear ones",

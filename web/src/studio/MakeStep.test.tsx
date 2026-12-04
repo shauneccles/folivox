@@ -1,7 +1,8 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, Blocked } from "../api/client";
-import type { PlanBody, Problem } from "../api/types";
+import type { Api } from "../api/client";
+import type { EngineCaps, Me, PlanBody, Problem } from "../api/types";
 import { copy } from "../copy";
 import { COSY, FISH, ONLINE, GUEST, OWNER, FREE, entry, problem, fake, pause, make, moreButton, button, enabled, S2 } from "./makeStep.testkit";
 
@@ -426,5 +427,114 @@ describe("MakeStep names a guest's reader by what it is good at (review 2026-12-
     expect(words.textContent).not.toMatch(/S2 Pro|Fish S2|CosyVoice|VoxCPM|Drama 3|Most natural/);
     expect(words.textContent).toContain("This reader is made by Fish Audio.");
     view.unmount();
+  });
+});
+
+
+// ---- owner render controls (2026-12-04): tries, strictness, longest fragment and model under More options ----------
+const COSY_O: EngineCaps = { ...COSY, fragment_chars: 300, max_chars: 600, model_max_chars: {}, models: [] };
+const MODELS = [
+  { id: "drama-3", label: "Drama 3", note: "newest", per_hour: 2.7 },
+  { id: "s2.1-pro", label: "S2.1 Pro", note: "stable", per_hour: 0.81 },
+  { id: "s2.1-pro-free", label: "S2.1 Pro (free tier)", note: "", per_hour: 0 },
+  { id: "unlisted", label: "Unlisted", note: "", per_hour: null },
+];
+const FISH_O: EngineCaps = { ...ONLINE, name: "fish", label: "Fish Audio online", fragment_chars: 300, max_chars: 3000,
+  model_max_chars: {}, models: MODELS };
+const OWN: Me = { ...OWNER, engines: [COSY_O, FISH_O] };
+const lastOptions = (preflight: ReturnType<typeof vi.fn>) => (preflight.mock.calls.at(-1)![0] as PlanBody).options;
+async function choose(combobox: string, option: string) {
+  fireEvent.click(await screen.findByRole("combobox", { name: combobox }));
+  fireEvent.click(await screen.findByRole("option", { name: option, hidden: true }));
+}
+
+describe("MakeStep: the owner's render controls", () => {
+  it("the owner's More options has tries, strictness and length on a local reader", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    const putBookSettings = vi.fn(async () => ({}));
+    make(fake({ preflight, putBookSettings } as unknown as Partial<Api>), { me: OWN });
+    fireEvent.click(moreButton());
+    expect(screen.getByText(copy.controls.checksHint)).toBeTruthy();
+    await choose(copy.controls.tries, "5");
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { takes: 5 }));
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ takes: 5 })));
+    await choose(copy.controls.strictness, copy.controls.strictnessLevels.high);
+    await waitFor(() => expect(putBookSettings).toHaveBeenLastCalledWith("b1", { qa_level: "high" }));
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ takes: 5, qa_level: "high" })));
+    await choose(copy.controls.tries, copy.controls.triesUsual);
+    await waitFor(() => expect(putBookSettings).toHaveBeenLastCalledWith("b1", { takes: null }));
+    // with the check off there is nothing to try again for
+    fireEvent.click(screen.getByRole("checkbox", { name: copy.make.quality }));
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: copy.controls.tries })).toBeNull());
+    expect(screen.queryByRole("combobox", { name: copy.controls.strictness })).toBeNull();
+    expect(screen.getByRole("textbox", { name: copy.controls.length })).toBeTruthy();
+  });
+
+  it("the owner picks an online model, priced", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: { seconds: 60, usd: 0.2 } }));
+    make(fake({ preflight }), { me: OWN, engine: "fish", voice: "alloy", voiceName: "Alloy" });
+    fireEvent.click(moreButton());
+    fireEvent.click(await screen.findByRole("combobox", { name: copy.controls.model }));
+    const names = (await screen.findAllByRole("option", { hidden: true })).map((o) => o.textContent);
+    expect(names).toEqual([copy.controls.modelNewest("Drama 3"), ...MODELS.map((m) => copy.controls.modelOption(m.label, m.note, m.per_hour))]);
+    expect(copy.controls.modelOption("S2.1 Pro", "stable", 0.81)).toContain("about $0.81 an hour");
+    expect(copy.controls.modelOption("Free", "", 0)).toContain("no cost");
+    expect(copy.controls.modelOption("Unlisted", "", null)).toContain("price not listed");
+    fireEvent.click(screen.getByRole("option", { name: copy.controls.modelOption("S2.1 Pro", "stable", 0.81), hidden: true }));
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ tts_model: "s2.1-pro" })));
+    expect(moreButton().textContent).toContain(copy.make.moreParts.model);
+  });
+
+  it("a length past the reader's limit is not sent", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    make(fake({ preflight }), { me: OWN });
+    fireEvent.click(moreButton());
+    const field = screen.getByRole("textbox", { name: copy.controls.length }) as HTMLInputElement;
+    expect(field.placeholder).toBe("300");
+    expect(screen.getByText(copy.controls.lengthHint(300))).toBeTruthy();
+    fireEvent.change(field, { target: { value: "700" } });
+    expect(await screen.findByText(copy.controls.lengthRange(600))).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    await pause(350);
+    expect(lastOptions(preflight)).not.toHaveProperty("max_chars");
+    fireEvent.change(field, { target: { value: "450" } });
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ max_chars: 450 })));
+  });
+
+  it("changing the reader clears the length and model, and says so", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    const view = make(fake({ preflight }), { me: OWN, engine: "fish", voice: "alloy", voiceName: "Alloy" });
+    fireEvent.click(moreButton());
+    fireEvent.change(screen.getByRole("textbox", { name: copy.controls.length }), { target: { value: "2000" } });
+    await choose(copy.controls.model, copy.controls.modelOption("S2.1 Pro", "stable", 0.81));
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ max_chars: 2000, tts_model: "s2.1-pro" })));
+    view.again({ engine: "cosyvoice3", voice: "bella", voiceName: "Bella" });
+    expect(await screen.findByText(copy.controls.cleared.length("CosyVoice 3"))).toBeTruthy();
+    expect(screen.getByText(copy.controls.cleared.model("CosyVoice 3"))).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: copy.controls.length }) as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect(lastOptions(preflight)).not.toHaveProperty("max_chars"));
+    expect(lastOptions(preflight)).not.toHaveProperty("tts_model");
+    // the note goes once the owner sets a length again
+    fireEvent.change(screen.getByRole("textbox", { name: copy.controls.length }), { target: { value: "250" } });
+    await waitFor(() => expect(screen.queryByText(copy.controls.cleared.length("CosyVoice 3"))).toBeNull());
+  });
+
+  it("a guest's More options has none of the owner's controls", async () => {
+    make(fake(), { me: { ...GUEST, engines: [COSY_O] } });
+    fireEvent.click(moreButton());
+    await screen.findByRole("checkbox", { name: copy.make.mp3 });
+    expect(screen.queryByRole("combobox", { name: copy.controls.tries })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: copy.controls.strictness })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: copy.controls.length })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: copy.controls.model })).toBeNull();
+    expect(moreButton().textContent).toBe("More options: speed");
+  });
+
+  it("the owner sees the book's saved checks under the folded button, and they go with the plan", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    make(fake({ preflight }), { me: OWN, bookChecks: { takes: 5, qa_level: "high" } });
+    expect(await screen.findByText(copy.controls.bookChecks(5, "high"))).toBeTruthy();
+    expect(copy.controls.bookChecks(5, "high")).toBe("This book: up to 5 tries, strict check");
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ takes: 5, qa_level: "high" })));
   });
 });

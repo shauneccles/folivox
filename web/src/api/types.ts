@@ -22,7 +22,24 @@ export interface EngineCaps {
   attribution?: string | null;
   /** For a guest: the licence they accept once before their first book with it, and whether they have; else null. */
   terms?: { id: string; accepted: boolean } | null;
+  /** The owner's only: the reader's own fragment length, its longest (per model online), and an online reader's
+   *  models with their price an hour (null: not listed). */
+  fragment_chars?: number;
+  max_chars?: number;
+  model_max_chars?: Record<string, number>;
+  models?: ReaderModel[];
 }
+
+/** An online reader's model, as the owner's More options lists it. */
+export interface ReaderModel {
+  id: string;
+  label: string;
+  note: string;
+  per_hour: number | null;
+}
+
+/** How strict the check of each fragment is (pipeline.QA_LEVELS). */
+export type QaLevel = "low" | "standard" | "high";
 
 /** A reader's licence, as the studio serves it to a guest (GET /api/v2/terms/{id}). */
 export interface Terms {
@@ -79,6 +96,9 @@ export interface Book {
   depth: number;
   /** Read by one voice, or by the book's cast (several voices). */
   voices: BookVoices;
+  /** The owner's only: tries per fragment and check strictness saved with the book (null: the render's own). */
+  takes?: number | null;
+  qa_level?: QaLevel | null;
   /** Only in answers that read the book (one book, an upload, a paste), not in the list. */
   cover?: CoverKind;
   has_cover?: boolean;

@@ -3,6 +3,7 @@ import type {
   Audit, Book, BookChapters, BookMeta, CheckReport, CoverKind, CheckState, ClipBody, ClipState, DesignBody, DesignEstimate, Draft, Entry, Estimate,
   Invited, JobEvent, KeptReader, Me, Person, ReaderPick, Places, PlanBody, ImportResult, Problem, Pronounce, Remake, Rerender, Template, TagLine, TagVocabulary, ToneList, ToneModel, ToneModelState, TonePlace, TryLine,
   SayChips, SayChoice, Terms, Voice, WordList, WordSaved, WordUses, BookVoices, Cast, CastCharacter, CastEstimate, CastRunState, Gender, KeptVoice,
+  QaLevel,
 } from "./types";
 import { copy } from "../copy";
 
@@ -76,7 +77,9 @@ export interface Api {
   coverUrl(bookId: string, stamp: number): string;
   /** Saves the book's split and language; answers its chapters at the saved split. */
   /** `chosen`: the chapters chosen now, carried to the new split in the answer (`chosen`, `grew`). */
-  putBookSettings(bookId: string, changes: { depth?: number; lang?: string; chosen?: number[]; voices?: BookVoices }): Promise<BookChapters>;
+  /** `takes` and `qa_level`: the owner's checks for the book (null: the render's own). */
+  putBookSettings(bookId: string, changes: { depth?: number; lang?: string; chosen?: number[]; voices?: BookVoices;
+    takes?: number | null; qa_level?: QaLevel | null }): Promise<BookChapters>;
   /** The book's cast; `engine`: the reader whose limits the warnings name. */
   cast(bookId: string, engine: string): Promise<Cast>;
   /** A character's voice, name, gender or age; the answer's warning is the reader's, as cast() says it. */
@@ -167,7 +170,7 @@ export interface Api {
    * The job's events as they arrive; returns the unsubscribe. `onEnd` runs when the stream closes for good: the
    * entry has not started yet (the server answers 409), or the job is over.
    */
-  events(entryId: string, onEvent: (event: JobEvent) => void, onEnd?: () => void): () => void;
+  events(entryId: string, onEvent: (event: JobEvent) => void, onEnd?: () => void, opts?: { log?: boolean }): () => void;
   // voices
   voices(engine?: string): Promise<Voice[]>;
   createVoice(form: FormData): Promise<Voice & { warnings: string[] }>;
@@ -336,8 +339,8 @@ export function httpApi(fetchFn: typeof fetch = (...a) => fetch(...a)): Api {
     },
     jobDownload: (eid) => `${V2}/jobs/${id(eid)}/download`,
     jobChapter: (eid, n) => `${V2}/jobs/${id(eid)}/chapters/${n}`,
-    events: (eid, onEvent, onEnd) => {
-      const source = new EventSource(`${V2}/jobs/${id(eid)}/events`);
+    events: (eid, onEvent, onEnd, opts) => {
+      const source = new EventSource(`${V2}/jobs/${id(eid)}/events${opts?.log ? "?log=1" : ""}`);
       source.onmessage = (m) => {
         let event: JobEvent;
         try {
