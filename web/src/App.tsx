@@ -124,6 +124,13 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
       adopt(next);
     }
     setBook(next);
+    // a list can be older than the book's saved checks and reading aids (changed in Make it since): they are read
+    // again from the book as it opens (re-review N2)
+    api.book(next.book_id).then(
+      (fresh) => setBook((b) => (b?.book_id === fresh.book_id
+        ? { ...b, takes: fresh.takes, qa_level: fresh.qa_level, stress: fresh.stress } : b)),
+      () => { /* the list's values stay */ },
+    );
     lastBook.set(me.id, next.book_id);
     lastBook.setLang(me.id, next.lang);
   }
