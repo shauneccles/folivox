@@ -17,7 +17,16 @@ from folivox.ui.capabilities import (
 from folivox.ui.ownership import require, visible
 from folivox.ui.people import OWNER_ID, Person
 from folivox.ui.sessions import person_of
-from folivox.ui.v2.common import BOOK_BUSY, CHOSEN_BAD, DEPTH_BAD, LANGUAGE_UNKNOWN, MARKUP_RUNNING, VOICES_BAD
+from folivox.ui.v2.common import (
+    BOOK_BUSY,
+    CHOSEN_BAD,
+    DEPTH_BAD,
+    LANGUAGE_UNKNOWN,
+    MARKUP_RUNNING,
+    OWNERS_ONLY,
+    VOICES_BAD,
+)
+from folivox.ui.v2.jobs import owner_options
 
 
 def build(v2: SimpleNamespace) -> SimpleNamespace:
@@ -75,7 +84,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
 
         def read() -> dict:
             book = state.book(bid)["book"]
-            return {**listed(bid, info), "cover": state.core.cover_kind(bid), "has_cover": bool(book.cover)}
+            return {**listed(bid, info), "cover": state.core.cover_kind(bid), "has_cover": bool(book.cover),
+                    **checks_of(request, bid)}
 
         return JSONResponse(await asyncio.to_thread(read))
 
@@ -83,6 +93,13 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         if type(value) is not int or value not in book_settings.DEPTHS:
             raise ApiError(DEPTH_BAD)
         return value
+
+    def checks_of(request: Request, bid: str) -> dict:
+        """The owner's saved checks for the book (tries and strictness); a guest's answers don't carry them."""
+        if person_of(request).id != OWNER_ID:
+            return {}
+        saved = book_settings.load(state.data_dir, bid)
+        return {"takes": saved.takes, "qa_level": saved.qa_level}
 
     def chapters_at(bid: str, depth: int) -> dict:
         """The book as the Book step shows it: its chapters at this split, its cover, and what the split and language
@@ -104,7 +121,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             depth = depth_of(int(asked)) if asked else book_settings.load(state.data_dir, bid).depth
         except ValueError:
             raise ApiError(DEPTH_BAD) from None
-        return JSONResponse(await asyncio.to_thread(chapters_at, bid, depth))
+        return JSONResponse({**await asyncio.to_thread(chapters_at, bid, depth), **checks_of(request, bid)})
 
     async def put_settings(request: Request):
         """The book's split, language and voices, saved for it: the preflight and the render read them from here on."""
@@ -126,6 +143,13 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         voices = body.get("voices", now.voices)  # one voice, or the book's cast
         if voices not in book_settings.VOICES:
             raise ApiError(VOICES_BAD)
+        checks = {k: body[k] for k in ("takes", "qa_level") if k in body}  # the owner's, for a hard text
+        if checks and person_of(request).id != OWNER_ID:
+            raise ApiError(OWNERS_ONLY, 403)
+        try:
+            owner_options({k: v for k, v in checks.items() if v is not None})
+        except ValueError as e:
+            raise ApiError(str(e)) from None
         chosen = body.get("chosen")  # the chapters chosen at the old split, carried to the new one
         if chosen is not None and (not isinstance(chosen, list) or any(type(n) is not int for n in chosen)):
             raise ApiError(CHOSEN_BAD)
@@ -139,10 +163,10 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             book = state.book(bid)["book"]
             if depth != now.depth:
                 tags_routes.follow_split(state, bid, depth)
-            book_settings.save(state.data_dir, bid, replace(now, depth=depth, lang=lang, voices=voices))
+            book_settings.save(state.data_dir, bid, replace(now, depth=depth, lang=lang, voices=voices, **checks))
             if lang:
                 book.lang = lang
-            out = chapters_at(bid, depth)
+            out = {**chapters_at(bid, depth), **checks_of(request, bid)}
             if chosen is not None:
                 out["chosen"], out["grew"] = book_settings.carried(book, chosen, now.depth, depth)
             return out

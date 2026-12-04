@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 DEPTHS = range(1, 7)  # the classic page's split depths
+TAKES = range(1, 11)  # tries per fragment the owner may save for a book (the classic page's field, index.html:611)
+QA_LEVELS = ("low", "standard", "high")  # pipeline.QA_LEVELS, in the order the page offers them
 VOICES = ("one", "cast")  # one voice reads the book, or its cast does (several voices)
 
 
@@ -22,6 +24,9 @@ class BookSettings:
     lang: str | None = None  # None: the book's own language
     voices: str = "one"
     everyone_else: str = ""  # the voice reading every character without one of their own; "": the narrator's
+    # the owner's checks for a book whose text is hard to read (owner render controls); None: the render's own
+    takes: int | None = None  # tries per fragment, 1-10
+    qa_level: str | None = None  # low, standard or high
 
 
 def settings_file(data_dir: Path, book_id: str) -> Path:
@@ -39,10 +44,13 @@ def load(data_dir: Path, book_id: str) -> BookSettings:
     lang = raw.get("lang")
     voices = raw.get("voices")
     everyone_else = raw.get("everyone_else")
+    takes, qa_level = raw.get("takes"), raw.get("qa_level")
     return BookSettings(depth if type(depth) is int and depth in DEPTHS else 2,
                         lang if isinstance(lang, str) and lang else None,
                         voices if voices in VOICES else "one",
-                        everyone_else if isinstance(everyone_else, str) else "")
+                        everyone_else if isinstance(everyone_else, str) else "",
+                        takes if type(takes) is int and takes in TAKES else None,
+                        qa_level if qa_level in QA_LEVELS else None)
 
 
 def save(data_dir: Path, book_id: str, settings: BookSettings) -> None:

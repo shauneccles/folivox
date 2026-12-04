@@ -96,3 +96,14 @@ def test_remove_forgets_the_settings(tmp_path):
     assert owner.delete(f"/api/books/{bid}", headers=OWNER).status_code == 200
     assert upload(owner)["book_id"] == bid
     assert book_settings.load(app.state.ui.data_dir, bid) == BookSettings(2, None)
+
+
+def test_checks_round_trip(tmp_path):
+    """The owner's tries and strictness for a book (owner render controls); anything out of range reads as unset."""
+    book_settings.save(tmp_path, "abc", BookSettings(takes=6, qa_level="high"))
+    assert (book_settings.load(tmp_path, "abc").takes, book_settings.load(tmp_path, "abc").qa_level) == (6, "high")
+    for raw in ({"takes": 11}, {"takes": 0}, {"takes": "6"}, {"takes": True}, {"qa_level": "max"}, {"qa_level": 1}):
+        book_settings.settings_file(tmp_path, "bad").parent.mkdir(parents=True, exist_ok=True)
+        book_settings.settings_file(tmp_path, "bad").write_text(json.dumps(raw), encoding="utf-8")
+        got = book_settings.load(tmp_path, "bad")
+        assert (got.takes, got.qa_level) == (None, None), raw

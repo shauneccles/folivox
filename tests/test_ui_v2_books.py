@@ -493,3 +493,44 @@ def test_a_cover_body_must_be_an_object(tmp_path):
     bid = upload(ann)["book_id"]
     r = ann.put(f"/api/v2/books/{bid}/cover", json=[])
     assert r.status_code == 400 and r.json() == {"error": "mode must be book or none"}
+
+
+# ---- owner render controls: tries and strictness saved with the book ---------------------------------------------
+def test_owner_saves_checks_for_a_book(tmp_path):
+    app, owner = make(tmp_path)
+    bid = upload(owner, OWNER)["book_id"]
+    r = owner.put(f"/api/v2/books/{bid}/settings", json={"takes": 6, "qa_level": "high"}, headers=OWNER)
+    assert r.status_code == 200, r.text
+    assert (r.json()["takes"], r.json()["qa_level"]) == (6, "high")
+    got = owner.get(f"/api/v2/books/{bid}", headers=OWNER).json()
+    assert (got["takes"], got["qa_level"]) == (6, "high")
+    chapters = owner.get(f"/api/v2/books/{bid}/chapters", headers=OWNER).json()
+    assert (chapters["takes"], chapters["qa_level"]) == (6, "high")
+    r = owner.put(f"/api/v2/books/{bid}/settings", json={"takes": None}, headers=OWNER)
+    assert (r.json()["takes"], r.json()["qa_level"]) == (None, "high")
+
+
+@pytest.mark.parametrize("body,words", [
+    ({"takes": 0}, "takes must be a whole number from 1 to 10"),
+    ({"takes": "6"}, "takes must be a whole number from 1 to 10"),
+    ({"qa_level": "max"}, "qa_level must be low, standard or high"),
+])
+def test_owner_checks_refuse_bad_values(tmp_path, body, words):
+    app, owner = make(tmp_path)
+    bid = upload(owner, OWNER)["book_id"]
+    r = owner.put(f"/api/v2/books/{bid}/settings", json=body, headers=OWNER)
+    assert r.status_code == 400 and r.json() == {"error": words}
+
+
+def test_a_guest_cannot_save_checks(tmp_path):
+    app, owner = make(tmp_path)
+    ann, _ = guest_client(app, "Ann")
+    bid = upload(ann)["book_id"]
+    for body in ({"takes": 6}, {"qa_level": "high"}):
+        r = ann.put(f"/api/v2/books/{bid}/settings", json=body)
+        assert r.status_code == 403 and r.json() == {"error": "Only the studio's owner can do this."}
+    for answer in (ann.get(f"/api/v2/books/{bid}").json(), ann.get(f"/api/v2/books/{bid}/chapters").json(),
+                   ann.put(f"/api/v2/books/{bid}/settings", json={"depth": 1}).json()):
+        assert "takes" not in answer and "qa_level" not in answer
+    # the owner reads them on a guest's book
+    assert owner.get(f"/api/v2/books/{bid}", headers=OWNER).json()["takes"] is None

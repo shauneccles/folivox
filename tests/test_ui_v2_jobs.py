@@ -1365,3 +1365,25 @@ def test_owner_option_bounds(studio, options, said):
             "options": options}
     r = studio.owner.post("/api/v2/preflight", json=body, headers=OWNER)
     assert r.status_code == 400 and r.json()["error"] == said
+
+
+def test_saved_checks_go_into_the_owners_plan(studio):
+    bid = studio.book(studio.owner, OWNER)
+    r = studio.owner.put(f"/api/v2/books/{bid}/settings", json={"takes": 6, "qa_level": "low"}, headers=OWNER)
+    assert r.status_code == 200, r.text
+    e = studio.queued(studio.owner, OWNER, book=bid, options={"takes": 2})
+    assert studio.ui.queue.get(e["id"]).payload["options"]["takes"] == 6
+    assert studio.ui.queue.get(e["id"]).payload["options"]["qa_level"] == "low"
+    until(lambda: len(studio.renders.seen) == 1)
+    assert (studio.renders.seen[0].max_takes, studio.renders.seen[0].qa_level) == (6, "low")
+
+
+def test_try_again_keeps_the_jobs_own_checks(studio):
+    bid = studio.book(studio.owner, OWNER)
+    first = studio.queued(studio.owner, OWNER, book=bid)
+    studio.renders.go.set()
+    until(lambda: studio.state_of(studio.owner, first["id"], OWNER) == "done")
+    studio.owner.put(f"/api/v2/books/{bid}/settings", json={"takes": 6}, headers=OWNER)
+    r = studio.owner.post(f"/api/v2/jobs/{first['id']}/again", headers=OWNER)
+    assert r.status_code == 202, r.text
+    assert "takes" not in studio.ui.queue.get(r.json()["id"]).payload["options"]
