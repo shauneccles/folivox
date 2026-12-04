@@ -228,6 +228,34 @@ describe("the run card (Task 14)", () => {
     expect(within(dialog).queryByText(copy.cast.noCast)).toBeNull();
   });
 
+  it("after a finished run with nothing left, Mark waits and says why instead of sending a cap the server refuses", async () => {
+    const done: CastRunState = { state: "done", task: "best", cap: 3, spent_total: 3 };
+    const api = castApi({ cast: vi.fn(async () => ({ ...CAST, run: done })), castState: vi.fn(async () => done),
+      castEstimate: vi.fn(async () => ({ ...EST, spent: 3, left: 0, cap_max: 3, cap_max_by_mode: { preview: 0, best: 3 }, cap_prefill: 3 })) });
+    show(api, { me: { ...GUEST, allowance: { usd: 3, period: "month", left: 0 } } });
+    const dialog = await openPanel();
+    fireEvent.click(await within(dialog).findByRole("button", { hidden: true, name: copy.cast.again }));
+    const mark = await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markChosen}`) }) as HTMLButtonElement;
+    await waitFor(() => expect(within(dialog).getByText(copy.cast.nothingLeft)).toBeTruthy());
+    expect(mark.disabled).toBe(true);
+    fireEvent.click(mark);
+    expect(api.startCast).not.toHaveBeenCalled();
+  });
+
+  it("the owner's Mark after a finished run waits for a cap above what it spent, and says so", async () => {
+    const done: CastRunState = { state: "done", task: "best", cap: 3, spent_total: 3 };
+    const api = castApi({ cast: vi.fn(async () => ({ ...CAST, run: done })), castState: vi.fn(async () => done),
+      castEstimate: vi.fn(async () => ({ ...EST, spent: 3, left: null, cap_max: null, cap_max_by_mode: { preview: null, best: null }, cap_prefill: 3 })) });
+    show(api, { me: OWNER });
+    const dialog = await openPanel();
+    fireEvent.click(await within(dialog).findByRole("button", { hidden: true, name: copy.cast.again }));
+    const mark = await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markChosen}`) }) as HTMLButtonElement;
+    await waitFor(() => expect(within(dialog).getByText(copy.cast.capAboveSpent(3))).toBeTruthy());
+    expect(mark.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole("spinbutton", { hidden: true, name: copy.cast.cap }), { target: { value: "4" } });
+    expect(mark.disabled).toBe(false);
+  });
+
   it("a guest with nothing left sees why the run can't start", async () => {
     show(castApi({ cast: vi.fn(async () => EMPTY), castEstimate: vi.fn(async () => ({ ...EST, left: 0, cap_max: 0, cap_max_by_mode: { preview: 0, best: 0 }, cap_prefill: 0 })) }),
       { me: { ...GUEST, allowance: { usd: 5, period: "month", left: 0 } } });
