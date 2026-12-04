@@ -274,7 +274,8 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
                          "warning": warning_of(person, engine, sp.name, sp.voice)})
         rows.sort(key=lambda r: (-r["lines"], r["id"]))
         ee = saved_now.everyone_else
-        return {"everyone_else": {"voice": ee, "voice_name": voice_name(ee), "narrator": not ee,
+        return {"reads_kept": preflight.reads_kept(engine),
+                "everyone_else": {"voice": ee, "voice_name": voice_name(ee), "narrator": not ee,
                                   "warning": warning_of(person, engine, preflight.EVERYONE_ELSE, ee)},
                 "characters": rows, "unassigned": len(bible.unassigned()),
                 "voices_needed": bible.voices_needed() if bible.characters else 0,
@@ -451,8 +452,17 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         ask = ask_of(mode, chapters, depth)
         rec = load_run(state.data_dir, bid)
         spent = float(rec.get("spent") or 0.0) if rec.get("ask") == ask else 0.0
-        # the cap is the run's whole: what it spent, what its batches still out hold, and what is left (review H1)
-        ceiling = None if left is None else round(spent + held_out(rec, person.id, ask) + left, 6)
+
+        def ceiling_of(a: list) -> float | None:
+            """The cap is the run's whole: what this ask spent, what its batches still out hold, and what is left
+            (review H1). None: no limit."""
+            if left is None:
+                return None
+            done = float(rec.get("spent") or 0.0) if rec.get("ask") == a else 0.0
+            return round(done + held_out(rec, person.id, a) + left, 6)
+
+        ceiling = ceiling_of(ask)
+        by_mode = {m: ceiling_of(ask_of(m, chapters, depth)) for m in RUN_TASKS}
         top = upper.get(key)
         prefill = None if top is None else float(max(1, math.ceil(top), math.floor(spent) + 1))
         if prefill is not None and ceiling is not None:
@@ -469,6 +479,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
         return {"usd": usd, "usd_max": upper, "batch": batch, "batch_secs": est["modes"]["best"]["batch"]["secs"],
                 "secs": secs,
                 "calls": est["modes"], "cap_prefill": prefill, "left": left, "cap_max": ceiling,
+                "cap_max_by_mode": by_mode,
                 "spent": spent, "stale": len(est["stale_chapters"]),
                 "sent_to": SENT_TO.get(provider, SENT_ELSEWHERE),
                 "label": label if person.id == OWNER_ID else None,

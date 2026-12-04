@@ -319,7 +319,7 @@ def cast_problems(plan: Plan, caps: EngineCaps, depth: int, env: Env) -> list[Pr
         if cast.stale:
             return [Problem("no_cast", NO_CAST_STALE, True)]
         return [Problem("no_cast", NO_CAST_CHOSEN if cast.unmarked else NO_CAST_SPEECH, True, OPEN_CAST)]
-    fish_online = plan.engine == "fish"
+    fish_online = reads_kept(plan.engine)
     if not (caps.local or fish_online):
         return [Problem("cast_reader", CAST_READER_OWNER if owner else CAST_READER, True, "pick_engine")]
     out: list[Problem] = []
@@ -367,6 +367,11 @@ def speaker_voice_why(person: Person, engine: str, name: str, voice: str, env: E
     plan = Plan(person=person, book_id="", chapters=[], engine=engine, voice="", kind="render", options={},
                 confirm_cost=False, voices="cast")
     return _speaker_voice(plan, CastSpeaker(0, name, voice), engine == "fish", person.role == "owner", env)
+
+
+def reads_kept(engine: str) -> bool:
+    """The reader reads voices kept in the Fish Audio account (fish: voices): Fish Audio online only."""
+    return engine == "fish"
 
 
 def castable(person: Person, voice: str, env: Env) -> bool:
