@@ -560,7 +560,8 @@ describe("MakeStep: the owner's render controls", () => {
     make(fake({ preflight, putBookSettings } as unknown as Partial<Api>), {
       me: OWN, lang: "ru", ownBook: false, bookChecks: { takes: 5, qa_level: "high" }, bookStress: "all" });
     fireEvent.click(moreButton());
-    expect(screen.getByText(copy.controls.savedByOther)).toBeTruthy();
+    // who saved them isn't known (a guest can't set the checks): the line doesn't say (re-review N3)
+    expect(screen.getByText("Saved with this book. They're used as they are.")).toBeTruthy();
     for (const name of [copy.controls.tries, copy.controls.strictness, copy.make.stress]) {
       const box = screen.getByRole("combobox", { name });
       expect(box.hasAttribute("data-disabled") || (box as HTMLButtonElement).disabled, name).toBe(true);

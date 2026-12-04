@@ -47,8 +47,9 @@ export const copy = {
       length: (reader: string) => `Cleared: ${reader} uses its own length.`,
       model: (reader: string) => `Cleared: the model you chose for ${reader}.`,
     },
-    /** On another person's book: its saved checks and reading aids are used as they are (review M1). */
-    savedByOther: "Saved with this book by the person it belongs to. They're used as they are.",
+    /** On another person's book: its saved checks and reading aids are used as they are (review M1); who saved them
+     *  isn't said, as a guest can't set the checks (re-review N3). */
+    savedByOther: "Saved with this book. They're used as they are.",
     /** Under the folded More options, for the owner: the checks saved with this book. */
     bookChecks: (takes: number | null, level: "low" | "standard" | "high" | null) => `This book: ${[
       ...(takes === null ? [] : [`up to ${takes} ${takes === 1 ? "try" : "tries"}`]),
