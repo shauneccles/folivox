@@ -1,0 +1,7 @@
+# Words to check for the d3_qa.py renders (2026-12-04): each name kept as written, so the text Drama 3 reads is
+# unchanged, but listed, so the fragments with it get the phoneme check of their kept take.
+Bohemia = Bohemia
+Adler = Adler
+Odessa = Odessa
+Trincomalee = Trincomalee
+Holland = Holland

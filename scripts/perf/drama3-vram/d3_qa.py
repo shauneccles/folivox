@@ -6,6 +6,10 @@ Configs (NAME:MODE):
   gpu      the live image's Folivox (065a978): Whisper int8_float16 on the card next to Drama 3, as the studio ships it
   cpuN     the branch at /branch/src (PYTHONPATH): Whisper int8 on the CPU with N threads (FOLIVOX_WHISPER_CPU_THREADS)
   noqa     the live image's Folivox with --no-qa: no Whisper at all (the synthesis a deferred QA would leave)
+  cpu      the branch with its own default thread count (min(4, logical CPUs - FOLIVOX_NATIVE_THREADS), 0f4707c)
+--native-threads N sets the server's FOLIVOX_NATIVE_THREADS (default 12; the studio runs 16). --pronounce FILE passes a
+Words-to-check file, so fragments with a listed word also get the phoneme check (wav2vec2, on the CPU next to Drama 3;
+the model resolves offline from /mw/wav2vec2-xlsr-53-espeak-cv-ft).
 
 Per config it records the CLI's wall time, the journal (each fragment's synthesis and QA seconds, attempts, score and
 transcript; the run's stage timings), the server's per-request TIMING lines (backbone step, tower, codec), the
@@ -24,6 +28,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -92,6 +97,14 @@ def setup_env(root: Path) -> None:
     (hub / "snapshots").mkdir(exist_ok=True)
     if not (hub / "snapshots" / "local").exists():
         (hub / "snapshots" / "local").symlink_to(WHISPER)
+    from folivox.qa import phonemes  # the phoneme check's model, at the revision it asks for
+
+    ph = root / "hf" / "hub" / ("models--" + phonemes.MODEL.replace("/", "--"))
+    (ph / "snapshots").mkdir(parents=True, exist_ok=True)
+    (ph / "refs").mkdir(exist_ok=True)
+    (ph / "refs" / "main").write_text(phonemes.REVISION)
+    if not (ph / "snapshots" / phonemes.REVISION).exists():
+        (ph / "snapshots" / phonemes.REVISION).symlink_to(Path("/mw/wav2vec2-xlsr-53-espeak-cv-ft"))
 
 
 def server_requests(log: Path) -> list:
@@ -111,6 +124,23 @@ def server_requests(log: Path) -> list:
     return out
 
 
+NATIVE_THREADS = "12"
+PRONOUNCE: list[str] = []
+DEADLINE = float("inf")  # time.monotonic() after which a render is stopped (--deadline)
+MIN_RENDER_S = 260.0  # a config starts only with this much of the deadline left (a render took 178-216 s)
+
+
+def warm_gguf() -> float:
+    """Read the Drama 3 GGUF once so its pages are cached: the CPU expert layers read it through the mapping
+    (moe_cpu_expert_mmap), and with the pages evicted by other work a frame took 0.24-0.54 s instead of 0.025 (t5,
+    2026-12-04). Returns the read's seconds (a few when cached)."""
+    t = time.time()
+    with open(sorted(WEIGHTS.glob("*.gguf"))[0], "rb") as fh:
+        while fh.read(64 << 20):
+            pass
+    return round(time.time() - t, 1)
+
+
 def run_config(name: str, mode: str, out: Path, root: Path, nvml: Nvml) -> dict:
     cdir = out / name
     if cdir.exists():
@@ -122,20 +152,22 @@ def run_config(name: str, mode: str, out: Path, root: Path, nvml: Nvml) -> dict:
            "HF_HOME": str(root / "hf"), "HF_HUB_OFFLINE": "1", "TMPDIR": str(tmp),
            "FOLIVOX_NATIVE_DIR": str(cdir / "native"), "FOLIVOX_WORK_DIR": str(cdir / "work"),
            "FOLIVOX_NATIVE_SERVER": "/opt/audiocpp/bin/audiocpp_server", "FOLIVOX_NATIVE_BACKEND": "cuda",
-           "FOLIVOX_NATIVE_THREADS": "12"}
+           "FOLIVOX_NATIVE_THREADS": NATIVE_THREADS}
     env.pop("FOLIVOX_DRAMA3_CPU_EXPERT_LAYERS", None)
     qa = ["--qa"]
     if mode.startswith("cpu"):
         env["PYTHONPATH"] = "/branch/src"
-        env["FOLIVOX_WHISPER_CPU_THREADS"] = mode[3:]
+        env.pop("FOLIVOX_WHISPER_CPU_THREADS", None)
+        if mode[3:]:
+            env["FOLIVOX_WHISPER_CPU_THREADS"] = mode[3:]
     elif mode == "noqa":
         qa = ["--no-qa"]
     elif mode != "gpu":
         raise SystemExit(f"unknown mode {mode}")
     cmd = ["/opt/folivox/bin/folivox", "render", str(BOOK), "--lang", "en", "--tts", "fish-drama3",
-           "--voice", "en-peter-yearsley", "-o", str(cdir / "out.m4b"), *qa, "--yes"]
+           "--voice", "en-peter-yearsley", "-o", str(cdir / "out.m4b"), *qa, "--yes", *PRONOUNCE]
     used0, free0 = nvml.mem()
-    res = {"config": name, "mode": mode, "cmd": cmd, "used_before_mib": used0, "free_before_mib": free0,
+    res = {"config": name, "mode": mode, "native_threads": NATIVE_THREADS, "cmd": cmd, "used_before_mib": used0, "free_before_mib": free0,
            "started": time.time()}
     peak, server_cfg, stop = [used0], {}, threading.Event()
 
@@ -154,7 +186,18 @@ def run_config(name: str, mode: str, out: Path, root: Path, nvml: Nvml) -> dict:
     th.start()
     t0 = time.time()
     with (cdir / "render.log").open("w") as log:
-        rc = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
+        proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT)
+        while proc.poll() is None and time.monotonic() < DEADLINE:
+            time.sleep(1)
+        if proc.poll() is None:
+            # the turn's own deadline (2026-12-04): Stop, as Ctrl-C in the CLI. The render finishes the request in
+            # flight, closes its engine and its server stops cleanly (native.shutdown_all at exit); never a kill
+            # inside a GPU call, which the outer timeout -k 10 540 would be
+            res["stopped_at_deadline"] = round(time.time() - t0, 1)
+            proc.send_signal(signal.SIGINT)
+            print(json.dumps({"config": name, "deadline": "SIGINT sent", "after_s": res["stopped_at_deadline"]}),
+                  flush=True)
+        rc = proc.wait()
     res["wall_s"] = round(time.time() - t0, 2)
     stop.set()
     th.join(2)
@@ -201,8 +244,17 @@ def run_config(name: str, mode: str, out: Path, root: Path, nvml: Nvml) -> dict:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("configs", nargs="+", help="NAME:MODE (gpu, cpuN, noqa)")
+    ap.add_argument("--native-threads", default="12")
+    ap.add_argument("--deadline", type=float, default=420.0,
+                    help="seconds from the start after which a render is stopped cleanly and no new one starts")
+    ap.add_argument("--pronounce", help="a Words-to-check file for the render (the phoneme check)")
+    ap.add_argument("configs", nargs="+", help="NAME:MODE (gpu, cpu, cpuN, noqa)")
     a = ap.parse_args()
+    global NATIVE_THREADS, PRONOUNCE
+    NATIVE_THREADS = a.native_threads
+    PRONOUNCE = ["--pronounce", a.pronounce] if a.pronounce else []
+    global DEADLINE
+    DEADLINE = time.monotonic() + a.deadline
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     root = SB / "d3v-env"
@@ -210,6 +262,10 @@ def main():
     nvml = Nvml()
     for c in a.configs:
         name, _, mode = c.partition(":")
+        if DEADLINE - time.monotonic() < MIN_RENDER_S:
+            print(json.dumps({"config": name, "skipped": "not enough of the deadline left"}), flush=True)
+            continue
+        print(json.dumps({"config": name, "gguf_read_s": warm_gguf()}), flush=True)
         run_config(name, mode, out, root, nvml)
 
 

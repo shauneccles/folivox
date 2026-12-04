@@ -55,6 +55,15 @@ def main():
         i = args.index("--script")
         SCRIPT = args[i + 1]
         del args[i:i + 2]
+    label, detail = "drama3-vram", ""
+    for flag in ("--label", "--detail"):  # the NVRM ledger's row (nvrm-mark.sh), marked inside the gate and the locks
+        if flag in args:
+            i = args.index(flag)
+            if flag == "--label":
+                label = args[i + 1]
+            else:
+                detail = args[i + 1]
+            del args[i:i + 2]
     out = args[args.index("--out") + 1].replace("/sb/", str(BIG / "perf-sandbox") + "/", 1)
     cmd = ["docker", "run", "--rm", "--name", f"d3v-{os.getpid()}", "--memory", "24g", "--ulimit", "core=0",
            "--cgroup-parent=studio.slice", "--cpu-shares", "8192", "--gpus", "all", "--network", "none",
@@ -82,9 +91,17 @@ def main():
     threading.Thread(target=sample_commit, daemon=True).start()
     win = phase1.WinSampler(os.path.expanduser("~/.config/homelab/win-ssh.env"), max_s=900)
     win.start()
+    mark = str(BIG / "nvrm-mark.sh")
+    subprocess.run([mark, label, "before", detail])
+    rc = None
     try:
         rc = subprocess.run(cmd).returncode
     finally:
+        # 124/137: the outer timeout -k 10 540 ended the container, perhaps inside a GPU call (the controller's rule)
+        killed = rc in (124, 137)
+        subprocess.run([mark, label, "after", ("TIMEOUT-KILL " if killed else "") + detail + f" rc={rc}"])
+        if killed:
+            print(f"{datetime.now():%H:%M:%S} TIMEOUT-KILL: the container hit the outer timeout (rc={rc})", flush=True)
         w = win.stop()
         stop_commit.set()
     series = w.get("series", [])
