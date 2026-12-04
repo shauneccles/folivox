@@ -458,3 +458,19 @@ def test_bind_never_reads_kept_marks_and_keeps_them_for_a_save():
     bound, _ = mk.bind(m, book.chapters(2))  # Part One and Two sit at numbers 0 and 1, on other text
     assert bound.chapters == {}
     assert sorted(c.title for c in bound.kept.values()) == ["Part One", "Part Two"]
+
+
+def test_a_chapter_a_stopped_run_was_in_is_still_offered():
+    """Review N1: a Stop part way through the new chapter 1 (no cap, so no Raise) keeps it in the offer."""
+    book = two_parts_book()
+    m = marked_at_one(book)
+    splits = [book.chapters(d) for d in (1, 2, 3)]
+    fours = book.chapters(2)
+    m.depth = 2
+    mk.seat(m, fours)
+    cm = m.chapter(0, fours[0].title, mk.chapter_sig(fours[0]))
+    m.assign(0, 0, 0, 5, 1)
+    cm.begun = True  # as annotate leaves a chapter it stopped in
+    assert mk.marked_again(m, splits, fours) == [0, 1, 2, 3]
+    cm.begun, cm.done = False, True
+    assert mk.marked_again(m, splits, fours) == [1, 2, 3]

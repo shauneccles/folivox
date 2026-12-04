@@ -318,6 +318,18 @@ def annotate(llm=None, bible=None, **kw):
     return markup, stats, bible
 
 
+def test_a_stopped_run_leaves_the_chapter_it_was_in_begun_not_done():
+    """Review N1: a Stop inside a chapter leaves it partly marked; it says so (begun), so Mark them again still
+    offers it. A run that goes through the chapter clears it."""
+    llm = FakeLLM()
+    markup, _, _ = annotate(llm, window_chars=60, cancelled=lambda: len(llm.calls) >= 1)
+    cm = markup.chapters[0]
+    assert cm.spans and (cm.begun, cm.done) == (True, False)
+    assert mk.Markup.from_dict(markup.to_dict()).chapters[0].begun  # saved with it
+    markup, _, _ = annotate(window_chars=60)
+    assert all((c.begun, c.done) == (False, True) for c in markup.chapters.values())
+
+
 def test_annotate_marks_speech_and_leaves_the_text_alone():
     markup, stats, bible = annotate()
     ids = {c.name: c.id for c in bible.characters}

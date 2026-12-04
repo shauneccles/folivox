@@ -2106,6 +2106,7 @@ def annotate(chapters: list, lang: str, bible: Bible, runner: Runner, markup: mk
         seen: set[int] = set()
         st.names = []
         cm = markup.chapter(w.chapter, chapters[w.chapter].title, mk.chapter_sig(chapters[w.chapter]))
+        cm.begun = cm.begun or not sampled  # until every window of it is through (finish); a sample marks none through
         for item in out["blocks"]:
             try:
                 b = int(str(item["b"]).lstrip("B"))
@@ -2181,7 +2182,8 @@ def annotate(chapters: list, lang: str, bible: Bible, runner: Runner, markup: mk
             return
         for ch, ns in by_chapter.items():
             if ns[-1] in answered and all(x in attempted for x in ns):
-                markup.chapter(ch).done = True
+                cm = markup.chapter(ch)
+                cm.done, cm.begun = True, False
 
     if not strands:  # one window at a time, each with the context of the one before
         st = _Strand(list(range(len(wins))))
