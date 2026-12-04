@@ -124,8 +124,8 @@ const LEVELS: Record<string, string> = { [USUAL]: copy.controls.strictnessLevels
   high: copy.controls.strictnessLevels.high };
 
 /** A muted line under a field. */
-function Note({ id, children, status = false }: { id?: string; children: string; status?: boolean }) {
-  return <p id={id} role={status ? "status" : undefined} className="m-0 text-sm text-muted-foreground">{children}</p>;
+function Note({ id, children, status = false, bad = false }: { id?: string; children: string; status?: boolean; bad?: boolean }) {
+  return <p id={id} role={status ? "status" : undefined} className={`m-0 text-sm ${bad ? "text-destructive" : "text-muted-foreground"}`}>{children}</p>;
 }
 
 /**
@@ -190,12 +190,12 @@ export function MoreOptions({ caps, owner, choices, onChoices, open, onOpen, foc
           </>
         ) : null}
         {owner && caps ? (
-          <Field>
+          <Field invalid={badLength}>
             <FieldLabel>{copy.controls.length}</FieldLabel>
             <Input type="text" inputMode="numeric" value={choices.maxChars} placeholder={String(caps.fragment_chars ?? 300)}
               aria-invalid={badLength || undefined} aria-describedby={lengthHint}
               onChange={(e) => set({ maxChars: e.currentTarget.value })} />
-            <Note id={lengthHint}>{badLength ? copy.controls.lengthRange(limit(caps, choices.model)) : copy.controls.lengthHint(caps.fragment_chars ?? 300)}</Note>
+            <Note id={lengthHint} bad={badLength}>{badLength ? copy.controls.lengthRange(limit(caps, choices.model)) : copy.controls.lengthHint(caps.fragment_chars ?? 300)}</Note>
             {cleared.length ? <Note status>{copy.controls.cleared.length(cleared.length)}</Note> : null}
           </Field>
         ) : null}
