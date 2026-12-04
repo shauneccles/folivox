@@ -489,6 +489,24 @@ describe("App: the reader, voice and speed saved with the book (settings rule, a
     expect(putBookSettings).not.toHaveBeenCalled(); // the book keeps Rachel and ElevenLabs
   });
 
+  it("the reader pick is asked again on focus only when the guest's readers or allowance changed (re-review N5)", async () => {
+    let now: Me = TWO;
+    const me = vi.fn(async () => ({ ...now, engines: now.engines.map((e) => ({ ...e })) })); // a fresh /me each time
+    const { api } = withBook(BOOK, TWO);
+    const withMe = { ...api, me } as unknown as Api;
+    await openMoby(withMe);
+    await screen.findByText(copy.readers.reader("Closest to the chosen voice"));
+    const asked = () => (api.readers as ReturnType<typeof vi.fn>).mock.calls.length;
+    const before = asked();
+    fireEvent.focus(window);
+    await waitFor(() => expect(me).toHaveBeenCalledTimes(2));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(asked()).toBe(before); // the same readers and allowance: nothing to ask again
+    now = { ...TWO, allowance: { ...TWO.allowance, left: 0 } };
+    fireEvent.focus(window);
+    await waitFor(() => expect(asked()).toBe(before + 1)); // the allowance changed: the pick is asked again
+  });
+
   it("a speed changed here is the book's when it is opened again from a list read before (review L4)", async () => {
     const emma: Book = { ...BOOK, book_id: "b2", title: "Emma", author: "Austen" };
     const moby = saved({ speed: 1.1 });

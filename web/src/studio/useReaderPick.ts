@@ -40,14 +40,17 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, book
   const local = me.engines.find((e) => e.name === engine)?.local !== false;
   useEffect(() => { if (local && voice) setLocalVoice(voice); }, [local, voice]);
   const compareVoice = local ? voice : localVoice;
-  /** The first studio reader that is ready: a guest's readers are compared in its voices (none: no pick is asked). */
-  const studioReader = me.engines.find((e) => e.local !== false && e.ready) ?? null;
+  /** The first studio reader that is ready, by name: a guest's readers are compared in its voices (none: no pick is asked). */
+  const studioReader = me.engines.find((e) => e.local !== false && e.ready)?.name ?? null;
+  /** What the pick depends on in /me: the guest's readers, whether each runs, and the allowance left. A /me read again
+   *  (on each window focus) asks the pick again only when one of them changed (re-review N5). */
+  const readersKey = JSON.stringify([me.engines.map((e) => [e.name, e.ready, e.why]), me.allowance?.left ?? null]);
   // a guest who starts on an online reader has no studio voice yet: their readers are compared in their start voice
   // when it is a studio one, else the first studio voice that can be used for the book's language
   useEffect(() => {
     if (!guest || !bookId || local || localVoice || !studioReader) return;
     let live = true;
-    api.voices(studioReader.name).then((list) => {
+    api.voices(studioReader).then((list) => {
       if (!live) return;
       const usable = list.filter((v) => v.usable);
       const first = usable.find((v) => v.id === me.default_voice) ?? usable.find((v) => v.lang === lang) ?? usable[0];
@@ -85,7 +88,7 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, book
       () => { if (live) { setPick(null); setPicking(false); setSettledFor(bookId); } },
     );
     return () => { live = false; };
-  }, [api, guest, bookId, compareVoice, studioReader, me.id]);
+  }, [api, guest, bookId, compareVoice, studioReader, readersKey, me.id]);
 
   function chosen(next: string) {
     setEngine(next);
