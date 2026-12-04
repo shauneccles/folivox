@@ -18,8 +18,12 @@ const readerKept = {
  * known, unless they chose one for this book; the owner picks by name, so nothing is asked for them. Out of App's
  * Studio (review, structure), which holds only the steps.
  */
-export function useReaderPick({ me, bookId, lang, engine, voice, setEngine }: {
+export function useReaderPick({ me, bookId, lang, engine, voice, setEngine, bookEngine = null, onSave }: {
   me: Me; bookId: string | null; lang: string | undefined; engine: string; voice: string; setEngine: (engine: string) => void;
+  /** The reader saved with the book (null: none); it wins over the one kept in this browser. */
+  bookEngine?: string | null;
+  /** Saves a reader the guest chose with the book. */
+  onSave?: (engine: string) => void;
 }) {
   const api = useApi();
   /** The studio's pick of reader for the open book in the chosen voice, and the readers to compare. */
@@ -58,8 +62,9 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine }: {
         if (!live) return;
         setPicking(false);
         setPick(p);
-        const kept = readerKept.get(me.id, bookId);
-        if (kept && p.readers.some((r) => r.engine === kept)) {
+        // the book's saved reader, else the one this browser kept for it (a book from before readers were saved)
+        const kept = [bookEngine, readerKept.get(me.id, bookId)].find((e) => e && p.readers.some((r) => r.engine === e)) ?? null;
+        if (kept) {
           setEngine(kept);
           setStudioPicked(false);
         } else if (p.pick) {
@@ -76,6 +81,7 @@ export function useReaderPick({ me, bookId, lang, engine, voice, setEngine }: {
     setEngine(next);
     setStudioPicked(false);
     if (bookId) readerKept.set(me.id, bookId, next);
+    onSave?.(next);
   }
 
 

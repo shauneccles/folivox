@@ -79,7 +79,8 @@ export interface Api {
   /** `chosen`: the chapters chosen now, carried to the new split in the answer (`chosen`, `grew`). */
   /** `takes` and `qa_level`: the owner's checks for the book (null: the render's own). */
   putBookSettings(bookId: string, changes: { depth?: number; lang?: string; chosen?: number[]; voices?: BookVoices;
-    takes?: number | null; qa_level?: QaLevel | null; stress?: StressMode | null }): Promise<BookChapters>;
+    takes?: number | null; qa_level?: QaLevel | null; stress?: StressMode | null;
+    engine?: string | null; voice?: string | null; speed?: number | null }): Promise<BookChapters>;
   /** The book's cast; `engine`: the reader whose limits the warnings name. */
   cast(bookId: string, engine: string): Promise<Cast>;
   /** A character's voice, name, gender or age; the answer's warning is the reader's, as cast() says it. */

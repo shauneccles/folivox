@@ -42,6 +42,7 @@ export function fake(extra: Partial<Api> = {}): Api {
     jobChapter: (id: string, n: number) => `/api/v2/jobs/${id}/chapters/${n}`,
     jobDownload: (id: string) => `/api/v2/jobs/${id}/download`,
     removeJob: async () => {},
+    putBookSettings: async () => ({}),
     getPronounce: async () => ({ text: "", count: 0, warnings: [] }),
     words: async () => ({ words: [], more: 0, lang: "en", clip_usd: 0 }),
     tones: async () => ({ chapter: 0, chapters: 1, title: "", stale: false, items: [] }),

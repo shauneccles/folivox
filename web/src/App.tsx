@@ -89,12 +89,21 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
     setFocusAsk((n) => n + 1);
   }
 
+  /** The book's saved voice, and for the owner its saved reader, taken as it opens (the settings rule, 2026-12-04); a
+   *  guest's reader is taken by useReaderPick, over the studio's pick. Nothing saved: the page's own ways, as before. */
+  function adopt(b: Book) {
+    if (b.voice) setVoice(b.voice);
+    if (me.role === "owner" && b.engine && me.engines.some((e) => e.name === b.engine)) setEngine(b.engine);
+  }
+  const openId = useRef<string | null>(null);
+  openId.current = bookId;
+
   useEffect(() => {
     const kept = lastBook.get(me.id);
     if (!kept) return;
     let live = true;
     api.book(kept).then(
-      (b) => { if (live) setBook((open) => open ?? b); }, // a book picked meanwhile wins
+      (b) => { if (live && openId.current === null) { adopt(b); setBook(b); } }, // a book picked meanwhile wins
       (e: unknown) => { if (e instanceof ApiFailure && e.status === 404) lastBook.forget(me.id); }, // gone
     );
     return () => { live = false; };
@@ -107,14 +116,27 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   }
 
   function open(next: Book) {
-    if (next.book_id !== bookId) openedByPerson.current = true;
+    if (next.book_id !== bookId) {
+      openedByPerson.current = true;
+      adopt(next);
+    }
     setBook(next);
     lastBook.set(me.id, next.book_id);
     lastBook.setLang(me.id, next.lang);
   }
 
   const guest = me.role !== "owner";
-  const { pick, studioPicked, picking, compareVoice, chosen } = useReaderPick({ me, bookId, lang: book?.lang, engine, voice, setEngine });
+  /** The open book is the person's own: what they pick is saved with it. On another person's book (the owner's All
+   *  books) its saved values are read and nothing is saved to it. */
+  const ownBook = !book?.person || book.person.id === me.id;
+  /** Saves a reader, voice or speed the person picked with their book, as its split is. */
+  function saveBook(changes: { engine?: string; voice?: string }) {
+    if (!bookId || !ownBook) return;
+    setBook((b) => (b ? { ...b, ...changes } : b));
+    api.putBookSettings(bookId, changes).catch(() => { /* not kept: the book opens as before next time */ });
+  }
+  const { pick, studioPicked, picking, compareVoice, chosen } = useReaderPick({ me, bookId, lang: book?.lang, engine, voice, setEngine,
+    bookEngine: book?.engine ?? null, onSave: (e) => saveBook({ engine: e }) });
 
   // The chapters arrive once per book opened: the first time a book has some chosen, Book folds and Voice opens.
   function chaptersChosen(next: number[], note?: string) {
@@ -153,15 +175,16 @@ function Studio({ me, onJobEnded }: { me: Me; onJobEnded: () => void }) {
   return (
     <div className="mx-auto grid max-w-[712px] grid-cols-[minmax(0,1fr)] gap-3 px-4 pb-10">
       <BookStep ref={bookStep} book={book} onBook={open} onClose={closeBook} onChapters={chaptersChosen} owner={me.role === "owner"} card={card("book")} />
-      <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={setEngine} onVoice={voicePicked} onVoiceName={setVoiceName}
+      <VoiceStep ref={voiceStep} engine={engine} voice={voice} onEngine={(e) => { setEngine(e); saveBook({ engine: e }); }} onVoice={voicePicked}
+        onPicked={(v) => saveBook({ voice: v })} bookVoice={book?.voice ?? null} onVoiceName={setVoiceName}
         pick={pick} studioPicked={studioPicked} onChosen={chosen} onTermsAccepted={onJobEnded} compareVoice={compareVoice}
         onNoVoices={setNoVoices} onShown={setVoiceArea} lang={book?.lang} bookId={bookId} lastLang={lastBook.getLang(me.id)} card={card("voice")}
-        chapters={chapters} ownBook={!book?.person || book.person.id === me.id} bookVoices={book?.voices ?? "one"}
+        chapters={chapters} ownBook={ownBook} bookVoices={book?.voices ?? "one"}
         onBookVoices={(voices) => setBook((b) => (b ? { ...b, voices } : b))} onCastVoices={setCastVoices} />
       <MakeStep me={me} bookId={bookId} chapters={chapters} engine={engine} voice={voice} voiceName={voiceName} onFix={fix}
         bookStamp={book ? `${book.lang}:${book.depth}:${book.voices}` : ""} bookVoices={book?.voices}
         bookChecks={book ? { takes: book.takes ?? null, qa_level: book.qa_level ?? null } : undefined} castVoices={castVoices}
-        lang={book?.lang} bookStress={book?.stress ?? null} chapterNote={chapterNote ?? undefined}
+        lang={book?.lang} bookStress={book?.stress ?? null} bookSpeed={book?.speed ?? null} ownBook={ownBook} chapterNote={chapterNote ?? undefined}
         noVoices={noVoices} voiceArea={voiceArea} onJobEnded={onJobEnded} onTermsAccepted={onJobEnded} card={card("make")}
         toCompare={guest ? pick?.readers.length ?? 0 : undefined} picking={guest && picking} />
     </div>

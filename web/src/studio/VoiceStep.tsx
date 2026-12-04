@@ -38,6 +38,10 @@ interface Props {
   onEngine: (engine: string) => void;
   /** The voice the person pressed or made, or the page picked. */
   onVoice: (voice: string) => void;
+  /** The voice the person pressed or made (not the page's picks): saved with the book. */
+  onPicked?: (voice: string) => void;
+  /** The voice saved with the open book (null: none): kept when the book opens, while the reader can use it. */
+  bookVoice?: string | null;
   /** The chosen voice's name as the list shows it, reported as it becomes known; empty while it isn't, or while the
    *  reader can't use it. */
   onVoiceName?: (name: string) => void;
@@ -100,7 +104,7 @@ interface Failure {
   status: number | null;
 }
 
-export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, onShown, onNoVoices, lang, bookId, lastLang, card = OPEN_STEP,
+export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onPicked, bookVoice = null, onVoiceName, onShown, onNoVoices, lang, bookId, lastLang, card = OPEN_STEP,
   pick = null, studioPicked = true, onChosen, onTermsAccepted, compareVoice, chapters = [], ownBook = true, bookVoices = "one",
   onBookVoices = () => {}, onCastVoices = () => {} }: Props) {
   const api = useApi();
@@ -119,6 +123,8 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   const focusButton = useRef(false);
   /** The reader the voices in hand are for: a reload for the same reader keeps them, so the dialog and its trigger stay put. */
   const listed = useRef(engine);
+  /** The reader whose voices `voices` holds: the page picks only from the chosen reader's own list. */
+  const listFor = useRef<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   /** What the page last did to the choice by itself, for the live line. */
   const [announced, setAnnounced] = useState("");
@@ -139,7 +145,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
     if (listed.current !== engine) setVoices(null); // the old reader's answers must not be shown for the new one
     listed.current = engine;
     api.voices(engine).then(
-      (v) => { if (live) setVoices(v); },
+      (v) => { if (live) { listFor.current = engine; setVoices(v); } },
       (e: unknown) => {
         if (!live) return;
         setFailed(e instanceof ApiFailure && e.said ? { message: e.message, status: e.status } : { message: copy.voice.loadFailed, status: null });
@@ -152,7 +158,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
   // picks again for a new book while the choice is still its own. A voice the reader cannot use, or does not list,
   // is replaced whoever chose it, and the live line says so.
   useEffect(() => {
-    if (voices === null) return;
+    if (voices === null || listFor.current !== engine) return; // the last reader's list: wait for this one's
     const bookChanged = lang !== pickedFor.current;
     const before = pickedFor.current;
     pickedFor.current = lang;
@@ -171,6 +177,11 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
       picked.current = false;
       say(copy.voice.changedFor);
       onVoice(next);
+      return;
+    }
+    // the voice saved with the book stays, as if picked by hand (the settings rule, 2026-12-04)
+    if (bookChanged && bookVoice && voice === bookVoice) {
+      picked.current = true;
       return;
     }
     // a voice made before any book stays when it reads the book; otherwise the page picks as it would have
@@ -259,6 +270,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         picked.current = true;
         focusTile.current = usable.length === 0;
         onVoice(v.id); // the dialog gives the focus back to Make your own voice, so the step stays open
+        onPicked?.(v.id);
       }}
     />
   ) : null;
@@ -291,7 +303,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
           <VoiceList voices={voices} voice={voice} lang={lang} viewerId={me?.id} guest={guest}
             tile={withTile ? <div ref={tileBox}>{makeVoice("tile")}</div> : undefined}
             note={<ProposalNote voices={voices} onChanged={() => setReload((n) => n + 1)} />}
-            onVoice={(id) => { picked.current = true; setAnnounced(""); onVoice(id); }} />
+            onVoice={(id) => { picked.current = true; setAnnounced(""); onVoice(id); onPicked?.(id); }} />
         )}
         {warnings.map((w) => <p key={w} role="status" className="my-2 text-sm text-muted-foreground">{w}</p>)}
         {/* neither while the list loads, so the trigger doesn't jump */}

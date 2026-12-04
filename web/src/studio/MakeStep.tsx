@@ -42,6 +42,10 @@ interface Props {
   /** The book's language and its saved Russian reading aids (null: restore ё). */
   lang?: string;
   bookStress?: StressMode | null;
+  /** The speed saved with the book (null: none, Normal), and whether the book is the person's own (a change is saved
+   *  with it) or another person's (it is only read). */
+  bookSpeed?: number | null;
+  ownBook?: boolean;
   /** How many voices the book's cast reads with: a book read by its cast says "Make with N voices". */
   castVoices?: number;
   /** Said beside the length when a new split made the chosen chapters hold more than was chosen (review N1). */
@@ -92,7 +96,7 @@ const NO_VOICE_AREA: VoiceArea = { messages: [], failed: false };
 /** Step 3: what the plan costs and what stops it, Preview and Make, and the preview's player. The person's audiobooks
  *  follow it as a section of their own, in view whichever step is open. */
 export function MakeStep({
-  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", bookChecks = NO_CHECKS, lang, bookStress = null, castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
+  me, bookId, chapters, engine, voice, voiceName, onFix, bookStamp = "", bookVoices = "one", bookChecks = NO_CHECKS, lang, bookStress = null, bookSpeed = null, ownBook = true, castVoices = 0, chapterNote, noVoices = false, voiceArea = NO_VOICE_AREA, onJobEnded, onTermsAccepted, toCompare, picking = false, pollMs = POLL_MS,
   undoMs = UNDO_MS, card = OPEN_STEP,
 }: Props) {
   const api = useApi();
@@ -103,6 +107,10 @@ export function MakeStep({
   const [checks, setChecks] = useState<Checks>(bookChecks);
   const checksKey = JSON.stringify([bookId, bookChecks]);
   useEffect(() => { setChecks(bookChecks); }, [checksKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the book's saved speed, as it opens (the settings rule, 2026-12-04); none saved: Normal
+  useEffect(() => {
+    setChoices((c) => ({ ...c, speed: bookSpeed === null ? DEFAULT_CHOICES.speed : String(bookSpeed) }));
+  }, [bookId, bookSpeed]);
   /** The book's Russian reading aids, as saved (and as changed here since). */
   const [stress, setStress] = useState<StressMode | null>(bookStress);
   useEffect(() => { setStress(bookStress); }, [bookId, bookStress]);
@@ -134,6 +142,9 @@ export function MakeStep({
 
   /** A change under More options: the owner's note about a cleared length or model goes once that field is set again. */
   function choose(next: Choices) {
+    if (next.speed !== choices.speed && ownBook && bookId) {
+      api.putBookSettings(bookId, { speed: Number(next.speed) }).catch((e: unknown) => setError(words(e, copy.somethingWentWrong)));
+    }
     setCleared((c) => ({ length: next.maxChars !== choices.maxChars ? null : c.length,
       model: next.model !== choices.model ? null : c.model }));
     setChoices(next);

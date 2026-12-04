@@ -104,6 +104,10 @@ export interface Book {
   qa_level?: QaLevel | null;
   /** Russian reading aids saved with the book (null: the render's own, restore ё). */
   stress?: StressMode | null;
+  /** The reader, voice and speed saved with the book (null: nothing saved, the page's own ways). */
+  engine?: string | null;
+  voice?: string | null;
+  speed?: number | null;
   /** Only in answers that read the book (one book, an upload, a paste), not in the list. */
   cover?: CoverKind;
   has_cover?: boolean;

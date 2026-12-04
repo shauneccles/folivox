@@ -575,3 +575,39 @@ describe("MakeStep: Russian reading aids", () => {
     expect(screen.queryByRole("combobox", { name: copy.make.stress })).toBeNull();
   });
 });
+
+
+// ---- speed saved with the book (settings rule, approved 2026-12-04) ------------------------------------------------
+describe("MakeStep: speed saved with the book", () => {
+  it("the book's saved speed is chosen, goes with the plan, and a change is saved with the book", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    const putBookSettings = vi.fn(async () => ({}));
+    make(fake({ preflight, putBookSettings } as unknown as Partial<Api>), { bookSpeed: 1.1 });
+    fireEvent.click(moreButton());
+    expect((await screen.findByRole("combobox", { name: copy.make.speed })).textContent).toContain(copy.make.speeds["1.1"]);
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ speed: 1.1 })));
+    expect(putBookSettings).not.toHaveBeenCalled();
+    await choose(copy.make.speed, copy.make.speeds["0.8"]!);
+    await waitFor(() => expect(putBookSettings).toHaveBeenCalledWith("b1", { speed: 0.8 }));
+    await waitFor(() => expect(lastOptions(preflight)).toEqual(expect.objectContaining({ speed: 0.8 })));
+  });
+
+  it("a book with no saved speed reads at Normal", async () => {
+    const preflight = vi.fn(async (_p: PlanBody) => ({ problems: [], estimate: FREE }));
+    make(fake({ preflight }), { bookSpeed: null });
+    fireEvent.click(moreButton());
+    expect((await screen.findByRole("combobox", { name: copy.make.speed })).textContent).toContain(copy.make.speeds["1"]);
+    await waitFor(() => expect(preflight).toHaveBeenCalled());
+    expect(lastOptions(preflight)).not.toHaveProperty("speed");
+  });
+
+  it("another person's book: its speed is used, a change is not saved to it", async () => {
+    const putBookSettings = vi.fn(async () => ({}));
+    make(fake({ putBookSettings } as unknown as Partial<Api>), { me: OWNER, bookSpeed: 0.9, ownBook: false });
+    fireEvent.click(moreButton());
+    expect((await screen.findByRole("combobox", { name: copy.make.speed })).textContent).toContain(copy.make.speeds["0.9"]);
+    await choose(copy.make.speed, copy.make.speeds["1.2"]!);
+    await pause(50);
+    expect(putBookSettings).not.toHaveBeenCalled();
+  });
+});
