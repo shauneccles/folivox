@@ -4,13 +4,13 @@ A bracketed note about the printed page (an illustration, figure, plate or footn
 (``[12]``, ``{3}``) is not read. A stage direction typed into the book (``[whispering]``, ``[soft tone]``,
 ``[pause]``) is never read aloud either: the planner gives it to the reader as a tag in that reader's own spelling, or
 leaves it out (folivox.tts.tags), and this normaliser drops any it meets elsewhere (a poem, a heading). Any other
-bracketed text is read without its brackets (``[sic]`` becomes "sic", ``[the king]`` "the king").
+bracketed text is read without its brackets, on every reader (``[sic]`` becomes "sic", ``[Paris]`` "Paris").
 
-A direction is one to four words of letters, each word perhaps hyphenated (``[long-break]``), and nothing else: no
-digits, commas or colons. Words that look like an editor's rather than a direction stay book text: ``[sic]``,
-``[ibid]``, a single letter (``[a]``), words that start with an article or a pronoun (``[the king]``, ``[his]``)
-and a name in capitals after the first word (``[Mr Smith]``); a tag any reader knows (``[a pause]``) is a direction
-all the same.
+Owner decision 2026-12-04: a bracket is a direction only when its words are a known tag, or a close variant of one
+(``whispering``, ``whispers`` → whisper; ``soft tones`` → soft tone): the tag database's 97 and the readers' own
+words (folivox.tts.tags.known). One to four words of letters, hyphens allowed. Anything else stays book text, so a
+name, an editor's insertion or a word in another language is never lost: a word read aloud can be heard and fixed, a
+word silently left out can't.
 """
 from __future__ import annotations
 
@@ -23,10 +23,6 @@ OTHER = re.compile(r"\[([^\[\]]*)\]")
 _WORD = r"[^\W\d_]+(?:-[^\W\d_]+)*"
 _WORDS = re.compile(rf"{_WORD}(?:\s+{_WORD}){{0,3}}")
 _PAGE = re.compile(r"(?:illustrations?|figures?|fig|plates?|footnotes?)\b", re.IGNORECASE)
-EDITORIAL = frozenset({"sic", "ibid", "et al", "etc"})
-# an interpolation of the editor's starts with one of these ("[the king]"); a direction does not
-_EDITOR_START = frozenset({"the", "a", "an", "this", "that", "these", "those", "he", "she", "it", "they", "we", "i",
-                           "you", "him", "her", "them", "us", "me", "his", "its", "their", "our", "my", "your"})
 
 
 class Direction(NamedTuple):
@@ -40,20 +36,12 @@ def direction(inner: str) -> str:
     from folivox.markup import norm_tag
 
     words = inner.split()
-    if not _WORDS.fullmatch(" ".join(words)) or _PAGE.match(words[0]):
+    if not words or not _WORDS.fullmatch(" ".join(words)) or _PAGE.match(words[0]):
         return ""
     tag = norm_tag(inner)
-    if len(tag) < 2:
-        return ""
     from folivox.tts.tags import known
 
-    if known(tag):
-        return tag
-    if tag in EDITORIAL or tag.split()[0] in _EDITOR_START:
-        return ""
-    if any(w[:1].isupper() and not w.isupper() for w in words[1:]):  # a name: "[Mr Smith]", "[New York]"
-        return ""
-    return tag
+    return tag if known(tag) else ""
 
 
 def directions(text: str) -> list[Direction]:

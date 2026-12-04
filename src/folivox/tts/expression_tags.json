@@ -19,6 +19,18 @@
   {
    "id": "docs",
    "url": "https://docs.fish.audio/developer-guide/core-features/emotions"
+  },
+  {
+   "id": "audiocpp-d3",
+   "url": "https://github.com/0xShug0/audio.cpp/blob/main/docs/models/fish_drama3.md"
+  },
+  {
+   "id": "cv3-tokenizer",
+   "url": "https://github.com/0xShug0/audio.cpp/blob/main/src/models/cosyvoice3/tokenizer_text.cpp"
+  },
+  {
+   "id": "listen-2026-12-01",
+   "note": "Folivox expressive-tags spike, 2026-12-01, audio.cpp v0.9.4, seeds 7 and 11: on Drama 3 [whisper] whispered (-13.4 dB) and [pause] made a 0.9-1.0 s gap; neither was read aloud"
   }
  ],
  "categories": [
@@ -753,10 +765,12 @@
    "tag": "pause",
    "category": "pause",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "s2card"
+    "s2card",
+    "listen-2026-12-01"
    ]
   },
   {
@@ -833,10 +847,12 @@
    "tag": "whisper",
    "category": "tone",
    "models": [
-    "s2"
+    "s2",
+    "drama3"
    ],
    "sources": [
-    "s2card"
+    "s2card",
+    "listen-2026-12-01"
    ]
   },
   {
@@ -996,7 +1012,8 @@
     "drama3"
    ],
    "sources": [
-    "d3card"
+    "d3card",
+    "audiocpp-d3"
    ]
   },
   {
@@ -1006,8 +1023,221 @@
     "drama3"
    ],
    "sources": [
-    "d3card"
+    "d3card",
+    "audiocpp-d3"
    ]
   }
- ]
+ ],
+ "readers": {
+  "note": "Where each reader's own tags come from: tokenizer (a token of the model), a source id from 'sources' (card, docs) or a listening test. Rebuilt by tools/reader_tags.py.",
+  "cosyvoice3": {
+   "gguf": "cosyvoice3-q8_0.gguf",
+   "added_tokens": 3,
+   "tokenizer_tags": [
+    "[breath]",
+    "<strong>",
+    "</strong>",
+    "[noise]",
+    "[laughter]",
+    "[cough]",
+    "[clucking]",
+    "[accent]",
+    "[quick_breath]",
+    "<laughter>",
+    "</laughter>",
+    "[hissing]",
+    "[sigh]",
+    "[vocalized-noise]",
+    "[lipsmack]",
+    "[mn]"
+   ],
+   "tags": {
+    "accent": [
+     "cv3-tokenizer"
+    ],
+    "breath": [
+     "cv3-tokenizer"
+    ],
+    "clucking": [
+     "cv3-tokenizer"
+    ],
+    "cough": [
+     "cv3-tokenizer"
+    ],
+    "hissing": [
+     "cv3-tokenizer"
+    ],
+    "laughter": [
+     "cv3-tokenizer"
+    ],
+    "lipsmack": [
+     "cv3-tokenizer"
+    ],
+    "mn": [
+     "cv3-tokenizer"
+    ],
+    "noise": [
+     "cv3-tokenizer"
+    ],
+    "quick_breath": [
+     "cv3-tokenizer"
+    ],
+    "sigh": [
+     "cv3-tokenizer"
+    ],
+    "strong": [
+     "cv3-tokenizer"
+    ],
+    "vocalized-noise": [
+     "cv3-tokenizer"
+    ]
+   }
+  },
+  "fish-drama3": {
+   "gguf": "drama-3-backbone-8bit-experts-Q3_K_S.gguf",
+   "added_tokens": 4172,
+   "tokenizer_tags": [],
+   "tags": {
+    "laughs": [
+     "audiocpp-d3",
+     "d3card"
+    ],
+    "pause": [
+     "listen-2026-12-01"
+    ],
+    "sighs": [
+     "audiocpp-d3",
+     "d3card"
+    ],
+    "whisper": [
+     "listen-2026-12-01"
+    ]
+   }
+  },
+  "fish-s2": {
+   "gguf": "fish-audio-s2-pro-q8_0.gguf",
+   "added_tokens": 4131,
+   "tokenizer_tags": [],
+   "tags": {
+    "angry": [
+     "s2card"
+    ],
+    "audience laughter": [
+     "s2card"
+    ],
+    "chuckle": [
+     "s2card"
+    ],
+    "chuckling": [
+     "s2card"
+    ],
+    "clearing throat": [
+     "s2card"
+    ],
+    "delight": [
+     "s2card"
+    ],
+    "echo": [
+     "s2card"
+    ],
+    "emphasis": [
+     "s2card"
+    ],
+    "excited": [
+     "s2card"
+    ],
+    "excited tone": [
+     "s2card"
+    ],
+    "exhale": [
+     "s2card"
+    ],
+    "inhale": [
+     "s2card"
+    ],
+    "interrupting": [
+     "s2card"
+    ],
+    "laughing": [
+     "s2card"
+    ],
+    "laughing tone": [
+     "s2card"
+    ],
+    "loud": [
+     "s2card"
+    ],
+    "low voice": [
+     "s2card"
+    ],
+    "low volume": [
+     "s2card"
+    ],
+    "moaning": [
+     "s2card"
+    ],
+    "panting": [
+     "s2card"
+    ],
+    "pause": [
+     "s2card"
+    ],
+    "pitch up": [
+     "s2card"
+    ],
+    "professional broadcast tone": [
+     "s2card"
+    ],
+    "sad": [
+     "s2card"
+    ],
+    "screaming": [
+     "s2card"
+    ],
+    "shocked": [
+     "s2card"
+    ],
+    "short pause": [
+     "s2card"
+    ],
+    "shouting": [
+     "s2card"
+    ],
+    "sigh": [
+     "s2card"
+    ],
+    "singing": [
+     "s2card"
+    ],
+    "surprised": [
+     "s2card"
+    ],
+    "tsk": [
+     "s2card"
+    ],
+    "volume down": [
+     "s2card"
+    ],
+    "volume up": [
+     "s2card"
+    ],
+    "whisper": [
+     "s2card"
+    ],
+    "whisper in small voice": [
+     "s2card"
+    ],
+    "with strong accent": [
+     "s2card"
+    ]
+   },
+   "free": true
+  },
+  "voxcpm2": {
+   "gguf": "voxcpm2-q8_0.gguf",
+   "added_tokens": 23,
+   "tokenizer_tags": [],
+   "tags": {}
+  }
+ }
 }
