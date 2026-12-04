@@ -2,7 +2,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useApi, words } from "../api/client";
-import type { BookVoices, Cast, CastCharacter, CastEstimate, CastRunState, KeptVoice, Me, Voice } from "../api/types";
+import type { BookVoices, Cast, CastCharacter, CastEstimate, CastPlace, CastRunState, KeptVoice, Me, Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
 import { input } from "../shell/fields";
@@ -151,6 +151,7 @@ function Panel(p: PanelProps) {
         <div className="max-sm:flex max-sm:min-h-0 max-sm:flex-1 max-sm:flex-col max-sm:overflow-y-auto max-sm:p-6 sm:contents">
           <DialogTitle className="font-serif">{copy.cast.heading}</DialogTitle>
           <RunCard {...p} />
+          {cast && p.ownBook && p.run?.state !== "running" ? <Places {...p} cast={cast} /> : null}
           {cast === null ? <p role="status" className="text-sm text-muted-foreground">{copy.loading}</p>
             : cast.characters.length === 0 ? (p.run?.state === "running" ? null
               : <p className="text-sm text-muted-foreground">{p.run && p.run.state !== "idle" ? copy.cast.noneSoFar : copy.cast.noCast}</p>)
@@ -164,8 +165,12 @@ function Panel(p: PanelProps) {
 
 // ---- the run ---------------------------------------------------------------------------------------------------
 
-function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProps) {
+function RunCard({ me, bookId, ownBook, chapters: chosen, cast, run, setRun }: PanelProps) {
   const api = useApi();
+  // Mark them again (Task 20): after a split change the run is for the chapters holding the moved marks, under the
+  // same cap and allowance rules as any run
+  const moved = cast?.stale_chapters ?? [];
+  const chapters = moved.length ? moved : chosen;
   const owner = me.role === "owner";
   const [est, setEst] = useState<CastEstimate | null>(null);
   const [estError, setEstError] = useState<string | null>(null);
@@ -275,7 +280,8 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
           {endLine ? <p role="status" className="m-0 mt-2 text-sm">{endLine}</p> : null}
           {ended && run?.spend_line ? <p className="m-0 mt-1 text-sm font-medium">{run.spend_line}</p> : null}
           {owner && run?.state === "error" && run.message ? <p className="m-0 mt-1 text-sm text-muted-foreground">{run.message}</p> : null}
-          {found && !atCap && !again ? (
+          {moved.length && !atCap ? <p className="m-0 mt-2 text-sm">{copy.cast.moved(moved.length)}</p> : null}
+          {found && !atCap && !again && !moved.length ? (
             <button type="button" className={`${button.secondarySmall} mt-2`} onClick={() => setAgain(true)}>{run?.task === "preview" ? copy.cast.markNext : copy.cast.again}</button>
           ) : <>
           {estError ? <p role="alert" className="m-0 mt-2 text-sm text-destructive">{estError}</p> : null}
@@ -300,6 +306,10 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
           <div className="mt-3 flex flex-wrap gap-2.5">
             {atCap ? (
               <button type="button" className={`${button.primary} flex-1 basis-48`} disabled={off} onClick={() => start(run?.task ?? "best")}>{copy.cast.raise}</button>
+            ) : moved.length ? (
+              <button type="button" className={`${button.primary} flex-1 basis-48`} disabled={off} onClick={() => start("best")}>
+                {copy.cast.markAgain(est?.usd[key("best")] ?? null)}
+              </button>
             ) : (
               <>
                 <button type="button" className={`${button.secondary} h-auto min-h-11 flex-1 basis-48 flex-col py-1.5`} disabled={off || !within("preview")} onClick={() => start("preview")}>
@@ -314,6 +324,79 @@ function RunCard({ me, bookId, ownBook, chapters, cast, run, setRun }: PanelProp
             )}
           </div>
           </>}
+        </>
+      )}
+    </section>
+  );
+}
+
+// ---- places to check -------------------------------------------------------------------------------------------
+
+/** Task 19: the places in doubt one at a time ("Who says this?"), the paragraph in parts with a speaker for each, then
+ *  Sounds right or Next. Each answer is saved at once, and the count under Characters… follows. */
+function Places({ bookId, cast, setCast }: PanelProps & { cast: Cast }) {
+  const api = useApi();
+  const [open, setOpen] = useState(false);
+  const [places, setPlaces] = useState<CastPlace[] | null>(null);
+  const [at, setAt] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const heading = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    api.castPlaces(bookId).then((p) => { if (live) setPlaces(p); }, (e: unknown) => { if (live) setError(words(e, copy.somethingWentWrong)); });
+    return () => { live = false; };
+  }, [api, bookId, open]);
+
+  if (!open) {
+    return cast.doubts > 0 ? (
+      <button type="button" className={`${button.secondarySmall} mt-3`} onClick={() => setOpen(true)}>{copy.cast.places(cast.doubts)}</button>
+    ) : null;
+  }
+
+  async function settle(body: Parameters<typeof api.settlePlace>[1]) {
+    setError(null);
+    setBusy(true);
+    try {
+      const left = await api.settlePlace(bookId, body);
+      setPlaces(left);
+      setAt((i) => Math.min(i, Math.max(left.length - 1, 0))); // the settled place is gone: the next one is at its index
+      setCast((c) => c && ({ ...c, doubts: left.length }));
+    } catch (e) {
+      setError(words(e, copy.cast.saveFailed));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const place = places?.[at];
+  return (
+    <section aria-labelledby={heading} className="mt-3 rounded-lg border border-border bg-card p-3.5">
+      {places === null ? <p role="status" className="m-0 text-sm text-muted-foreground">{error ?? copy.loading}</p>
+        : !place ? <p role="status" id={heading} className="m-0 text-sm">{copy.cast.allChecked}</p> : (
+        <>
+          <p className="m-0 flex gap-2 text-small text-muted-foreground"><span>{copy.cast.placeOf(at + 1, places.length)}</span><span aria-hidden="true">·</span><span>{copy.cast.inChapter(place.chapter + 1)}</span></p>
+          <h3 id={heading} className="m-0 mt-1 text-base font-semibold">{copy.cast.whoSays}</h3>
+          <p className="m-0 mt-1 text-sm text-muted-foreground">{place.why}</p>
+          <ol className="m-0 mt-2 grid list-none gap-2 p-0">
+            {place.parts.map((part, i) => (
+              <li key={`${place.chapter}-${place.b}-${i}`} className="grid gap-1 sm:grid-cols-[1fr_14rem] sm:items-center">
+                <span className="font-serif">{part.text}</span>
+                <select aria-label={copy.cast.whoSaysPart(i + 1)} className={`${input} min-w-0`} value={String(part.speaker)} disabled={busy}
+                  onChange={(e) => void settle({ chapter: place.chapter, b: place.b, part: i, speaker: Number(e.currentTarget.value) })}>
+                  <option value="0">{copy.cast.narrator}</option>
+                  {cast.characters.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
+                </select>
+              </li>
+            ))}
+          </ol>
+          {error ? <p role="alert" className="m-0 mt-2 text-sm text-destructive">{error}</p> : null}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className={button.secondarySmall} disabled={busy} onClick={() => void settle({ chapter: place.chapter, b: place.b, action: "fine" })}>{copy.cast.soundsRight}</button>
+            <button type="button" className={button.quiet} disabled={busy || places.length < 2} onClick={() => setAt((i) => (i + 1) % places.length)}>{copy.cast.next}</button>
+          </div>
         </>
       )}
     </section>

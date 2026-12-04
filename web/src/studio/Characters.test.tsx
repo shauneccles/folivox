@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiProvider, Blocked, type Api } from "../api/client";
-import type { Cast, CastCharacter, CastEstimate, CastRunState, Me, Voice } from "../api/types";
+import type { Cast, CastCharacter, CastEstimate, CastPlace, CastRunState, Me, Voice } from "../api/types";
 import { copy } from "../copy";
 import { Characters, castVoices, charactersFor, castStatus } from "./Characters";
 import { COSY, FISH, GUEST, OWNER, fake, pause, voice } from "./makeStep.testkit";
@@ -430,3 +430,96 @@ describe("reading the book by its cast (Task 16)", () => {
 });
 
 export const _me: Me = GUEST;
+
+
+describe("places to check (Task 19)", () => {
+  const PLACES: CastPlace[] = [
+    { chapter: 0, b: 3, code: "attribution", why: "The text names Anna, but this is marked as Bob's.",
+      parts: [{ text: "\"Fine, but the lantern has no oil,\"", speaker: 2, name: "Bob" }, { text: " said Anna.", speaker: 0, name: "" }] },
+    { chapter: 1, b: 0, code: "unread", why: "The model gave no usable answer for this paragraph.", parts: [{ text: "\"Hello,\" she said.", speaker: 0, name: "" }] },
+  ];
+  async function stepper(over: Partial<Record<keyof Api, unknown>> = {}) {
+    let left = [...PLACES];
+    const api = castApi({
+      castPlaces: vi.fn(async () => left),
+      settlePlace: vi.fn(async (_b: string, body: { chapter: number; b: number }) => {
+        left = left.filter((p) => !(p.chapter === body.chapter && p.b === body.b));
+        return left;
+      }),
+      ...over,
+    });
+    show(api);
+    const dialog = await openPanel();
+    fireEvent.click(await within(dialog).findByRole("button", { hidden: true, name: copy.cast.places(3) }));
+    await within(dialog).findByText(copy.cast.placeOf(1, 2));
+    return { api, dialog };
+  }
+
+  it("steps through the places one at a time, and Next moves on", async () => {
+    const { dialog } = await stepper();
+    expect(within(dialog).getByRole("heading", { hidden: true, name: copy.cast.whoSays })).toBeTruthy();
+    expect(within(dialog).getByText(PLACES[0]!.why)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { hidden: true, name: copy.cast.next }));
+    expect(await within(dialog).findByText(copy.cast.placeOf(2, 2))).toBeTruthy();
+    expect(within(dialog).getByText(PLACES[1]!.why)).toBeTruthy();
+  });
+
+  it("Sounds right sends fine, and the count goes down", async () => {
+    const { api, dialog } = await stepper();
+    fireEvent.click(within(dialog).getByRole("button", { hidden: true, name: copy.cast.soundsRight }));
+    await waitFor(() => expect(api.settlePlace).toHaveBeenCalledWith("b1", { chapter: 0, b: 3, action: "fine" }));
+    expect(await within(dialog).findByText(copy.cast.placeOf(1, 1))).toBeTruthy();
+    expect(within(dialog).getByText(PLACES[1]!.why)).toBeTruthy();
+    expect(screen.getByText(/1 place to check/)).toBeTruthy(); // the status line under Characters… follows
+  });
+
+  it("choosing who says a part sends it, with the narrator and the cast to choose from", async () => {
+    const { api, dialog } = await stepper();
+    const first = within(dialog).getByRole("combobox", { hidden: true, name: copy.cast.whoSaysPart(1) }) as HTMLSelectElement;
+    expect([...first.options].map((o) => o.textContent)).toEqual([copy.cast.narrator, "Anna", "Bob", "Cleo", "Other men"]);
+    expect(first.value).toBe("2");
+    fireEvent.change(first, { target: { value: "1" } });
+    await waitFor(() => expect(api.settlePlace).toHaveBeenCalledWith("b1", { chapter: 0, b: 3, part: 0, speaker: 1 }));
+    expect(await within(dialog).findByText(copy.cast.placeOf(1, 1))).toBeTruthy();
+  });
+
+  it("says when every place is checked", async () => {
+    const { dialog } = await stepper();
+    fireEvent.click(within(dialog).getByRole("button", { hidden: true, name: copy.cast.soundsRight }));
+    await within(dialog).findByText(copy.cast.placeOf(1, 1));
+    fireEvent.click(within(dialog).getByRole("button", { hidden: true, name: copy.cast.soundsRight }));
+    expect(await within(dialog).findByText(copy.cast.allChecked)).toBeTruthy();
+  });
+});
+
+describe("Mark them again (Task 20)", () => {
+  const MOVED: Cast = { ...CAST, stale: 2, stale_chapters: [2, 5] };
+
+  it("offers to mark the moved chapters again with its price, and marks only them, under the run's cap", async () => {
+    const api = castApi({ cast: vi.fn(async () => MOVED) });
+    show(api);
+    const dialog = await openPanel();
+    const again = await within(dialog).findByRole("button", { hidden: true, name: copy.cast.markAgain(1.7) });
+    expect(within(dialog).getByText(copy.cast.moved(2))).toBeTruthy();
+    await waitFor(() => expect(api.castEstimate).toHaveBeenCalledWith("b1", "best", [2, 5]));
+    fireEvent.click(again);
+    await waitFor(() => expect(api.startCast).toHaveBeenCalledWith("b1", { mode: "best", chapters: [2, 5], batch: true, max_cost: 3 }));
+  });
+
+  it("follows the cap rules: nothing left, no mark", async () => {
+    const api = castApi({ cast: vi.fn(async () => MOVED),
+      castEstimate: vi.fn(async () => ({ ...EST, left: 0, cap_max: 0, cap_max_by_mode: { preview: 0, best: 0 }, cap_prefill: 0 })) });
+    show(api);
+    const dialog = await openPanel();
+    const again = await within(dialog).findByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markAgainText}`) }) as HTMLButtonElement;
+    await waitFor(() => expect(within(dialog).getByText(copy.cast.nothingLeft)).toBeTruthy());
+    expect(again.disabled).toBe(true);
+  });
+
+  it("no offer once nothing is stale (the old split found its marks again)", async () => {
+    show(castApi({ cast: vi.fn(async () => ({ ...CAST, stale: 0, stale_chapters: [] })) }));
+    const dialog = await openPanel();
+    await within(dialog).findByRole("button", { hidden: true, name: copy.cast.again });
+    expect(within(dialog).queryByRole("button", { hidden: true, name: new RegExp(`^${copy.cast.markAgainText}`) })).toBeNull();
+  });
+});

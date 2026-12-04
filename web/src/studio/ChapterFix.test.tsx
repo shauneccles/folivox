@@ -46,6 +46,15 @@ describe("Chapters look wrong?", () => {
     expect(onBook).toHaveBeenCalledWith({ ...BOOK, depth: 3, lang: "en" });
   });
 
+  it("the split warning names the chapters it leaves stale (decision 3)", async () => {
+    open({ chapters: async () => answer({ marked_stale: { "1": 2, "2": 0, "3": 0 }, marked_stale_names: { "1": ["Chapter 1", "Chapter 3"], "2": [], "3": [] } }) } as Partial<Api>);
+    await unfold();
+    fireEvent.click(radio(copy.book.splits[1]));
+    expect(await screen.findByText(copy.book.staleAsk(2, ["Chapter 1", "Chapter 3"]))).toBeTruthy();
+    expect(copy.book.staleAsk(2, ["Chapter 1", "Chapter 3"])).toBe("Chapter 1 and Chapter 3 will be read without their cast and tags until they're marked again.");
+    expect(copy.book.staleAsk(5, ["A", "B", "C", "D", "E"])).toBe("A, B, C and 2 more will be read without their cast and tags until they're marked again.");
+  });
+
   it("a split that leaves marked chapters stale asks first, naming how many; Keep it sends nothing", async () => {
     const putBookSettings = vi.fn(async () => answer({ depth: 1, chapters: chaptersOf(2) }));
     open({ putBookSettings, chapters: async () => answer({ marked_stale: { "1": 4, "2": 0, "3": 0 } }) } as Partial<Api>);
