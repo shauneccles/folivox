@@ -2,7 +2,6 @@ import { useId } from "react";
 import type { Problem } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
-import { CLASSIC } from "../routes";
 import { languageName } from "./VoiceList";
 
 /** The fix actions the server names (src/folivox/ui/preflight.py); any other is shown as a plain note. */
@@ -42,9 +41,7 @@ export function Problems({ problems, can, onFix, guest = false }: Props) {
                   {p.blocking ? null : <strong>{copy.make.note} </strong>}
                   <span>{p.message}</span>
                 </p>
-                {fix === "open_classic_keys" || fix === "open_classic" ? (
-                  <a href={CLASSIC} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2 no-underline`}>{copy.make.fixes[fix]}</a>
-                ) : fix ? (
+                {fix ? (
                   <button type="button" onClick={() => onFix(fix, p)} className={`${p.blocking ? button.destructive : button.secondarySmall} mt-2`}>{label(fix, p, guest)}</button>
                 ) : null}
               </div>

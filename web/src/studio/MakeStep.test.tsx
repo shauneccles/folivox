@@ -44,8 +44,8 @@ describe("MakeStep", () => {
       problem("voice_unknown", "No voice.", "pick_voice"),
       problem("cost_unconfirmed", "This costs about $0.40. Tick to confirm.", "confirm_cost"),
       problem("cap_below_estimate", "The spending cap is below the estimate of $0.40.", "raise_cap"),
-      problem("no_key", "Add the key in the classic studio.", "open_classic_keys"),
-      problem("engine_not_installed", "Set it up in the classic studio.", "open_classic"),
+      problem("no_key", "The am5 play writes the keys.", "check_again"),
+      problem("engine_not_installed", "The am5 play installs it.", "check_again"),
       problem("future", "Something new.", "do_something_new"),
     ];
     const preflight = vi.fn(async (_p: PlanBody) => ({ problems, estimate: { seconds: 2040, usd: 0.4 } }));
@@ -67,12 +67,14 @@ describe("MakeStep", () => {
     // so is the spending cap, behind More options
     fireEvent.click(button(copy.make.fixes.raise_cap));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(copy.make.cap)));
-    // the keys live in the classic studio
-    const keys = screen.getByText("Add the key in the classic studio.").closest("li")!;
-    expect(within(keys).getByRole("link", { name: copy.make.fixes.open_classic_keys }).getAttribute("href")).toBe("/classic");
-    // so does setting up an engine
-    const setUp = screen.getByText("Set it up in the classic studio.").closest("li")!;
-    expect(within(setUp).getByRole("link", { name: copy.make.fixes.open_classic }).getAttribute("href")).toBe("/classic");
+    // the am5 play sets up keys and engines: the fix is to check again once it has run, never a link to /classic
+    for (const said of ["The am5 play writes the keys.", "The am5 play installs it."]) {
+      const line = screen.getByText(said).closest("li")!;
+      expect(within(line).queryByRole("link")).toBeNull();
+      const asked = preflight.mock.calls.length;
+      fireEvent.click(within(line).getByRole("button", { name: copy.make.fixes.check_again }));
+      await waitFor(() => expect(preflight.mock.calls.length).toBeGreaterThan(asked));
+    }
     // a fix this page doesn't know is a plain note
     const unknown = screen.getByText("Something new.").closest("li")!;
     expect(within(unknown).queryByRole("button")).toBeNull();

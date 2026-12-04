@@ -132,10 +132,10 @@ describe("Studio", () => {
   });
 
   it("an owner on a keyless paid reader with a cap below the estimate sees both blockers in the list", async () => {
-    const said = "Add the key in the classic studio, under Advanced settings, API keys.";
+    const said = "There's no key for this service on the server.";
     const cap = "The spending cap is below the estimate of $0.10.";
     const api = studio({ ...OWNER, default_engine: "openai" }, async () => ({
-      problems: [problem("no_key", said, "open_classic_keys"), problem("cap_below_estimate", cap, "raise_cap")],
+      problems: [problem("no_key", said, "check_again"), problem("cap_below_estimate", cap, "raise_cap")],
       estimate: { seconds: 60, usd: 0.1 },
     }));
     (api as unknown as { voices: () => Promise<Voice[]> }).voices = async () => { throw new ApiFailure(said, 412); };

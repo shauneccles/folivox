@@ -112,6 +112,8 @@ export const copy = {
   },
   voice: {
     heading: "Voice",
+    /** The owner's line after a 412 (no key): the am5 play writes the keys, not the page. */
+    keysByPlay: "The am5 play writes the keys.",
     /** The owner's reader line, by the model's name. */
     reader: (label: string) => `Reader: ${label}`,
     readerField: "Reader",
@@ -705,8 +707,6 @@ export const copy = {
       pick_voice: "Pick a voice",
       confirm_cost: "Agree to the cost",
       raise_cap: "Raise the spending cap",
-      open_classic_keys: "Open the classic studio",
-      open_classic: "Open the classic studio",
       check_again: "Check again",
       read_terms: "Read the terms",
       set_language: "Use this language",

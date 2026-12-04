@@ -172,7 +172,7 @@ def test_engine_not_installed(owners):
         Problem("engine_not_installed", "This reader isn't ready yet. Ask the studio's owner.", True)]
     # the owner is the one who sets it up: told where, never to ask themselves
     assert problems(plan(OWNER, engine="fish-s2"), env) == [
-        Problem("engine_not_installed", preflight.ENGINE_NOT_INSTALLED_OWNER, True, "open_classic")]
+        Problem("engine_not_installed", preflight.ENGINE_NOT_INSTALLED_OWNER, True, "check_again")]
 
 
 def test_an_engine_the_studio_no_longer_has_is_not_installed(owners):
@@ -193,7 +193,7 @@ def test_an_engine_the_studio_no_longer_has_is_not_installed(owners):
 def test_licence_needed_tells_the_owner_where(owners):
     env = fake_env(owners, licence_accepted=lambda e: False)
     assert problems(plan(OWNER, engine="fish-s2"), env) == [
-        Problem("licence_needed", preflight.LICENCE_NEEDED_OWNER, True, "open_classic")]
+        Problem("licence_needed", preflight.LICENCE_NEEDED_OWNER, True, "check_again")]
 
 
 def test_guest_never_starts_a_model_download(owners):
@@ -228,8 +228,8 @@ def test_no_key(owners):
     assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == [
         Problem("no_key", "The online service isn't connected yet. Ask the studio's owner.", True)]
     assert problems(plan(OWNER, engine="gemini", voice="Kore", confirm_cost=True), env) == [
-        Problem("no_key", "Add the key in the classic studio, under Advanced settings, API keys.", True,
-                "open_classic_keys")]
+        Problem("no_key", "There's no key for this service on the server. The am5 play writes the keys from Secret "
+                "Manager: run mise run apply:host am5 in homelab, then check again.", True, "check_again")]
 
 
 def test_voice_unusable(owners):
@@ -813,3 +813,24 @@ def test_the_cast_is_read_at_the_plans_split(owners):
     env = fake_env(owners, cast=lambda book_id, depth, chapters: seen.append((book_id, depth, chapters)) or None)
     problems(plan(voices="cast", options={"depth": 3}, chapters=(2, 4)), env)
     assert seen == [("b1", 3, [2, 4])]
+
+
+def test_owner_set_up_blockers_name_the_play():
+    """The owner's set-up blockers say where the fix is (the am5 play), never /classic (owner render controls)."""
+    assert preflight.ENGINE_NOT_INSTALLED_OWNER == (
+        "This engine isn't installed yet. The am5 play installs the engines in narrate_engines: run mise run "
+        "apply:host am5 in homelab, then check again.")
+    assert preflight.LICENCE_NEEDED_OWNER == (
+        "This engine's licence hasn't been accepted yet. The am5 play accepts it when it installs the engine: run "
+        "mise run apply:host am5 in homelab, then check again.")
+    for words in (preflight.ENGINE_NOT_INSTALLED_OWNER, preflight.LICENCE_NEEDED_OWNER, preflight.NO_KEY_OWNER):
+        assert "mise run apply:host am5" in words and "classic" not in words
+
+
+def test_guest_set_up_blockers_are_unchanged(owners):
+    env = fake_env(owners, installed=lambda e: False, licence_accepted=lambda e: False, key_present=lambda e: False)
+    got = problems(plan(GUEST, engine="fish-s2", voice="mine"), env)
+    assert [(p.message, p.fix) for p in got] == [(preflight.ENGINE_NOT_INSTALLED, None),
+                                                 (preflight.LICENCE_NEEDED, None)]
+    assert problems(plan(GUEST, engine="gemini", voice="Kore", confirm_cost=True), env) == [
+        Problem("no_key", "The online service isn't connected yet. Ask the studio's owner.", True)]

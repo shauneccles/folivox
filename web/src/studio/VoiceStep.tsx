@@ -3,7 +3,6 @@ import { ApiFailure, useApi } from "../api/client";
 import type { BookVoices, ReaderPick, Voice } from "../api/types";
 import { copy } from "../copy";
 import { button } from "../shell/buttons";
-import { CLASSIC } from "../routes";
 import { readerInSentence, readerName } from "../shell/readers";
 import { useMe } from "../shell/useMe";
 import { Characters, charactersFor, type CharactersHandle } from "./Characters";
@@ -276,7 +275,7 @@ export function VoiceStep({ ref, engine, voice, onEngine, onVoice, onVoiceName, 
         {failed ? (
           <p role="alert" className="my-2 text-sm text-destructive">
             {failed.message}
-            {owner && failed.status === 412 ? <>{" "}<a href={CLASSIC} className="text-primary underline">{copy.make.fixes.open_classic_keys}</a></> : null}
+            {owner && failed.status === 412 ? <>{" "}{copy.voice.keysByPlay}</> : null}
           </p>
         ) : null}
         {none && lang !== undefined ? (

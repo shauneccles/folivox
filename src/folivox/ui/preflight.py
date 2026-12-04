@@ -23,9 +23,12 @@ from folivox.voices import VoiceEntry
 NO_CHAPTERS = "Pick at least one chapter."
 ENGINE_NOT_ALLOWED = "This reader isn't available to you."
 ENGINE_NOT_INSTALLED = "This reader isn't ready yet. Ask the studio's owner."
-ENGINE_NOT_INSTALLED_OWNER = "This engine isn't set up yet. Choose it in the classic studio to install it."
+# the owner's set-up blockers name the am5 play, which owns engines, licences and keys (owner render controls)
+ENGINE_NOT_INSTALLED_OWNER = ("This engine isn't installed yet. The am5 play installs the engines in narrate_engines: "
+                              "run mise run apply:host am5 in homelab, then check again.")
 LICENCE_NEEDED = "This reader's licence hasn't been accepted yet. Ask the studio's owner."
-LICENCE_NEEDED_OWNER = "This engine's licence hasn't been accepted yet. Choose it in the classic studio to accept it."
+LICENCE_NEEDED_OWNER = ("This engine's licence hasn't been accepted yet. The am5 play accepts it when it installs the "
+                        "engine: run mise run apply:host am5 in homelab, then check again.")
 OWNER_ONLY_READER = "This reader is kept for the studio's owner. Pick another reader."  # a grant from before the guard
 TERMS_NEEDED = "Before your first book with this reader, read its terms and accept them."
 # A book in a language the reader cannot read is blocked only when detection over at least this many letters of its text
@@ -37,7 +40,8 @@ LANGUAGE_DOUBT = "language_doubt"  # "This doesn't look like English.": the text
 PICK_LANGUAGE = "pick_language"  # its fix: the Book step's language choice
 MEMORY_BUSY = "The studio is busy right now. Try again in a few minutes."  # a guest's memory gate (the owner's: detail)
 NO_KEY = "The online service isn't connected yet. Ask the studio's owner."
-NO_KEY_OWNER = "Add the key in the classic studio, under Advanced settings, API keys."
+NO_KEY_OWNER = ("There's no key for this service on the server. The am5 play writes the keys from Secret Manager: "
+                "run mise run apply:host am5 in homelab, then check again.")
 VOICE_UNKNOWN = "Pick a voice."
 OWNERS_CLOUD_VOICE = "This voice is kept for the studio's owner. Pick one of the service's voices."
 
@@ -221,7 +225,7 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
     if not plan.chapters:
         problem("no_chapters", NO_CHAPTERS, "pick_all_chapters")
     owner = plan.person.role == "owner"
-    not_installed = (ENGINE_NOT_INSTALLED_OWNER, "open_classic") if owner else (ENGINE_NOT_INSTALLED, None)
+    not_installed = (ENGINE_NOT_INSTALLED_OWNER, "check_again") if owner else (ENGINE_NOT_INSTALLED, None)
     caps = None
     if plan.engine not in plan.person.engines:
         problem("engine_not_allowed", ENGINE_NOT_ALLOWED, "pick_engine")
@@ -243,9 +247,9 @@ def check(plan: Plan, env: Env) -> tuple[list[Problem], Estimate]:
         if not installed:
             problem("engine_not_installed", *not_installed)
         if not env.licence_accepted(plan.engine):
-            problem("licence_needed", *((LICENCE_NEEDED_OWNER, "open_classic") if owner else (LICENCE_NEEDED, None)))
+            problem("licence_needed", *((LICENCE_NEEDED_OWNER, "check_again") if owner else (LICENCE_NEEDED, None)))
     elif not env.key_present(plan.engine):
-        problem("no_key", NO_KEY_OWNER if owner else NO_KEY, "open_classic_keys" if owner else None)
+        problem("no_key", NO_KEY_OWNER if owner else NO_KEY, "check_again" if owner else None)
 
     entry = env.voice(plan.person, plan.voice) if plan.voice else None
     reason = None

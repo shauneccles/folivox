@@ -254,8 +254,8 @@ export interface Problem {
   code: string;
   message: string;
   blocking: boolean;
-  /** A page action ("pick_voice", "pick_engine", "pick_all_chapters", "raise_cap", "confirm_cost", "open_classic_keys",
-   *  "open_classic", "set_language"). */
+  /** A page action ("pick_voice", "pick_engine", "pick_all_chapters", "raise_cap", "confirm_cost", "check_again",
+   *  "set_language", …). */
   fix: string | null;
   /** set_language's language: the one the text reads as. */
   lang?: string | null;

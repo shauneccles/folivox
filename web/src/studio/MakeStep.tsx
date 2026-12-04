@@ -171,7 +171,6 @@ export function MakeStep({
     if (fix === "pick_engine") return owner ? otherChoices(me.engines, engine).length > 0 : (toCompare ?? 0) > 1;
     if (fix === "confirm_cost") return !!caps?.paid && !ticked; // the tick, when shown, is the fix
     if (fix === "raise_cap") return owner && !!caps?.paid;
-    if (fix === "open_classic_keys" || fix === "open_classic") return owner;
     if (fix === "read_terms") return !!caps?.terms;
     return true;
   }

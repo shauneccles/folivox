@@ -349,13 +349,14 @@ describe("VoiceStep", () => {
     expect(screen.queryByText(/HTTP/)).toBeNull();
   });
 
-  it("the owner with no key for an online reader is pointed to the classic studio", async () => {
-    const said = "Add the key in the classic studio, under Advanced settings, API keys.";
+  it("the owner with no key for an online reader is told the am5 play writes the keys", async () => {
+    const said = "There's no key for this service on the server.";
     const owner: Me = { ...ME, id: "owner", role: "owner", engines: [COSY, ONLINE] };
     render(<Harness api={fake({ voices: async () => { throw new ApiFailure(said, 412); } }, owner)} />);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(said);
-    expect(within(alert).getByRole("link", { name: copy.make.fixes.open_classic_keys }).getAttribute("href")).toBe("/classic");
+    expect(alert.textContent).toContain(copy.voice.keysByPlay);
+    expect(within(alert).queryByRole("link")).toBeNull();
   });
 
   it("Make your own voice is not offered while the reader is online", async () => {
