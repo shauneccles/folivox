@@ -152,20 +152,31 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
         (no tag for it), "poem" (a stanza takes no tags) or "off" (the book's tags are turned off), as the render
         does (text/chunk.py)."""
         from folivox.book import BlockKind
-        from folivox.text.brackets import directions, paired
+        from folivox.text.brackets import directions, pair_tags, paired
         from folivox.tts import tags
 
         out = []
         for b, block in enumerate(ch.blocks):
             text = block.text
-            for p in paired(text):  # "<whisper>Gently now</whisper>": its words are read, the tags left out for now
+            pairs = paired(text)
+            cuts = pair_tags(pairs)
+
+            def shown(a: int, e: int, text=text, cuts=cuts) -> str:  # text[a:e] as read: no paired tags in it
+                out, at = [], a
+                for x, y in cuts:
+                    if x < e and y > at:
+                        out.append(text[at:max(at, x)])
+                        at = max(at, y)
+                return "".join(out) + text[at:e] if at < e else "".join(out)
+
+            for p in pairs:  # "<whisper>Gently now</whisper>": its words are read, the tags left out for now
                 a, e = ts.sentence_of(text, p.start)
-                words = text[p.inner:p.close].strip()
+                words = shown(p.inner, p.close).strip()
                 given = tags.render(engine, p.tag) if engine else ""
                 left_out = ("poem" if block.kind == BlockKind.POEM else "off" if not tags_on
                             else "reader" if engine and not given else None)
                 out.append({"chapter": n, "b": b, "at": p.start, "tag": p.tag, "state": "typed", "by": "", "why": "",
-                            "before": text[a:p.start].strip(), "after": text[p.inner:e].strip(),
+                            "before": shown(a, p.start).strip(), "after": shown(p.inner, e).strip(),
                             "word": words.split(maxsplit=1)[0].strip(".,;:!?\"“”‘’()") if words else "",
                             "used_here": left_out is None, "left_out": left_out, "given": None, "own_sound": None,
                             "paired": True})

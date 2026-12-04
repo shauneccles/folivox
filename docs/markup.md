@@ -133,10 +133,20 @@ in brackets is book text, read without its brackets on every reader: `[Paris]`, 
 another language. The tags are English, so a Russian direction such as `[шёпотом]` is read as words. To have a reader
 act on a direction, write a tag word in lowercase.
 
+Known limit of this rule: an editor's lowercase insertion that happens to be a tag word is taken as a direction, not
+read. `He was [sad] that day.` is heard as "He was that day." (the Fish readers act on `[sad]`; the others leave it
+out), and the same goes for `[moved]`, `[calm]`, `[loud]`, `[upset]`, `[break]`, `[beat]`, `[echo]`, `[noise]`,
+`[accent]`, `[breath]` and `[stress]`. Tone tags lists each one, so it can be spotted; to have the word read,
+capitalise it (`[Sad]`) or take the brackets off.
+
 A paired tag typed around words, `<whisper>Gently now</whisper>`, is a direction when it is lowercase, closed, and
 one Fish documents for Drama 3 (`whisper`, `emphasis`, `soft`, `slow`, `slower`, `faster`, `stress`,
 `forceful`): every reader leaves the tags out and reads the words, and Tone tags lists it as left out. Anything else
-in angle brackets (another name, a capital, no closing tag) is read as text. `DRAMA3_PAIRED` in `tts/tags.py` gives
+in angle brackets is read as text, tag names included, because the punctuation normaliser turns `<` and `>`
+into spaces: `<Whisper>Gently</Whisper> now.` is read "Whisper Gently /Whisper now.", `<whisper>Go</slow>` "whisper Go
+/slow", an unclosed `<whisper>Gently now,` "whisper Gently now," and a pair with nothing inside, `<soft> </soft>Hi.`,
+"soft /soft Hi.". Nested pairs (`<slow><whisper>…</whisper></slow>`) are both listed and both left out. Prose about
+markup loses the tag name (`you write <soft>text</soft>` is read "you write text"). `DRAMA3_PAIRED` in `tts/tags.py` gives
 them to Drama 3 as written; it stays off until a listening test keeps them. Notes about the
 page (`[Illustration: …]`, `[Figure 3]`) and footnote numbers (`[1]`) are not read. A direction in a poem, or in
 a book whose tags are off, is left out. Tone tags in the studio lists each direction of a chapter with what the chosen

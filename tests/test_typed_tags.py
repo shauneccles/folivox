@@ -15,7 +15,7 @@ from folivox import markup as mk
 from folivox.book import Block, BlockKind, Chapter
 from folivox.markup import known_tags, tag_database
 from folivox.pipeline import RenderOptions, chunk_options, tag_context
-from folivox.text.brackets import brackets, directions
+from folivox.text.brackets import brackets, directions, paired
 from folivox.text.chunk import ChunkOptions, plan_chapter
 from folivox.tts import tags
 
@@ -343,3 +343,25 @@ def test_one_switch_gives_drama3_paired_tags_as_written(engine, monkeypatch):
 def test_the_normaliser_takes_paired_tags_off_and_keeps_their_words():
     assert brackets("<soft>Hush</soft>, she said <slower><whisper>very slowly</whisper></slower>.") == (
         "Hush, she said very slowly.")
+
+
+@pytest.mark.parametrize("engine", READERS)
+def test_nested_paired_tags_are_both_found_and_both_given_with_the_switch(engine, monkeypatch):
+    nested = "<slow><whisper>Very slow</whisper></slow> then."
+    assert [p.tag for p in paired(nested)] == ["<slow>…</slow>", "<whisper>…</whisper>"]
+    assert " ".join(c.text for c in plan(engine, nested, markup=True)) == "Very slow then."
+    monkeypatch.setattr(tags, "DRAMA3_PAIRED", True)  # review cdc65b0: the outer pair was lost
+    chunks = plan(engine, nested, markup=True)
+    assert " ".join(c.text for c in chunks) == (nested if engine == "fish-drama3" else "Very slow then.")
+    assert " ".join(c.source for c in chunks) == "Very slow then."
+
+
+@pytest.mark.parametrize("engine", READERS)
+def test_a_lowercase_tag_word_in_brackets_is_a_direction_even_mid_sentence(engine):
+    # a known limit of the owner's rule (review cdc65b0, docs/markup.md): "[sad]" is the tag sad, not the word, so
+    # it is never read; the Fish readers act on it, the others leave it out. Capitalise it ("[Sad]") to have it read.
+    chunks = plan(engine, "He was [sad] that day.", markup=True)
+    assert " ".join(c.source for c in chunks) == "He was that day."
+    assert " ".join(c.text for c in chunks) == ("He was [sad] that day." if tags.vocabulary(engine)["free"]
+                                                else "He was that day.")
+    assert " ".join(c.text for c in plan(engine, "He was [Sad] that day.", markup=True)) == "He was Sad that day."

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from folivox import lang as languages
 from folivox.book import Block, BlockKind, Chapter
 from folivox.lang import has_speech
-from folivox.text.brackets import directions, drop_directions, paired
+from folivox.text.brackets import directions, drop_directions, pair_tags, paired
 from folivox.text.pronounce import Lexicon
 from folivox.text.stress import strip_marks
 
@@ -326,8 +326,7 @@ def _placed(seg, ctx: MarkupContext, opts: ChunkOptions) -> tuple[str, list[tupl
                     k += 1
                 at.append(k)
         cuts.append((start, end))
-    for p in pairs:  # a paired tag: its two tags are cut, its words stay (folivox.tts.tags.PAIRED)
-        cuts += [(p.start, p.inner), (p.close, p.end)]
+    cuts += pair_tags(pairs)  # a paired tag: its two tags are cut, its words stay (folivox.tts.tags.PAIRED)
     cuts.sort()
 
     def moved(off: int) -> int:
@@ -337,9 +336,10 @@ def _placed(seg, ctx: MarkupContext, opts: ChunkOptions) -> tuple[str, list[tupl
                                                         for k, d in zip(at, found, strict=True)]
     from folivox.tts.tags import paired_parts
 
-    for p in pairs:
-        opening, closing = paired_parts(_render_typed(opts, ctx, p.tag))
-        placed += [(moved(p.start), opening), (moved(p.close), closing)]
+    given = [(p, *paired_parts(_render_typed(opts, ctx, p.tag))) for p in pairs]
+    # at one place, closing tags come first, the inner one before the outer; then opening tags, outer first
+    placed += [(moved(p.close), closing) for p, _, closing in reversed(given)]
+    placed += [(moved(p.start), opening) for p, opening, _ in given]
     kept, at = [], 0
     for a, e in cuts:
         kept.append(text[at:a])
@@ -389,6 +389,7 @@ def _resolve_inline(tts: str, source: str, inline: dict[str, str]) -> tuple[str,
         trail = "" if j < len(s) and s[j] in ",;:.!?…" else " "  # "room. [laughs]", "Hello [laughs], he said"
         if tag.startswith("</"):  # a paired tag hugs its words: "<whisper>Gently now</whisper>,"
             lead = ""
+            trail = "" if j < len(s) and _INLINE.match(s[j]) else trail
         elif tag.startswith("<") and tag != STRONG:
             trail = ""
         return f"{lead}{tag}{trail}"

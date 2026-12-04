@@ -152,7 +152,16 @@ def test_a_paired_tag_typed_into_the_book_is_listed_as_left_out(studio, engine):
     assert (item["state"], item["tag"], item["word"]) == ("typed", "<whisper>…</whisper>", "Gently")
     assert item["paired"] is True
     assert (item["used_here"], item["left_out"], item["given"]) == (False, "reader", None)
-    assert item["after"].startswith("Gently now")
+    assert (item["before"], item["after"]) == ("", "Gently now, one sudden move.")  # no raw </whisper>
+
+
+def test_nested_paired_tags_are_both_listed(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text="Chapter 1\n\nShe said <slow><whisper>Very slow</whisper></slow> then.\n")
+    items = tags_of(ann, bid, "fish-drama3")["items"]
+    assert [(i["tag"], i["word"], i["before"], i["after"]) for i in items] == [
+        ("<slow>…</slow>", "Very", "She said", "Very slow then."),
+        ("<whisper>…</whisper>", "Very", "She said", "Very slow then.")]
 
 
 def test_a_typed_direction_says_it_is_left_out_in_a_poem_or_with_tags_off(studio):  # noqa: F811
