@@ -146,6 +146,55 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
                 "why": d.get("why", ""), "before": text[a:d["at"]].lstrip(), "after": text[d["at"]:e].rstrip(),
                 "word": word, "used_here": bool(given) if engine else True, "own_sound": own_sound}
 
+    def typed_items(n: int, ch, engine: str, tags_on: bool) -> list[dict]:
+        """The directions typed into the chapter's own text ("[whispering]"): read by the same rule as a tag, so the
+        list says which the reader acts on, in what spelling, and which it leaves out and why (2026-12-04): "reader"
+        (no tag for it), "poem" (a stanza takes no tags) or "off" (the book's tags are turned off), as the render
+        does (text/chunk.py)."""
+        from folivox.book import BlockKind
+        from folivox.text.brackets import directions, pair_tags, paired
+        from folivox.tts import tags
+
+        out = []
+        for b, block in enumerate(ch.blocks):
+            text = block.text
+            pairs = paired(text)
+            cuts = pair_tags(pairs)
+
+            def shown(a: int, e: int, text=text, cuts=cuts) -> str:  # text[a:e] as read: no paired tags in it
+                out, at = [], a
+                for x, y in cuts:
+                    if x < e and y > at:
+                        out.append(text[at:max(at, x)])
+                        at = max(at, y)
+                return "".join(out) + text[at:e] if at < e else "".join(out)
+
+            for p in pairs:  # "<whisper>Gently now</whisper>": Drama 3 gets the tags, the others read the words only
+                a, e = ts.sentence_of(text, p.start)
+                words = shown(p.inner, p.close).strip()
+                given = tags.render(engine, p.tag) if engine else ""
+                left_out = ("poem" if block.kind == BlockKind.POEM else "off" if not tags_on
+                            else "reader" if engine and not given else None)
+                out.append({"chapter": n, "b": b, "at": p.start, "tag": p.tag, "state": "typed", "by": "", "why": "",
+                            "before": shown(a, p.start).strip(), "after": shown(p.inner, e).strip(),
+                            "word": words.split(maxsplit=1)[0].strip(".,;:!?\"“”‘’()") if words else "",
+                            "used_here": left_out is None, "left_out": left_out, "given": None, "own_sound": None,
+                            "paired": True})
+            for d in directions(text):
+                a, e = ts.sentence_of(text, d.start)
+                rest = text[d.end:e].strip()
+                word = rest.split(maxsplit=1)[0].strip(".,;:!?\"“”‘’()") if rest else ""
+                given = tags.render(engine, d.tag) if engine else ""
+                spelled = given[1:-1] if given.startswith("[") else ""
+                left_out = ("poem" if block.kind == BlockKind.POEM else "off" if not tags_on
+                            else "reader" if engine and not given else None)
+                out.append({"chapter": n, "b": b, "at": d.start, "tag": d.tag, "state": "typed", "by": "", "why": "",
+                            "before": text[a:d.start].strip(), "after": rest, "word": word,
+                            "used_here": left_out is None, "left_out": left_out,
+                            "given": spelled if spelled and spelled != d.tag and not left_out else None,
+                            "own_sound": None})
+        return out
+
     async def get_tags(request: Request):
         bid = request.path_params["book_id"]
         require(request, "book", bid)
@@ -163,6 +212,7 @@ def routes(ApiError, state, services: dict | None = None) -> list[Route]:
                 [item(n, ch, {"b": m.block, "at": m.at, "tag": m.tag}, "used", engine) for m in cm.marks
                  if m.block < len(ch.blocks) and m.at < len(ch.blocks[m.block].text)]
                 + [item(n, ch, d, "suggested", engine) for d in cm.suggestions])
+            items += typed_items(n, ch, engine, markup.expression_tags)  # the book's own text: never stale
             items.sort(key=lambda x: (x["b"], x["at"]))
             owner = state.owners.owner_of("book", bid)
             known = state.people.get(owner)

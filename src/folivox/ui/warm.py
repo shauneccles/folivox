@@ -130,7 +130,7 @@ def may_start_beside(opts) -> bool:
 
 
 def card_mib(spec: native.Spec) -> float | None:
-    """Memory of the card ``spec`` runs on, MiB; None when unknown (not CUDA, or nvidia-smi did not say)."""
+    """Memory of the card ``spec`` runs on, MiB; None when unknown (not CUDA, or NVML did not say)."""
     if spec.backend != "cuda":
         return None
     from folivox.tts import native_setup

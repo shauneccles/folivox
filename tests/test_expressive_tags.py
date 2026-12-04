@@ -226,8 +226,8 @@ FREE = "speaking slowly and sadly, almost in tears"
 
 @pytest.mark.parametrize(("engine", "tag", "out"), [
     ("fish-s2", "whisper", "[whisper]"), ("fish-s2", FREE, f"[{FREE}]"), ("fish", "laughing", "[laughing]"),
-    ("fish-drama3", "laughing", "[laughs]"), ("fish-drama3", "sigh", "[sighs]"),
-    ("fish-drama3", "whisper", "[whisper]"), ("fish-drama3", FREE, ""),
+    ("fish-drama3", "laughing", "[laughing]"), ("fish-drama3", "sigh", "[sigh]"),  # as written, like Fish S2
+    ("fish-drama3", "whisper", "[whisper]"), ("fish-drama3", FREE, f"[{FREE}]"),
     ("cosyvoice3", "laughing", "[laughter]"), ("cosyvoice3", "chuckle", "[laughter]"),
     ("cosyvoice3", "sighs", "[sigh]"),
     ("cosyvoice3", "breath", "[breath]"), ("cosyvoice3", "emphasis", "<strong>"), ("cosyvoice3", "whisper", ""),

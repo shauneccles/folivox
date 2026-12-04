@@ -202,6 +202,39 @@ def _native_problem() -> str:
     return ""
 
 
+HEALTH_GPU_ENV = "FOLIVOX_HEALTH_GPU"  # /healthz's GPU check: auto (the default: when the native backend is CUDA), 1, 0
+
+
+def _gpu_checked() -> bool:
+    """Whether /healthz checks the GPU: on with ``FOLIVOX_HEALTH_GPU=1``, off with 0, else when the audio.cpp server
+    this studio runs uses CUDA (a CPU, Vulkan or Metal studio has no NVIDIA GPU to lose)."""
+    raw = os.environ.get(HEALTH_GPU_ENV, "auto").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    from folivox.tts import native_setup
+
+    try:
+        return native_setup.server_backend() == "cuda"
+    except native_setup.NativeError:
+        return False
+
+
+def _gpu_health() -> tuple[str | None, dict]:
+    """(why the GPU is lost, or None; the /healthz ``gpu`` field). Read on the studio's one NVML session
+    (folivox.nvml), which it keeps open for its lifetime: on WSL each short-lived NVML client, such as the nvidia-smi
+    the compose healthcheck ran every 30 s, leaked 13 NVIDIA host objects (folivox-notes docs/perf/2026-12-04-nvrm-leak)."""
+    if not _gpu_checked():
+        return None, {"checked": False}
+    from folivox import nvml
+
+    lost = nvml.gpu_lost()
+    if lost:
+        return lost, {"checked": True, "ok": False}
+    return None, {"checked": True, "ok": True, "cards": [c["name"] for c in nvml.cards() or []]}
+
+
 def create_app(token: str | None = None, port: int | None = None, data_dir: Path | None = None,
                render=None, services: dict | None = None, network: bool = False,
                allowed_hosts: set[str] | None = None, open_access: bool = False,
@@ -305,11 +338,15 @@ def create_app(token: str | None = None, port: int | None = None, data_dir: Path
         return start_session(request)
 
     async def health(request: Request):
-        """For container health checks: no token, and nothing but "the server answers", or that it cannot render
-        (a named audio.cpp server without its backend, :func:`native_setup.env_backend`)."""
+        """For container health checks: no token, and nothing but "the server answers", or that it cannot render: a
+        named audio.cpp server without its backend (:func:`native_setup.env_backend`), or a CUDA studio whose GPU is
+        gone (``reason`` "GPU_LOST: ...", :func:`_gpu_health`). ``gpu`` says what the GPU check found."""
+        lost, gpu = await asyncio.to_thread(_gpu_health)
         if native_problem:
-            return JSONResponse({"ok": False}, status_code=503)
-        return JSONResponse({"ok": True})
+            return JSONResponse({"ok": False, "gpu": gpu}, status_code=503)
+        if lost:
+            return JSONResponse({"ok": False, "reason": lost, "gpu": gpu}, status_code=503)
+        return JSONResponse({"ok": True, "gpu": gpu})
 
     def signed_in(request: Request) -> bool:
         """Token mode, and this browser already holds a session (the owner's included)."""

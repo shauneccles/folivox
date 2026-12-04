@@ -202,12 +202,12 @@ def platform_tag() -> str:
 
 # ---- which build fits this computer ----------------------------------------------------------------------
 
-NVIDIA_TTL = 60.0  # seconds a nvidia-smi answer is kept: under a render the card is busy and one call takes seconds
+NVIDIA_TTL = 60.0  # seconds an NVML answer is kept (folivox.nvml): a voice list asks once per voice
 
 
 def _ttl_cached(ttl: float):
     """Keep a function's answer per argument tuple for ``ttl`` seconds, thread-safe, one call per key at a time
-    (concurrent callers wait for the one running instead of each starting nvidia-smi)."""
+    (concurrent callers wait for the one running instead of each asking the driver)."""
     def wrap(fn):
         lock = threading.Lock()
         seen: dict[tuple, tuple[float, object]] = {}
@@ -234,15 +234,15 @@ def _ttl_cached(ttl: float):
 
 @_ttl_cached(NVIDIA_TTL)
 def nvidia_info() -> tuple[int, float] | None:
-    """(driver major version, compute capability) of the first NVIDIA GPU, or None."""
+    """(driver major version, compute capability) of the first NVIDIA GPU, or None; from this process's NVML session
+    (folivox.nvml), never nvidia-smi."""
+    from folivox import nvml
+
+    def ask(s):
+        return int(s.driver_version().split(".")[0]), s.compute_capability(0)
     try:
-        r = subprocess.run(["nvidia-smi", "--query-gpu=driver_version,compute_cap", "--format=csv,noheader"],
-                           capture_output=True, text=True, timeout=15)  # noqa: S603, S607
-        if r.returncode != 0 or not r.stdout.strip():
-            return None
-        driver, _, cap = r.stdout.splitlines()[0].partition(",")
-        return int(driver.strip().split(".")[0]), float(cap.strip() or 0)
-    except (OSError, ValueError, subprocess.SubprocessError):
+        return nvml.read(ask)
+    except ValueError:
         return None
 
 
@@ -330,19 +330,15 @@ def server_env(server: Path, base: dict | None = None) -> dict[str, str]:
 
 @_ttl_cached(NVIDIA_TTL)
 def _nvidia_memory_mib() -> tuple[float, ...]:
-    """Total memory of every NVIDIA GPU (MiB), from one nvidia-smi call; () if unknown."""
-    try:
-        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],  # noqa: S603, S607
-                           capture_output=True, text=True, timeout=15)
-        return tuple(float(x) for x in r.stdout.split()) if r.returncode == 0 else ()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ()
+    """Total memory of every NVIDIA GPU (MiB), from this process's NVML session; () if unknown."""
+    from folivox import nvml
+
+    return nvml.read(lambda s: tuple(s.memory(i)[0] / 2**20 for i in range(s.count())), ())
 
 
 def nvidia_memory_gb(index: int | None = None) -> float | None:
-    """Total memory of an NVIDIA GPU (the first one, or ``index``) in GiB; None if unknown. One nvidia-smi call
-    answers every card and every spelling of the index (None, 0, 1): on WSL each nvidia-smi leaks host driver
-    objects (microsoft/WSL#42371), and a Drama 3 render used to ask twice, as () and as (None,)."""
+    """Total memory of an NVIDIA GPU (the first one, or ``index``) in GiB; None if unknown. One reading answers every
+    card and every spelling of the index (None, 0, 1): a Drama 3 render used to ask twice, as () and as (None,)."""
     rows = _nvidia_memory_mib()
     return rows[index or 0] / 1024 if len(rows) > (index or 0) else None
 
@@ -351,49 +347,12 @@ nvidia_memory_gb.cache_clear = _nvidia_memory_mib.cache_clear
 
 
 def nvidia_free_gb(index: int | None = None) -> float | None:
-    """Free memory of an NVIDIA GPU (the first one, or ``index``) right now in GiB; None if unknown. Read in this
-    process through the driver's NVML library (nvmlDeviceGetMemoryInfo_v2, which counts the driver's reserve as used,
-    as nvidia-smi does), not by starting nvidia-smi: on WSL each nvidia-smi leaks host driver objects
-    (microsoft/WSL#42371). What the desktop, browsers and other programs hold is not free."""
-    import ctypes
+    """Free memory of an NVIDIA GPU (the first one, or ``index``) right now in GiB; None if unknown. Read on this
+    process's NVML session (folivox.nvml: the version 2 call, which counts the driver's reserve as used, as nvidia-smi
+    does). What the desktop, browsers and other programs hold is not free."""
+    from folivox import nvml
 
-    class MemV1(ctypes.Structure):
-        _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
-
-    class MemV2(ctypes.Structure):
-        _fields_ = [("version", ctypes.c_uint), ("total", ctypes.c_ulonglong), ("reserved", ctypes.c_ulonglong),
-                    ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
-
-    names = ["nvml.dll"] if sys.platform == "win32" else ["libnvidia-ml.so.1", "libnvidia-ml.so"]
-    lib = None
-    for name in names:
-        try:
-            lib = ctypes.CDLL(name)
-            break
-        except OSError:
-            continue
-    if lib is None:
-        return None
-    try:
-        if lib.nvmlInit_v2() != 0:
-            return None
-    except AttributeError:
-        return None
-    try:
-        handle = ctypes.c_void_p()
-        if lib.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(index or 0), ctypes.byref(handle)) != 0:
-            return None
-        v2 = getattr(lib, "nvmlDeviceGetMemoryInfo_v2", None)  # drivers from 510 on
-        if v2 is not None:
-            mem2 = MemV2(version=ctypes.sizeof(MemV2) | (2 << 24))
-            if v2(handle, ctypes.byref(mem2)) == 0:
-                return mem2.free / 2**30
-        mem = MemV1()
-        return mem.free / 2**30 if lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem)) == 0 else None
-    except (AttributeError, OSError):
-        return None
-    finally:
-        lib.nvmlShutdown()
+    return nvml.read(lambda s: s.memory(index or 0)[1] / 2**30)
 
 
 DRAMA3_EXPERT_SHARE = 0.85  # part of a Drama 3 GGUF that is routed experts, spread over its 40 layers
@@ -581,16 +540,11 @@ def choose_device(server: Path, backend: str, configured: str | int | None = Non
 
 def visible_gpu() -> str | None:
     """A GPU the system shows to this process even though the Vulkan engine cannot use it, in words, or None."""
-    names = ""
-    try:
-        r = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
-                           text=True, timeout=10)  # noqa: S603, S607
-        if r.returncode == 0:
-            names = ", ".join(x.strip() for x in r.stdout.splitlines() if x.strip())
-    except (OSError, subprocess.SubprocessError):
-        pass
+    from folivox import nvml
+
+    names = ", ".join(c["name"] for c in nvml.cards() or [] if c["name"])
     if names:
-        return f"{names} (seen by nvidia-smi)"
+        return f"{names} (seen by the NVIDIA driver)"
     if Path("/dev/dxg").exists():  # WSL 2: the Windows GPU is passed in through this device
         return "a GPU passed through from Windows (/dev/dxg)"
     return None

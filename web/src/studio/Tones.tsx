@@ -103,6 +103,29 @@ function ToneRow({ item, bookId, engine, voice, reader, pollMs, modelLabel, onAc
   );
 }
 
+/** A direction written in the book's own text, as a chip in its sentence, and what the reader does with it. It is the
+ *  book's text, so it has no Use or Remove; a reader that has no tag for it leaves it out rather than read it aloud. */
+function TypedRow({ item, reader }: { item: ToneTag; reader: string }) {
+  return (
+    <li role="group" aria-label={copy.tones.rowLabel(item.tag, item.word)} data-state="typed" className="border-b border-border py-3 last:border-b-0">
+      <p className="m-0 text-sm">
+        {item.before}{item.before ? " " : null}
+        <span aria-label={copy.tones.chip(item.tag)}
+          className={`mx-0.5 inline-flex items-center rounded-full border px-2 text-small font-medium ${item.used_here ? "border-primary text-primary" : "border-input text-muted-foreground line-through"}`}>
+          {item.tag}
+        </span>{" "}
+        {item.after}
+      </p>
+      <p className="m-0 mt-1 text-small text-muted-foreground">
+        {item.used_here ? copy.tones.typedUsed(reader, item.given ?? null)
+          : item.left_out === "poem" ? copy.tones.typedInPoem
+          : item.left_out === "off" ? copy.tones.typedTagsOff
+          : item.paired ? copy.tones.typedPairedLeftOut(reader) : copy.tones.typedLeftOut(reader)}
+      </p>
+    </li>
+  );
+}
+
 /**
  * A chapter's tone tags: suggestions a person can use or turn down, the tags in use, each heard with and without.
  * Closed until opened. Nothing a suggestion says reaches the audio until it is used. The book's owner may also ask the
@@ -249,10 +272,12 @@ export function Tones({ bookId, engine, voice, me, ownBook, pollMs = 1000 }: {
         {list?.stale ? <p className="my-2 text-sm">{copy.tones.stale}</p> : null}
         {list && !list.stale && items.length === 0 ? <p className="my-2 text-sm">{copy.tones.none}</p> : null}
         <ul data-tones="" className="m-0 list-none p-0">
-          {items.map((t) => (
+          {items.map((t) => (t.state === "typed" ? (
+            <TypedRow key={`${bookId}:${t.chapter}:${t.b}:${t.at}:typed`} item={t} reader={reader} />
+          ) : (
             <ToneRow key={`${bookId}:${t.chapter}:${t.b}:${t.at}:${t.tag}`} item={t} bookId={bookId} engine={engine} voice={voice}
               reader={reader} pollMs={pollMs} modelLabel={model?.label ?? null} onAction={(i, a) => void act(i, a)} announce={announce} />
-          ))}
+          )))}
         </ul>
         {/* a reader that takes any words as a tag (vocab.free, tts/tags.py) gets no note about what it acts on */}
         {vocab && !vocab.free && items.some((t) => !t.used_here) ? (

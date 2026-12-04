@@ -83,6 +83,21 @@ class FakeASR:
         return safe_texts("en")[0]
 
 
+class QuietReader:
+    """The clip lane's reader for a voice check's test lines: a short tone, so recording a voice never starts the real
+    CosyVoice 3 (a PyTorch child per voice: 17 of them at once took one run to 16 GB, review 2026-12-04 M2)."""
+
+    def __call__(self, req, text):
+        return (0.1 * np.sin(np.arange(24000) / 15)).astype("float32"), 24000, 0.0
+
+
+class FlatEmbedder:
+    """A voice check's likeness model, in place of the CAM++ ONNX model."""
+
+    def embed(self, audio, sr):
+        return np.ones(8) / np.sqrt(8)
+
+
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
     monkeypatch.setenv("FOLIVOX_CONFIG", str(tmp_path / "config.toml"))
@@ -95,6 +110,8 @@ def studio(tmp_path, monkeypatch):
     s = Studio(tmp_path)
     yield s
     s.app.state.ui.queue.stop()
+    s.app.state.ui.checks.close()  # what the app's shutdown does; the TestClient is never entered, so it doesn't run
+    s.app.state.ui.lane.close()
     config.load.cache_clear()
 
 
@@ -103,7 +120,8 @@ class Studio:
         self.gen, self.asr = FakeGen(Gemini), lambda lang: FakeASR()
         self.app = create_app(token=TOKEN, port=8765, data_dir=tmp_path / "ui", network=True,
                               render=lambda b, o, e: o.output,
-                              services={"generator": lambda n, model="": self.gen, "asr": lambda lang: self.asr(lang)})
+                              services={"generator": lambda n, model="": self.gen, "asr": lambda lang: self.asr(lang),
+                                        "clips": QuietReader(), "embedder": FlatEmbedder()})
         self.app.state.ui.queue.start()
         self.owner = TestClient(self.app, base_url=BASE, follow_redirects=False, headers=OWNER)
 

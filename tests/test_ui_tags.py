@@ -118,6 +118,78 @@ def test_a_reader_accepts_a_suggested_tag_and_the_render_reads_it(studio):  # no
     assert e["id"]
 
 
+TYPED = ("[whispering] And here... creeping through the bedroom undergrowth, [soft tone] our hunter finally spots the "
+         "elusive pair of pants. [pause] [whispering] Gently now... one sudden move, and they'll bolt straight back "
+         "into the laundry.")
+
+
+@pytest.mark.parametrize("engine,acts", [
+    ("fish-drama3", {"whispering": None, "soft tone": None, "pause": None}),  # as written, like Fish S2
+    ("fish-s2", {"whispering": None, "soft tone": None, "pause": None}),
+    ("cosyvoice3", {"whispering": False, "soft tone": False, "pause": False}),
+    ("voxcpm2", {"whispering": False, "soft tone": False, "pause": False}),
+])
+def test_directions_typed_into_the_book_are_listed_with_what_the_reader_does_with_them(studio, engine, acts):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text="Chapter 1\n\n" + TYPED + "\n")
+    items = tags_of(ann, bid, engine)["items"]
+    assert [(i["state"], i["tag"]) for i in items] == [("typed", "whispering"), ("typed", "soft tone"),
+                                                        ("typed", "pause"), ("typed", "whispering")]
+    for i in items:  # False: left out; None: given as written; else the reader's own spelling
+        want = acts[i["tag"]]
+        assert i["used_here"] is (want is not False) and i["given"] == (want or None), i
+        assert i["left_out"] == (None if want is not False else "reader")
+    soft = items[1]
+    assert (soft["before"], soft["word"]) == ("creeping through the bedroom undergrowth,", "our")
+    assert soft["after"].startswith("our hunter finally spots")
+
+
+@pytest.mark.parametrize("engine", ["fish-drama3", "fish-s2", "cosyvoice3", "voxcpm2"])
+def test_a_paired_tag_typed_into_the_book_is_listed_as_given_to_drama3_and_left_out_elsewhere(studio, engine):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text="Chapter 1\n\n<whisper>Gently now</whisper>, one sudden move.\n")
+    [item] = tags_of(ann, bid, engine)["items"]
+    assert (item["state"], item["tag"], item["word"]) == ("typed", "<whisper>…</whisper>", "Gently")
+    assert item["paired"] is True
+    want = (True, None, None) if engine == "fish-drama3" else (False, "reader", None)  # owner's listening test
+    assert (item["used_here"], item["left_out"], item["given"]) == want
+    assert (item["before"], item["after"]) == ("", "Gently now, one sudden move.")  # no raw </whisper>
+
+
+def test_nested_paired_tags_are_both_listed(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text="Chapter 1\n\nShe said <slow><whisper>Very slow</whisper></slow> then.\n")
+    items = tags_of(ann, bid, "fish-drama3")["items"]
+    assert [(i["tag"], i["word"], i["before"], i["after"]) for i in items] == [
+        ("<slow>…</slow>", "Very", "She said", "Very slow then."),
+        ("<whisper>…</whisper>", "Very", "She said", "Very slow then.")]
+
+
+def test_a_typed_direction_says_it_is_left_out_in_a_poem_or_with_tags_off(studio):  # noqa: F811
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text="Chapter 1\n\n" + TYPED + "\n")
+    assert {i["left_out"] for i in tags_of(ann, bid, "fish-s2")["items"]} == {None}
+
+    def tags_off(m):
+        m.expression_tags = False
+
+    tags_routes.change_markup(studio.ui, bid, tags_off)
+    items = tags_of(ann, bid, "fish-s2")["items"]
+    assert [(i["used_here"], i["left_out"], i["given"]) for i in items] == [(False, "off", None)] * 4
+
+
+def test_a_typed_direction_in_a_poem_is_left_out(studio, monkeypatch):  # noqa: F811
+    from folivox.book import Block, BlockKind, Chapter
+    from folivox.ui import tags_routes
+
+    ann, _ = studio.guest()
+    bid = studio.book(ann, text=V2_TALE)
+    poem = Chapter("Verse", [Block(BlockKind.POEM, "[whispering] The owl and the pussycat\nwent to sea")])
+    monkeypatch.setattr(tags_routes, "_chapter", lambda state, b, m, n, E: ([poem], poem, False))
+    [item] = tags_of(ann, bid, "fish-drama3")["items"]
+    assert (item["tag"], item["used_here"], item["left_out"], item["given"]) == ("whispering", False, "poem", None)
+
+
 def test_dismissed_and_removed_tags_stay_gone(studio):  # noqa: F811
     ann, _ = studio.guest()
     bid = studio.book(ann, text=V2_TALE)

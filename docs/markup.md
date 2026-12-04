@@ -110,8 +110,48 @@ effect, pause), with the model they were seen for and the source page (the S2 Pr
 card and Fish Audio's emotion documentation, retrieved 2026-10-15). It holds only the short tag names. The
 models take **free-form** tags, so a tag that is not in the list is kept (and flagged by `markup check`);
 the list feeds the editor's picker and the prompts of the automatic markup. Fish advises at most three tags
-per sentence, emotions at the start of a sentence, `[emphasis]` right before the word. Drama 3's own card shows
-only `[sighs]` and `[laughs]`; the others were documented for S2 and are expected to work, listen first.
+per sentence, emotions at the start of a sentence, `[emphasis]` right before the word. Drama 3 is given every tag
+as written, free-form included, like Fish S2: Fish's emotion reference says Drama 3 accepts the same bracket cues, and
+in a listening test (2026-12-04) all 25 tags tried worked and none was read aloud. The tags heard on it are marked
+`drama3` in the database.
+
+The database's `readers` section says where each reader's list came from: a token of the model (CosyVoice 3's
+`[laughter]`, `[sigh]`, `[breath]` and `<strong>`, which audio.cpp adds to its tokenizer), the model's card and docs,
+or a listening test, and why a reader takes free words. No Fish or VoxCPM2 tokenizer has a bracketed text tag.
+Rebuild it from the GGUFs with `python tools/reader_tags.py --weights DIR --audiocpp SRC [--listening FILE]`; it
+reads audio.cpp at the commit pinned in the script.
+
+### Directions typed into the book
+
+A stage direction written in the book's own text, such as `[whispering]`, `[soft tone]` or `[pause]`, is read by the
+same rule as a tag at that spot: each reader gets it in its own spelling or not at all, and quality control does
+not expect to hear it. A bracket is a direction only when it is written in lowercase and its whole content is exactly
+a known tag: the database's tags, the synonyms listed in `tts/tags.py` (`[whispers]`, `[sighed]`) and the tags a
+reader has (`[cough]`, `[pitch up]`). No variants are guessed, so `[pants]` is never taken for panting. Anything else
+in brackets is book text, read without its brackets on every reader: `[Paris]`, `[sic]`, `[the king]`,
+`[To be continued]`, a play's `[Exit]`, a name such as `[Echo]` or `[Happy]`, a heading `[Pause]`, an insertion in
+another language. The tags are English, so a Russian direction such as `[шёпотом]` is read as words. To have a reader
+act on a direction, write a tag word in lowercase.
+
+Known limit of this rule: an editor's lowercase insertion that happens to be a tag word is taken as a direction, not
+read. `He was [sad] that day.` is heard as "He was that day." (the Fish readers act on `[sad]`; the others leave it
+out), and the same goes for `[moved]`, `[calm]`, `[loud]`, `[upset]`, `[break]`, `[beat]`, `[echo]`, `[noise]`,
+`[accent]`, `[breath]` and `[stress]`. Tone tags lists each one, so it can be spotted; to have the word read,
+capitalise it (`[Sad]`) or take the brackets off.
+
+A paired tag typed around words, `<whisper>Gently now</whisper>`, is a direction when it is lowercase, closed, and
+one Fish documents for Drama 3 (`whisper`, `emphasis`, `soft`, `slow`, `slower`, `faster`, `stress`,
+`forceful`): Drama 3 is given the tags as written (the owner's listening test, 2026-12-04), every other reader leaves
+the tags out and reads the words, and Tone tags lists it as used or left out. Anything else
+in angle brackets is read as text, tag names included, because the punctuation normaliser turns `<` and `>`
+into spaces: `<Whisper>Gently</Whisper> now.` is read "Whisper Gently /Whisper now.", `<whisper>Go</slow>` "whisper Go
+/slow", an unclosed `<whisper>Gently now,` "whisper Gently now," and a pair with nothing inside, `<soft> </soft>Hi.`,
+"soft /soft Hi.". Nested pairs (`<slow><whisper>…</whisper></slow>`) are both listed, and both given to Drama 3 or both left out. Prose about
+markup loses the tag name (`you write <soft>text</soft>` is read "you write text"). `DRAMA3_PAIRED` in `tts/tags.py` is the
+switch that gives them to Drama 3 as written; off, Drama 3 reads the words only, as the others do. Notes about the
+page (`[Illustration: …]`, `[Figure 3]`) and footnote numbers (`[1]`) are not read. A direction in a poem, or in
+a book whose tags are off, is left out. Tone tags in the studio lists each direction of a chapter with what the chosen
+reader does with it, and a render's log names the ones its reader leaves out.
 
 Refresh the list with `python tools/fish_tags.py` (prints tags found in the vendors' pages that the database
 does not have yet).

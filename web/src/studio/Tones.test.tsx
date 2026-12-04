@@ -219,6 +219,40 @@ describe("Tones", () => {
       expect(within(row("laughing", "I'm")).getByLabelText(copy.tones.chip("laughing")).className).not.toContain("line-through");
     });
 
+    it("a direction written in the book says what the reader does with it, with no model's name", async () => {
+      const typed = (t: string, used: boolean, given: string | null = null) =>
+        tag({ state: "typed", tag: t, by: "", why: "", used_here: used, given, word: t === "pause" ? "Gently" : "our", at: t.length });
+      render(ui3(fake([typed("soft tone", false), typed("whispering", true, "whisper"), typed("pause", true)], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(3) }));
+      const soft = row("soft tone", "our");
+      expect(within(soft).getByText("Written in the book. This reader has no tag for this, so it's left out, not read aloud.")).toBeTruthy();
+      expect(within(soft).getByLabelText(copy.tones.chip("soft tone")).className).toContain("line-through");
+      expect(within(row("whispering", "our")).getByText("Written in the book. This reader acts on it as “whisper”.")).toBeTruthy();
+      expect(within(row("pause", "Gently")).getByText("Written in the book. This reader acts on it.")).toBeTruthy();
+      cleanup();
+      render(ui3(fake([{ ...typed("whispering", false), left_out: "poem" }, { ...typed("pause", false), left_out: "off" }], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(2) }));
+      // a reader that has the tag says why it is left out all the same (review M3)
+      expect(within(row("whispering", "our")).getByText(copy.tones.typedInPoem)).toBeTruthy();
+      expect(within(row("pause", "Gently")).getByText(copy.tones.typedTagsOff)).toBeTruthy();
+      cleanup();
+      render(ui3(fake([typed("soft tone", false), typed("whispering", true, "whisper")], {}, "cosyvoice3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(2) }));
+      // the book's own text: nothing to use, turn down or remove
+      for (const r of [row("soft tone", "our"), row("whispering", "our")]) expect(within(r).queryByRole("button")).toBeNull();
+      expect(document.body.textContent).not.toMatch(/CosyVoice|Drama|Fish/);
+    });
+
+    it("a paired tag written in the book says it is left out and its words are read", async () => {
+      render(ui3(fake([tag({ state: "typed", tag: "<whisper>…</whisper>", by: "", why: "", used_here: false, word: "Gently",
+        at: 0, left_out: "reader", paired: true })], {}, "fish-drama3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      const r = row("<whisper>…</whisper>", "Gently");
+      expect(within(r).getByText("Written in the book around these words. This reader leaves this tag out and reads the words.")).toBeTruthy();
+      expect(within(r).getByLabelText(copy.tones.chip("<whisper>…</whisper>")).className).toContain("line-through");
+      expect(document.body.textContent).not.toMatch(/CosyVoice|Drama|Fish/);
+    });
+
     it("the reader note shows only when a tag is dropped", async () => {
       render(ui3(fake([tag({ state: "used", tag: "laughing", used_here: true })], {}, "cosyvoice3")));
       fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));

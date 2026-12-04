@@ -1,7 +1,6 @@
-"""Listing voices must not run nvidia-smi once per voice: the answer is kept for a minute, thread-safe."""
+"""Listing voices must not ask the driver once per voice: the answer is kept for a minute, thread-safe."""
 from __future__ import annotations
 
-import subprocess
 import threading
 import time
 from pathlib import Path
@@ -30,61 +29,64 @@ def fresh(tmp_path, monkeypatch):
     config.load.cache_clear()
 
 
-def fake_smi(monkeypatch, out="570.1,8.9\n", delay=0.0):
-    calls = []
-
-    def run(cmd, **kw):
-        calls.append(cmd)
-        time.sleep(delay)
-        return subprocess.CompletedProcess(cmd, 0, out, "")
-
-    monkeypatch.setattr(ns.subprocess, "run", run)
-    return calls
+def asks(fake):
+    return fake.calls.count("count") + fake.calls.count("driver")
 
 
-def test_listing_voices_runs_nvidia_smi_at_most_once(monkeypatch, tmp_path):
-    calls = fake_smi(monkeypatch)
+def test_listing_voices_asks_the_driver_at_most_once(monkeypatch, tmp_path, fake_nvml):
     monkeypatch.setattr(ns, "platform_tag", lambda: "linux-x64")
     monkeypatch.setattr(config, "runtime", lambda requested=None: "auto")
+    driver = fake_nvml.nvmlSystemGetDriverVersion
+    monkeypatch.setattr(fake_nvml, "nvmlSystemGetDriverVersion",
+                        lambda *a: (fake_nvml.calls.append("driver"), driver(*a))[1])
     owners = Owners(tmp_path / "owners.json")
     voices = [VoiceEntry(id=f"v{i}", name=f"V{i}", gender="f", lang="en", transcript="x", bundled=True,
                          path=Path(f"/data/{i}.wav")) for i in range(64)]
     for v in voices:
         voice_reason(v, "cosyvoice3", owners)
-    smi = [c for c in calls if c and c[0] == "nvidia-smi"]
-    assert len(smi) <= 1
+    assert fake_nvml.calls.count("driver") <= 1
 
 
-def test_answer_is_kept_then_expires(monkeypatch):
-    calls = fake_smi(monkeypatch)
+def test_answer_is_kept_then_expires(monkeypatch, fake_nvml):
+    seen = []
+    driver = fake_nvml.nvmlSystemGetDriverVersion
+    monkeypatch.setattr(fake_nvml, "nvmlSystemGetDriverVersion", lambda *a: (seen.append(1), driver(*a))[1])
     now = [1000.0]
     monkeypatch.setattr(ns.time, "monotonic", lambda: now[0])
-    assert ns.nvidia_info() == (570, 8.9)
-    assert ns.nvidia_info() == (570, 8.9)
-    assert len(calls) == 1
+    assert ns.nvidia_info() == (581, 8.6)
+    assert ns.nvidia_info() == (581, 8.6)
+    assert len(seen) == 1
     now[0] += ns.NVIDIA_TTL + 1
     ns.nvidia_info()
-    assert len(calls) == 2
+    assert len(seen) == 2
 
 
-def test_one_call_answers_every_device_and_every_spelling_of_the_index(monkeypatch):
-    calls = fake_smi(monkeypatch, out="8192\n16384\n")
+def test_one_reading_answers_every_device_and_every_spelling_of_the_index(fake_nvml):
+    fake_nvml.cards = [("A", 8192, 0), ("B", 16384, 0)]
     # a Drama 3 render asked as nvidia_memory_gb() and as nvidia_memory_gb(None): two nvidia-smi calls on 2026-12-01
     assert ns.nvidia_memory_gb() == 8.0
     assert ns.nvidia_memory_gb(None) == 8.0
     assert ns.nvidia_memory_gb(0) == 8.0
     assert ns.nvidia_memory_gb(1) == 16.0
     assert ns.nvidia_memory_gb(2) is None
-    assert len(calls) == 1
+    assert fake_nvml.calls.count("count") == 1
 
 
-def test_concurrent_callers_share_one_call(monkeypatch):
-    calls = fake_smi(monkeypatch, delay=0.2)
+def test_concurrent_callers_share_one_reading(monkeypatch, fake_nvml):
+    seen = []
+    driver = fake_nvml.nvmlSystemGetDriverVersion
+
+    def slow(*a):
+        seen.append(1)
+        time.sleep(0.2)
+        return driver(*a)
+
+    monkeypatch.setattr(fake_nvml, "nvmlSystemGetDriverVersion", slow)
     results = []
     threads = [threading.Thread(target=lambda: results.append(ns.nvidia_info())) for _ in range(16)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    assert len(calls) == 1
-    assert results == [(570, 8.9)] * 16
+    assert len(seen) == 1
+    assert results == [(581, 8.6)] * 16
