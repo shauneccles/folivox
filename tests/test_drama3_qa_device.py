@@ -29,6 +29,8 @@ def card(monkeypatch):
     monkeypatch.setattr(ns, "server_backend", lambda backend="auto": "cuda")
     monkeypatch.setenv("FOLIVOX_NATIVE_THREADS", "16")  # the studio's server (homelab narrate_native_threads)
     monkeypatch.setattr("os.cpu_count", lambda: 24)  # the Ryzen 9 9900X: 12 cores, 24 logical CPUs
+    monkeypatch.setattr("os.sched_getaffinity", lambda pid: set(range(24)), raising=False)
+    monkeypatch.setattr(asr, "CGROUP_CPU_MAX", "/nonexistent/cpu.max")  # no container limit
     size = {"gb": 12.0}
     monkeypatch.setattr(ns, "nvidia_memory_gb", lambda index=None: size["gb"])
     return size
@@ -41,9 +43,8 @@ def test_a_drama3_render_on_a_12_gb_card_checks_its_takes_on_the_cpu(card):
 def test_the_thread_count_follows_the_setting(card, monkeypatch):
     monkeypatch.setenv("FOLIVOX_WHISPER_CPU_THREADS", "6")
     assert qa_asr_options(_opts()) == {"device": "cpu", "cpu_threads": 6}
-    monkeypatch.setenv("FOLIVOX_WHISPER_CPU_THREADS", "0")
-    with pytest.raises(ValueError, match="FOLIVOX_WHISPER_CPU_THREADS"):
-        qa_asr_options(_opts())
+    monkeypatch.setenv("FOLIVOX_WHISPER_CPU_THREADS", "0")  # unreadable: the default, and the log says so
+    assert qa_asr_options(_opts()) == {"device": "cpu", "cpu_threads": 4}
 
 
 def test_whisper_keeps_the_card_where_drama3_fits_whole_or_has_no_cpu_layers(card, monkeypatch):
@@ -96,8 +97,9 @@ def test_the_default_thread_count_leaves_the_servers_threads_alone(card, monkeyp
     assert asr.whisper_cpu_threads() == 1  # never 0, never oversubscribing by 4
     monkeypatch.delenv("FOLIVOX_NATIVE_THREADS")
     assert asr.whisper_cpu_threads() == 4  # audio.cpp's own 4 leave 20
-    monkeypatch.setattr("os.cpu_count", lambda: 6)
+    monkeypatch.setattr("os.sched_getaffinity", lambda pid: set(range(6)), raising=False)
     assert asr.whisper_cpu_threads() == 2
+    monkeypatch.delattr("os.sched_getaffinity", raising=False)
     monkeypatch.setattr("os.cpu_count", lambda: None)
     assert asr.whisper_cpu_threads() == asr.WHISPER_CPU_THREADS
     monkeypatch.setenv("FOLIVOX_WHISPER_CPU_THREADS", "8")
@@ -110,14 +112,39 @@ def test_a_server_on_another_backend_keeps_the_recognisers_own_choice(card, monk
     assert qa_asr_options(_opts()) == {}
 
 
-def test_a_bad_thread_setting_stops_the_render_before_it_starts(tmp_path, monkeypatch):
-    """Review m5: raised while loading the recogniser, it turned the quality check off for the whole book."""
+def test_a_bad_qa_setting_is_logged_and_the_default_used(tmp_path, monkeypatch, caplog):
+    """Re-check n1 (2026-12-04): refused in preflight, a bad FOLIVOX_WHISPER_CPU_THREADS or FOLIVOX_WHISPER_COMPUTE
+    stopped every QA render, even one whose recogniser never reads them; refused while loading, it turned the check
+    off for the whole book. Now the log says so and the default is used: the CPU count, the card's int8_float16."""
     from folivox.audio import assemble
     from folivox.pipeline import Events, preflight
 
     monkeypatch.setattr(assemble, "ffmpeg", lambda: "ffmpeg")
-    opts = RenderOptions(output=tmp_path / "b.m4b", lang="en")
+    monkeypatch.setenv("FOLIVOX_NATIVE_THREADS", "16")
+    monkeypatch.setattr("os.sched_getaffinity", lambda pid: set(range(24)), raising=False)
+    monkeypatch.setattr(asr, "CGROUP_CPU_MAX", "/nonexistent/cpu.max")
     monkeypatch.setenv("FOLIVOX_WHISPER_CPU_THREADS", "four")
-    with pytest.raises(RuntimeError, match="FOLIVOX_WHISPER_CPU_THREADS"):
-        preflight(opts, Events())
-    preflight(RenderOptions(output=tmp_path / "b.m4b", lang="en", qa=False), Events())  # no QA: not read
+    monkeypatch.setenv("FOLIVOX_WHISPER_COMPUTE", "int4")
+    preflight(RenderOptions(output=tmp_path / "b.m4b", lang="en"), Events())
+    with caplog.at_level("WARNING", logger="folivox"):
+        assert asr.whisper_cpu_threads() == 4
+        assert asr.whisper_cuda_compute() == "int8_float16"
+    said = " ".join(r.getMessage() for r in caplog.records)
+    assert "FOLIVOX_WHISPER_CPU_THREADS" in said and "FOLIVOX_WHISPER_COMPUTE" in said
+
+
+def test_the_cpu_count_respects_the_containers_limits(tmp_path, monkeypatch):
+    """Re-check n3: os.cpu_count() counts the host's CPUs in a container pinned (affinity) or limited (cgroup v2
+    cpu.max) to fewer, and the checks would take threads the container does not have."""
+    monkeypatch.delenv("FOLIVOX_WHISPER_CPU_THREADS", raising=False)
+    monkeypatch.delenv("FOLIVOX_NATIVE_THREADS", raising=False)
+    monkeypatch.setattr("os.cpu_count", lambda: 24)
+    monkeypatch.setattr("os.sched_getaffinity", lambda pid: set(range(8)), raising=False)
+    cpu_max = tmp_path / "cpu.max"
+    monkeypatch.setattr(asr, "CGROUP_CPU_MAX", str(cpu_max))
+    assert asr.usable_cpus() == 8  # pinned to 8, no quota file
+    cpu_max.write_text("max 100000\n")
+    assert asr.usable_cpus() == 8  # no quota
+    cpu_max.write_text("250000 100000\n")
+    assert asr.usable_cpus() == 3  # 2.5 CPUs of quota, rounded up
+    assert asr.whisper_cpu_threads() == 1  # audio.cpp's default 4 leave nothing: 1, never 0

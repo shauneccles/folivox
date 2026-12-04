@@ -275,3 +275,16 @@ def test_the_check_beside_a_native_engine_keeps_to_the_qa_threads(tmp_path, monk
     _listen(object(), opts, chunk, np.zeros(16000, np.float32), 16000, GANYMEDE_WORDS, Events(), beside=True)
     _listen(object(), opts, chunk, np.zeros(16000, np.float32), 16000, GANYMEDE_WORDS, Events())
     assert made == [("cpu", 3), ("cpu", None)]
+
+
+def test_the_check_is_capped_only_beside_drama3_on_its_native_server():
+    """Re-check n2 (2026-12-04): an MLX Fish worker on a Mac is idle while the take is checked, and S2 and CosyVoice are
+    light enough; only Drama 3's native server keeps 16 threads busy on the next fragment meanwhile."""
+    from types import SimpleNamespace as NS
+
+    from folivox.pipeline import _drama3_native
+
+    assert _drama3_native(NS(name="fish-drama3", native=True, in_process=False))
+    assert not _drama3_native(NS(name="fish-drama3", native=False, in_process=False))  # MLX worker
+    assert not _drama3_native(NS(name="fish-s2", native=True, in_process=False))
+    assert not _drama3_native(NS(name="cosyvoice3", in_process=False))

@@ -319,10 +319,9 @@ def test_whisper_loads_int8_float16_on_cuda_unless_float16_is_chosen(monkeypatch
     monkeypatch.setenv("FOLIVOX_WHISPER_COMPUTE", "float16")
     FasterWhisper("en", device="cuda")
     assert loaded == [("cuda", "int8_float16"), ("cpu", "int8"), ("cuda", "float16")]
-    monkeypatch.setenv("FOLIVOX_WHISPER_COMPUTE", "int4")
-    with pytest.raises(ValueError, match="FOLIVOX_WHISPER_COMPUTE"):
-        FasterWhisper("en", device="cuda")
-    assert len(loaded) == 3
+    monkeypatch.setenv("FOLIVOX_WHISPER_COMPUTE", "int4")  # unreadable: logged, and the card's default (re-check n1)
+    FasterWhisper("en", device="cuda")
+    assert loaded[3:] == [("cuda", "int8_float16")]
 
 
 def test_whisper_check_decodes_a_garbled_take_once_and_the_same_way(monkeypatch):

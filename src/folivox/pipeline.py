@@ -677,11 +677,17 @@ def _phoneme_words(opts: RenderOptions, source: str, lang: str):
 _checkers: dict[str, object] = {}
 
 
+def _drama3_native(engine) -> bool:
+    """Whether the render's engine is Drama 3 on its native server: the one whose look-ahead synthesis (16 threads in the
+    studio) shares the CPU with the take's checks. Other engines are idle then or light enough (re-check n2)."""
+    return getattr(engine, "name", "") == "fish-drama3" and bool(getattr(engine, "native", False))
+
+
 def _listen(asr, opts: RenderOptions, chunk: PlannedChunk, audio, sr: int, words, events: Events,
             beside: bool = False) -> list:
     """The phoneme check of the kept take (folivox.qa.phonemes): the listed words that may not sound as their
-    entries say, each a warning; the take is kept either way. ``beside``: the engine synthesises in another process
-    on the same CPU meanwhile (a native server running the next fragment ahead), so a CPU check keeps to
+    entries say, each a warning; the take is kept either way. ``beside``: Drama 3's native server synthesises the next
+    fragment on the same CPU meanwhile (:func:`_drama3_native`), so a CPU check keeps to
     folivox.qa.asr.whisper_cpu_threads()."""
     from folivox.qa import phonemes
 
@@ -811,7 +817,7 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
                 journal.record(take)
             with timing.stage("qa"):  # the phoneme check of the kept take
                 flags = _listen(asr, opts, chunk, audio, sr, kept.get("words"), events,
-                                beside=not getattr(engine, "in_process", True))
+                                beside=_drama3_native(engine))
             journal.flag_words(chunk.key, flags)
             events.chunk_done(chunk, take, attempts)
             for ci in sorted(waiting):
@@ -935,14 +941,6 @@ def preflight(opts: RenderOptions, events: Events) -> None:
             probe.unlink()
         except OSError as e:
             raise RuntimeError(f"Cannot write to {folder}: {e.strerror or e}. Pick another output folder") from None
-    if opts.qa:  # a bad setting here would otherwise turn the quality check off for the whole book, with one warning
-        from folivox.qa import asr
-
-        try:
-            asr.whisper_cpu_threads()
-            asr.whisper_cuda_compute()
-        except ValueError as e:
-            raise RuntimeError(str(e)) from None
     free = shutil.disk_usage(opts.resolved_work_dir()).free
     if free < 500 * 1024 * 1024:
         events.warning(f"Only {free / 1e6:.0f} MB free on the disk with the work folder; a long book needs several GB")

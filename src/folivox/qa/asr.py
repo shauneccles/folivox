@@ -48,19 +48,52 @@ def card_held_mib() -> float:
     return sum(getattr(m, "card_mib", 0.0) for m in list(_ON_CARD))
 
 
+def _bad_setting(message: str) -> None:
+    """A QA setting that cannot be read: said in the log, and the default is used. Refusing it stopped the render's
+    quality check for the whole book, or with preflight every QA render (re-check n1, 2026-12-04)."""
+    import logging
+
+    logging.getLogger("folivox").warning(message)
+
+
 def whisper_cuda_compute() -> str:
-    """faster-whisper's compute type on a CUDA card: ``FOLIVOX_WHISPER_COMPUTE`` (int8_float16 or float16), unset
-    int8_float16. The CPU always uses int8."""
+    """faster-whisper's compute type on a CUDA card: ``FOLIVOX_WHISPER_COMPUTE`` (int8_float16 or float16), unset or
+    unreadable int8_float16 (an unreadable one is logged). The CPU always uses int8."""
     raw = os.environ.get(WHISPER_COMPUTE_ENV, "").strip().lower() or WHISPER_CUDA_COMPUTE[0]
     if raw not in WHISPER_CUDA_COMPUTE:
-        raise ValueError(f"{WHISPER_COMPUTE_ENV} must be one of {', '.join(WHISPER_CUDA_COMPUTE)} (got {raw!r})")
+        _bad_setting(f"{WHISPER_COMPUTE_ENV} must be one of {', '.join(WHISPER_CUDA_COMPUTE)} (got {raw!r}); "
+                     f"using {WHISPER_CUDA_COMPUTE[0]}")
+        return WHISPER_CUDA_COMPUTE[0]
     return raw
+
+
+CGROUP_CPU_MAX = "/sys/fs/cgroup/cpu.max"  # cgroup v2: "<quota> <period>" in microseconds, or "max <period>"
+
+
+def usable_cpus() -> int | None:
+    """Logical CPUs this process may run on: its CPU affinity (os.sched_getaffinity, where the system has it), capped
+    by the container's cgroup v2 quota (cpu.max, rounded up) when one is set; else os.cpu_count(). None when unknown.
+    os.cpu_count() counts the host's CPUs in a container pinned or limited to fewer (re-check n3)."""
+    getaff = getattr(os, "sched_getaffinity", None)
+    try:
+        n = len(getaff(0)) if getaff is not None else os.cpu_count()
+    except OSError:
+        n = os.cpu_count()
+    try:
+        quota, period = open(CGROUP_CPU_MAX, encoding="ascii").read().split()[:2]
+        if quota != "max" and int(period) > 0:
+            limit = max(1, -(-int(quota) // int(period)))
+            n = min(n, limit) if n else limit
+    except (OSError, ValueError):
+        pass
+    return n or None
 
 
 def whisper_cpu_threads() -> int:
     """Threads for a CPU check (Whisper, the phoneme model) beside a synthesis that uses the CPU too:
     ``FOLIVOX_WHISPER_CPU_THREADS``; unset, :data:`WHISPER_CPU_THREADS` or the logical CPUs the engine's server
-    leaves (``FOLIVOX_NATIVE_THREADS``), whichever is fewer, and at least 1.
+    leaves (``FOLIVOX_NATIVE_THREADS``, of :func:`usable_cpus`), whichever is fewer, and at least 1; an unreadable
+    setting is logged and the default used.
 
     The studio's Ryzen 9 9900X has 12 cores and 24 logical CPUs and runs its server at 16 threads (review M3,
     2026-12-04): 16 + 4 = 20 runnable threads, no logical CPU asked twice, 4 left for the desktop and the server's own
@@ -69,8 +102,12 @@ def whisper_cpu_threads() -> int:
     to be measured on the card. Where the server takes every logical CPU, the check gets 1 rather than oversubscribing
     them: audio.cpp's pool waits at a barrier for its slowest worker."""
     raw = os.environ.get(WHISPER_CPU_THREADS_ENV, "").strip()
+    if raw and (not raw.isdigit() or int(raw) < 1):
+        _bad_setting(f"{WHISPER_CPU_THREADS_ENV} must be a whole number of threads, 1 or more (got {raw!r}); "
+                     "using the default")
+        raw = ""
     if not raw:
-        logical = os.cpu_count()
+        logical = usable_cpus()
         if not logical:
             return WHISPER_CPU_THREADS
         from folivox.tts import native
@@ -80,8 +117,6 @@ def whisper_cpu_threads() -> int:
         except native.NativeError:  # the server refuses to start with it and says why
             synth = NATIVE_DEFAULT_THREADS
         return min(WHISPER_CPU_THREADS, max(1, logical - synth))
-    if not raw.isdigit() or int(raw) < 1:
-        raise ValueError(f"{WHISPER_CPU_THREADS_ENV} must be a whole number of threads, 1 or more (got {raw!r})")
     return int(raw)
 
 
