@@ -345,10 +345,11 @@ def plan(book: Book, opts: RenderOptions, journal: Journal, voice_id: str, event
             else:
                 events.warning(f"Pronunciations: «{w}» is given as phonemes only, which {opts.tts} cannot use for it, "
                                "so it reads it as written")
-    from folivox.text.brackets import directions
+    from folivox.text.brackets import directions, paired
     from folivox.tts import tags as tag_table
 
     typed = {d.tag for i in selected for b in chapters[i].blocks for d in directions(b.text)}
+    typed |= {p.tag for i in selected for b in chapters[i].blocks for p in paired(b.text)}  # <whisper>…</whisper>
     if typed and not opts.expression_tags:
         events.warning(f"Expression tags are off, so the directions written in the book are left out, not read: "
                        f"{', '.join(sorted(typed))}")

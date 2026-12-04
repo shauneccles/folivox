@@ -568,6 +568,8 @@ export const copy = {
     typedUsed: (reader: string, given: string | null) =>
       `Written in the book. ${upper(reader)} acts on it${given ? ` as “${given}”` : ""}.`,
     typedLeftOut: (reader: string) => `Written in the book. ${upper(reader)} has no tag for this, so it's left out, not read aloud.`,
+    /** A paired tag written around words in the book ("<whisper>…</whisper>"): the words are read, the tag left out. */
+    typedPairedLeftOut: (reader: string) => `Written in the book around these words. ${upper(reader)} leaves this tag out and reads the words.`,
     typedInPoem: "Written in the book, in a poem: tags aren't used in poems, so it's left out, not read aloud.",
     typedTagsOff: "Written in the book. Tone tags are off for this book, so it's left out, not read aloud.",
     readerNoteCosy: "CosyVoice 3 acts on laugh, sigh, breath and stress on one word. Fish S2 Pro acts on more. Change the reader in Voice to hear the difference.",

@@ -131,7 +131,13 @@ reader has (`[cough]`, `[pitch up]`). No variants are guessed, so `[pants]` is n
 in brackets is book text, read without its brackets on every reader: `[Paris]`, `[sic]`, `[the king]`,
 `[To be continued]`, a play's `[Exit]`, a name such as `[Echo]` or `[Happy]`, a heading `[Pause]`, an insertion in
 another language. The tags are English, so a Russian direction such as `[шёпотом]` is read as words. To have a reader
-act on a direction, write a tag word in lowercase. Notes about the
+act on a direction, write a tag word in lowercase.
+
+A paired tag typed around words, `<whisper>Gently now</whisper>`, is a direction when it is lowercase, closed, and
+one Fish documents for Drama 3 (`whisper`, `emphasis`, `soft`, `slow`, `slower`, `faster`, `stress`,
+`forceful`): every reader leaves the tags out and reads the words, and Tone tags lists it as left out. Anything else
+in angle brackets (another name, a capital, no closing tag) is read as text. `DRAMA3_PAIRED` in `tts/tags.py` gives
+them to Drama 3 as written; it stays off until a listening test keeps them. Notes about the
 page (`[Illustration: …]`, `[Figure 3]`) and footnote numbers (`[1]`) are not read. A direction in a poem, or in
 a book whose tags are off, is left out. Tone tags in the studio lists each direction of a chapter with what the chosen
 reader does with it, and a render's log names the ones its reader leaves out.

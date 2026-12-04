@@ -619,6 +619,8 @@ export interface ToneTag extends TonePlace {
   /** Why a typed direction is left out: "reader" (no tag for it), "poem" (a stanza takes no tags) or "off" (the
    *  book's tags are off); null when the reader acts on it. Absent from an older server. */
   left_out?: "reader" | "poem" | "off" | null;
+  /** A paired tag typed around words ("<whisper>…</whisper>"): its words are read, the tag is left out. */
+  paired?: boolean;
 }
 
 export interface ToneList {

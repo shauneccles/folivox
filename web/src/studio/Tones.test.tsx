@@ -243,6 +243,16 @@ describe("Tones", () => {
       expect(document.body.textContent).not.toMatch(/CosyVoice|Drama|Fish/);
     });
 
+    it("a paired tag written in the book says it is left out and its words are read", async () => {
+      render(ui3(fake([tag({ state: "typed", tag: "<whisper>…</whisper>", by: "", why: "", used_here: false, word: "Gently",
+        at: 0, left_out: "reader", paired: true })], {}, "fish-drama3")));
+      fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));
+      const r = row("<whisper>…</whisper>", "Gently");
+      expect(within(r).getByText("Written in the book around these words. This reader leaves this tag out and reads the words.")).toBeTruthy();
+      expect(within(r).getByLabelText(copy.tones.chip("<whisper>…</whisper>")).className).toContain("line-through");
+      expect(document.body.textContent).not.toMatch(/CosyVoice|Drama|Fish/);
+    });
+
     it("the reader note shows only when a tag is dropped", async () => {
       render(ui3(fake([tag({ state: "used", tag: "laughing", used_here: true })], {}, "cosyvoice3")));
       fireEvent.click(await screen.findByRole("button", { name: copy.tones.headingCount(1) }));

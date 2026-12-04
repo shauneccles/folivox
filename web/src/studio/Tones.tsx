@@ -119,7 +119,8 @@ function TypedRow({ item, reader }: { item: ToneTag; reader: string }) {
       <p className="m-0 mt-1 text-small text-muted-foreground">
         {item.used_here ? copy.tones.typedUsed(reader, item.given ?? null)
           : item.left_out === "poem" ? copy.tones.typedInPoem
-          : item.left_out === "off" ? copy.tones.typedTagsOff : copy.tones.typedLeftOut(reader)}
+          : item.left_out === "off" ? copy.tones.typedTagsOff
+          : item.paired ? copy.tones.typedPairedLeftOut(reader) : copy.tones.typedLeftOut(reader)}
       </p>
     </li>
   );
