@@ -276,3 +276,28 @@ def test_a_load_that_fails_raises_its_own_error_when_asked():
     with pytest.raises(RuntimeError, match="no weights"):
         loading.result()
     assert not asr_mod.loading()
+
+
+def test_whisper_counts_at_most_its_own_peak_when_the_card_fills_beside_its_load(monkeypatch):
+    """Review L1 (2026-12-06): Whisper's share of the card is the drop in free memory across its load, and beside a
+    server starting that drop is the server's too. What it counts is capped at Whisper's measured transcribing peak
+    for its compute type (qa.phonemes.WHISPER_PEAK_MIB), so a Drama 3 sized after it never counts the server twice."""
+    import contextlib
+    import sys
+    import types
+
+    from folivox import gpu
+    from folivox.qa.phonemes import WHISPER_PEAK_MIB
+    from folivox.tts import native_setup, weights
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=lambda *a, **k: object()))
+    monkeypatch.setattr(gpu, "pin_cudnn", lambda: None)
+    monkeypatch.setattr(weights, "watch_repo", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(weights, "with_retries", lambda fn, what: fn())
+    free = iter([10.0, 4.0])  # the card lost 6 GiB while Whisper loaded: a server started beside it
+    monkeypatch.setattr(native_setup, "nvidia_free_gb", lambda device=None: next(free))
+    model = asr_mod.FasterWhisper("en", device="cuda", compute_type="int8_float16")
+    try:
+        assert model.card_mib == WHISPER_PEAK_MIB["int8_float16"]
+    finally:
+        asr_mod._ON_CARD.discard(model)

@@ -96,7 +96,8 @@ def settle() -> None:
 
 def card_held_mib() -> float:
     """What this process's Whisper models took of the card when they loaded, MiB (the drop in the card's free memory
-    across each load): a Drama 3 server sized from the card's free memory after that must not count them twice."""
+    across each load, at most Whisper's transcribing peak: a server may start beside the load): a Drama 3 server sized
+    from the card's free memory after that must not count them twice."""
     return sum(getattr(m, "card_mib", 0.0) for m in list(_ON_CARD))
 
 
@@ -254,7 +255,12 @@ class FasterWhisper(ASR):
                 before = nvidia_free_gb()
                 self._fw = load(device)
                 after = nvidia_free_gb()
-                self.card_mib = max(0.0, (before - after) * 1024) if before is not None and after is not None else 0.0
+                drop = max(0.0, (before - after) * 1024) if before is not None and after is not None else 0.0
+                # beside a server starting (pipeline._whisper_beside) the drop is the server's too: never more than
+                # Whisper's own transcribing peak (review L1, 2026-12-06)
+                from folivox.qa.phonemes import WHISPER_PEAK_MIB
+
+                self.card_mib = min(drop, float(WHISPER_PEAK_MIB.get(self.compute_type, drop)))
                 _ON_CARD.add(self)
             else:
                 self._fw = load(device)
