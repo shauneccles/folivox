@@ -4,7 +4,7 @@ dynamic = ["version"]
 description = "Turn e-books (FB2, EPUB, DOCX, PDF, TXT) into chaptered audiobooks locally with CosyVoice 3"
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.10,<3.15"  # 3.15: onnxruntime (faster-whisper, ruaccent, likeness) has no cp315 wheel
+requires-python = ">=3.10,<3.15"  # 3.15: no cp315 wheel of onnxruntime (pymupdf 2.2 requires it, so the core install too) or of torch <2.11
 authors = [{ name = "vatavale" }]
 keywords = ["audiobook", "tts", "cosyvoice", "fb2", "epub", "m4b", "russian"]
 classifiers = [
@@ -34,7 +34,8 @@ dependencies = [
 tts = [
     # The installers pick the build by GPU (scripts/install.sh). <2.11: from 2.11 PyPI's torch is a CUDA 13 build
     # (nvidia-*-cu13), which drops the CUDA 12 cuBLAS and cuDNN that ctranslate2 4.x (the Whisper QA) loads and the
-    # NCCL that the CUDA 12 audio.cpp server takes from the venv. Python 3.13 and 3.14 need 2.9 or later.
+    # NCCL that the CUDA 12 audio.cpp server takes from the venv. Python 3.13 and 3.14 need 2.9 or later. The reason is
+    # Linux CUDA only, but the cap holds macOS arm64 and Windows too: a per-platform cap would fork the lock.
     "torch>=2.3,<2.11; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "torchaudio>=2.3,<2.11; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     # Intel Macs: PyTorch published no macOS x86_64 wheels after 2.2.2
@@ -44,7 +45,7 @@ tts = [
     # floor makes the lock move: numpy 1.x has no wheels for 3.13 or 3.14 (tests/test_audio_bytes.py pins the audio)
     "numpy<2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "numpy>=2; sys_platform != 'darwin' or platform_machine != 'x86_64'",
-    "onnxruntime>=1.18,<2",
+    "onnxruntime>=1.18",
     "transformers==4.51.3",
     "hyperpyyaml>=1.2",
     "omegaconf>=2.3",
