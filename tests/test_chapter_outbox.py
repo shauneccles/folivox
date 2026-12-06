@@ -149,6 +149,58 @@ def test_chapter_one_is_written_while_chapter_two_is_read(tmp_path, outbox):
         assert abs(t["duration"] - c["duration"]) < 0.2
 
 
+def test_a_long_chapter_is_encoded_in_parts_side_by_side(tmp_path, outbox, monkeypatch):
+    """2026-12-06: a long chapter's AAC is the last thing a render waits for (about half the tail after the last
+    fragment on a 31-minute chapter: ffmpeg's AAC encoder runs on one core). A chapter of at least SPLIT_SECONDS is
+    encoded in parts of at least PART_SECONDS at once, cut in its quietest moments, and the parts' packets joined, as
+    the m4b joins chapters."""
+    from folivox import outbox as outbox_mod
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0)
+    real, lock = outbox_mod.run, threading.Lock()
+    state = {"now": 0, "most": 0, "aac": 0}
+
+    def counting(args, *a, **k):
+        aac = "aac" in args
+        with lock:
+            state["aac"] += aac
+            state["now"] += aac
+            state["most"] = max(state["most"], state["now"])
+        try:
+            if aac:
+                time.sleep(0.2)  # long enough to be seen side by side
+            return real(args, *a, **k)
+        finally:
+            with lock:
+                state["now"] -= aac
+
+    monkeypatch.setattr(outbox_mod, "run", counting)
+    long = [f"Paragraph {i} of the long chapter reads on and on, past where it should stop." for i in range(60)]
+    folder = outbox / "Ann Writer - The Book"
+    out = render(make_book(*long), options(tmp_path), Events())
+
+    assert state["most"] > 1  # parts encoded at the same time
+    done = book_json(folder)
+    first = done["chapters"][0]
+    t = tags(folder / first["file"])
+    # the parts joined play as long as the chapter, give or take a frame of priming and one of padding per cut
+    assert first["duration"] > 4.0 and abs(t["duration"] - first["duration"]) < 0.2 + 3 * 2 * 1024 / 24000
+    assert (t["title"], t["track"], t["album"]) == ("One: the start", "1/2", "The Book")
+    assert out.exists()
+
+
+def test_a_short_chapter_is_encoded_in_one_go(tmp_path, outbox, monkeypatch):
+    from folivox import outbox as outbox_mod
+
+    calls = []
+    real = outbox_mod.run
+    monkeypatch.setattr(outbox_mod, "run", lambda args, *a, **k: (calls.append(args), real(args, *a, **k))[1])
+    render(make_book(), options(tmp_path), Events())
+    assert sum("aac" in c for c in calls) == 2  # one encode per chapter
+    assert not any("concat" in c for c in calls)
+
+
 def test_fish_chapters_carry_the_attribution(tmp_path, outbox, local_fish):
     from folivox.tts.licences import ATTRIBUTION
 
