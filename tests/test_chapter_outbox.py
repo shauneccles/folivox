@@ -167,8 +167,8 @@ def test_a_long_chapter_is_encoded_in_parts_side_by_side(tmp_path, outbox, monke
     the m4b joins chapters."""
     from folivox import outbox as outbox_mod
 
-    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
-    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0)
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0, raising=False)
     real, lock = outbox_mod.run, threading.Lock()
     state = {"now": 0, "most": 0, "aac": 0}
 
@@ -216,8 +216,8 @@ def test_the_m4b_chapter_marks_follow_the_timeline_of_chapters_encoded_in_parts(
     from folivox import outbox as outbox_mod
     from folivox.audio.assemble import aac_seconds
 
-    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
-    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0)
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0, raising=False)
     book = long_last_book(Section(title="Middle", blocks=[Block(BlockKind.PARAGRAPH, p) for p in LONG[:30]]))
     out = render(book, options(tmp_path), Events())
 
@@ -245,8 +245,8 @@ def test_only_the_last_chapter_is_encoded_in_parts(tmp_path, outbox, monkeypatch
     the CPU). Only a chapter finished once nothing is left to read is encoded in parts."""
     from folivox import outbox as outbox_mod
 
-    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
-    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0)
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0, raising=False)
     calls, encoded = [], threading.Event()
     real = outbox_mod.run
 
@@ -285,8 +285,8 @@ def test_a_long_chapter_with_no_pause_near_a_cut_is_encoded_in_one_go(tmp_path, 
     from folivox import outbox as outbox_mod
     from folivox.audio.assemble import ChapterAudio
 
-    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
-    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 2.0)
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 2.0, raising=False)
     sr = 24000
     audio = (0.3 * np.sin(np.arange(8 * sr) * 2 * np.pi * 220 / sr)).astype(np.float32)
     if pauses:
@@ -304,8 +304,8 @@ def test_every_aac_encode_takes_its_settings_from_one_place(tmp_path, outbox, mo
     from folivox import outbox as outbox_mod
     from folivox.audio import assemble
 
-    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
-    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0)
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0, raising=False)
     real_codec = getattr(assemble, "aac_codec", lambda bitrate: ["-c:a", "aac", "-b:a", bitrate, "-ac", "1"])
     monkeypatch.setattr(assemble, "aac_codec", lambda bitrate: [*real_codec(bitrate), "-aac_coder", "twoloop"],
                         raising=False)  # on a base without it, this fails on the encodes, not here

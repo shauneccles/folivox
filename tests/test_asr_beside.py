@@ -129,7 +129,8 @@ def stage(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pipeline, "load_engine", engine)
     monkeypatch.setattr(asr_mod.ASR_PROVIDERS, "create", create)
-    monkeypatch.setattr(pipeline, "_whisper_beside", lambda opts: True)
+    # raising=False: on a base without it these tests fail on what the render does, not at setup (review L7)
+    monkeypatch.setattr(pipeline, "_whisper_beside", lambda opts: True, raising=False)
     opts = RenderOptions(output=tmp_path / "out" / "The Book.m4b", tts="cosyvoice3", qa=True, max_takes=2,
                          voice_wav=write_wav(tmp_path / "main.wav"), voice_text="Hello there.", stress="none",
                          work_dir=tmp_path / "work")
