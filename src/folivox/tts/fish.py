@@ -282,25 +282,27 @@ class FishEngine(TTSEngine):
     lookahead = 1
 
     def prepare(self, text: str, voice: Voice, seed: int = 0, lang: str = "") -> tuple[Any, float]:
-        if not (self.native and self.ahead and self._room_for_check()):
+        if not (self.native and self.ahead):
             return super().prepare(text, voice, seed, lang)
-        self.start(voice)
+        self.start(voice)  # first: the check reads the free memory of the server's card
+        if not self._room_for_check():
+            return super().prepare(text, voice, seed, lang)
         return self._synth_native(text, voice, seed)
 
-    @staticmethod
-    def _room_for_check() -> bool:
+    def _room_for_check(self) -> bool:
         """Whether the next fragment may go to the server while Whisper checks this one: not when this process's
-        Whisper is on the card and the card's free memory is below Whisper's transcribing peak, or cannot be read.
-        Drama 3 at the studio's 31 CPU expert layers left 0.4-0.7 GiB free through a render (Whisper int8_float16
-        peaks at 1451 MiB), and a fragment sent during the check stalled in prefill for up to 111 s, where at 35-37
-        layers it never did (2026-12-06); waiting costs the 0.3-0.45 s of Whisper per fragment the look-ahead hides."""
+        Whisper is on the card and the server's card has less free memory than Whisper's transcribing peak, or its
+        free memory cannot be read. Drama 3 at the studio's 31 CPU expert layers
+        left 0.4-0.7 GiB free through a render (Whisper int8_float16 peaks at 1451 MiB), and a fragment sent during the
+        check stalled in prefill for up to 111 s, where at 35-37 layers it never did (2026-12-06); waiting costs the
+        0.3-0.45 s of Whisper per fragment the look-ahead hides."""
         from folivox.qa import asr
         from folivox.tts import native_setup
 
         peak = asr.card_peak_mib()
         if not peak:
             return True
-        free = native_setup.nvidia_free_gb()
+        free = native_setup.nvidia_free_gb(self._server.spec.device if self._server is not None else None)
         return free is not None and free * 1024 >= peak
 
     def finish(self, prepared: Any, voice: Voice, speed: float = 1.0) -> tuple[np.ndarray, float]:

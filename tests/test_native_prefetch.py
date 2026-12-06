@@ -348,3 +348,15 @@ def test_drama3_waits_for_the_check_when_the_card_has_less_free_than_whispers_pe
     monkeypatch.setattr(native_setup, "nvidia_free_gb", lambda index=None: free_gb)
     assert drama3_ahead(tmp_path, monkeypatch, fake_engine, TEXTS[:3]) == [ahead, ahead, False]
 
+
+def test_drama3_reads_the_free_memory_of_the_card_its_server_runs_on(fake_engine, tmp_path, monkeypatch):  # noqa: F811
+    """Review Low (2026-12-06, f2490d5): the check read card 0 whatever card the server was given. With the server on
+    card 1, which has room, and card 0 short, the next fragment goes ahead."""
+    from folivox.qa import asr
+    from folivox.tts import native_setup
+
+    monkeypatch.setattr(native_setup, "choose_device", lambda *a, **k: 1)
+    monkeypatch.setattr(asr, "card_peak_mib", lambda: 1451.0, raising=False)
+    monkeypatch.setattr(native_setup, "nvidia_free_gb", lambda index=None: {1: 4.0}.get(index, 0.6))
+    assert drama3_ahead(tmp_path, monkeypatch, fake_engine, TEXTS[:3]) == [True, True, False]
+
