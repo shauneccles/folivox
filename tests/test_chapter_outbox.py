@@ -190,6 +190,43 @@ def test_a_long_chapter_is_encoded_in_parts_side_by_side(tmp_path, outbox, monke
     assert out.exists()
 
 
+def m4b_timeline(path):
+    """The m4b's chapter marks (s) and its sound packets' timestamps (s), as ffprobe reads them."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_chapters", "-show_entries",
+                          "packet=pts_time", "-of", "json", str(path)], capture_output=True, text=True, check=True)
+    data = json.loads(out.stdout)
+    return [float(c["start_time"]) for c in data["chapters"]], [float(p["pts_time"]) for p in data["packets"]]
+
+
+def test_the_m4b_chapter_marks_follow_the_timeline_of_chapters_encoded_in_parts(tmp_path, outbox, monkeypatch):
+    """Review H2 (2026-12-06): the join of a chapter's parts kept each part's timestamps, so at every cut the timeline
+    fell short of the packets (two packets of 1 and 71 ticks), and the m4b's marks, which count packets, landed later in
+    each chapter after a parted one (214 ms at chapter 2 on a 17-minute chapter). Each chapter's first packet in the
+    m4b is where the summed durations of the chapters before it put the mark, within one AAC frame."""
+    from folivox import outbox as outbox_mod
+    from folivox.audio.assemble import aac_seconds
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0)
+    long = [f"Paragraph {i} of the long chapter reads on and on, past where it should stop." for i in range(60)]
+    book = make_book(*long)
+    book.sections.insert(1, Section(title="Middle", blocks=[Block(BlockKind.PARAGRAPH, p) for p in long[:30]]))
+    out = render(book, options(tmp_path), Events())
+
+    folder = outbox / "Ann Writer - The Book"
+    files = [folder / c["file"] for c in book_json(folder)["chapters"]]
+    seconds = [aac_seconds(f) for f in files]
+    sr = 24000
+    marks, pts = m4b_timeline(out)
+    assert len(marks) == 3
+    first, start = 0, 0.0
+    for n, (mark, s) in enumerate(zip(marks, seconds, strict=True)):
+        assert abs(mark - start) < 0.002, n  # the mark is the summed durations (ms rounding)
+        assert abs(pts[first] - mark) <= 1024 / sr, (n, pts[first], mark)  # and the timeline agrees
+        first += round(s * sr / 1024)
+        start += s
+
+
 def test_a_short_chapter_is_encoded_in_one_go(tmp_path, outbox, monkeypatch):
     from folivox import outbox as outbox_mod
 

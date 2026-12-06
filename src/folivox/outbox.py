@@ -27,7 +27,16 @@ from dataclasses import asdict
 from pathlib import Path
 
 from folivox import timing
-from folivox.audio.assemble import COVER_ARGS, BookMeta, ChapterAudio, _concat_path, grouping, run, safe_name
+from folivox.audio.assemble import (
+    COVER_ARGS,
+    JOIN_TIMESTAMPS,
+    BookMeta,
+    ChapterAudio,
+    _concat_path,
+    grouping,
+    run,
+    safe_name,
+)
 from folivox.pipeline import COMMENT_LIMIT
 
 ENV = "FOLIVOX_CHAPTER_OUTBOX"
@@ -145,7 +154,10 @@ class Outbox:
             if joined is None:
                 args, codec = ["-i", str(chapter.path)], ["-c:a", "aac", "-b:a", self.bitrate, "-ac", "1"]
             else:
-                args, codec = ["-f", "concat", "-safe", "0", "-i", str(joined)], ["-c:a", "copy"]
+                # each packet one frame on (see assemble.JOIN_TIMESTAMPS): the parts' own timestamps leave the
+                # timeline short of the packets at every cut
+                args = ["-f", "concat", "-safe", "0", "-i", str(joined)]
+                codec = ["-c:a", "copy", "-bsf:a", JOIN_TIMESTAMPS]
             maps = ["-map", "0:a"]
             if self.cover:
                 cov = Path(tmp) / "cover.img"

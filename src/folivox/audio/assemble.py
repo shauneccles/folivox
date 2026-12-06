@@ -171,6 +171,12 @@ def grouping(meta: BookMeta) -> str:
 
 
 AAC_FRAME = 1024  # samples per AAC-LC packet
+# A stream-copy join of AAC files (an m4b of chapter files, a chapter of parts) restamps every packet one frame on. Left
+# alone, ffmpeg's concat demuxer starts each file where the one before ends in time (its edit list leaves out the
+# priming and padding), which is short of its packets; the mp4 muxer then squeezes the next packets (1 and 431 ticks)
+# and the timeline falls a frame or more behind the packets at every join, while the m4b's chapter marks count packets
+# (review H2, 2026-12-06). The bitstream filter's TB and SR are the stream's time base and sample rate.
+JOIN_TIMESTAMPS = f"setts=ts=N*{AAC_FRAME}/(SR*TB)"
 
 
 def _boxes(data: bytes, start: int, end: int):
@@ -266,7 +272,8 @@ def write_m4b(chapters: list[ChapterAudio], out: Path, meta: BookMeta, cover: by
             maps += ["-map", "2:v", *COVER_ARGS]
         # encode next to the target (same volume) and rename: a failed encode never touches an earlier good book
         part = out.with_name(out.name + ".part")
-        audio = ["-c:a", "copy"] if streams is not None else ["-c:a", "aac", "-b:a", bitrate, "-ac", "1"]
+        audio = ["-c:a", "copy", "-bsf:a", JOIN_TIMESTAMPS] if streams is not None else ["-c:a", "aac", "-b:a", bitrate,
+                                                                                         "-ac", "1"]
         try:
             run([*args, *maps, *audio, "-movflags", "+faststart", "-f", "mp4", str(part)])
             if not part.exists() or part.stat().st_size == 0:
