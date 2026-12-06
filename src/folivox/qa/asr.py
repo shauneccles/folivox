@@ -11,9 +11,11 @@ import json
 import os
 import platform
 import sys
+import threading
 import urllib.request
 import uuid
 import weakref
+from collections.abc import Callable
 
 import numpy as np
 
@@ -33,6 +35,63 @@ class ASRUnavailable(RuntimeError):
 
 
 _ON_CARD: weakref.WeakSet = weakref.WeakSet()  # FasterWhisper models of this process loaded on a CUDA card
+
+
+class Loading:
+    """A recogniser loading on its own thread, beside the reader's server and first fragment (pipeline._PendingASR).
+    ``create`` is the usual loader (ASR_PROVIDERS.create with the render's arguments): there is no second load path.
+    The load is timed as the ``asr_load`` stage; :meth:`result` waits for it and raises what the load raised."""
+
+    def __init__(self, create: Callable[[], ASR]):
+        self._value: ASR | None = None
+        self._error: BaseException | None = None
+        with _LOADS_LOCK:
+            _LOADS.add(self)
+        self._thread = threading.Thread(target=self._run, args=(create,), name="folivox-asr-load", daemon=True)
+        self._thread.start()
+
+    def _run(self, create: Callable[[], ASR]) -> None:
+        from folivox import timing
+
+        try:
+            with timing.stage("asr_load"):
+                self._value = create()
+        except BaseException as e:  # noqa: BLE001 — handed to whoever asks for the result
+            self._error = e
+        finally:
+            with _LOADS_LOCK:
+                _LOADS.discard(self)
+
+    def done(self) -> bool:
+        return not self._thread.is_alive()
+
+    def wait(self) -> None:
+        self._thread.join()
+
+    def result(self) -> ASR:
+        self.wait()
+        if self._error is not None:
+            raise self._error
+        assert self._value is not None
+        return self._value
+
+
+_LOADS: set[Loading] = set()  # loads in flight in this process
+_LOADS_LOCK = threading.Lock()
+
+
+def loading() -> bool:
+    """A recogniser is loading in this process now (:class:`Loading`)."""
+    with _LOADS_LOCK:
+        return bool(_LOADS)
+
+
+def settle() -> None:
+    """Wait for every recogniser load in flight in this process; their errors stay with their owners."""
+    with _LOADS_LOCK:
+        loads = list(_LOADS)
+    for load in loads:
+        load.wait()
 
 
 def card_held_mib() -> float:

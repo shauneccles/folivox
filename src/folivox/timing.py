@@ -21,11 +21,14 @@ from contextlib import contextmanager
 VERSION = 1
 
 # The stages a render reports, in the order they happen (a summary lists only the ones that took time)
-STAGES = ("setup", "asr_load", "voice", "plan", "model_load", "synth", "post", "qa", "save", "loudness", "encode",
-          "mux", "deliver", "teardown")
-LABELS = {"queue": "queue", "spawn": "spawn", "setup": "setup", "asr_load": "asr", "voice": "voice", "plan": "plan",
-          "model_load": "model", "synth": "synth", "post": "post", "qa": "qa", "save": "save", "loudness": "loudness",
-          "encode": "encode", "mux": "mux", "deliver": "deliver", "teardown": "teardown", "idle": "idle"}
+# (asr_load: the recogniser's load, on its own thread beside a native reader; asr_wait: what the render thread then
+# waited for it at its first use)
+STAGES = ("setup", "asr_load", "asr_wait", "voice", "plan", "model_load", "synth", "post", "qa", "save", "loudness",
+          "encode", "mux", "deliver", "teardown")
+LABELS = {"queue": "queue", "spawn": "spawn", "setup": "setup", "asr_load": "asr", "asr_wait": "asr wait",
+          "voice": "voice", "plan": "plan", "model_load": "model", "synth": "synth", "post": "post", "qa": "qa",
+          "save": "save", "loudness": "loudness", "encode": "encode", "mux": "mux", "deliver": "deliver",
+          "teardown": "teardown", "idle": "idle"}
 
 
 class Timings:
