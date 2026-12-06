@@ -93,6 +93,9 @@ Homepage = "https://github.com/vatavale/folivox"
 dev = ["pytest>=8", "ruff>=0.5"]
 # what the unit tests need beyond the core (no torch)
 test = ["numpy", "soundfile>=0.12", "scipy>=1.10", "httpx>=0.27", "huggingface_hub>=0.24", "anthropic>=2.0"]
+# the wheel's build backend ([build-system]), locked with its hashes for builds without isolation (the homelab image:
+# uv export --only-group build)
+build = ["hatchling"]
 
 [tool.uv]
 default-groups = ["dev", "test"]
