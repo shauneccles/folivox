@@ -298,6 +298,34 @@ def test_a_long_chapter_with_no_pause_near_a_cut_is_encoded_in_one_go(tmp_path, 
     assert (joined is not None) is pauses
 
 
+def test_every_aac_encode_takes_its_settings_from_one_place(tmp_path, outbox, monkeypatch):
+    """Review L6 (2026-12-06): the AAC encoder's settings were written out three times (the outbox's chapter, its
+    parts, the m4b without the outbox's streams). They come from assemble.aac_codec, so the three stay in step."""
+    from folivox import outbox as outbox_mod
+    from folivox.audio import assemble
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0)
+    real_codec = getattr(assemble, "aac_codec", lambda bitrate: ["-c:a", "aac", "-b:a", bitrate, "-ac", "1"])
+    monkeypatch.setattr(assemble, "aac_codec", lambda bitrate: [*real_codec(bitrate), "-aac_coder", "twoloop"],
+                        raising=False)  # on a base without it, this fails on the encodes, not here
+    calls = []
+    for mod in (outbox_mod, assemble):
+        real = mod.run
+        monkeypatch.setattr(mod, "run", lambda args, *a, _real=real, **k: (calls.append(args), _real(args, *a, **k))[1])
+    out = render(long_last_book(), options(tmp_path), Events())
+    folder = outbox / "Ann Writer - The Book"
+    flac = tmp_path / "work"
+    chapters = sorted(flac.rglob("chapters/*.flac"))
+    assemble.write_m4b([assemble.ChapterAudio("One", chapters[0], 1.0)], tmp_path / "again.m4b",
+                       assemble.BookMeta(title="T", author="A"))
+    aac = [c for c in calls if "aac" in c]
+    parted = [c for c in aac if any("atrim" in a for a in c)]
+    assert parted and len(aac) > len(parted)  # chapters' parts, and the m4b's own encode
+    assert all("-aac_coder" in c for c in aac)
+    assert out.exists() and (folder / "book.json").exists()
+
+
 def test_a_short_chapter_is_encoded_in_one_go(tmp_path, outbox, monkeypatch):
     from folivox import outbox as outbox_mod
 

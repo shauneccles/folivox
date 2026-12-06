@@ -27,12 +27,13 @@ from dataclasses import asdict
 from pathlib import Path
 
 from folivox import timing
+from folivox.audio import assemble
 from folivox.audio.assemble import (
     COVER_ARGS,
     JOIN_TIMESTAMPS,
     BookMeta,
     ChapterAudio,
-    _concat_path,
+    concat_path,
     grouping,
     run,
     safe_name,
@@ -156,7 +157,7 @@ class Outbox:
             # reader, where parts save nothing and compete with it (review L4, 2026-12-06)
             joined = None if self.journal.pending() else aac_parts(chapter, Path(tmp), self.bitrate)
             if joined is None:
-                args, codec = ["-i", str(chapter.path)], ["-c:a", "aac", "-b:a", self.bitrate, "-ac", "1"]
+                args, codec = ["-i", str(chapter.path)], assemble.aac_codec(self.bitrate)
             else:
                 # each packet one frame on (see assemble.JOIN_TIMESTAMPS): the parts' own timestamps leave the
                 # timeline short of the packets at every cut
@@ -261,10 +262,10 @@ def aac_parts(chapter: ChapterAudio, tmp: Path, bitrate: str) -> Path | None:
     def encode(i: int) -> None:
         run(["-i", str(chapter.path), "-map", "0:a",
              "-af", f"atrim=start_sample={bounds[i]}:end_sample={bounds[i + 1]},asetpts=PTS-STARTPTS",
-             "-c:a", "aac", "-b:a", bitrate, "-ac", "1", "-f", "mp4", str(files[i])])
+             *assemble.aac_codec(bitrate), "-f", "mp4", str(files[i])])
 
     with ThreadPoolExecutor(max_workers=parts, thread_name_prefix="folivox-aac") as pool:
         list(pool.map(encode, range(parts)))
     joined = tmp / "parts.txt"
-    joined.write_text("".join(f"file '{_concat_path(p)}'\n" for p in files), encoding="utf-8")
+    joined.write_text("".join(f"file '{concat_path(p)}'\n" for p in files), encoding="utf-8")
     return joined

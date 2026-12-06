@@ -143,7 +143,12 @@ def build_chapter(parts: list[tuple[Path, float]], out: Path, sample_rate: int, 
     return len(audio) / sample_rate
 
 
-def _concat_path(p: Path) -> str:
+def aac_codec(bitrate: str) -> list[str]:
+    """ffmpeg's arguments for Folivox's AAC: mono at ``bitrate`` (the m4b, the outbox's chapters and their parts)."""
+    return ["-c:a", "aac", "-b:a", bitrate, "-ac", "1"]
+
+
+def concat_path(p: Path) -> str:
     return p.resolve().as_posix().replace("'", "'\\''")
 
 
@@ -243,7 +248,7 @@ def write_m4b(chapters: list[ChapterAudio], out: Path, meta: BookMeta, cover: by
     with tempfile.TemporaryDirectory() as tmp:
         tmpd = Path(tmp)
         lst = tmpd / "list.txt"
-        lst.write_text("".join(f"file '{_concat_path(c.path)}'\n" for c in chapters), encoding="utf-8")
+        lst.write_text("".join(f"file '{concat_path(c.path)}'\n" for c in chapters), encoding="utf-8")
         md = [";FFMETADATA1", f"title={_escape_meta(meta.title)}", f"album={_escape_meta(meta.title)}",
               f"artist={_escape_meta(meta.author)}", f"album_artist={_escape_meta(meta.author)}",
               f"genre={_escape_meta(meta.genre or 'Audiobook')}", "encoder=Folivox"]
@@ -272,8 +277,7 @@ def write_m4b(chapters: list[ChapterAudio], out: Path, meta: BookMeta, cover: by
             maps += ["-map", "2:v", *COVER_ARGS]
         # encode next to the target (same volume) and rename: a failed encode never touches an earlier good book
         part = out.with_name(out.name + ".part")
-        audio = ["-c:a", "copy", "-bsf:a", JOIN_TIMESTAMPS] if streams is not None else ["-c:a", "aac", "-b:a", bitrate,
-                                                                                         "-ac", "1"]
+        audio = ["-c:a", "copy", "-bsf:a", JOIN_TIMESTAMPS] if streams is not None else aac_codec(bitrate)
         try:
             run([*args, *maps, *audio, "-movflags", "+faststart", "-f", "mp4", str(part)])
             if not part.exists() or part.stat().st_size == 0:
