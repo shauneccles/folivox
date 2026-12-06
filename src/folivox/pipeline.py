@@ -748,7 +748,7 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
                        voices: dict | None = None, chapter_done=None) -> None:
     """``chapter_done(index)`` is called for each chapter whose fragments are all done: first for those done
     already, then for each as its last fragment is kept (after its QA and retakes)."""
-    from folivox.tts.base import Prefetcher
+    from folivox.tts.base import Prefetcher, Stopped
 
     pending = journal.pending()
     waiting: dict[int, set[str]] = {}
@@ -779,7 +779,7 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
 
     # a recogniser still loading beside the reader is taken at the first check, once the first requests are out
     pending_asr, asr = (asr, None) if isinstance(asr, _PendingASR) else (None, asr)
-    prefetch = Prefetcher(engine, voice)
+    prefetch = Prefetcher(engine, voice, events.cancelled)
     firsts = {c.key: retake_base(journal, c.key) for c in todo}
     try:
         clock = time.time()
@@ -789,7 +789,7 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
             _check_cap(engine, len(chunk.text))
             for nxt in todo[pos: pos + 1 + max(getattr(engine, "lookahead", LOOKAHEAD), engine.parallel)]:
                 prefetch.submit(nxt.key, nxt.text, _seed(nxt.key, firsts.get(nxt.key, 0)),
-                                (voices or {}).get(nxt.speaker), nxt.lang)
+                                (voices or {}).get(nxt.speaker), nxt.lang, ahead=nxt is not chunk)
             if pending_asr is not None:
                 asr, pending_asr = pending_asr.get(), None
             events.chunk_started(chunk)
@@ -830,6 +830,8 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
             _report_spend(engine, events, opts)
     except CapHit as e:
         raise CostCapReached(str(e)) from None
+    except Stopped:  # a fragment ahead was not sent because of a Stop
+        raise Cancelled from None
     except ProviderError:
         if events.cancelled():  # a pause during an outage was interrupted by the user
             raise Cancelled from None

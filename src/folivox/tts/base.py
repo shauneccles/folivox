@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from typing import Any
@@ -84,27 +85,42 @@ def synth_timeout(chars: int) -> float:
     return 180.0 + 2.0 * chars
 
 
+class Stopped(Exception):
+    """A fragment's stage 1 was not started: the render had been stopped by then (see :class:`Prefetcher`)."""
+
+
 class Prefetcher:
     """Runs stage 1 (:meth:`TTSEngine.prepare`) for upcoming fragments in a background thread.
 
     For CosyVoice on Apple Silicon the LLM runs on CPU and the flow on the GPU, so generating tokens
     for fragment *i+1* while fragment *i* goes through flow + vocoder hides most of the LLM time.
+
+    ``cancelled`` (the render's Stop, called from the worker thread): a stage 1 submitted ahead starts only if the
+    render has not been stopped by then. A native reader's request for fragment N+1 queues behind N's, so without this a
+    Stop pressed while N is made would wait for N+1 as well (review M1, 2026-12-06); it raises :class:`Stopped`.
     """
 
-    def __init__(self, engine: TTSEngine, voice: Voice):
+    def __init__(self, engine: TTSEngine, voice: Voice, cancelled: Callable[[], bool] | None = None):
         from concurrent.futures import ThreadPoolExecutor
 
-        self.engine, self.voice = engine, voice
+        self.engine, self.voice, self.cancelled = engine, voice, cancelled
         self.pool = ThreadPoolExecutor(max_workers=max(1, engine.parallel), thread_name_prefix="folivox-llm")
         self.futures: dict[tuple[str, int], object] = {}
         self.hung = False
 
-    def submit(self, key: str, text: str, seed: int, voice: Voice | None = None, lang: str = ""):
+    def submit(self, key: str, text: str, seed: int, voice: Voice | None = None, lang: str = "", ahead: bool = False):
+        """Stage 1 of a fragment; ``ahead``: one the render thread is not waiting for yet."""
         k = (key, seed)
         if k not in self.futures:
             extra = {"lang": lang} if lang else {}  # only a fragment in another language than the book's
-            self.futures[k] = self.pool.submit(self.engine.prepare, text, voice or self.voice, seed, **extra)
+            run = self._unless_stopped if ahead and self.cancelled is not None else self.engine.prepare
+            self.futures[k] = self.pool.submit(run, text, voice or self.voice, seed, **extra)
         return self.futures[k]
+
+    def _unless_stopped(self, *args, **kwargs):
+        if self.cancelled():  # type: ignore[misc]
+            raise Stopped
+        return self.engine.prepare(*args, **kwargs)
 
     def synthesize(self, key: str, text: str, seed: int, speed: float = 1.0, voice: Voice | None = None,
                    lang: str = "") -> Synthesis:

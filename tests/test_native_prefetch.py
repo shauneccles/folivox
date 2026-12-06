@@ -172,6 +172,32 @@ def test_stop_while_the_next_fragment_is_in_flight_keeps_only_what_was_checked(e
     j.close()
 
 
+class StopDuring(Events):
+    """The user presses Stop while the server works on fragment 1 (its request has started)."""
+
+    def __init__(self, started):
+        self.started = started
+
+    def cancelled(self):
+        return self.started.is_set()
+
+
+def test_stop_while_a_fragment_is_at_the_server_sends_nothing_more(engine, fake_engine, prepared,  # noqa: F811
+                                                                   tmp_path):
+    """Review M1 (2026-12-06): a Stop pressed while fragment 1 is being made ended the render only after fragment 2's
+    request too, which waited behind it at the server (a whole Drama 3 fragment, 10-40 s or minutes on a busy host).
+    As before the look-ahead, fragment 1 is checked and kept, and fragment 2 is never sent."""
+    voice, requests = fake_engine
+    j = journal(tmp_path, TEXTS)
+    keys = [c.key for c in j.chunks()]
+    with pytest.raises(Cancelled):
+        synthesize_pending(j, engine, voice, Echo(requests, list(TEXTS)), opts(tmp_path),
+                           StopDuring(prepared[TEXTS[0]]))
+    assert asked(requests) == [(TEXTS[0], seed(keys[0]))]
+    assert [c.key for c in j.pending()] == keys[1:]
+    j.close()
+
+
 def test_a_native_s2_take_is_made_in_stage_one(fake_engine, tmp_path, monkeypatch):  # noqa: F811
     from pathlib import Path
 

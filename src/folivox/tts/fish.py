@@ -372,5 +372,7 @@ class FishDrama3Engine(FishEngine):
     # One fragment ahead, as S2 (2026-12-06, the look-ahead of drama3-vram's ee1690e): with one generation per
     # fragment and the windowed codec a Drama 3 fragment takes 10-40 s, no longer 80-235 s, and the 0.3-0.45 s of
     # Whisper per fragment (2.2 % of a chapter) ran with the server idle. Whisper stays on the card: Drama 3's sizing
-    # keeps its peak while it transcribes free (native_setup.drama3_residents_gb, qa.phonemes.WHISPER_PEAK_MIB)
+    # keeps its peak while it transcribes free (native_setup.drama3_residents_gb, qa.phonemes.WHISPER_PEAK_MIB). A Stop
+    # pressed while fragment N is made sends nothing more (base.Prefetcher's cancelled); one pressed during N's check,
+    # after N+1 has gone to the server, waits for N+1 too
     ahead = True
