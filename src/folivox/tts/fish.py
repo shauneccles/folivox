@@ -282,10 +282,26 @@ class FishEngine(TTSEngine):
     lookahead = 1
 
     def prepare(self, text: str, voice: Voice, seed: int = 0, lang: str = "") -> tuple[Any, float]:
-        if not (self.native and self.ahead):
+        if not (self.native and self.ahead and self._room_for_check()):
             return super().prepare(text, voice, seed, lang)
         self.start(voice)
         return self._synth_native(text, voice, seed)
+
+    @staticmethod
+    def _room_for_check() -> bool:
+        """Whether the next fragment may go to the server while Whisper checks this one: not when this process's
+        Whisper is on the card and the card's free memory is below Whisper's transcribing peak, or cannot be read.
+        Drama 3 at the studio's 31 CPU expert layers left 0.4-0.7 GiB free through a render (Whisper int8_float16
+        peaks at 1451 MiB), and a fragment sent during the check stalled in prefill for up to 111 s, where at 35-37
+        layers it never did (2026-12-06); waiting costs the 0.3-0.45 s of Whisper per fragment the look-ahead hides."""
+        from folivox.qa import asr
+        from folivox.tts import native_setup
+
+        peak = asr.card_peak_mib()
+        if not peak:
+            return True
+        free = native_setup.nvidia_free_gb()
+        return free is not None and free * 1024 >= peak
 
     def finish(self, prepared: Any, voice: Voice, speed: float = 1.0) -> tuple[np.ndarray, float]:
         if isinstance(prepared, _Made):
@@ -372,7 +388,8 @@ class FishDrama3Engine(FishEngine):
     # One fragment ahead, as S2 (2026-12-06, the look-ahead of drama3-vram's ee1690e): with one generation per
     # fragment and the windowed codec a Drama 3 fragment takes 10-40 s, no longer 80-235 s, and the 0.3-0.45 s of
     # Whisper per fragment (2.2 % of a chapter) ran with the server idle. Whisper stays on the card: Drama 3's sizing
-    # keeps its peak while it transcribes free (native_setup.drama3_residents_gb, qa.phonemes.WHISPER_PEAK_MIB). A Stop
+    # keeps its peak while it transcribes free (native_setup.drama3_residents_gb, qa.phonemes.WHISPER_PEAK_MIB); where
+    # the layers are set by hand and the card has less free than that peak, the fragment waits (_room_for_check). A Stop
     # pressed while fragment N is made sends nothing more (base.Prefetcher's cancelled); one pressed during N's check,
     # after N+1 has gone to the server, waits for N+1 too
     ahead = True

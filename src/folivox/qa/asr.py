@@ -116,6 +116,14 @@ def card_held_mib() -> float:
     return sum(getattr(m, "card_mib", 0.0) for m in list(_ON_CARD))
 
 
+def card_peak_mib() -> float:
+    """The transcribing peak of this process's Whisper models on the card, MiB (qa.phonemes.WHISPER_PEAK_MIB at each
+    one's compute type); 0 when none is on a card."""
+    from folivox.qa.phonemes import WHISPER_PEAK_MIB
+
+    return sum(float(WHISPER_PEAK_MIB.get(m.compute_type, m.card_mib)) for m in list(_ON_CARD))
+
+
 def whisper_cuda_compute() -> str:
     """faster-whisper's compute type on a CUDA card: ``FOLIVOX_WHISPER_COMPUTE`` (int8_float16 or float16), unset
     int8_float16. The CPU always uses int8."""

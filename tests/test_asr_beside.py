@@ -325,6 +325,31 @@ def test_whisper_counts_at_most_its_own_peak_when_the_card_fills_beside_its_load
         asr_mod._ON_CARD.discard(model)
 
 
+def test_whisper_on_the_card_reports_its_transcribing_peak_not_its_load(monkeypatch):
+    """The Drama 3 look-ahead waits for the check when the card has less free than this (fish._room_for_check,
+    2026-12-06): Whisper's transcribing peak for its compute type, whatever the load took; 0 once none is on a card."""
+    import contextlib
+    import sys
+    import types
+
+    from folivox import gpu
+    from folivox.qa.phonemes import WHISPER_PEAK_MIB
+    from folivox.tts import native_setup, weights
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=lambda *a, **k: object()))
+    monkeypatch.setattr(gpu, "pin_cudnn", lambda: None)
+    monkeypatch.setattr(weights, "watch_repo", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(weights, "with_retries", lambda fn, what: fn())
+    free = iter([10.0, 9.5])  # the load took 512 MiB
+    monkeypatch.setattr(native_setup, "nvidia_free_gb", lambda device=None: next(free))
+    model = asr_mod.FasterWhisper("en", device="cuda", compute_type="float16")
+    try:
+        assert model.card_mib == 512 and asr_mod.card_peak_mib() == WHISPER_PEAK_MIB["float16"]
+    finally:
+        asr_mod._ON_CARD.discard(model)
+    assert asr_mod.card_peak_mib() == 0
+
+
 def test_a_whisper_loading_beside_does_not_report_its_download_to_the_render(monkeypatch):
     """Review L3 (2026-12-06): the render thread reports the reader's download (weights.reporting(events.download))
     while Whisper may load beside it. Whisper's own download stays unreported, as it was when it loaded before that

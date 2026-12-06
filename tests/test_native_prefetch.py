@@ -289,3 +289,30 @@ def test_a_drama3_look_ahead_fragment_that_fails_stops_the_render_at_that_fragme
     assert [c.key for c in j.pending()] == keys[1:]
     assert [r["input"] for r in requests()] == TEXTS[:2]  # nothing was asked after the failed fragment
     j.close()
+
+
+@pytest.mark.parametrize("free_gb, ahead", [(0.6, False), (None, False), (2.0, True)], ids=["tight", "unknown", "room"])
+def test_drama3_waits_for_the_check_when_the_card_has_less_free_than_whispers_peak(free_gb, ahead, fake_engine,  # noqa: F811
+                                                                                  tmp_path, monkeypatch):
+    """At the studio's 31 CPU expert layers the card had 0.4-0.7 GiB free through a render, under Whisper's 1451 MiB
+    peak, and a fragment sent during Whisper's check stalled in prefill (2.8, 4.2, 12.1 and 111 s against 1.7-2.8 s
+    without the look-ahead, 2026-12-06): with Whisper on the card and less free than its peak, or free unknown, the
+    next fragment waits for the check."""
+    from folivox.qa import asr
+    from folivox.tts import native_setup
+
+    monkeypatch.setenv("FAKE_SECONDS", "0.2")
+    monkeypatch.setattr(asr, "card_peak_mib", lambda: 1451.0, raising=False)  # Whisper int8_float16 on the card
+    monkeypatch.setattr(native_setup, "nvidia_free_gb", lambda index=None: free_gb)
+    eng = drama3(tmp_path, monkeypatch)
+    voice, requests = fake_engine
+    j = journal(tmp_path, TEXTS[:3])
+    ears = Echo(requests, list(TEXTS[:3]), wait=1.5 if ahead else 0.5)
+    try:
+        synthesize_pending(j, eng, voice, ears, opts(tmp_path), Events())
+    finally:
+        eng.close()
+    assert ears.ahead == [ahead, ahead, False]
+    assert asked(requests) == [(t, seed(c.key)) for t, c in zip(TEXTS[:3], j.chunks(), strict=True)]
+    assert j.pending() == []
+    j.close()
