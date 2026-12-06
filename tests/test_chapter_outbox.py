@@ -149,6 +149,17 @@ def test_chapter_one_is_written_while_chapter_two_is_read(tmp_path, outbox):
         assert abs(t["duration"] - c["duration"]) < 0.2
 
 
+LONG = [f"Paragraph {i} of the long chapter reads on and on, past where it should stop." for i in range(60)]
+
+
+def long_last_book(*middle):
+    """A short first chapter, then ``middle`` (sections), then a long last chapter."""
+    b = make_book()
+    b.sections[-1] = Section(title="Two", blocks=[Block(BlockKind.PARAGRAPH, p) for p in LONG])
+    b.sections[1:1] = list(middle)
+    return b
+
+
 def test_a_long_chapter_is_encoded_in_parts_side_by_side(tmp_path, outbox, monkeypatch):
     """2026-12-06: a long chapter's AAC is the last thing a render waits for (about half the tail after the last
     fragment on a 31-minute chapter: ffmpeg's AAC encoder runs on one core). A chapter of at least SPLIT_SECONDS is
@@ -176,17 +187,16 @@ def test_a_long_chapter_is_encoded_in_parts_side_by_side(tmp_path, outbox, monke
                 state["now"] -= aac
 
     monkeypatch.setattr(outbox_mod, "run", counting)
-    long = [f"Paragraph {i} of the long chapter reads on and on, past where it should stop." for i in range(60)]
     folder = outbox / "Ann Writer - The Book"
-    out = render(make_book(*long), options(tmp_path), Events())
+    out = render(long_last_book(), options(tmp_path), Events())
 
     assert state["most"] > 1  # parts encoded at the same time
     done = book_json(folder)
-    first = done["chapters"][0]
-    t = tags(folder / first["file"])
+    last = done["chapters"][-1]
+    t = tags(folder / last["file"])
     # the parts joined play as long as the chapter, give or take a frame of priming and one of padding per cut
-    assert first["duration"] > 4.0 and abs(t["duration"] - first["duration"]) < 0.2 + 3 * 2 * 1024 / 24000
-    assert (t["title"], t["track"], t["album"]) == ("One: the start", "1/2", "The Book")
+    assert last["duration"] > 4.0 and abs(t["duration"] - last["duration"]) < 0.2 + 3 * 2 * 1024 / 24000
+    assert (t["title"], t["track"], t["album"]) == ("Two", "2/2", "The Book")
     assert out.exists()
 
 
@@ -208,9 +218,7 @@ def test_the_m4b_chapter_marks_follow_the_timeline_of_chapters_encoded_in_parts(
 
     monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
     monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0)
-    long = [f"Paragraph {i} of the long chapter reads on and on, past where it should stop." for i in range(60)]
-    book = make_book(*long)
-    book.sections.insert(1, Section(title="Middle", blocks=[Block(BlockKind.PARAGRAPH, p) for p in long[:30]]))
+    book = long_last_book(Section(title="Middle", blocks=[Block(BlockKind.PARAGRAPH, p) for p in LONG[:30]]))
     out = render(book, options(tmp_path), Events())
 
     folder = outbox / "Ann Writer - The Book"
@@ -225,6 +233,46 @@ def test_the_m4b_chapter_marks_follow_the_timeline_of_chapters_encoded_in_parts(
         assert abs(pts[first] - mark) <= 1024 / sr, (n, pts[first], mark)  # and the timeline agrees
         first += round(s * sr / 1024)
         start += s
+    # the parted last chapter's own timeline is as long as its packets, less the first part's priming
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=duration",
+                            "-of", "csv=p=0", str(files[-1])], capture_output=True, text=True, check=True)
+    assert abs(float(probe.stdout) - seconds[-1]) <= 1024 / sr
+
+
+def test_only_the_last_chapter_is_encoded_in_parts(tmp_path, outbox, monkeypatch):
+    """Review L4 (2026-12-06): a chapter before the last is encoded on the finisher thread while the next one is read,
+    where parts save nothing and up to four ffmpeg processes compete with the reader (Drama 3 runs 36 expert layers on
+    the CPU). Only a chapter finished once nothing is left to read is encoded in parts."""
+    from folivox import outbox as outbox_mod
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0)
+    calls, encoded = [], threading.Event()
+    real = outbox_mod.run
+
+    def run(args, *a, **k):
+        calls.append(args)
+        out = real(args, *a, **k)
+        if "aac" in args:
+            encoded.set()
+        return out
+
+    class Reading(Events):
+        """Chapter 2 is read only once chapter 1 is encoded, so chapter 1 is encoded while there is more to read."""
+
+        def chunk_started(self, chunk):
+            if chunk.chapter == 1:
+                encoded.wait(20)
+
+    monkeypatch.setattr(outbox_mod, "run", run)
+    book = long_last_book()
+    book.sections[0] = Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, p) for p in LONG[:30]])
+    render(book, options(tmp_path), Reading())
+    aac = [c for c in calls if "aac" in c]
+    parted = {c[c.index("-i") + 1] for c in aac if any("atrim" in a for a in c)}
+    whole = [c[c.index("-i") + 1] for c in aac if not any("atrim" in a for a in c)]
+    assert len(parted) == 1 and len(whole) == 1  # the first chapter in one go, the last in parts
+    assert whole[0] != next(iter(parted))
 
 
 def test_a_short_chapter_is_encoded_in_one_go(tmp_path, outbox, monkeypatch):

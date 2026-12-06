@@ -40,11 +40,12 @@ from folivox.audio.assemble import (
 from folivox.pipeline import COMMENT_LIMIT
 
 ENV = "FOLIVOX_CHAPTER_OUTBOX"
-# A chapter of at least SPLIT_SECONDS is AAC-encoded in parts of at least PART_SECONDS (at most MAX_PARTS) at once, and
-# the parts' packets joined. ffmpeg's AAC encoder runs on one core at about 70 times real time: on a 31-minute chapter
-# it was about half of what a render spent after its last fragment (2026-12-06, folivox-notes
-# docs/perf/2026-12-06-folivox-python). Each part keeps its encoder's priming and last-frame padding, as each chapter
-# of the m4b does: under a frame of silence each, at the cut, which is the quietest 20 ms near the part's end.
+# A chapter finished once nothing is left to read (the render's last, as a rule) that lasts at least SPLIT_SECONDS is
+# AAC-encoded in parts of at least PART_SECONDS (at most MAX_PARTS) at once, and the parts' packets joined. ffmpeg's
+# AAC encoder runs on one core at about 70 times real time: on a 31-minute chapter it was about half of what a render
+# spent after its last fragment (2026-12-06, folivox-notes docs/perf/2026-12-06-folivox-python). Each part keeps its
+# encoder's priming and last-frame padding, as each chapter of the m4b does: under a frame of silence each, at the cut,
+# which is the quietest 20 ms near the part's end.
 SPLIT_SECONDS = 600.0
 PART_SECONDS = 240.0
 MAX_PARTS = 4
@@ -150,7 +151,9 @@ class Outbox:
                 "track": f"{n}/{self.count}", "genre": m.genre or "Audiobook", "composer": m.narrator, "date": m.year,
                 "comment": m.comment[:COMMENT_LIMIT], "grouping": grouping(m)}
         with tempfile.TemporaryDirectory() as tmp:
-            joined = aac_parts(chapter, Path(tmp), self.bitrate)
+            # in parts only once nothing is left to read: before that this runs on the finisher thread beside the
+            # reader, where parts save nothing and compete with it (review L4, 2026-12-06)
+            joined = None if self.journal.pending() else aac_parts(chapter, Path(tmp), self.bitrate)
             if joined is None:
                 args, codec = ["-i", str(chapter.path)], ["-c:a", "aac", "-b:a", self.bitrate, "-ac", "1"]
             else:
