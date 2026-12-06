@@ -149,6 +149,194 @@ def test_chapter_one_is_written_while_chapter_two_is_read(tmp_path, outbox):
         assert abs(t["duration"] - c["duration"]) < 0.2
 
 
+LONG = [f"Paragraph {i} of the long chapter reads on and on, past where it should stop." for i in range(60)]
+
+
+def long_last_book(*middle):
+    """A short first chapter, then ``middle`` (sections), then a long last chapter."""
+    b = make_book()
+    b.sections[-1] = Section(title="Two", blocks=[Block(BlockKind.PARAGRAPH, p) for p in LONG])
+    b.sections[1:1] = list(middle)
+    return b
+
+
+def test_a_long_chapter_is_encoded_in_parts_side_by_side(tmp_path, outbox, monkeypatch):
+    """2026-12-06: a long chapter's AAC is the last thing a render waits for (about half the tail after the last
+    fragment on a 31-minute chapter: ffmpeg's AAC encoder runs on one core). A chapter of at least SPLIT_SECONDS is
+    encoded in parts of at least PART_SECONDS at once, cut in its quietest moments, and the parts' packets joined, as
+    the m4b joins chapters."""
+    from folivox import outbox as outbox_mod
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0, raising=False)
+    real, lock = outbox_mod.run, threading.Lock()
+    state = {"now": 0, "most": 0, "aac": 0}
+
+    def counting(args, *a, **k):
+        aac = "aac" in args
+        with lock:
+            state["aac"] += aac
+            state["now"] += aac
+            state["most"] = max(state["most"], state["now"])
+        try:
+            if aac:
+                time.sleep(0.2)  # long enough to be seen side by side
+            return real(args, *a, **k)
+        finally:
+            with lock:
+                state["now"] -= aac
+
+    monkeypatch.setattr(outbox_mod, "run", counting)
+    folder = outbox / "Ann Writer - The Book"
+    out = render(long_last_book(), options(tmp_path), Events())
+
+    assert state["most"] > 1  # parts encoded at the same time
+    done = book_json(folder)
+    last = done["chapters"][-1]
+    t = tags(folder / last["file"])
+    # the parts joined play as long as the chapter, give or take a frame of priming and one of padding per cut
+    assert last["duration"] > 4.0 and abs(t["duration"] - last["duration"]) < 0.2 + 3 * 2 * 1024 / 24000
+    assert (t["title"], t["track"], t["album"]) == ("Two", "2/2", "The Book")
+    assert out.exists()
+
+
+def m4b_timeline(path):
+    """The m4b's chapter marks (s) and its sound packets' timestamps (s), as ffprobe reads them."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_chapters", "-show_entries",
+                          "packet=pts_time", "-of", "json", str(path)], capture_output=True, text=True, check=True)
+    data = json.loads(out.stdout)
+    return [float(c["start_time"]) for c in data["chapters"]], [float(p["pts_time"]) for p in data["packets"]]
+
+
+def test_the_m4b_chapter_marks_follow_the_timeline_of_chapters_encoded_in_parts(tmp_path, outbox, monkeypatch):
+    """Review H2 (2026-12-06): the join of a chapter's parts kept each part's timestamps, so at every cut the timeline
+    fell short of the packets (two packets of 1 and 71 ticks), and the m4b's marks, which count packets, landed later in
+    each chapter after a parted one (214 ms at chapter 2 on a 17-minute chapter). Each chapter's first packet in the
+    m4b is where the summed durations of the chapters before it put the mark, within one AAC frame."""
+    from folivox import outbox as outbox_mod
+    from folivox.audio.assemble import aac_seconds
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0, raising=False)
+    book = long_last_book(Section(title="Middle", blocks=[Block(BlockKind.PARAGRAPH, p) for p in LONG[:30]]))
+    out = render(book, options(tmp_path), Events())
+
+    folder = outbox / "Ann Writer - The Book"
+    files = [folder / c["file"] for c in book_json(folder)["chapters"]]
+    seconds = [aac_seconds(f) for f in files]
+    sr = 24000
+    marks, pts = m4b_timeline(out)
+    assert len(marks) == 3
+    first, start = 0, 0.0
+    for n, (mark, s) in enumerate(zip(marks, seconds, strict=True)):
+        assert abs(mark - start) < 0.002, n  # the mark is the summed durations (ms rounding)
+        assert abs(pts[first] - mark) <= 1024 / sr, (n, pts[first], mark)  # and the timeline agrees
+        first += round(s * sr / 1024)
+        start += s
+    # the parted last chapter's own timeline is as long as its packets, less the first part's priming
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=duration",
+                            "-of", "csv=p=0", str(files[-1])], capture_output=True, text=True, check=True)
+    assert abs(float(probe.stdout) - seconds[-1]) <= 1024 / sr
+
+
+def test_only_the_last_chapter_is_encoded_in_parts(tmp_path, outbox, monkeypatch):
+    """Review L4 (2026-12-06): a chapter before the last is encoded on the finisher thread while the next one is read,
+    where parts save nothing and up to four ffmpeg processes compete with the reader (Drama 3 runs 36 expert layers on
+    the CPU). Only a chapter finished once nothing is left to read is encoded in parts."""
+    from folivox import outbox as outbox_mod
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0, raising=False)
+    calls, encoded = [], threading.Event()
+    real = outbox_mod.run
+
+    def run(args, *a, **k):
+        calls.append(args)
+        out = real(args, *a, **k)
+        if "aac" in args:
+            encoded.set()
+        return out
+
+    class Reading(Events):
+        """Chapter 2 is read only once chapter 1 is encoded, so chapter 1 is encoded while there is more to read."""
+
+        def chunk_started(self, chunk):
+            if chunk.chapter == 1:
+                encoded.wait(20)
+
+    monkeypatch.setattr(outbox_mod, "run", run)
+    book = long_last_book()
+    book.sections[0] = Section(title="One", blocks=[Block(BlockKind.PARAGRAPH, p) for p in LONG[:30]])
+    render(book, options(tmp_path), Reading())
+    aac = [c for c in calls if "aac" in c]
+    parted = {c[c.index("-i") + 1] for c in aac if any("atrim" in a for a in c)}
+    whole = [c[c.index("-i") + 1] for c in aac if not any("atrim" in a for a in c)]
+    assert len(parted) == 1 and len(whole) == 1  # the first chapter in one go, the last in parts
+    assert whole[0] != next(iter(parted))
+
+
+@pytest.mark.parametrize("pauses", [False, True])
+def test_a_long_chapter_with_no_pause_near_a_cut_is_encoded_in_one_go(tmp_path, monkeypatch, pauses):
+    """Review L5 (2026-12-06): a cut puts a part's priming and padding (50-85 ms) where it falls. Where no pause comes
+    within reach of an even split (music, ambience, one long fragment), the quietest 20 ms is still sound, and the gap
+    would be heard: such a chapter is encoded in one go. With a pause near each split it is still parted."""
+    import soundfile as sf
+
+    from folivox import outbox as outbox_mod
+    from folivox.audio.assemble import ChapterAudio
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 2.0, raising=False)
+    sr = 24000
+    audio = (0.3 * np.sin(np.arange(8 * sr) * 2 * np.pi * 220 / sr)).astype(np.float32)
+    if pauses:
+        for k in (1, 2, 3):
+            audio[k * 2 * sr - sr // 10: k * 2 * sr + sr // 10] = 0.0
+    path = tmp_path / "chapter.flac"
+    sf.write(str(path), audio, sr, subtype="PCM_16")
+    joined = outbox_mod.aac_parts(ChapterAudio("One", path, 8.0), tmp_path, "64k")
+    assert (joined is not None) is pauses
+
+
+def test_every_aac_encode_takes_its_settings_from_one_place(tmp_path, outbox, monkeypatch):
+    """Review L6 (2026-12-06): the AAC encoder's settings were written out three times (the outbox's chapter, its
+    parts, the m4b without the outbox's streams). They come from assemble.aac_codec, so the three stay in step."""
+    from folivox import outbox as outbox_mod
+    from folivox.audio import assemble
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0, raising=False)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 1.0, raising=False)
+    real_codec = getattr(assemble, "aac_codec", lambda bitrate: ["-c:a", "aac", "-b:a", bitrate, "-ac", "1"])
+    monkeypatch.setattr(assemble, "aac_codec", lambda bitrate: [*real_codec(bitrate), "-aac_coder", "twoloop"],
+                        raising=False)  # on a base without it, this fails on the encodes, not here
+    calls = []
+    for mod in (outbox_mod, assemble):
+        real = mod.run
+        monkeypatch.setattr(mod, "run", lambda args, *a, _real=real, **k: (calls.append(args), _real(args, *a, **k))[1])
+    out = render(long_last_book(), options(tmp_path), Events())
+    folder = outbox / "Ann Writer - The Book"
+    flac = tmp_path / "work"
+    chapters = sorted(flac.rglob("chapters/*.flac"))
+    assemble.write_m4b([assemble.ChapterAudio("One", chapters[0], 1.0)], tmp_path / "again.m4b",
+                       assemble.BookMeta(title="T", author="A"))
+    aac = [c for c in calls if "aac" in c]
+    parted = [c for c in aac if any("atrim" in a for a in c)]
+    assert parted and len(aac) > len(parted)  # chapters' parts, and the m4b's own encode
+    assert all("-aac_coder" in c for c in aac)
+    assert out.exists() and (folder / "book.json").exists()
+
+
+def test_a_short_chapter_is_encoded_in_one_go(tmp_path, outbox, monkeypatch):
+    from folivox import outbox as outbox_mod
+
+    calls = []
+    real = outbox_mod.run
+    monkeypatch.setattr(outbox_mod, "run", lambda args, *a, **k: (calls.append(args), real(args, *a, **k))[1])
+    render(make_book(), options(tmp_path), Events())
+    assert sum("aac" in c for c in calls) == 2  # one encode per chapter
+    assert not any("concat" in c for c in calls)
+
+
 def test_fish_chapters_carry_the_attribution(tmp_path, outbox, local_fish):
     from folivox.tts.licences import ATTRIBUTION
 

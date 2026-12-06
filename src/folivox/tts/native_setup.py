@@ -414,6 +414,11 @@ def drama3_budget_gb(gpu_gb: float | None, device: int | None = None) -> float |
         return gpu_gb - DRAMA3_OTHERS_GB
     from folivox.qa import asr
 
+    if asr.loading():  # Whisper loads beside the server (pipeline._whisper_beside): what it has put on the card so
+        asr.settle()  # far would read as someone else's memory, so the card is read once it has loaded
+        free = nvidia_free_gb(device)
+        if free is None:
+            return gpu_gb - DRAMA3_OTHERS_GB
     return min(gpu_gb, free + asr.card_held_mib() / 1024)
 
 

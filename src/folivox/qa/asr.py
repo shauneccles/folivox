@@ -11,9 +11,11 @@ import json
 import os
 import platform
 import sys
+import threading
 import urllib.request
 import uuid
 import weakref
+from collections.abc import Callable
 
 import numpy as np
 
@@ -35,10 +37,91 @@ class ASRUnavailable(RuntimeError):
 _ON_CARD: weakref.WeakSet = weakref.WeakSet()  # FasterWhisper models of this process loaded on a CUDA card
 
 
+class Loading:
+    """A recogniser loading on its own thread, beside the reader's server and first fragment (pipeline._PendingASR).
+    ``create`` is the usual loader (ASR_PROVIDERS.create with the render's arguments): there is no second load path.
+    The load is timed as the ``asr_load`` stage; :meth:`result` waits for it and raises what the load raised."""
+
+    def __init__(self, create: Callable[[], ASR]):
+        self._value: ASR | None = None
+        self._error: BaseException | None = None
+        self._ended, self._then = False, None  # under _LOADS_LOCK: see abandon
+        with _LOADS_LOCK:
+            _LOADS.add(self)
+        self._thread = threading.Thread(target=self._run, args=(create,), name="folivox-asr-load", daemon=True)
+        self._thread.start()
+
+    def _run(self, create: Callable[[], ASR]) -> None:
+        from folivox import timing
+        from folivox.tts import weights
+
+        try:
+            with timing.stage("asr_load"), weights.unreported():  # as before, when it loaded ahead of the reader
+                self._value = create()
+        except BaseException as e:  # noqa: BLE001 — handed to whoever asks for the result
+            self._error = e
+        finally:
+            with _LOADS_LOCK:
+                _LOADS.discard(self)
+                self._ended, then = True, self._then
+            if then is not None and self._value is not None:
+                then(self._value)
+
+    def abandon(self, then: Callable[[ASR], None]) -> None:
+        """Nobody waits for this load any more (the render ended before it did): ``then`` gets the model the load
+        makes, on the load's thread when it ends, or here at once when it already has; a failed load gives nothing."""
+        with _LOADS_LOCK:
+            if not self._ended:
+                self._then = then
+                return
+        if self._value is not None:
+            then(self._value)
+
+    def done(self) -> bool:
+        return not self._thread.is_alive()
+
+    def wait(self) -> None:
+        self._thread.join()
+
+    def result(self) -> ASR:
+        self.wait()
+        if self._error is not None:
+            raise self._error
+        assert self._value is not None
+        return self._value
+
+
+_LOADS: set[Loading] = set()  # loads in flight in this process
+_LOADS_LOCK = threading.Lock()
+
+
+def loading() -> bool:
+    """A recogniser is loading in this process now (:class:`Loading`)."""
+    with _LOADS_LOCK:
+        return bool(_LOADS)
+
+
+def settle() -> None:
+    """Wait for every recogniser load in flight in this process; their errors stay with their owners."""
+    with _LOADS_LOCK:
+        loads = list(_LOADS)
+    for load in loads:
+        load.wait()
+
+
 def card_held_mib() -> float:
     """What this process's Whisper models took of the card when they loaded, MiB (the drop in the card's free memory
-    across each load): a Drama 3 server sized from the card's free memory after that must not count them twice."""
+    across each load, at most Whisper's transcribing peak: a server may start beside the load): a Drama 3 server sized
+    from the card's free memory after that must not count them twice."""
     return sum(getattr(m, "card_mib", 0.0) for m in list(_ON_CARD))
+
+
+def card_peak_mib() -> float:
+    """The transcribing peak of this process's Whisper models on the card, MiB (qa.phonemes.WHISPER_PEAK_MIB at each
+    one's compute type); 0 when none is on a card."""
+    from folivox.qa.phonemes import WHISPER_PEAK_MIB
+
+    return sum(float(WHISPER_PEAK_MIB.get(m.compute_type, m.card_mib)) for m in list(_ON_CARD))
 
 
 def whisper_cuda_compute() -> str:
@@ -195,7 +278,12 @@ class FasterWhisper(ASR):
                 before = nvidia_free_gb()
                 self._fw = load(device)
                 after = nvidia_free_gb()
-                self.card_mib = max(0.0, (before - after) * 1024) if before is not None and after is not None else 0.0
+                drop = max(0.0, (before - after) * 1024) if before is not None and after is not None else 0.0
+                # beside a server starting (pipeline._whisper_beside) the drop is the server's too: never more than
+                # Whisper's own transcribing peak (review L1, 2026-12-06)
+                from folivox.qa.phonemes import WHISPER_PEAK_MIB
+
+                self.card_mib = min(drop, float(WHISPER_PEAK_MIB.get(self.compute_type, drop)))
                 _ON_CARD.add(self)
             else:
                 self._fw = load(device)

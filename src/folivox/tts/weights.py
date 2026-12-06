@@ -26,6 +26,9 @@ _hook: Callable[[str, int, int], None] | None = None
 POLL_SECONDS = 1.0
 
 
+_quiet = threading.local()  # see unreported
+
+
 @contextmanager
 def reporting(hook: Callable[[str, int, int], None] | None) -> Iterator[None]:
     """Report download progress to ``hook`` for downloads started inside the block."""
@@ -35,6 +38,22 @@ def reporting(hook: Callable[[str, int, int], None] | None) -> Iterator[None]:
         yield
     finally:
         _hook = previous
+
+
+@contextmanager
+def unreported() -> Iterator[None]:
+    """Downloads started on this thread inside the block are not reported, whatever another thread's
+    :func:`reporting` says: Whisper loading beside the reader (qa.asr.Loading) must not call the render's events
+    from its threads (review L3, 2026-12-06)."""
+    previous, _quiet.on = getattr(_quiet, "on", False), True
+    try:
+        yield
+    finally:
+        _quiet.on = previous
+
+
+def _current_hook() -> Callable[[str, int, int], None] | None:
+    return None if getattr(_quiet, "on", False) else _hook
 
 
 class DownloadMeter:
@@ -108,7 +127,7 @@ def _hub_bars_off() -> Callable[[], None]:
 
 @contextmanager
 def _watch_measured(name: str, measure: Callable[[], int], total: int) -> Iterator[None]:
-    hook = _hook
+    hook = _current_hook()
     if hook is None:
         yield
         return
@@ -139,7 +158,7 @@ def _watch_measured(name: str, measure: Callable[[], int], total: int) -> Iterat
 @contextmanager
 def _watch(name: str, target: Path, patterns: list[str], total: int | None = None) -> Iterator[None]:
     """``total`` is the known size in bytes; without it the size is looked up in the default (CosyVoice) repo."""
-    if _hook is None:
+    if _current_hook() is None:
         yield
         return
     size = _total_size(patterns) if total is None else total
@@ -202,7 +221,7 @@ def watch_repo(name: str, repo_id: str | None) -> Iterator[None]:
     """Progress for a download into the shared huggingface cache that we do not drive ourselves (Whisper)."""
     if repo_id:
         _claim_repo(repo_id)
-    if _hook is None or not repo_id:
+    if _current_hook() is None or not repo_id:
         yield
         return
     with _watch_measured(name, lambda: _cache_bytes(repo_id), _repo_total(repo_id)):

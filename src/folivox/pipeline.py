@@ -748,7 +748,7 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
                        voices: dict | None = None, chapter_done=None) -> None:
     """``chapter_done(index)`` is called for each chapter whose fragments are all done: first for those done
     already, then for each as its last fragment is kept (after its QA and retakes)."""
-    from folivox.tts.base import Prefetcher
+    from folivox.tts.base import Prefetcher, Stopped
 
     pending = journal.pending()
     waiting: dict[int, set[str]] = {}
@@ -777,7 +777,9 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
     from folivox.providers import ProviderError
     from folivox.tts.cloud import CostCapReached as CapHit
 
-    prefetch = Prefetcher(engine, voice)
+    # a recogniser still loading beside the reader is taken at the first check, once the first requests are out
+    pending_asr, asr = (asr, None) if isinstance(asr, _PendingASR) else (None, asr)
+    prefetch = Prefetcher(engine, voice, events.cancelled)
     firsts = {c.key: retake_base(journal, c.key) for c in todo}
     try:
         clock = time.time()
@@ -787,7 +789,9 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
             _check_cap(engine, len(chunk.text))
             for nxt in todo[pos: pos + 1 + max(getattr(engine, "lookahead", LOOKAHEAD), engine.parallel)]:
                 prefetch.submit(nxt.key, nxt.text, _seed(nxt.key, firsts.get(nxt.key, 0)),
-                                (voices or {}).get(nxt.speaker), nxt.lang)
+                                (voices or {}).get(nxt.speaker), nxt.lang, ahead=nxt is not chunk)
+            if pending_asr is not None:
+                asr, pending_asr = pending_asr.get(), None
             events.chunk_started(chunk)
             tm = timing.current()
             before = (tm.total("synth") + tm.total("post"), tm.total("qa")) if tm is not None else None
@@ -826,6 +830,8 @@ def synthesize_pending(journal: Journal, engine, voice, asr, opts: RenderOptions
             _report_spend(engine, events, opts)
     except CapHit as e:
         raise CostCapReached(str(e)) from None
+    except Stopped:  # a fragment ahead was not sent because of a Stop
+        raise Cancelled from None
     except ProviderError:
         if events.cancelled():  # a pause during an outage was interrupted by the user
             raise Cancelled from None
@@ -1081,6 +1087,30 @@ def _engine_options(opts: RenderOptions) -> dict:
     return {"device": opts.device}
 
 
+def _whisper_beside(opts: RenderOptions) -> bool:
+    """Whether the render's recogniser loads on its own thread beside the reader (:class:`folivox.qa.asr.Loading`):
+    for the native readers, whose audio.cpp server is another process, so Whisper's 4-5 s of loading hide behind the
+    server's load and the first fragment. A reader in this process (PyTorch, MLX) and an online one load after Whisper,
+    as before: one CUDA context at a time, and ctranslate2's cuDNN pinned before torch's (folivox.gpu.pin_cudnn)."""
+    if is_cloud(opts.tts):
+        return False
+    from folivox.tts import runtime
+
+    try:
+        if runtime.cosyvoice_native(opts.tts, opts.runtime or None):
+            return True
+        if engine_trait(opts.tts, None, "native_family"):  # a native-only reader (VoxCPM2)
+            return True
+        if is_fish(opts.tts):
+            from folivox.tts import builds
+
+            build = builds.build_for(opts.tts, opts.tts_build, runtime=runtime.resolve(opts.tts, opts.runtime or None))
+            return build.backend == "native"
+    except Exception:  # noqa: BLE001 — not known to be native: load Whisper first, as before
+        return False
+    return False
+
+
 def is_fish(name: str) -> bool:
     from folivox.tts import builds
 
@@ -1253,6 +1283,54 @@ def _gpu_left(engine) -> bool:
         return True
 
 
+def _asr_failed(e: Exception) -> str:
+    return f"Speech recognition could not be loaded ({e}); rendering without the quality check"
+
+
+class _PendingASR:
+    """The render's recogniser while it loads beside a native reader (:func:`_whisper_beside`). The render thread
+    takes it with :meth:`get` at its first use: a voice sample's transcript, or the first fragment's check, which
+    comes after that fragment's request has gone to the server. A failed load is said there, as it was when Whisper
+    loaded first, and the render goes on without the check."""
+
+    def __init__(self, loading, events: Events):
+        self._loading, self._events = loading, events
+        self._asr, self._taken = None, False
+
+    def get(self):
+        if not self._taken:
+            self._taken = True
+            with timing.stage("asr_wait"):
+                try:
+                    self._asr = self._loading.result()
+                except Exception as e:  # noqa: BLE001 — QA is optional; do not block the whole render
+                    self._events.warning(_asr_failed(e))
+        return self._asr
+
+    def transcribe_file(self, path) -> str:
+        asr = self.get()
+        return asr.transcribe_file(path) if asr is not None else ""  # no text: load_voice asks for one, as before
+
+    def close(self, wait: bool = True) -> None:
+        """The model the load made is unloaded; a failed load has nothing to close. ``wait``: the load is waited for
+        (release_gpu: the GPU is said free after this). Without it (a render that failed, was stopped, or got Ctrl-C
+        before the load ended, perhaps a first run's 1.6 GB download) the render ends at once and the load's own
+        thread unloads the model when it ends (review L2, 2026-12-06)."""
+        def unload(asr) -> None:
+            close = getattr(asr, "close", None)
+            if close is not None:
+                close()
+
+        if not wait:
+            self._loading.abandon(unload)
+            return
+        try:
+            asr = self._loading.result()
+        except Exception:  # noqa: BLE001 — said by get() when it was needed
+            return
+        unload(asr)
+
+
 def release_gpu(engine, asr, events: Events) -> None:
     """Synthesis is over: give the GPU back before the CPU work (chapter finishing, the m4b), so the studio can start
     the next job meanwhile. A local engine is closed (a server borrowed from the studio goes back to it; one this
@@ -1335,7 +1413,7 @@ def _render(book: Book, opts: RenderOptions, events: Events) -> Path:
     with timing.stage("setup"):
         preflight(opts, events)
         journal = Journal(opts.resolved_work_dir())
-    voice, owned, engine = None, False, None
+    voice, owned, engine, asr = None, False, None, None
     try:
         with timing.stage("setup"):
             bad = journal.audit()
@@ -1362,14 +1440,23 @@ def _render(book: Book, opts: RenderOptions, events: Events) -> Path:
         asr = None
         if opts.qa:
             events.stage("asr", f"Loading speech recognition for QA ({opts.asr})")
-            try:
-                with timing.stage("asr_load"):
-                    asr = ASR_PROVIDERS.create(opts.asr, language=opts.lang,
-                                               **({"device": "cpu"} if opts.device == "cpu" and opts.asr == "auto"
-                                                  else {}))
-            except Exception as e:  # noqa: BLE001 — QA is optional; do not block the whole render
-                events.warning(f"Speech recognition could not be loaded ({e}); rendering without the quality check")
-                asr = None
+
+            def create_asr():
+                return ASR_PROVIDERS.create(opts.asr, language=opts.lang,
+                                            **({"device": "cpu"} if opts.device == "cpu" and opts.asr == "auto"
+                                               else {}))
+
+            if _whisper_beside(opts):  # loads while the server loads and the first fragment is made
+                from folivox.qa.asr import Loading
+
+                asr = _PendingASR(Loading(create_asr), events)
+            else:
+                try:
+                    with timing.stage("asr_load"):
+                        asr = create_asr()
+                except Exception as e:  # noqa: BLE001 — QA is optional; do not block the whole render
+                    events.warning(_asr_failed(e))
+                    asr = None
         if cloud:
             if opts.speed != 1.0:
                 events.warning("Reading speed is not applied by cloud engines; the provider's own pace is used")
@@ -1476,4 +1563,6 @@ def _render(book: Book, opts: RenderOptions, events: Events) -> Path:
         if closer is not None:
             with timing.stage("teardown"):
                 closer()  # a Fish worker holds tens of GB: stop it when the render stops
+        if isinstance(asr, _PendingASR):  # a load still running (a render that ended early) is not waited for
+            asr.close(wait=False)
         journal.close()

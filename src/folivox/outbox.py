@@ -22,14 +22,35 @@ import hashlib
 import json
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
 from folivox import timing
-from folivox.audio.assemble import COVER_ARGS, BookMeta, ChapterAudio, grouping, run, safe_name
+from folivox.audio import assemble
+from folivox.audio.assemble import (
+    COVER_ARGS,
+    JOIN_TIMESTAMPS,
+    BookMeta,
+    ChapterAudio,
+    concat_path,
+    grouping,
+    run,
+    safe_name,
+)
 from folivox.pipeline import COMMENT_LIMIT
 
 ENV = "FOLIVOX_CHAPTER_OUTBOX"
+# A chapter finished once nothing is left to read (the render's last, as a rule) that lasts at least SPLIT_SECONDS is
+# AAC-encoded in parts of at least PART_SECONDS (at most MAX_PARTS) at once, and the parts' packets joined. ffmpeg's
+# AAC encoder runs on one core at about 70 times real time: on a 31-minute chapter it was about half of what a render
+# spent after its last fragment (2026-12-06, folivox-notes docs/perf/2026-12-06-folivox-python). Each part keeps its
+# encoder's priming and last-frame padding, as each chapter of the m4b does: under a frame of silence each, at the cut,
+# which is the quietest 20 ms near the part's end.
+SPLIT_SECONDS = 600.0
+PART_SECONDS = 240.0
+MAX_PARTS = 4
+QUIET_DBFS = -50.0  # a cut needs 20 ms this quiet within 5 s of the even split, or the chapter is encoded in one go
 
 
 class Outbox:
@@ -132,7 +153,17 @@ class Outbox:
                 "track": f"{n}/{self.count}", "genre": m.genre or "Audiobook", "composer": m.narrator, "date": m.year,
                 "comment": m.comment[:COMMENT_LIMIT], "grouping": grouping(m)}
         with tempfile.TemporaryDirectory() as tmp:
-            args, maps = ["-i", str(chapter.path)], ["-map", "0:a"]
+            # in parts only once nothing is left to read: before that this runs on the finisher thread beside the
+            # reader, where parts save nothing and compete with it (review L4, 2026-12-06)
+            joined = None if self.journal.pending() else aac_parts(chapter, Path(tmp), self.bitrate)
+            if joined is None:
+                args, codec = ["-i", str(chapter.path)], assemble.aac_codec(self.bitrate)
+            else:
+                # each packet one frame on (see assemble.JOIN_TIMESTAMPS): the parts' own timestamps leave the
+                # timeline short of the packets at every cut
+                args = ["-f", "concat", "-safe", "0", "-i", str(joined)]
+                codec = ["-c:a", "copy", "-bsf:a", JOIN_TIMESTAMPS]
+            maps = ["-map", "0:a"]
             if self.cover:
                 cov = Path(tmp) / "cover.img"
                 cov.write_bytes(self.cover)
@@ -141,8 +172,7 @@ class Outbox:
             meta = [a for k, v in tags.items() if v for a in ("-metadata", f"{k}={v}")]
             part = out.with_name(f".{out.name}.part")
             try:
-                run([*args, *maps, "-c:a", "aac", "-b:a", self.bitrate, "-ac", "1", *meta, "-movflags", "+faststart",
-                     "-f", "mp4", str(part)])
+                run([*args, *maps, *codec, *meta, "-movflags", "+faststart", "-f", "mp4", str(part)])
                 if not part.exists() or part.stat().st_size == 0:
                     raise RuntimeError("ffmpeg produced an empty file")
                 os.replace(part, out)
@@ -185,3 +215,57 @@ def deliver(staged: Path, folder: Path) -> None:
         if f.is_file() and not f.name.startswith(".") and f.name != "book.json" and f.name not in keep:
             f.unlink(missing_ok=True)
     shutil.rmtree(staged, ignore_errors=True)
+
+
+def _cuts(path: Path, parts: int) -> list[int] | None:
+    """Where to cut a chapter into ``parts``: for each cut, the middle of the quietest 20 ms within 5 s of the even
+    split (the pause between two fragments, as a rule), in samples. None when one of them is louder than
+    :data:`QUIET_DBFS` (music, ambience, a long fragment): the gap a cut leaves would be heard (review L5,
+    2026-12-06)."""
+    import numpy as np
+    import soundfile as sf
+
+    with sf.SoundFile(str(path)) as f:
+        n, sr = f.frames, f.samplerate
+        frame, reach = max(1, sr // 50), min(5 * sr, n // (2 * parts))
+        cuts = []
+        for k in range(1, parts):
+            start = max(0, n * k // parts - reach)
+            f.seek(start)
+            x = f.read(2 * reach, dtype="float32", always_2d=True).mean(axis=1)
+            m = len(x) // frame
+            if m == 0:
+                return None
+            power = np.square(x[:m * frame]).reshape(m, frame).mean(axis=1)
+            at = int(np.argmin(power))
+            if power[at] > 10 ** (QUIET_DBFS / 10):
+                return None
+            cuts.append(start + at * frame + frame // 2)
+    return cuts
+
+
+def aac_parts(chapter: ChapterAudio, tmp: Path, bitrate: str) -> Path | None:
+    """A long chapter (:data:`SPLIT_SECONDS`) encoded in parts at once: the concat list of the parts' .m4a files, to
+    be joined by copying their packets; None for a chapter encoded in one go."""
+    if chapter.duration < SPLIT_SECONDS:
+        return None
+    parts = max(2, min(MAX_PARTS, int(chapter.duration // PART_SECONDS)))
+    import soundfile as sf
+
+    n = sf.info(str(chapter.path)).frames
+    cuts = _cuts(chapter.path, parts)
+    if cuts is None:
+        return None
+    bounds = [0, *cuts, n]
+    files = [tmp / f"part{i}.m4a" for i in range(parts)]
+
+    def encode(i: int) -> None:
+        run(["-i", str(chapter.path), "-map", "0:a",
+             "-af", f"atrim=start_sample={bounds[i]}:end_sample={bounds[i + 1]},asetpts=PTS-STARTPTS",
+             *assemble.aac_codec(bitrate), "-f", "mp4", str(files[i])])
+
+    with ThreadPoolExecutor(max_workers=parts, thread_name_prefix="folivox-aac") as pool:
+        list(pool.map(encode, range(parts)))
+    joined = tmp / "parts.txt"
+    joined.write_text("".join(f"file '{concat_path(p)}'\n" for p in files), encoding="utf-8")
+    return joined

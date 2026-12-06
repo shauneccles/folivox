@@ -210,6 +210,7 @@ class FishEngine(TTSEngine):
         self.peak_gb = 0.0
         self.load_seconds = 0.0
         self._calls = 0
+        self._finished: _Made | None = None  # the take stage 2 last handed out, with its own cut flag
 
     # -- life cycle
     def start(self, voice: Voice) -> None:
@@ -283,12 +284,33 @@ class FishEngine(TTSEngine):
     def prepare(self, text: str, voice: Voice, seed: int = 0, lang: str = "") -> tuple[Any, float]:
         if not (self.native and self.ahead):
             return super().prepare(text, voice, seed, lang)
-        self.start(voice)
-        audio, seconds = self._synth_native(text, voice, seed)
-        return _Made(audio), seconds
+        self.start(voice)  # first: the check reads the free memory of the server's card
+        if not self._room_for_check():
+            return super().prepare(text, voice, seed, lang)
+        return self._synth_native(text, voice, seed)
+
+    def _room_for_check(self) -> bool:
+        """Whether the next fragment may go to the server while Whisper checks this one: not while Whisper is still
+        loading, nor when this process's Whisper is on the card and the server's card has less free memory than
+        Whisper's transcribing peak, or its free memory cannot be read. Drama 3 at the studio's 31 CPU expert layers
+        left 0.4-0.7 GiB free through a render (Whisper int8_float16 peaks at 1451 MiB), and a fragment sent during the
+        check stalled in prefill for up to 111 s, where at 35-37 layers it never did (2026-12-06); waiting costs the
+        0.3-0.45 s of Whisper per fragment the look-ahead hides. A warm server does not wait for Whisper's load before
+        its first fragment, so a load in flight, with nothing on the card yet to count, waits too (review, f2490d5)."""
+        from folivox.qa import asr
+        from folivox.tts import native_setup
+
+        if asr.loading():
+            return False
+        peak = asr.card_peak_mib()
+        if not peak:
+            return True
+        free = native_setup.nvidia_free_gb(self._server.spec.device if self._server is not None else None)
+        return free is not None and free * 1024 >= peak
 
     def finish(self, prepared: Any, voice: Voice, speed: float = 1.0) -> tuple[np.ndarray, float]:
         if isinstance(prepared, _Made):
+            self._finished = prepared
             return prepared.audio, 0.0
         return super().finish(prepared, voice, speed)
 
@@ -296,7 +318,9 @@ class FishEngine(TTSEngine):
         # Reading speed is not a parameter of these models; the pipeline warns once.
         self.start(voice)
         if self.native:
-            return self._synth_native(text, voice, seed)
+            made, seconds = self._synth_native(text, voice, seed)
+            self._finished = made
+            return made.audio, seconds
         assert self._worker is not None
         self._calls += 1
         out = Path(self._tmp.name) / f"out-{self._calls}.npy"
@@ -313,14 +337,17 @@ class FishEngine(TTSEngine):
         """Whether a native take stopped at the server's generation budget (its end may be missing): the render
         fails such a take whatever the recogniser hears (folivox.pipeline._best_take). A take exactly FISH_BUDGET_FRAMES
         long, or one the server logged as stopped at its budget (Drama 3 says so; its budget may be lower than asked,
-        to fit its context)."""
+        to fit its context). The log's flag is the take's own, carried with its audio from the request (stage 2 hands
+        both out together, on the render thread): with the look-ahead the server has meanwhile answered the next
+        fragment's request (review H1, 2026-12-04)."""
         from folivox.tts import native
 
         if not self.native:
             return False
-        return native.at_budget(len(audio), sr) or bool(getattr(self._server, "last_cut", False))
+        made = self._finished
+        return native.at_budget(len(audio), sr) or (made is not None and made.audio is audio and made.cut)
 
-    def _synth_native(self, text: str, voice: Voice, seed: int) -> tuple[np.ndarray, float]:
+    def _synth_native(self, text: str, voice: Voice, seed: int) -> tuple[_Made, float]:
         from folivox.tts import native
         from folivox.tts.native_setup import NativeError
 
@@ -329,7 +356,8 @@ class FishEngine(TTSEngine):
         t0 = time.time()
         for attempt in (0, 1):
             try:
-                audio, sr = self._server.speech(text, ref, voice.transcript, seed, synth_timeout(len(text)))
+                audio, sr, cut = self._server.speech_take(text, ref, voice.transcript, seed,
+                                                          synth_timeout(len(text)))
                 break
             except native.ServerGone:
                 if attempt:
@@ -340,21 +368,21 @@ class FishEngine(TTSEngine):
                         self._server.start()
             except NativeError as e:
                 raise FishError(str(e)) from e
-        self.sample_rate = sr
-        return audio, time.time() - t0
+        self.sample_rate = sr  # the model's fixed rate (44.1 kHz), the same for every request
+        return _Made(audio, cut), time.time() - t0
 
 
 @dataclass
 class _Made:
-    """A native Fish take synthesised in stage 1."""
+    """A native Fish take from the server: its audio and whether its generation stopped at the budget."""
 
     audio: np.ndarray
+    cut: bool = False
 
 
 class FishS2Engine(FishEngine):
     name = "fish-s2"
-    ahead = True  # 0.3-0.7 s of Whisper per 13 s fragment hidden. Drama 3 is not: its fragments take 80-235 s, so a
-    # request ahead would gain nothing and hold a Stop, or a retake, for a whole fragment
+    ahead = True  # 0.3-0.7 s of Whisper per 13 s fragment hidden (Drama 3 runs ahead too, see FishDrama3Engine)
     # S2 follows Fish's phoneme tag (the 2026-12-01 spike, the 2026-12-02 check); Drama 3 gets the respelling until a
     # check shows it follows the tag
     pronunciation = "phoneme_tags"
@@ -362,3 +390,11 @@ class FishS2Engine(FishEngine):
 
 class FishDrama3Engine(FishEngine):
     name = "fish-drama3"
+    # One fragment ahead, as S2 (2026-12-06, the look-ahead of drama3-vram's ee1690e): with one generation per
+    # fragment and the windowed codec a Drama 3 fragment takes 10-40 s, no longer 80-235 s, and the 0.3-0.45 s of
+    # Whisper per fragment (2.2 % of a chapter) ran with the server idle. Whisper stays on the card: Drama 3's sizing
+    # keeps its peak while it transcribes free (native_setup.drama3_residents_gb, qa.phonemes.WHISPER_PEAK_MIB); where
+    # the layers are set by hand and the card has less free than that peak, the fragment waits (_room_for_check). A Stop
+    # pressed while fragment N is made sends nothing more (base.Prefetcher's cancelled); one pressed during N's check,
+    # after N+1 has gone to the server, waits for N+1 too
+    ahead = True

@@ -9,7 +9,8 @@ Every render and preview records where its wall time went (`src/folivox/timing.p
 | `queue` | waiting in the studio's queue (studio only) |
 | `spawn` | starting the render process: interpreter and imports, before the render's first line (studio only) |
 | `setup` | preflight checks, opening the journal, auditing saved takes |
-| `asr_load` | loading Whisper for QA |
+| `asr_load` | loading Whisper for QA (for a native reader on its own thread, beside the server's start and the first fragment) |
+| `asr_wait` | the render waiting for that load, at the first QA or a voice without a transcript |
 | `voice` | loading the reference voice (and transcribing it when it has no transcript) |
 | `plan` | cutting the text into fragments |
 | `model_load` | starting the TTS engine (the audio.cpp server, a Fish worker) |
@@ -18,7 +19,7 @@ Every render and preview records where its wall time went (`src/folivox/timing.p
 | `qa` | Whisper and the score, every take |
 | `save` | the take's FLAC (fsynced) and its journal row |
 | `loudness` | building a chapter: concatenation, its loudness measured, one gain and peak limiter pass (ffmpeg) |
-| `encode` | a chapter's AAC for the delivery outbox |
+| `encode` | a chapter's AAC for the delivery outbox (a chapter of 10 minutes or more in up to four parts at once) |
 | `mux` | the m4b (its own AAC encode) or the MP3s |
 | `deliver` | marking the outbox's book.json done |
 | `teardown` | stopping the engine |
