@@ -1223,12 +1223,10 @@ def test_a_take_the_server_logs_as_cut_at_its_budget_is_flagged(fake_engine, mon
     server = native.Server(spec)
     server.start()
     try:
-        server.speech("Whole.", voice.wav, voice.transcript, 7, 30)
-        assert server.last_cut is False
+        assert server.speech_take("Whole.", voice.wav, voice.transcript, 7, 30)[2] is False
         monkeypatch.setenv("FAKE_MODE", "budget")
         server.restart()
-        server.speech("Cut short.", voice.wav, voice.transcript, 7, 30)
-        assert server.last_cut is True
+        assert server.speech_take("Cut short.", voice.wav, voice.transcript, 7, 30)[2] is True
     finally:
         server.stop()
 

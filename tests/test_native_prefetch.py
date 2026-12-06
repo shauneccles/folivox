@@ -1,5 +1,7 @@
 """Native engines send fragment N+1 to the server while the render thread checks fragment N with Whisper: the
-request is stage 1 (prepare), run ahead by the pipeline's Prefetcher. Retakes, the journal and Stop work as before."""
+request is stage 1 (prepare), run ahead by the pipeline's Prefetcher. Retakes, the journal and Stop work as before.
+Each case runs on CosyVoice 3 (NativeReader) and on Drama 3 (FishEngine's stage 1 and _Made), which runs ahead since
+2026-12-04."""
 
 import json
 import threading
@@ -82,10 +84,24 @@ class Echo(Ears):
         return text if said is None else said
 
 
-@pytest.fixture
-def engine(fake_engine, monkeypatch):  # noqa: F811
+def drama3(tmp_path, monkeypatch):
+    """A native Drama 3 engine on the fake server (the catalog's Q3 build, installed and licensed)."""
+    from pathlib import Path
+
+    from folivox.tts import builds, fish, fish_setup, licences
+
+    monkeypatch.setattr(builds, "detect_hardware", lambda: builds.Hardware("linux", "x86_64", 64.0, 12.0))
+    monkeypatch.setattr(fish_setup, "is_ready", lambda b: True)
+    monkeypatch.setattr(licences, "require", lambda b: None)
+    monkeypatch.setattr(fish, "to_reference_wav", lambda src, dst: Path(src))
+    monkeypatch.setattr(builds, "weights_dir", lambda b: tmp_path / "w")
+    return fish.FishDrama3Engine(build="drama3-native-q3", runtime="native")
+
+
+@pytest.fixture(params=["cosyvoice3", "drama3"])
+def engine(request, fake_engine, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setenv("FAKE_SECONDS", "0.2")
-    eng = native.NativeCosyVoiceEngine()
+    eng = native.NativeCosyVoiceEngine() if request.param == "cosyvoice3" else drama3(tmp_path, monkeypatch)
     yield eng
     eng.close()
 
@@ -176,3 +192,74 @@ def test_a_native_s2_take_is_made_in_stage_one(fake_engine, tmp_path, monkeypatc
         assert len(audio) > 0 and json.dumps(requests()[0]["seed"]) == "5"
     finally:
         s2.close()
+
+
+class Warnings(Events):
+    def __init__(self):
+        self.warnings = []
+
+    def warning(self, message):
+        self.warnings.append(message)
+
+
+def test_a_drama3_take_cut_at_its_budget_is_flagged_after_the_next_fragment_was_answered(fake_engine, tmp_path,  # noqa: F811
+                                                                                         monkeypatch):
+    """Review H1 (2026-12-04): the server's "generation budget reached" belongs to the take it was logged for. Here the
+    first fragment is cut and the second is not, and the second's request has been answered before the first is
+    checked (a short line after a long paragraph, while a CPU Whisper spends 3-5 s on the long take): the first is
+    still the one failed and taken again, the second is kept at its first take."""
+    monkeypatch.setenv("FAKE_MODE", "budget")
+    monkeypatch.setenv("FAKE_ONLY_FOR", "stopped at its budget")
+    texts = ["The long paragraph that the server stopped at its budget.", "Chapter Two."]
+    eng = drama3(tmp_path, monkeypatch)
+    answered = threading.Event()
+    real = eng.prepare
+
+    def spy(text, *a, **k):
+        out = real(text, *a, **k)
+        if text == texts[1]:
+            answered.set()
+        return out
+    monkeypatch.setattr(eng, "prepare", spy)
+
+    class Late(Ears):
+        def transcribe(self, audio, sr, **_):
+            if self.heard == 0:
+                assert answered.wait(30)  # the next fragment's request is done before this take is checked
+            self.heard += 1
+            return texts[0] if self.heard <= 2 else texts[1]
+
+    voice, requests = fake_engine
+    j = journal(tmp_path, texts)
+    ev = Warnings()
+    try:
+        synthesize_pending(j, eng, voice, Late(requests), opts(tmp_path), ev)
+    finally:
+        eng.close()
+    keys = [c.key for c in j.chunks()]
+    assert [j.take(k).takes for k in keys] == [2, 1]  # the cut fragment was taken again, the whole one was not
+    assert sum("generation budget" in w for w in ev.warnings) == 2  # both takes of the first fragment, nothing else
+    j.close()
+
+
+def test_a_drama3_look_ahead_fragment_that_fails_stops_the_render_at_that_fragment(fake_engine, tmp_path,  # noqa: F811
+                                                                                   monkeypatch):
+    """A request that fails on the Prefetcher's thread is raised when the render thread asks for that fragment, so the
+    fragment before it is checked and kept, and the failed one, and everything after it, stays pending."""
+    from folivox.tts import fish
+
+    monkeypatch.setenv("FAKE_MODE", "error")
+    monkeypatch.setenv("FAKE_ONLY_FOR", TEXTS[1])
+    eng = drama3(tmp_path, monkeypatch)
+    voice, requests = fake_engine
+    j = journal(tmp_path, TEXTS[:3])
+    keys = [c.key for c in j.chunks()]
+    try:
+        with pytest.raises(fish.FishError):
+            synthesize_pending(j, eng, voice, Echo(requests, list(TEXTS)), opts(tmp_path), Events())
+    finally:
+        eng.close()
+    assert j.take(keys[0]) is not None and j.take(keys[0]).asr == TEXTS[0]
+    assert [c.key for c in j.pending()] == keys[1:]
+    assert [r["input"] for r in requests()] == TEXTS[:2]  # nothing was asked after the failed fragment
+    j.close()
