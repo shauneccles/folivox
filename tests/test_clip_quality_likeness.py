@@ -41,7 +41,7 @@ def test_cam_plus_plus_tells_two_readers_apart():
     sf = pytest.importorskip("soundfile")
     emb = default_embedder()
     if emb is None:
-        pytest.skip("no campplus.onnx here")
+        pytest.skip("no campplus.onnx, or no torch or onnxruntime, here")
 
     def read(name):
         x, sr = sf.read(str(PACKAGE_DIR / name), dtype="float32", always_2d=True)
