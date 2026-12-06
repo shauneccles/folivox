@@ -290,15 +290,18 @@ class FishEngine(TTSEngine):
         return self._synth_native(text, voice, seed)
 
     def _room_for_check(self) -> bool:
-        """Whether the next fragment may go to the server while Whisper checks this one: not when this process's
-        Whisper is on the card and the server's card has less free memory than Whisper's transcribing peak, or its
-        free memory cannot be read. Drama 3 at the studio's 31 CPU expert layers
+        """Whether the next fragment may go to the server while Whisper checks this one: not while Whisper is still
+        loading, nor when this process's Whisper is on the card and the server's card has less free memory than
+        Whisper's transcribing peak, or its free memory cannot be read. Drama 3 at the studio's 31 CPU expert layers
         left 0.4-0.7 GiB free through a render (Whisper int8_float16 peaks at 1451 MiB), and a fragment sent during the
         check stalled in prefill for up to 111 s, where at 35-37 layers it never did (2026-12-06); waiting costs the
-        0.3-0.45 s of Whisper per fragment the look-ahead hides."""
+        0.3-0.45 s of Whisper per fragment the look-ahead hides. A warm server does not wait for Whisper's load before
+        its first fragment, so a load in flight, with nothing on the card yet to count, waits too (review, f2490d5)."""
         from folivox.qa import asr
         from folivox.tts import native_setup
 
+        if asr.loading():
+            return False
         peak = asr.card_peak_mib()
         if not peak:
             return True

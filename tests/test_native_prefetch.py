@@ -360,3 +360,15 @@ def test_drama3_reads_the_free_memory_of_the_card_its_server_runs_on(fake_engine
     monkeypatch.setattr(native_setup, "nvidia_free_gb", lambda index=None: {1: 4.0}.get(index, 0.6))
     assert drama3_ahead(tmp_path, monkeypatch, fake_engine, TEXTS[:3]) == [True, True, False]
 
+
+def test_drama3_waits_for_the_check_while_whisper_is_still_loading(fake_engine, tmp_path, monkeypatch):  # noqa: F811
+    """Review Low (2026-12-06, f2490d5): beside a warm Drama 3 server Whisper may still be loading when the next
+    fragment is due; nothing is on the card yet to count, so the check let it go ahead on a tight card. While a
+    load is in flight the next fragment waits for the check."""
+    from folivox.qa import asr
+    from folivox.tts import native_setup
+
+    monkeypatch.setattr(asr, "loading", lambda: True)
+    monkeypatch.setattr(asr, "card_peak_mib", lambda: 0.0, raising=False)  # nothing on the card yet
+    monkeypatch.setattr(native_setup, "nvidia_free_gb", lambda index=None: 0.6)
+    assert drama3_ahead(tmp_path, monkeypatch, fake_engine, TEXTS[:3]) == [False, False, False]
