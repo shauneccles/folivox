@@ -45,6 +45,7 @@ class Loading:
     def __init__(self, create: Callable[[], ASR]):
         self._value: ASR | None = None
         self._error: BaseException | None = None
+        self._ended, self._then = False, None  # under _LOADS_LOCK: see abandon
         with _LOADS_LOCK:
             _LOADS.add(self)
         self._thread = threading.Thread(target=self._run, args=(create,), name="folivox-asr-load", daemon=True)
@@ -61,6 +62,19 @@ class Loading:
         finally:
             with _LOADS_LOCK:
                 _LOADS.discard(self)
+                self._ended, then = True, self._then
+            if then is not None and self._value is not None:
+                then(self._value)
+
+    def abandon(self, then: Callable[[ASR], None]) -> None:
+        """Nobody waits for this load any more (the render ended before it did): ``then`` gets the model the load
+        makes, on the load's thread when it ends, or here at once when it already has; a failed load gives nothing."""
+        with _LOADS_LOCK:
+            if not self._ended:
+                self._then = then
+                return
+        if self._value is not None:
+            then(self._value)
 
     def done(self) -> bool:
         return not self._thread.is_alive()

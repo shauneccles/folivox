@@ -1311,15 +1311,24 @@ class _PendingASR:
         asr = self.get()
         return asr.transcribe_file(path) if asr is not None else ""  # no text: load_voice asks for one, as before
 
-    def close(self) -> None:
-        """The load ends (it is waited for) and the model it made is unloaded; a failed load has nothing to close."""
+    def close(self, wait: bool = True) -> None:
+        """The model the load made is unloaded; a failed load has nothing to close. ``wait``: the load is waited for
+        (release_gpu: the GPU is said free after this). Without it (a render that failed, was stopped, or got Ctrl-C
+        before the load ended, perhaps a first run's 1.6 GB download) the render ends at once and the load's own
+        thread unloads the model when it ends (review L2, 2026-12-06)."""
+        def unload(asr) -> None:
+            close = getattr(asr, "close", None)
+            if close is not None:
+                close()
+
+        if not wait:
+            self._loading.abandon(unload)
+            return
         try:
             asr = self._loading.result()
         except Exception:  # noqa: BLE001 — said by get() when it was needed
             return
-        close = getattr(asr, "close", None)
-        if close is not None:
-            close()
+        unload(asr)
 
 
 def release_gpu(engine, asr, events: Events) -> None:
@@ -1554,6 +1563,6 @@ def _render(book: Book, opts: RenderOptions, events: Events) -> Path:
         if closer is not None:
             with timing.stage("teardown"):
                 closer()  # a Fish worker holds tens of GB: stop it when the render stops
-        if isinstance(asr, _PendingASR):  # a load still running (a render that failed early) ends and is unloaded
-            asr.close()
+        if isinstance(asr, _PendingASR):  # a load still running (a render that ended early) is not waited for
+            asr.close(wait=False)
         journal.close()

@@ -186,17 +186,38 @@ def test_a_voice_without_a_transcript_and_no_whisper_is_refused_as_before(stage)
     assert _load_threads() == []
 
 
-def test_a_render_that_fails_before_its_first_check_leaves_no_load_behind(stage, monkeypatch):
+class Stop(Watch):
+    def cancelled(self):
+        return True
+
+
+@pytest.mark.parametrize("end", ["error", "stop", "ctrl-c"])
+def test_a_render_that_ends_before_whisper_has_loaded_does_not_wait_for_it(stage, monkeypatch, end):
+    """Review L2 (2026-12-06): a render that fails, is stopped, or gets Ctrl-C while Whisper still loads (the first
+    run downloads 1.6 GB) ends at once, as it did when Whisper loaded on the render thread. The load goes on to its end
+    on its own thread and the model it made is unloaded there."""
     opts, clock, listener, _ = stage
+    release = threading.Event()
 
-    def broken(opts, events):
-        raise RuntimeError("the server would not start")
+    def slow(*a, **k):
+        release.wait(10)  # a download that has not finished
+        return listener
 
-    monkeypatch.setattr(pipeline, "load_engine", broken)
-    with pytest.raises(RuntimeError, match="would not start"):
-        render(book(), opts, Watch())
-    assert _load_threads() == []
-    assert listener.closed  # the model it loaded meanwhile is unloaded
+    monkeypatch.setattr(asr_mod.ASR_PROVIDERS, "create", slow)
+    if end != "stop":
+        def broken(opts, events):
+            raise RuntimeError("the server would not start") if end == "error" else KeyboardInterrupt
+
+        monkeypatch.setattr(pipeline, "load_engine", broken)
+    t0 = time.monotonic()
+    with pytest.raises((RuntimeError, KeyboardInterrupt, pipeline.Cancelled)):
+        render(book(), opts, Stop() if end == "stop" else Watch())
+    assert time.monotonic() - t0 < 3
+    assert not listener.closed
+    release.set()
+    for t in _load_threads():
+        t.join(5)
+    assert _load_threads() == [] and listener.closed  # the model it loaded meanwhile is unloaded
 
 
 @needs_ffmpeg
