@@ -291,6 +291,49 @@ def test_a_drama3_look_ahead_fragment_that_fails_stops_the_render_at_that_fragme
     j.close()
 
 
+
+class Sent:
+    """For each text, once the engine's stage 1 for it has returned: whether it sent the request to the server (a
+    native take, fish._Made) or left it for the render thread. Duck-types the events Ears waits on in its
+    prepared/nexts mode, so a check sees the decision for the next fragment whatever the timing (review T1)."""
+
+    def __init__(self):
+        self.done, self.sent = threading.Event(), False
+
+    def wait(self, timeout):
+        return self.done.wait(timeout) and self.sent
+
+
+def drama3_ahead(tmp_path, monkeypatch, fake_engine, texts):  # noqa: F811
+    """Render the texts on a native Drama 3 engine; per check, whether the next fragment had gone to the server."""
+    from folivox.tts import fish
+
+    monkeypatch.setenv("FAKE_SECONDS", "0.2")
+    eng = drama3(tmp_path, monkeypatch)
+    sent = {t: Sent() for t in texts}
+    real = eng.prepare
+
+    def spy(text, *a, **k):
+        try:
+            out = real(text, *a, **k)
+            sent[text].sent = isinstance(out[0], fish._Made)
+            return out
+        finally:
+            sent[text].done.set()
+    monkeypatch.setattr(eng, "prepare", spy)
+    voice, requests = fake_engine
+    j = journal(tmp_path, texts)
+    ears = Echo(requests, list(texts), prepared=sent, nexts=[*texts[1:], None])
+    try:
+        synthesize_pending(j, eng, voice, ears, opts(tmp_path), Events())
+    finally:
+        eng.close()
+    assert asked(requests) == [(t, seed(c.key)) for t, c in zip(texts, j.chunks(), strict=True)]
+    assert j.pending() == []
+    j.close()
+    return ears.ahead
+
+
 @pytest.mark.parametrize("free_gb, ahead", [(0.6, False), (None, False), (2.0, True)], ids=["tight", "unknown", "room"])
 def test_drama3_waits_for_the_check_when_the_card_has_less_free_than_whispers_peak(free_gb, ahead, fake_engine,  # noqa: F811
                                                                                   tmp_path, monkeypatch):
@@ -301,18 +344,7 @@ def test_drama3_waits_for_the_check_when_the_card_has_less_free_than_whispers_pe
     from folivox.qa import asr
     from folivox.tts import native_setup
 
-    monkeypatch.setenv("FAKE_SECONDS", "0.2")
     monkeypatch.setattr(asr, "card_peak_mib", lambda: 1451.0, raising=False)  # Whisper int8_float16 on the card
     monkeypatch.setattr(native_setup, "nvidia_free_gb", lambda index=None: free_gb)
-    eng = drama3(tmp_path, monkeypatch)
-    voice, requests = fake_engine
-    j = journal(tmp_path, TEXTS[:3])
-    ears = Echo(requests, list(TEXTS[:3]), wait=1.5 if ahead else 0.5)
-    try:
-        synthesize_pending(j, eng, voice, ears, opts(tmp_path), Events())
-    finally:
-        eng.close()
-    assert ears.ahead == [ahead, ahead, False]
-    assert asked(requests) == [(t, seed(c.key)) for t, c in zip(TEXTS[:3], j.chunks(), strict=True)]
-    assert j.pending() == []
-    j.close()
+    assert drama3_ahead(tmp_path, monkeypatch, fake_engine, TEXTS[:3]) == [ahead, ahead, False]
+
