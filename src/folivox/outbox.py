@@ -49,6 +49,7 @@ ENV = "FOLIVOX_CHAPTER_OUTBOX"
 SPLIT_SECONDS = 600.0
 PART_SECONDS = 240.0
 MAX_PARTS = 4
+QUIET_DBFS = -50.0  # a cut needs 20 ms this quiet within 5 s of the even split, or the chapter is encoded in one go
 
 
 class Outbox:
@@ -215,9 +216,11 @@ def deliver(staged: Path, folder: Path) -> None:
     shutil.rmtree(staged, ignore_errors=True)
 
 
-def _cuts(path: Path, parts: int) -> list[int]:
+def _cuts(path: Path, parts: int) -> list[int] | None:
     """Where to cut a chapter into ``parts``: for each cut, the middle of the quietest 20 ms within 5 s of the even
-    split (the pause between two fragments, as a rule), in samples."""
+    split (the pause between two fragments, as a rule), in samples. None when one of them is louder than
+    :data:`QUIET_DBFS` (music, ambience, a long fragment): the gap a cut leaves would be heard (review L5,
+    2026-12-06)."""
     import numpy as np
     import soundfile as sf
 
@@ -231,10 +234,12 @@ def _cuts(path: Path, parts: int) -> list[int]:
             x = f.read(2 * reach, dtype="float32", always_2d=True).mean(axis=1)
             m = len(x) // frame
             if m == 0:
-                cuts.append(n * k // parts)
-                continue
-            rms = np.square(x[:m * frame]).reshape(m, frame).mean(axis=1)
-            cuts.append(start + int(np.argmin(rms)) * frame + frame // 2)
+                return None
+            power = np.square(x[:m * frame]).reshape(m, frame).mean(axis=1)
+            at = int(np.argmin(power))
+            if power[at] > 10 ** (QUIET_DBFS / 10):
+                return None
+            cuts.append(start + at * frame + frame // 2)
     return cuts
 
 
@@ -247,7 +252,10 @@ def aac_parts(chapter: ChapterAudio, tmp: Path, bitrate: str) -> Path | None:
     import soundfile as sf
 
     n = sf.info(str(chapter.path)).frames
-    bounds = [0, *_cuts(chapter.path, parts), n]
+    cuts = _cuts(chapter.path, parts)
+    if cuts is None:
+        return None
+    bounds = [0, *cuts, n]
     files = [tmp / f"part{i}.m4a" for i in range(parts)]
 
     def encode(i: int) -> None:

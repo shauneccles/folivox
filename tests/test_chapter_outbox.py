@@ -275,6 +275,29 @@ def test_only_the_last_chapter_is_encoded_in_parts(tmp_path, outbox, monkeypatch
     assert whole[0] != next(iter(parted))
 
 
+@pytest.mark.parametrize("pauses", [False, True])
+def test_a_long_chapter_with_no_pause_near_a_cut_is_encoded_in_one_go(tmp_path, monkeypatch, pauses):
+    """Review L5 (2026-12-06): a cut puts a part's priming and padding (50-85 ms) where it falls. Where no pause comes
+    within reach of an even split (music, ambience, one long fragment), the quietest 20 ms is still sound, and the gap
+    would be heard: such a chapter is encoded in one go. With a pause near each split it is still parted."""
+    import soundfile as sf
+
+    from folivox import outbox as outbox_mod
+    from folivox.audio.assemble import ChapterAudio
+
+    monkeypatch.setattr(outbox_mod, "SPLIT_SECONDS", 4.0)
+    monkeypatch.setattr(outbox_mod, "PART_SECONDS", 2.0)
+    sr = 24000
+    audio = (0.3 * np.sin(np.arange(8 * sr) * 2 * np.pi * 220 / sr)).astype(np.float32)
+    if pauses:
+        for k in (1, 2, 3):
+            audio[k * 2 * sr - sr // 10: k * 2 * sr + sr // 10] = 0.0
+    path = tmp_path / "chapter.flac"
+    sf.write(str(path), audio, sr, subtype="PCM_16")
+    joined = outbox_mod.aac_parts(ChapterAudio("One", path, 8.0), tmp_path, "64k")
+    assert (joined is not None) is pauses
+
+
 def test_a_short_chapter_is_encoded_in_one_go(tmp_path, outbox, monkeypatch):
     from folivox import outbox as outbox_mod
 
