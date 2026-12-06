@@ -322,3 +322,29 @@ def test_whisper_counts_at_most_its_own_peak_when_the_card_fills_beside_its_load
         assert model.card_mib == WHISPER_PEAK_MIB["int8_float16"]
     finally:
         asr_mod._ON_CARD.discard(model)
+
+
+def test_a_whisper_loading_beside_does_not_report_its_download_to_the_render(monkeypatch):
+    """Review L3 (2026-12-06): the render thread reports the reader's download (weights.reporting(events.download))
+    while Whisper may load beside it. Whisper's own download stays unreported, as it was when it loaded before that
+    block: its progress would come from the load's threads, where the render's events must not be called."""
+    from folivox.tts import weights
+
+    monkeypatch.setattr(weights, "_claim_repo", lambda repo: None)
+    monkeypatch.setattr(weights, "_repo_total", lambda repo: 100)
+    monkeypatch.setattr(weights, "_cache_bytes", lambda repo: 50)
+    calls = []
+
+    def create():
+        with weights.watch_repo("Speech recognition model", "org/whisper"):
+            time.sleep(0.05)
+        return Listener()
+
+    with weights.reporting(lambda *a: calls.append(threading.current_thread().name)):
+        load = asr_mod.Loading(create)
+        load.wait()
+        with weights.watch_repo("Reader", "org/reader"):  # the render thread's own download is still reported
+            pass
+    assert load.result() is not None
+    assert calls and set(calls) <= {threading.current_thread().name, "folivox-download-watch"}
+    assert "folivox-asr-load" not in calls and len(calls) <= 2

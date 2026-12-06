@@ -53,9 +53,10 @@ class Loading:
 
     def _run(self, create: Callable[[], ASR]) -> None:
         from folivox import timing
+        from folivox.tts import weights
 
         try:
-            with timing.stage("asr_load"):
+            with timing.stage("asr_load"), weights.unreported():  # as before, when it loaded ahead of the reader
                 self._value = create()
         except BaseException as e:  # noqa: BLE001 — handed to whoever asks for the result
             self._error = e
