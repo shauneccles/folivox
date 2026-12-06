@@ -80,6 +80,7 @@ class Embedder:
 
     def __init__(self, model: Path):
         import onnxruntime
+        import torchaudio.compliance.kaldi  # noqa: F401  # embed()'s features: no torch, no embedder (pymupdf brings onnxruntime)
 
         opts = onnxruntime.SessionOptions()
         opts.intra_op_num_threads = 1

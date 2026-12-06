@@ -100,6 +100,8 @@ The installer sets up everything for you: `uv`, ffmpeg, the PyTorch build that f
 Apple Silicon or CPU) and Folivox. Then it checks your computer and downloads the models (about 6 GB for the
 voice and 1.6 GB for the quality check) with a progress bar; an interrupted download continues where it
 stopped. Prefer the terminal to the studio? `folivox render book.fb2` puts the audiobook next to the book.
+The installer uses Python 3.10 to 3.12. An install by hand can use 3.13 or 3.14 too, except on an Intel Mac:
+PyTorch's last build for it (2.2.2) has no wheels past 3.12, so name one there (`uv sync --python 3.12`).
 
 ### 3. Update
 

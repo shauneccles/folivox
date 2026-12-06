@@ -1,11 +1,13 @@
 """Likeness: a render made with the clip, compared with the clip by CAM++ embeddings (folivox.voices.likeness)."""
 import json
+import sys
+import types
 
 import numpy as np
 import pytest
 
 from folivox import voices as catalog
-from folivox.voices import PACKAGE_DIR
+from folivox.voices import PACKAGE_DIR, likeness
 from folivox.voices.likeness import cosine, default_embedder, judge, texts
 
 CJK = ("zh", "ja", "ko")
@@ -41,7 +43,7 @@ def test_cam_plus_plus_tells_two_readers_apart():
     sf = pytest.importorskip("soundfile")
     emb = default_embedder()
     if emb is None:
-        pytest.skip("no campplus.onnx here")
+        pytest.skip("no campplus.onnx, or no torch or onnxruntime, here")
 
     def read(name):
         x, sr = sf.read(str(PACKAGE_DIR / name), dtype="float32", always_2d=True)
@@ -53,3 +55,16 @@ def test_cam_plus_plus_tells_two_readers_apart():
     same = cosine(emb.embed(a[:half], sr), emb.embed(a[half:], sr))
     other = cosine(emb.embed(a[:half], sr), emb.embed(b, sr2))
     assert same > other + 0.2, (same, other)
+
+
+def test_no_embedder_where_onnxruntime_has_no_torchaudio(tmp_path, monkeypatch):
+    # pymupdf brings onnxruntime into the core install, without torch: no embedder then, not one whose embed() fails.
+    # A stub model and a stub onnxruntime, so this runs without campplus.onnx (CI).
+    model = tmp_path / "campplus.onnx"
+    model.write_bytes(b"stub")
+    monkeypatch.setattr(likeness, "model_path", lambda: model)
+    ort = types.SimpleNamespace(SessionOptions=types.SimpleNamespace, InferenceSession=lambda *a, **k: object())
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    for name in ("torchaudio", "torchaudio.compliance", "torchaudio.compliance.kaldi"):
+        monkeypatch.setitem(sys.modules, name, None)
+    assert default_embedder() is None
