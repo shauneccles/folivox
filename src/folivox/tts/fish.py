@@ -353,8 +353,7 @@ class _Made:
 
 class FishS2Engine(FishEngine):
     name = "fish-s2"
-    ahead = True  # 0.3-0.7 s of Whisper per 13 s fragment hidden. Drama 3 is not: its fragments take 80-235 s, so a
-    # request ahead would gain nothing and hold a Stop, or a retake, for a whole fragment
+    ahead = True  # 0.3-0.7 s of Whisper per 13 s fragment hidden
     # S2 follows Fish's phoneme tag (the 2026-12-01 spike, the 2026-12-02 check); Drama 3 gets the respelling until a
     # check shows it follows the tag
     pronunciation = "phoneme_tags"
@@ -362,3 +361,8 @@ class FishS2Engine(FishEngine):
 
 class FishDrama3Engine(FishEngine):
     name = "fish-drama3"
+    # One fragment ahead, as S2 (2026-12-06, the look-ahead of drama3-vram's ee1690e): with one generation per
+    # fragment and the windowed codec a Drama 3 fragment takes 10-40 s, no longer 80-235 s, and the 0.3-0.45 s of
+    # Whisper per fragment (2.2 % of a chapter) ran with the server idle. Whisper stays on the card: Drama 3's sizing
+    # keeps its peak while it transcribes free (native_setup.drama3_residents_gb, qa.phonemes.WHISPER_PEAK_MIB)
+    ahead = True

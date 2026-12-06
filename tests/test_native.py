@@ -529,6 +529,31 @@ def test_the_s2_server_keeps_several_references(fake_engine, tmp_path, monkeypat
     assert model["session_options"]["fish_audio.reference_cache_slots"] >= 4
 
 
+def test_native_drama3_sends_its_request_ahead(fake_engine, tmp_path, monkeypatch):
+    """2026-12-06: Drama 3 sends a fragment's request as stage 1 (prepare), as S2 does, so the pipeline's Prefetcher
+    synthesises fragment N+1 while the render thread checks fragment N with Whisper (on the card, inside Drama 3's
+    sizing: native_setup.drama3_residents_gb keeps Whisper's peak free). The check was 2.2 % of a Drama 3 chapter's
+    wall time on the 2026-12-06 bench, spent with the server idle. Taken from drama3-vram's ee1690e without its CPU
+    Whisper."""
+    from folivox.tts import builds, fish, fish_setup, licences
+
+    voice, requests = fake_engine
+    monkeypatch.setattr(builds, "detect_hardware", lambda: builds.Hardware("darwin", "arm64", 64.0, 50.0))
+    monkeypatch.setattr(fish_setup, "is_ready", lambda b: True)
+    monkeypatch.setattr(licences, "require", lambda b: None)
+    monkeypatch.setattr(fish, "to_reference_wav", lambda src, dst: Path(src))
+    monkeypatch.setattr(builds, "weights_dir", lambda b: tmp_path / "w")
+    eng = fish.FishDrama3Engine(build="drama3-native-q3", runtime="native")
+    try:
+        assert eng.native
+        prepared, _ = eng.prepare("Это Drama 3.", voice, 5)
+        assert [r["seed"] for r in requests()] == [5]  # at the server before the take is collected
+        audio, _ = eng.finish(prepared, voice)
+        assert len(audio) > 0 and len(requests()) == 1
+    finally:
+        eng.close()
+
+
 def test_native_fish_slower_than_mlx_is_said_so():
     from folivox.tts import builds
 
