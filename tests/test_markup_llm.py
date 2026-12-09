@@ -567,7 +567,7 @@ def test_consolidate_joins_names_and_looks_again_at_the_unsure_ones():
 
 def test_names_joined_once_are_not_asked_again_until_more_of_the_book_is_read():
     """A run stopped after the names were joined goes on without asking again, so a resume pays for no question twice
-    (Characters phase 2: the merge's prompt changes once its answer is applied, so the reply cache can't catch it)."""
+    (the merge's prompt changes once its answer is applied, so the reply cache can't catch it)."""
     def bible():
         b = ml.Bible(done_windows=4)
         b.merge({"name": "Анна", "gender": "f", "age": "adult", "lines": 3})

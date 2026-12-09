@@ -18,7 +18,6 @@ from starlette.routing import Route
 
 from folivox import config
 from folivox.audio.assemble import safe_name
-from folivox.outbox import ENV as outbox_env
 from folivox.pipeline import LOCAL_MAX_CHARS, RenderOptions, is_cloud
 from folivox.ui import book_settings, listen, media, outputs, plain, preflight
 from folivox.ui.allowance import OverAllowance
@@ -242,7 +241,7 @@ def build(v2: SimpleNamespace) -> SimpleNamespace:
             opts.outbox_stem = opts.output.stem
             opts.output = Path(opts.work_dir) / "remake" / opts.output.name
             opts.whole = True
-            root = os.environ.get(outbox_env, "").strip()
+            root = opts.chapter_outbox or config.chapter_outbox()
             if opts.outbox and root:  # its chapters are delivered only once it is the book (re-review R6)
                 opts.outbox_staging = Path(opts.work_dir) / "remake" / "outbox"
                 state.queue.update_payload(entry, outbox={"staged": str(opts.outbox_staging / opts.outbox_stem),

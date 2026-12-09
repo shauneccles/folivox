@@ -1,10 +1,10 @@
 """Text fixes for PDFs printed from Google Docs (zero-width runs, page breaks, the print title)."""
 from __future__ import annotations
 
+import textwrap
+
 import pymupdf
 import pytest
-
-import textwrap
 
 from folivox.book import clean_text, clean_title
 from folivox.readers import read_book
@@ -52,8 +52,8 @@ def chunks(book):
 
 # --- zero-width runs -------------------------------------------------------------------------
 @pytest.mark.parametrize("raw,want", [
-    (f"no{Z}{Z}moral impulses{Z}{Z}for{Z}{Z}human", "no moral impulses for human"),
-    (f"To-{Z}day and Post-{Z}Atlantean", "To-day and Post-Atlantean"),
+    (f"no{Z}{Z}kind words{Z}{Z}for{Z}{Z}travellers", "no kind words for travellers"),
+    (f"To-{Z}day and Mid-{Z}summer", "To-day and Mid-summer"),
     (f"{Z}a line that starts and ends{Z}", "a line that starts and ends"),
     (f"one{Z}{Z}{Z}two", "one two"),
     (f"word{Z}{Z}, next", "word, next"),
@@ -70,13 +70,13 @@ def test_double_zwsp_between_cyrillic_words():
 
 # --- title suffix ----------------------------------------------------------------------------
 @pytest.mark.parametrize("raw", [
-    "Thus Spoke Zarathustra Part 1 - Google Docs",
-    "Thus Spoke Zarathustra Part 1 – Google Docs",
-    "Thus Spoke Zarathustra Part 1 — Google Docs",
-    "Thus Spoke Zarathustra Part 1 - Google Docs  ",
+    "Fables of Aesop, Part 1 - Google Docs",
+    "Fables of Aesop, Part 1 – Google Docs",
+    "Fables of Aesop, Part 1 — Google Docs",
+    "Fables of Aesop, Part 1 - Google Docs  ",
 ])
 def test_clean_title_strips_docs(raw):
-    assert clean_title(raw) == "Thus Spoke Zarathustra Part 1"
+    assert clean_title(raw) == "Fables of Aesop, Part 1"
 
 
 @pytest.mark.parametrize("kind", ["Sheets", "Slides"])
@@ -84,7 +84,8 @@ def test_clean_title_strips_sheets_slides(kind):
     assert clean_title(f"Budget - Google {kind}") == "Budget"
 
 
-@pytest.mark.parametrize("raw", ["Notes on Google Docs", "Google Docs - a primer", "Google Docs", "Docs - Google Docs extra"])
+@pytest.mark.parametrize("raw", ["Notes on Google Docs", "Google Docs - a primer", "Google Docs",
+                                 "Docs - Google Docs extra"])
 def test_clean_title_leaves_others(raw):
     assert clean_title(raw) == raw
 
@@ -101,8 +102,8 @@ def test_google_docs_like_pdf_end_to_end(tmp_path):
     big = 20
     pages = [
         [([f"{Z}Lecture one{Z}"], big),
-         ([f"{Z}There were no{Z}{Z}moral impulses{Z}{Z}for human beings,{Z}", f"{Z}only what is regarded as{Z}"], 11)],
-        [([f"{Z}useful. This is To-{Z}day and Post-{Z}Atlantean thought.{Z}"], 11),
+         ([f"{Z}There were no{Z}{Z}kind words{Z}{Z}for travellers,{Z}", f"{Z}only what is regarded as{Z}"], 11)],
+        [([f"{Z}useful. This is To-{Z}day and Mid-{Z}summer thought.{Z}"], 11),
          ([f"{Z}A paragraph that ends here.{Z}"], 11)],
         [([f"{Z}starts after a full stop.{Z}"], 11),
          ([f"{Z}Closing words, and then a heading{Z}"], 11),
@@ -112,11 +113,12 @@ def test_google_docs_like_pdf_end_to_end(tmp_path):
     book = read_book(make_pdf(tmp_path / "gd.pdf", pages))
     assert book.title == "Doc"
     text = chunks(book)
-    assert "There were no moral impulses for human beings, only what is regarded as useful. This is To-day and Post-Atlantean thought." in text
+    assert ("There were no kind words for travellers, only what is regarded as useful. "
+            "This is To-day and Mid-summer thought.") in text
     assert "A paragraph that ends here." in text
     assert "starts after a full stop." in text  # no join after a full stop
     assert "lowercase after a heading." in text
-    assert not any("nomoral" in t or "\u200b" in t for t in text)
+    assert not any("nokind" in t or "\u200b" in t for t in text)
 
 
 def test_page_break_joins_mid_sentence(tmp_path):
@@ -209,7 +211,8 @@ def _full(n, tag):
 
 
 def test_extra_vertical_space_splits_paragraphs(tmp_path):
-    lines = _full(4, "a") + [("b0 " + FULL.strip(), 7)] + _full(4, "b")[1:] + [("c0 " + FULL.strip(), 7)] + _full(3, "c")[1:]
+    lines = (_full(4, "a") + [("b0 " + FULL.strip(), 7)] + _full(4, "b")[1:] + [("c0 " + FULL.strip(), 7)]
+             + _full(3, "c")[1:])
     out = chunks(read_book(make_page_pdf(tmp_path / "g.pdf", [lines])))
     assert [t.split()[0] for t in out] == ["a0", "b0", "c0"]
     assert out[0].count("a") == 4  # all four lines stay in the first paragraph
@@ -241,9 +244,9 @@ def test_paragraph_crossing_a_page_still_joins_after_the_split(tmp_path):
 
 # --- regressions the in-page split must not cause (other layouts) -----------------------------
 PROSE = ("The house stood at the end of the lane, where the road gave out among the stones. Nobody had lived there "
-         "for years. In the spring the swallows came back to the eaves, and the old man who kept the mill would walk up "
-         "of an evening to watch them. He did not go in. He said the door was locked; it was not. He said the floors "
-         "were rotten, and that may have been true. What he feared he never said, and we did not ask him. ")
+         "for years. In the spring the swallows came back to the eaves, and the old man who kept the mill would walk "
+         "up of an evening to watch them. He did not go in. He said the door was locked; it was not. He said the "
+         "floors were rotten, and that may have been true. What he feared he never said, and we did not ask him. ")
 
 
 def _page(doc, items, x=50, start=70.0):
@@ -267,9 +270,9 @@ def _save(doc, path, title="T"):
 
 
 def test_footnotes_on_the_page_do_not_split_the_body(tmp_path):
-    body = textwrap.wrap(("The commentary on this verse has a long history, and the readings given by the older schools "
-                          "differ in several places from those that the later editors preferred, though the sense is in "
-                          "most cases the same. "), 62)
+    body = textwrap.wrap(("The commentary on this verse has a long history, and the readings given by the older "
+                          "schools differ in several places from those that the later editors preferred, though the "
+                          "sense is in most cases the same. "), 62)
     notes = textwrap.wrap("1 See the edition of 1834, where the variant is discussed at length. 2 The manuscript has a "
                           "lacuna here; the reading is supplied from the Paris copy. 3 Cf. the note above. " * 3, 95)
     doc = pymupdf.open()
@@ -306,7 +309,8 @@ def test_two_columns_do_not_split_the_left_column(tmp_path):
 
 def test_verse_stanzas_split_only_at_the_gaps(tmp_path):
     ballad = ["O where ha you been, Lord Randal, my son?", "And where ha you been, my handsome young man?",
-              "I ha been at the greenwood; mother, mak my bed soon,", "For I am wearied wi huntin, and fain wad lie down."]
+              "I ha been at the greenwood; mother, mak my bed soon,",
+              "For I am wearied wi huntin, and fain wad lie down."]
     hymn = ["Amazing grace! How sweet the sound", "That saved a wretch like me!", "I once was lost, but now am found;",
             "Was blind, but now I see."]
     items = []
@@ -336,7 +340,8 @@ def test_tall_inline_glyph_does_not_split_a_paragraph(tmp_path):
     for k, ln in enumerate(lines):
         page.insert_text((50, y), ln, fontsize=11, fontname="helv")
         if k == 4:
-            page.insert_text((50 + pymupdf.get_text_length(ln, "helv", 11) + 3, y), "\u03a3", fontsize=17, fontname="helv")
+            page.insert_text((50 + pymupdf.get_text_length(ln, "helv", 11) + 3, y), "\u03a3", fontsize=17,
+                             fontname="helv")
         y += 13.5
     assert len(chunks(read_book(_save(doc, tmp_path / "g.pdf")))) == 1
 
@@ -365,9 +370,9 @@ def test_outline_chapters_keep_a_paragraph_that_crossed_a_page(tmp_path):
 
 # --- zero-width and title extras -----------------------------------------------------------
 @pytest.mark.parametrize("raw,want", [
-    (f"Steiner,{Z}{Z}who", "Steiner, who"),
-    (f"said:{Z}{Z}Gospel", "said: Gospel"),
-    (f"the word{Z}{Z}\u201cmoral\u201d", "the word \u201cmoral\u201d"),
+    (f"Aesop,{Z}{Z}who", "Aesop, who"),
+    (f"said:{Z}{Z}Fable", "said: Fable"),
+    (f"the word{Z}{Z}\u201ckind\u201d", "the word \u201ckind\u201d"),
     (f"\u0e2a\u0e27\u0e31\u0e2a{Z}{Z}\u0e14\u0e35", "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35"),
     (f"\u65e5\u672c{Z}{Z}\u8a9e", "\u65e5\u672c\u8a9e"),
     (f"\u65e5\u672c,{Z}{Z}\u8a9e", "\u65e5\u672c,\u8a9e"),

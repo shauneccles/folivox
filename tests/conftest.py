@@ -103,7 +103,7 @@ class FakeNvml:
 def _no_nvml_no_nvidia_smi(monkeypatch):
     """Tests never open the real NVML (folivox.nvml sees no NVIDIA driver unless a test installs :class:`FakeNvml`
     with the ``fake_nvml`` fixture) and never start nvidia-smi: on WSL each one leaks NVIDIA objects on the Windows
-    host (folivox-notes docs/perf/2026-12-04-nvrm-leak), and the suites started thousands an hour."""
+    host (microsoft/WSL#42371), and the suites started thousands an hour."""
     import subprocess
 
     try:
@@ -118,7 +118,7 @@ def _no_nvml_no_nvidia_smi(monkeypatch):
         def __init__(self, args, *a, **kw):
             argv = [args] if isinstance(args, (str, bytes)) else list(args)
             first = str(argv[0]) if argv else ""
-            if first.rsplit("/", 1)[-1].split()[0:1] == ["nvidia-smi"] or first.startswith("nvidia-smi "):
+            if first.replace("\\", "/").rsplit("/", 1)[-1].split(" ")[0] in ("nvidia-smi", "nvidia-smi.exe"):
                 raise AssertionError(f"a test started nvidia-smi: {argv}")
             super().__init__(args, *a, **kw)
 

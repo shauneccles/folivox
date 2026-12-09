@@ -1,7 +1,5 @@
-"""Chapters as they finish: with FOLIVOX_CHAPTER_OUTBOX set, a render writes each chapter as an m4a to
+"""Chapters as they finish: with a chapter outbox set, a render writes each chapter as an m4a to
 <outbox>/<book stem>/ as soon as its last fragment is done, and book.json beside it lists what is there.
-
-A local patch carried by the homelab repository (ansible/files/am5/folivox/patches), not upstream Folivox.
 """
 
 import json
@@ -11,6 +9,7 @@ import subprocess
 import threading
 import time
 import wave
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -433,7 +432,7 @@ def test_a_chapter_that_cannot_be_written_is_a_warning_and_the_render_goes_on(tm
     encode = box.run
 
     def disk_full_for_chapter_two(args):
-        if args[-1].endswith(f"/.{SECOND}.part"):
+        if Path(args[-1]).name == f".{SECOND}.part":
             raise RuntimeError("ffmpeg failed (the disk may be full):\nNo space left on device")
         encode(args)
 
@@ -443,7 +442,7 @@ def test_a_chapter_that_cannot_be_written_is_a_warning_and_the_render_goes_on(tm
     assert out.exists()  # the m4b is still made
     folder = outbox / "Ann Writer - The Book"
     done = book_json(folder)
-    assert done["done"] is True and done["chapter_count"] == 2  # abs-deliver: done but 1 of 2 chapters rendered
+    assert done["done"] is True and done["chapter_count"] == 2  # done, with 1 of 2 chapters written
     assert [c["file"] for c in done["chapters"]] == [FIRST]
     assert sorted(os.listdir(folder)) == [FIRST, "book.json"]  # nor any half-written file
     assert any(w.startswith("Chapter 2 (Two) was not written for delivery") and w.endswith("No space left on device")
@@ -473,7 +472,7 @@ def test_a_retake_that_cannot_be_written_takes_the_old_chapter_out_of_delivery(t
     encode = box.run
 
     def disk_full_for_chapter_one(args):
-        if args[-1].endswith(f"/.{FIRST}.part"):
+        if Path(args[-1]).name == f".{FIRST}.part":
             raise RuntimeError("ffmpeg failed (the disk may be full):\nNo space left on device")
         encode(args)
 
@@ -488,7 +487,7 @@ def test_a_retake_that_cannot_be_written_takes_the_old_chapter_out_of_delivery(t
     assert [c["file"] for c in listed["chapters"]] == [SECOND] and listed["done"] is False
     assert files == [SECOND, "book.json"]
     done = book_json(folder)
-    assert done["done"] is True and done["chapter_count"] == 2  # abs-deliver: done but 1 of 2 chapters rendered
+    assert done["done"] is True and done["chapter_count"] == 2  # done, with 1 of 2 chapters written
     assert [c["file"] for c in done["chapters"]] == [SECOND]
     assert sorted(os.listdir(folder)) == [SECOND, "book.json"]
 
@@ -555,7 +554,7 @@ def test_without_every_chapter_in_the_outbox_the_m4b_is_encoded_from_the_chapter
     encode = box.run
 
     def disk_full_for_chapter_two(args):
-        if args[-1].endswith(f"/.{SECOND}.part"):
+        if Path(args[-1]).name == f".{SECOND}.part":
             raise RuntimeError("ffmpeg failed (the disk may be full):\nNo space left on device")
         encode(args)
 
@@ -621,3 +620,32 @@ def test_a_chapter_built_on_the_worker_reports_on_the_render_thread(tmp_path, ou
     render(make_book(), options(tmp_path), events)
     chapter = [t for name, t in events.seen if name == "chapter"]
     assert len(chapter) == 2 and set(chapter) == {threading.current_thread().name}
+
+
+def test_the_outbox_comes_from_the_option_then_the_variable_then_config(tmp_path, monkeypatch):
+    """The order --runtime / FOLIVOX_RUNTIME / [runtime] already follow: the render option, FOLIVOX_CHAPTER_OUTBOX
+    (Docker), then [output] chapter_outbox in config.toml; none of them, no outbox."""
+    monkeypatch.delenv("FOLIVOX_CHAPTER_OUTBOX", raising=False)
+    assert config.chapter_outbox() is None
+    (tmp_path / "config.toml").write_text('[output]\nchapter_outbox = "~/from-config"\n', encoding="utf-8")
+    config.load.cache_clear()
+    assert config.chapter_outbox() == Path("~/from-config").expanduser()
+    monkeypatch.setenv("FOLIVOX_CHAPTER_OUTBOX", str(tmp_path / "from-env"))
+    assert config.chapter_outbox() == tmp_path / "from-env"
+    assert config.chapter_outbox(tmp_path / "from-cli") == tmp_path / "from-cli"
+
+
+def test_a_config_setting_alone_writes_the_chapters(tmp_path, monkeypatch):
+    monkeypatch.delenv("FOLIVOX_CHAPTER_OUTBOX", raising=False)
+    box = tmp_path / "box"
+    (tmp_path / "config.toml").write_text(f'[output]\nchapter_outbox = "{box.as_posix()}"\n', encoding="utf-8")
+    config.load.cache_clear()
+    render(make_book(), options(tmp_path), Events())
+    assert sorted(os.listdir(box / "Ann Writer - The Book")) == [FIRST, SECOND, "book.json"]
+
+
+def test_the_render_option_wins_over_the_variable(tmp_path, outbox):
+    mine = tmp_path / "mine"
+    render(make_book(), options(tmp_path, chapter_outbox=mine), Events())
+    assert sorted(os.listdir(mine / "Ann Writer - The Book")) == [FIRST, SECOND, "book.json"]
+    assert not outbox.exists()

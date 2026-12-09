@@ -1,15 +1,16 @@
-"""Chapters as they finish: a local patch carried by the homelab repository, not upstream Folivox.
+"""Chapters as they finish.
 
-With ``FOLIVOX_CHAPTER_OUTBOX`` set, a render writes each chapter as soon as its last fragment is done, as
-``<outbox>/<book stem>/NNN - <chapter title>.m4a`` (AAC, tagged with the chapter and the book), and rewrites
-``book.json`` beside it: ``{"title", "author", "series", "chapter_count", "chapters": [{"n", "title", "file",
-"duration"}], "done"}``, ``done`` true once the whole book is written. A delivery service uploads chapters as they
-appear. Every file is written under a hidden name in the same folder and renamed, so a reader never sees half of one.
-Unset, for a preview, or for a render with ``RenderOptions.outbox`` off (a studio guest's book, kept for
-download only), nothing is written. Writing to the outbox never stops a render: a chapter that cannot be
-written (ffmpeg fails, the disk is full) is a warning, and book.json goes on without it (a delivery service then sees
-fewer chapters than chapter_count once the book is done), while the m4b is still made. A changed chapter that cannot
-be written again takes its earlier file out too, so the old recording is never delivered as the new one.
+With a chapter outbox set (``folivox render --chapter-outbox``, ``FOLIVOX_CHAPTER_OUTBOX`` or ``[output]
+chapter_outbox`` in config.toml, :func:`folivox.config.chapter_outbox`), a render writes each chapter as soon as its
+last fragment is done, as ``<outbox>/<book stem>/NNN - <chapter title>.m4a`` (AAC, tagged with the chapter and the
+book), and rewrites ``book.json`` beside it: ``{"title", "author", "series", "chapter_count", "chapters": [{"n",
+"title", "file", "duration"}], "done"}``, ``done`` true once the whole book is written. A program watching the
+folder can take the chapters as they appear. Every file is written under a hidden name in the same folder and renamed,
+so a reader never sees half of one. Unset, for a preview, or for a render with ``RenderOptions.outbox`` off (a studio
+guest's book, kept for download only), nothing is written. Writing to the outbox never stops a render: a chapter that
+cannot be written (ffmpeg fails, the disk is full) is a warning, and book.json goes on without it (a program watching
+it then sees fewer chapters than chapter_count once the book is done), while the m4b is still made. A changed chapter
+that cannot be written again takes its earlier file out too, so the old recording is never delivered as the new one.
 
 Chapters are numbered by the render's own plan: only chapters that read something count (a heading-only section is
 skipped, as in the m4b), and a render of some chapters numbers those 1..N. So re-rendering a subset of a book before the
@@ -40,7 +41,6 @@ from folivox.audio.assemble import (
 )
 from folivox.pipeline import COMMENT_LIMIT
 
-ENV = "FOLIVOX_CHAPTER_OUTBOX"
 # A chapter finished once nothing is left to read (the render's last, as a rule) that lasts at least SPLIT_SECONDS is
 # AAC-encoded in parts of at least PART_SECONDS (at most MAX_PARTS) at once, and the parts' packets joined. ffmpeg's
 # AAC encoder runs on one core at about 70 times real time: on a 31-minute chapter it was about half of what a render
@@ -83,7 +83,9 @@ class Outbox:
         """The render's outbox (after the plan, which sets the chapters), or None when chapters are not written.
         ``details()`` gives the book's (BookMeta, cover), read only when chapters are written; the render's ``events``
         take its warnings."""
-        root = os.environ.get(ENV, "").strip()
+        from folivox import config
+
+        root = opts.chapter_outbox or config.chapter_outbox()
         if not root or opts.preview or not opts.outbox:
             return None
         stem = getattr(opts, "outbox_stem", "") or opts.output.stem

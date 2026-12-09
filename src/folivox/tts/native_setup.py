@@ -40,7 +40,7 @@ CATALOG_FILE = Path(__file__).with_name("native_catalog.json")
 READY = "ready.json"
 SERVER_ENV, MODEL_ENV, DIR_ENV = "FOLIVOX_NATIVE_SERVER", "FOLIVOX_NATIVE_MODEL", "FOLIVOX_NATIVE_DIR"
 DEVICE_ENV = "FOLIVOX_NATIVE_DEVICE"
-# The backend of the server SERVER_ENV names (an image's own build): one of SERVER_BACKENDS, required with it.
+# The backend of the server SERVER_ENV names (your own build): one of SERVER_BACKENDS, required with it.
 BACKEND_ENV = "FOLIVOX_NATIVE_BACKEND"
 SERVER_BACKENDS = ("cuda", "vulkan", "metal", "cpu")
 SERVER_NAME = "audiocpp_server.exe" if os.name == "nt" else "audiocpp_server"
@@ -450,9 +450,9 @@ def server_path(backend: str = "auto") -> Path | None:
 
 
 def env_backend() -> str | None:
-    """The backend of the server ``FOLIVOX_NATIVE_SERVER`` names, from ``FOLIVOX_NATIVE_BACKEND``; None when no server is
-    named. Raises :class:`NativeError` when one is named and its backend is unset or unknown: an image's own build
-    has no install record to read it from, and guessing ``cpu`` ran a CUDA build's every render on the CPU."""
+    """The backend of the server ``FOLIVOX_NATIVE_SERVER`` names, from ``FOLIVOX_NATIVE_BACKEND``; None when no server
+    is named. Raises :class:`NativeError` when one is named and its backend is unset or unknown: your own build has no
+    install record to read it from, and guessing ``cpu`` ran a CUDA build's every render on the CPU."""
     if not os.environ.get(SERVER_ENV):
         return None
     raw = os.environ.get(BACKEND_ENV, "").strip().lower()

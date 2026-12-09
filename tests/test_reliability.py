@@ -296,9 +296,9 @@ def test_whisper_model_download_is_retried(monkeypatch):
 
 
 def test_whisper_loads_int8_float16_on_cuda_unless_float16_is_chosen(monkeypatch):
-    """The QA's Whisper takes int8 weights with float16 compute on a CUDA card (the same verdicts as float16 on the
-    2026-12-02 take set, about 1 GB less of the card); FOLIVOX_WHISPER_COMPUTE=float16 still loads float16, the CPU
-    stays int8, and a value it does not know stops before anything loads."""
+    """The QA's Whisper takes int8 weights with float16 compute on a CUDA card (the same verdicts as float16 on a set of
+    78 takes, about 1 GB less of the card); FOLIVOX_WHISPER_COMPUTE=float16 still loads float16, the CPU stays int8, and
+    a value it does not know stops before anything loads."""
     import sys
     import types
 

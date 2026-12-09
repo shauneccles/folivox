@@ -1,6 +1,6 @@
-"""The studio keeps one NVML session for its lifetime and never starts nvidia-smi: on WSL each short-lived NVML client
-(each nvidia-smi, each nvmlInit and nvmlShutdown pair) leaked 13 NVIDIA objects on the Windows host, and the compose
-healthcheck's nvidia-smi every 30 s was the whole idle leak (folivox-notes docs/perf/2026-12-04-nvrm-leak)."""
+"""Every GPU reading goes through one NVML session that stays open, and nothing starts nvidia-smi: on WSL each
+short-lived NVML client (each nvidia-smi, each nvmlInit and nvmlShutdown pair) leaks 13 NVIDIA objects on the Windows
+host (microsoft/WSL#42371), and the compose healthcheck's nvidia-smi every 30 s was the whole idle leak."""
 from __future__ import annotations
 
 import subprocess
@@ -51,6 +51,21 @@ def test_no_gpu_reading_starts_nvidia_smi(monkeypatch):
     monkeypatch.setattr(subprocess, "run", run)
     every_gpu_reading()
     assert not [c for c in started if c and str(c[0]).endswith("nvidia-smi")]
+
+
+def test_the_memory_of_the_card_asked_for(fake_nvml):
+    fake_nvml.cards.append(("NVIDIA GeForce RTX 3060", 8192, 500))
+    assert (ns.nvidia_memory_gb(), ns.nvidia_memory_gb(0), ns.nvidia_memory_gb(1), ns.nvidia_memory_gb(2)) == (
+        12.0, 12.0, 8.0, None)
+    assert bench.nvidia_used_mb() == 3500
+    assert ns.visible_gpu() == "NVIDIA GeForce RTX 3080 Ti, NVIDIA GeForce RTX 3060 (seen by the NVIDIA driver)"
+
+
+def test_a_failing_call_is_unknown_and_the_session_stays(fake_nvml):
+    fake_nvml.nvmlDeviceGetCudaComputeCapability = lambda *a: 999
+    assert ns.nvidia_info() is None
+    assert ns.nvidia_memory_gb() == 12.0
+    assert fake_nvml.calls.count("init") == 1 and "shutdown" not in fake_nvml.calls
 
 
 def test_without_nvml_every_reading_is_unknown():

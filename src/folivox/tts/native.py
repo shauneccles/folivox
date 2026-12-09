@@ -324,7 +324,7 @@ class Server:
         if p is not None and p.poll() is None:
             # A hard stop, never SIGTERM: on SIGTERM audio.cpp leaves its accept loop and frees the loaded model while
             # a request thread it detached may still be generating with it; that thread then finds its GPU buffers
-            # gone and aborts in ggml (three core dumps on the AM5, one a request stopped for taking too long). The
+            # gone and aborts in ggml (three core dumps on one machine, one a request stopped for taking too long). The
             # server keeps nothing worth saving, and on Windows terminate() is this same hard stop.
             p.kill()
             p.wait(10)

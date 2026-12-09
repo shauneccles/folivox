@@ -23,9 +23,10 @@ from folivox.providers import Registry
 
 MLX_MODEL = "mlx-community/whisper-large-v3-turbo"
 FW_MODEL = "large-v3-turbo"
-# faster-whisper's weights on a CUDA card: int8 weights with float16 compute by default, plain float16 on request.
-# On the 2026-12-01/02 take set both gave the same verdict and the same score on every take, at the same speed, and
-# int8_float16 holds about 1 GB less of the card (folivox.qa.phonemes.WHISPER_PEAK_MIB), which Drama 3 uses.
+# faster-whisper's weights on a CUDA card: int8 weights with float16 compute by default, plain float16 on request. On
+# 78 takes (Drama 3, Fish S2, CosyVoice 3) in two runs both gave the same verdict and the same score on every take, at
+# the same speed, and int8_float16 held 1,451 MiB of the card against 2,411 (folivox.qa.phonemes.WHISPER_PEAK_MIB),
+# room Drama 3 uses.
 WHISPER_COMPUTE_ENV = "FOLIVOX_WHISPER_COMPUTE"
 WHISPER_CUDA_COMPUTE = ("int8_float16", "float16")
 

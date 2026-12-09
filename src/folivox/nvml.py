@@ -1,9 +1,10 @@
-"""The NVIDIA driver's NVML, opened once in this process and kept open for its lifetime.
+"""The NVIDIA driver's NVML library, opened once in this process and kept open for its lifetime.
 
-On WSL every short-lived NVML client leaks NVIDIA objects on the Windows host: each nvidia-smi, and each nvmlInit and
-nvmlShutdown pair, left 13 behind (folivox-notes docs/perf/2026-12-04-nvrm-leak), and the studio's healthcheck alone
-ran nvidia-smi every 30 s. A session kept open leaks nothing per query. So Folivox never starts nvidia-smi and never
-shuts NVML down: the first reading opens the session, and every later one in this process reuses it.
+On WSL every short-lived NVML client leaks objects on the Windows host: each nvidia-smi, and each nvmlInit and
+nvmlShutdown pair, leaves 13 behind (microsoft/WSL#42371), and a container health check or a studio page that asks
+every few seconds adds up to thousands an hour. A session kept open leaks nothing per query. So Folivox never starts
+nvidia-smi and never shuts NVML down: the first reading opens the session, and every later one in this process reuses
+it.
 
 Without an NVIDIA driver (macOS, AMD, a CPU-only container) :func:`session` is None and every reading is None.
 """
@@ -24,8 +25,13 @@ class _Memory(ctypes.Structure):
 
 
 class _MemoryV2(ctypes.Structure):
+    """What nvidia-smi reads: the driver's reserved memory apart from ``used``. The first call counts it as used
+    (566 MiB against nvidia-smi's 363 on an idle RTX 3080 Ti)."""
     _fields_ = [("version", ctypes.c_uint), ("total", ctypes.c_ulonglong), ("reserved", ctypes.c_ulonglong),
                 ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+
+MEMORY_V2 = ctypes.sizeof(_MemoryV2) | 2 << 24  # NVML_STRUCT_VERSION(Memory, 2)
 
 
 def _load():
@@ -75,7 +81,7 @@ class Session:
         reserve as used, as nvidia-smi does."""
         h = self._handle(index)
         if getattr(self.lib, "nvmlDeviceGetMemoryInfo_v2", None) is not None:
-            m2 = _MemoryV2(version=ctypes.sizeof(_MemoryV2) | (2 << 24))
+            m2 = _MemoryV2(version=MEMORY_V2)
             try:
                 self._call("nvmlDeviceGetMemoryInfo_v2", h, ctypes.byref(m2))
                 return int(m2.total), int(m2.free), int(m2.used)
@@ -117,7 +123,7 @@ def session() -> Session | None:
 
 
 def read(fn, default=None):
-    """``fn(session)``, or ``default`` without NVML or when the call fails."""
+    """``fn(session)``, or ``default`` without NVML or when a call fails."""
     s = session()
     if s is None:
         return default
@@ -125,6 +131,11 @@ def read(fn, default=None):
         return fn(s)
     except NvmlError:
         return default
+
+
+def used_mb() -> int | None:
+    """Memory in use on all NVIDIA cards together (MiB), or None without NVML or a card."""
+    return read(lambda s: sum(s.memory(i)[2] for i in range(n)) // 2**20 if (n := s.count()) else None)
 
 
 def gpu_lost() -> str | None:
@@ -147,6 +158,4 @@ def gpu_lost() -> str | None:
 
 def cards() -> list[dict] | None:
     """[{name, total_mib}] of every card, or None without NVML or when a call fails."""
-    def each(s: Session):
-        return [{"name": s.name(i), "total_mib": s.memory(i)[0] // 2**20} for i in range(s.count())]
-    return read(each)
+    return read(lambda s: [{"name": s.name(i), "total_mib": s.memory(i)[0] // 2**20} for i in range(s.count())])

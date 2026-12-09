@@ -45,6 +45,7 @@ class RenderOptions:
     voice_wav: Path | None = None  # reference recording (local engines)
     voice_text: str | None = None
     work_dir: Path | None = None
+    chapter_outbox: Path | None = None  # each chapter written here as it finishes (None: config.chapter_outbox())
     chapters: str | None = None  # "1-3,5" (1-based)
     preview: int | None = None  # only the first N characters of each selected chapter
     depth: int = 2

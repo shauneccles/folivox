@@ -191,7 +191,8 @@ def clean_text(s: str) -> str:
     return "\n".join(ln for ln in lines if ln)
 
 
-_PRINT_TITLE = re.compile(r"\s+[-\u2010-\u2015\u2212]\s+(?:Google (?:Docs|Sheets|Slides)|(?:Документы|Таблицы|Презентации) Google)\s*$")
+_PRINT_TITLE = re.compile(r"\s+[-\u2010-\u2015\u2212]\s+"
+                          r"(?:Google (?:Docs|Sheets|Slides)|(?:Документы|Таблицы|Презентации) Google)\s*$")
 
 
 def clean_title(s: str) -> str:

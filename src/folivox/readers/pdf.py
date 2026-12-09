@@ -65,7 +65,8 @@ def _lines(page) -> list[tuple[float, float, float, str, int, float, float, floa
                 continue
             text = "".join(s["text"] for s in ln["spans"])
             size = max(s["size"] for s in spans)
-            base = max(spans, key=lambda s: len(s["text"]))["origin"][1]  # baselines, not tops: a tall glyph moves the top
+            # baselines, not tops: a tall glyph moves the top
+            base = max(spans, key=lambda s: len(s["text"]))["origin"][1]
             out.append((ln["bbox"][1], ln["bbox"][3], size, text, bi, ln["bbox"][0], ln["bbox"][2], base))
     return out
 
@@ -80,7 +81,7 @@ MIN_LINES = 8  # fewer lines in a run: too little to measure a pitch or a width 
 def _runs(g: list) -> list[list]:
     """Consecutive lines of one font size: body text and footnotes in one block have different pitch and width."""
     out: list[list] = [[g[0]]]
-    for prev, cur in zip(g, g[1:]):
+    for prev, cur in zip(g, g[1:], strict=False):
         if abs(cur[1] - prev[1]) < 0.6:
             out[-1].append(cur)
         else:
@@ -97,7 +98,7 @@ def _split_block(g: list) -> list[list]:
     for run in _runs(g):
         n = len(run)
         if n >= MIN_LINES:
-            gaps = [b[6] - a[6] for a, b in zip(run, run[1:]) if b[6] > a[6]]
+            gaps = [b[6] - a[6] for a, b in zip(run, run[1:], strict=False) if b[6] > a[6]]
             pitch = statistics.median(gaps) if gaps else 0.0
             left = min(ln[4] for ln in run)
             rights = sorted(ln[5] for ln in run)

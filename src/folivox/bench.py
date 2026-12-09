@@ -50,16 +50,16 @@ def nvidia_used_mb() -> int | None:
     (folivox.nvml), so a sampler at 0.5 s starts no process and leaks nothing per reading."""
     from folivox import nvml
 
-    return nvml.read(lambda s: sum(s.memory(i)[2] for i in range(s.count())) // 2**20 if s.count() else None)
+    return nvml.used_mb()
 
 
 class GpuWatch(threading.Thread):
     """Samples the used memory of the NVIDIA cards while a device runs; the peak is relative to the start.
 
     It sees the whole card, so the native engine (a separate process) and PyTorch are measured the same way. It reads
-    on this process's NVML session (folivox.nvml), opened once and never closed: on WSL each short-lived NVML client,
-    an nvidia-smi or a session opened and shut per bench, leaks NVIDIA objects on the Windows host (folivox-notes
-    docs/perf/2026-12-04-nvrm-leak). Without NVML (other vendors, no driver) the result is None.
+    the process's NVML session (folivox.nvml), never nvidia-smi: under WSL2 each short-lived NVML client leaks driver
+    objects on the Windows host (microsoft/WSL#42371), and a sampler at 0.5 s started thousands of them in a long bench.
+    Without NVML, and on other vendors, the result is ``None``: there is no portable way to ask them.
     """
 
     def __init__(self, every: float = 0.5, read=None):
